@@ -13,7 +13,7 @@ mod support;
 
 const STACK_OVERFLOW: i32 = 70;
 const OVERFLOW_MESSAGE: &str =
-    "AICore runtime: stack overflow: the program has too many nested calls\n";
+    "Liyana runtime: stack overflow: the program has too many nested calls\n";
 const LEVELS: i64 = 200_000;
 
 /// The sum after the call uses each parameter, so the call is not in tail position and LLVM

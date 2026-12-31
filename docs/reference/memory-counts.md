@@ -208,7 +208,7 @@ A program that calls `exit` or ends with a panic is complete: the counts say wha
 
 All threads add to the same counters, so nothing is lost when a thread ends.
 
-When the report cannot be written, the program prints a line that starts with `AICore runtime: cannot write` to the standard error and runs as always.
+When the report cannot be written, the program prints a line that starts with `Liyana runtime: cannot write` to the standard error and runs as always.
 
 ## What is not counted
 

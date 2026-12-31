@@ -461,8 +461,8 @@ The code generator computes the place from source spans. `file` is a C string, a
 when the place is not known (then `line` and `column` are 0). The message has the place in
 front, for example:
 
-- `AICore panic at src/main.aic:4:11: <message>`
-- `AICore panic: <message>` without a place
+- `Liyana panic at src/main.aic:4:11: <message>`
+- `Liyana panic: <message>` without a place
 
 The place is in the file of the function that panics. [Debugging](debugging.md) says which
 path the message has, and which functions of `std` name the place of their call.

@@ -2725,7 +2725,7 @@ pub fn build_with_artifact_options(
 
 pub fn run(path: &Path) -> anyhow::Result<i32> {
     let work = WorkDir::new("run-bin")?;
-    let exe = work.path().join("aicore_run_bin");
+    let exe = work.path().join("liyana_run_bin");
     let output = build_with_artifact(path, &exe, BuildArtifact::Exe)?;
     let status = Command::new(output).status()?;
     Ok(status.code().unwrap_or(1))

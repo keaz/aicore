@@ -139,6 +139,8 @@ A name that stands for more than one declaration of a file is a conflict, which 
 
 Each operation can have a `target_file`, relative to the project. Without it, the file is the one that has the named symbol (`after_symbol`, `symbol`, `target_function` or `target_struct`), also in `tests`. When more than one file has the symbol, the conflict lists them. An operation that names no symbol changes the main file, `src/main.liy` or `src/main.aic`.
 
+A path has to be the present one. When only `src/math.liy` is there, an operation for `src/math.aic` is a conflict that names `src/math.liy`, and the patch changes nothing.
+
 An operation sees the changes of the operations before it: it can name a file, a function or an arm that an earlier operation of the document added.
 
 ### The order of new items
@@ -171,7 +173,7 @@ An anchor can be an item that the same document added before. What goes after `f
 Required fields:
 
 - `kind: "create_file"`
-- `target_file`: a path in the project that ends in `.liy`, or in `.aic`. The file must not exist. Missing folders are created.
+- `target_file`: a path in the project that ends in `.liy`, or in `.aic`. The file must not exist, also not with the other ending. Missing folders are created.
 - `content`: the text of the file, which can be only the `module` line. The file gets [the layout of `liyana fmt`](#the-layout-of-the-new-text)
 
 Example:

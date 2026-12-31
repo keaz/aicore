@@ -1065,7 +1065,7 @@ fn main() -> Int effects { panic } {
     );
     assert_ne!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "");
-    assert!(stderr.contains("AICore panic"), "stderr={stderr}");
+    assert!(stderr.contains("Liyana panic"), "stderr={stderr}");
     assert!(stderr.contains("trace-check"), "stderr={stderr}");
     assert!(stderr.contains("stack backtrace:"), "stderr={stderr}");
 }
@@ -5066,7 +5066,7 @@ fn main() -> Int effects { io } capabilities { io } {
         expected,
         "stderr={stderr}"
     );
-    assert!(stderr.contains("AICore panic"), "{stderr}");
+    assert!(stderr.contains("Liyana panic"), "{stderr}");
 }
 
 /// `trim_end` gave a text with only whitespace back as it was.
@@ -14321,7 +14321,7 @@ fn main() -> Int effects { panic } {
     assert_ne!(output.status.code().unwrap_or(0), 0);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("AICore panic at panic_line_map.aic:4:"),
+        stderr.contains("Liyana panic at panic_line_map.aic:4:"),
         "stderr did not contain mapped source line:\n{stderr}"
     );
 }
@@ -17207,7 +17207,7 @@ fn assert_contract_panic_at(src: &str, kind: &str, owner: &str, clause: &str) {
     let (code, _stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0, "src={src}\nstderr={stderr}");
     let expected = format!(
-        "AICore panic at main.aic:{}: contract_violation{{kind:{kind},owner:{owner}}}",
+        "Liyana panic at main.aic:{}: contract_violation{{kind:{kind},owner:{owner}}}",
         source_location(src, clause)
     );
     assert!(
@@ -17584,7 +17584,7 @@ int main(int argc, char** argv) {
     assert_eq!(output.status.code(), Some(71), "stderr={stderr}");
     assert!(
         stderr.ends_with(
-            "AICore runtime: out of memory: cannot allocate 4611686018427387904 bytes\n"
+            "Liyana runtime: out of memory: cannot allocate 4611686018427387904 bytes\n"
         ),
         "stderr={stderr}"
     );
@@ -17743,7 +17743,7 @@ int main(void) {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n", "{kind:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "AICore panic at math.aic:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
+            "Liyana panic at math.aic:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
             "{kind:?}"
         );
     }
@@ -21911,7 +21911,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0);
     assert_eq!(stdout, "5\n", "stderr={stderr}");
-    assert!(stderr.contains("AICore panic"), "stderr={stderr}");
+    assert!(stderr.contains("Liyana panic"), "stderr={stderr}");
 }
 
 #[test]

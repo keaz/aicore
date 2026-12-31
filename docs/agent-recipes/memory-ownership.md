@@ -448,7 +448,7 @@ An index outside of a vector, an integer overflow, a division by zero, a failed 
 
 - A panic releases memory and handles as a normal end does, and it runs the `drop` methods. Write no cleanup code for it.
 - A panic in a task ends only this task. `join_value` returns `Err(Panic)`, and the other tasks go on. A panic in `main` ends the program with exit code 1.
-- Every panic writes its message (`AICore panic ..`) to standard error, also one that `join_value` or `panic.catch` handles. The program goes on: only its exit code says whether it failed.
+- Every panic writes its message (`Liyana panic ..`) to standard error, also one that `join_value` or `panic.catch` handles. The program goes on: only its exit code says whether it failed.
 - `panic.catch(|| ..)` from `std.panic` stops a panic at this place: it returns `Ok(result)`, or `Err(info)` with `info.message`.
 - The closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`). Return the new value from it, and assign it in the `Ok` case.
 - A panic that ends the guard of a lock marks the lock, because its value can be half changed. `lock` returns `Err(Panic)` until you call `clear_panic(mutex)`. Lock it again then, and check or replace the value.

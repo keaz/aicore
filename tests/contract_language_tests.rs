@@ -46,7 +46,7 @@ fn run_in(main: &str, items: &str, body: &str) -> (Vec<String>, Option<String>) 
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     // A caught panic writes its message too.
-    let mut panics = stderr.lines().filter(|it| it.contains("AICore panic"));
+    let mut panics = stderr.lines().filter(|it| it.contains("Liyana panic"));
     let panic = panics.next_back().filter(|_| !output.status.success());
     assert!(
         output.status.success() || panic.is_some(),

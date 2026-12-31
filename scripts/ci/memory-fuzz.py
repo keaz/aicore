@@ -98,7 +98,7 @@ RECORD = re.compile(
 )
 
 # The name of an error in such a line, or in a message of the compiler.
-NAME = re.compile(r'error\[E\d+\]|"kind":"\w+"|"code":"\w+"|AICore panic|AddressSanitizer: [\w-]+')
+NAME = re.compile(r'error\[E\d+\]|"kind":"\w+"|"code":"\w+"|Liyana panic|AddressSanitizer: [\w-]+')
 
 # The value of a `dyn` type can hide a `drop` method. A name for such a value
 # borrows it or shares it, so `drop` can run earlier or later. The programs

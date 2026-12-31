@@ -595,7 +595,7 @@ fn a_changed_program_with_debug_info_in_parts_is_the_one_of_a_clean_build() {
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
         let places = text.lines().map(str::trim_start);
         let places =
-            places.filter(|line| line.starts_with("at ") || line.starts_with("AICore panic"));
+            places.filter(|line| line.starts_with("at ") || line.starts_with("Liyana panic"));
         let places: Vec<String> = places.map(str::to_string).collect();
         (output.stdout, output.status.code(), places)
     };

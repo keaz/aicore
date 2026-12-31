@@ -239,7 +239,7 @@ examples/core/relative_entry_paths/lib/area.aic fmt
 examples/core/relative_entry_paths/src/main.aic fmt
 examples/core/repeated_contract_clause_violation.aic check
 examples/core/repeated_contract_clause_violation.aic formatted
-examples/core/repeated_contract_clause_violation.aic stops AICore panic at repeated_contract_clause_violation.aic:11:14: contract_violation{kind:requires,owner:percent}
+examples/core/repeated_contract_clause_violation.aic stops Liyana panic at repeated_contract_clause_violation.aic:11:14: contract_violation{kind:requires,owner:percent}
 examples/core/repeated_contract_clauses.aic formatted
 examples/core/repeated_contract_clauses.aic prints 7
 examples/core/reserve_before_loop.aic fmt
@@ -391,7 +391,7 @@ examples/e5/hello_int.aic prints 42
 examples/e5/library_from_c.aic check
 examples/e5/object_link_main.aic check
 examples/e5/panic_line_map.aic check
-examples/e5/panic_line_map.aic stops AICore panic at panic_line_map.aic:4:11:
+examples/e5/panic_line_map.aic stops Liyana panic at panic_line_map.aic:4:11:
 examples/e5/string_len.aic prints 5
 examples/e6/deprecated_api_use.aic check
 examples/e6/deps_checksum.aic prints 42

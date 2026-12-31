@@ -55,6 +55,15 @@ pub fn with_other_ending(path: &Path) -> Option<PathBuf> {
     Some(path.with_extension(ENDINGS[1 - place]))
 }
 
+/// The path of the same source with the ending from before. For a number that is made from the
+/// path and has to stay when the file gets its present name.
+pub fn with_former_ending(path: &Path) -> PathBuf {
+    match is_source(path) {
+        true => path.with_extension(ENDINGS[1]),
+        false => path.to_path_buf(),
+    }
+}
+
 /// The name in [`MAIN_FILES`] of the file that `folder` has. A folder with both gets the
 /// present one, and the load of the program reports an error.
 pub fn main_file(folder: &Path, exists: impl Fn(&Path) -> bool) -> &'static str {
@@ -115,6 +124,18 @@ mod tests {
             assert_eq!(name, format!("std/map.{ending}"));
             let test = with_ending_of(Path::new(&file), "tests/a");
             assert_eq!(test, format!("tests/a.{ending}"));
+        }
+    }
+
+    #[test]
+    fn the_former_ending_is_only_for_sources() {
+        for (path, expected) in [
+            ("tests/math.liy", "tests/math.aic"),
+            ("tests/math.aic", "tests/math.aic"),
+            ("tests/math.txt", "tests/math.txt"),
+            ("tests/liy", "tests/liy"),
+        ] {
+            assert_eq!(with_former_ending(Path::new(path)), Path::new(expected));
         }
     }
 

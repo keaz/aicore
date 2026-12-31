@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn parses_assertion_reports_from_panic_output() {
-        let output = "stdout:\n\nstderr:\nAICore panic: assertion failed: assert_eq\n  left: \"a\\nb\"\n  right: \"c\"\n  message: names differ\nstack backtrace:\n  0: frame\n";
+        let output = "stdout:\n\nstderr:\nLiyana panic: assertion failed: assert_eq\n  left: \"a\\nb\"\n  right: \"c\"\n  message: names differ\nstack backtrace:\n  0: frame\n";
         assert_eq!(
             parse_assertion_failure(output),
             Some(AssertionFailure {
@@ -479,7 +479,7 @@ mod tests {
                 message: Some("names differ".to_string()),
             })
         );
-        let located = "AICore panic at a_test.aic:4:5: assertion failed: assert\n";
+        let located = "Liyana panic at a_test.aic:4:5: assertion failed: assert\n";
         assert_eq!(
             parse_assertion_failure(located),
             Some(AssertionFailure {
@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn ignores_output_without_an_assertion_report() {
         assert_eq!(
-            parse_assertion_failure("AICore panic: index out of bounds\n"),
+            parse_assertion_failure("Liyana panic: index out of bounds\n"),
             None
         );
         assert_eq!(

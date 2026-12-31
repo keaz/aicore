@@ -291,7 +291,7 @@
             "deny",
             null
           ],
-          "description": "`panic` in `[checks]` of the `aic.toml`. A package without `deny` is not strict. `null` without the setting, for `std`, and for a program outside of `src`."
+          "description": "`panic` in `[checks]` of the `liyana.toml`. A package without `deny` is not strict. `null` without the setting, for `std`, and for a program outside of `src`."
         },
         "c_functions": {
           "type": "integer",

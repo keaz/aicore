@@ -170,7 +170,7 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
         ],
     );
     // The message goes to standard error too.
-    assert!(stderr.contains("AICore panic at "), "{stderr}");
+    assert!(stderr.contains("Liyana panic at "), "{stderr}");
     assert!(stderr.contains(": no x\n"), "{stderr}");
 }
 
@@ -843,7 +843,7 @@ async fn later(text: String, n: Int) -> Int { string.len(text) + fail(n) }
         &["10000"],
         0,
     );
-    assert_eq!(stderr.matches("AICore panic").count(), 10_000);
+    assert_eq!(stderr.matches("Liyana panic").count(), 10_000);
 }
 
 // ---- E1340 and E1341 ----

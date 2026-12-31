@@ -318,7 +318,7 @@ Environment toggles:
 - `LIYANA_RUN_ASAN=1` enables the same ASan path as `--asan`.
 - `LIYANA_COUNT_MEMORY_OUTPUT=<FILE>` is the file for the report of a program from `liyana build --count-memory`. `liyana run` sets it itself.
 - `LIYANA_ASAN=1` enables ASan for direct `liyana build`/codegen compile paths, and `LIYANA_TSAN=1` enables ThreadSanitizer there.
-- `LIYANA_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.liyana-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
+- `LIYANA_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.liyana-cache/harness/liyana-attr-test/` of the package, or in `harness/liyana-attr-test/` of the temporary folder.
 
 Stable `pkg` flags include:
 
@@ -417,8 +417,8 @@ Replay contract:
   - `trace_id` (optional)
   - `generated_at_ms`
 - Replay artifacts are written to `replay/<replay_id>.json` in the [folder of the results](#files-that-liyana-build-and-liyana-test-write). The 20 newest stay.
-- `liyana test --replay <id-or-artifact>` re-runs with captured deterministic context. The path in the artifact starts at the root of the project, so an artifact from CI works on another machine. Run it in the same project, and with the same `--output-dir` when you give an id.
-- The values of a property test depend on the seed, the path of the file in its project and the name of the test. They do not depend on the machine or on the way the path is written.
+- `liyana test --replay <id-or-artifact>` re-runs with captured deterministic context. The path in the artifact starts at the root of the project, so an artifact from CI works on another machine. Run it in the same project, and with the same `--output-dir` when you give an id. When the tests of the artifact are not there any more, for example because their file has another name now, the replay is an error and not a run without a failure.
+- The values of a property test depend on the seed, the path of the file in its project and the name of the test. They do not depend on the machine, on the way the path is written, or on the ending: a file that gets the ending `.liy` keeps its values.
 
 Assertion contract:
 
@@ -972,6 +972,8 @@ Patch behavior:
 
 ## `liyana checkpoint` output modes
 
+`liyana checkpoint restore` writes the files of the checkpoint and leaves all other files as they are. When a file of the checkpoint has another name in the project now, such as `src/math.liy` for `src/math.aic` or `liyana.toml` for `aic.toml`, the restored file takes the place of this one. When both are there, the restore changes nothing and names them.
+
 Usage:
 
 ```bash
@@ -1012,11 +1014,12 @@ JSON payloads:
   - `checkpoint`
   - `restored_files`
   - `restored_paths[]`
+  - optional `replaced_paths[]`, the present names of files that got their names from before again
   - `verified`
 
 Checkpoint behavior:
 
-- snapshots include deterministic project inputs under the resolved project root: `liyana.toml`, `liyana.lock`, and `*.aic`
+- snapshots include deterministic project inputs under the resolved project root: `liyana.toml`, `liyana.lock`, and all sources, each with the name that it has
 - metadata is versioned with `schema_version = 1`; readers reject unknown future versions
 - snapshot manifests and per-file SHA256 hashes are validated before diff/restore proceeds
 - restore uses staged temp files plus rollback of backed-up originals so validation failures never partially rewrite the workspace

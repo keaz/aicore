@@ -19,7 +19,7 @@ const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 /// `src/codegen/runtime/part01.c`.
 const CAPTURE_LIMIT_EXIT: i32 = 72;
 const CAPTURE_LIMIT_MESSAGE: &str =
-    "\nAICore runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\n";
+    "\nLiyana runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\n";
 /// How much of the output an error shows.
 const SHOWN_CHARS: usize = 2_000;
 

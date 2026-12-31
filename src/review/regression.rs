@@ -539,7 +539,7 @@ fn end_of(
         return End::Assertion;
     }
     // A program can write such a text itself, and the real one is the last.
-    let Some((_, panic)) = case.details.rsplit_once("AICore panic") else {
+    let Some((_, panic)) = case.details.rsplit_once("Liyana panic") else {
         return End::Panic;
     };
     let Some(place) = panic.strip_prefix(" at ") else {

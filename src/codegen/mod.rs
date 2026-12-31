@@ -3433,7 +3433,7 @@ fn pkg_config_flags(kind: &str, package: &str) -> Result<Vec<String>, String> {
 /// module calls it, so that a C program can link the artifact without the
 /// Liyana runtime. Integer overflow checks, division guards and bounds
 /// checks panic through `aic_rt_panic`; the fallback prints the same
-/// `AICore panic at <file>:<line>:<column>: <message>` line to standard error and
+/// `Liyana panic at <file>:<line>:<column>: <message>` line to standard error and
 /// exits with status 1. The definition is weak: when the runtime is linked
 /// too (the runtime object in a `lib` archive, or a runtime library next to
 /// an `obj`), its strong `aic_rt_panic` takes precedence, which adds the
@@ -3485,7 +3485,7 @@ fn add_library_panic_fallback(llvm_ir: &str, windows: bool) -> String {
     out.push_str(&format!(
         r#"
 ; Weak fallback for `obj`/`lib` artifacts linked without the Liyana runtime.
-@aic_rt_panic_fallback.prefix = private unnamed_addr constant [12 x i8] c"AICore panic"
+@aic_rt_panic_fallback.prefix = private unnamed_addr constant [12 x i8] c"Liyana panic"
 @aic_rt_panic_fallback.at = private unnamed_addr constant [4 x i8] c" at "
 @aic_rt_panic_fallback.colon = private unnamed_addr constant [1 x i8] c":"
 @aic_rt_panic_fallback.sep = private unnamed_addr constant [2 x i8] c": "
@@ -3637,7 +3637,7 @@ done:
     (
         "i8* @aic_rt_heap_alloc(",
         // Says the same as `aic_rt_out_of_memory` in `runtime/part01.c`.
-        r#"@aic_rt_library_no_memory = private unnamed_addr constant [47 x i8] c"AICore runtime: out of memory: cannot allocate "
+        r#"@aic_rt_library_no_memory = private unnamed_addr constant [47 x i8] c"Liyana runtime: out of memory: cannot allocate "
 @aic_rt_library_bytes = private unnamed_addr constant [7 x i8] c" bytes\0A"
 define weak i8* @aic_rt_heap_alloc(i64 %size) {
 entry:

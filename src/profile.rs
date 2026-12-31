@@ -56,7 +56,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     let project_root = find_project_root(options.input);
     let link = crate::resolve_native_link_options(&project_root)?;
     let work = WorkDir::new("run-profile")?;
-    let executable = work.path().join("aicore_run_bin");
+    let executable = work.path().join("liyana_run_bin");
 
     let checked = run_frontend_for_build(
         options.input,

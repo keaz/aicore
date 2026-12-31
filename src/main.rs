@@ -3482,6 +3482,7 @@ fn run_cli() -> anyhow::Result<i32> {
             let mut replay_mock_no_real_io: Option<bool> = None;
             let mut replay_mock_io_capture: Option<bool> = None;
 
+            let is_replay = replay.is_some();
             if let Some(replay_ref) = replay {
                 let loaded = load_test_replay_artifact(&path, output_dir.as_deref(), &replay_ref)?;
                 effective_path = loaded.path;
@@ -3547,6 +3548,14 @@ fn run_cli() -> anyhow::Result<i32> {
             })();
             restore_test_runtime_env(isolation);
             let mut report = report_result?;
+            // Only a run with a failed test writes a replay file.
+            if is_replay && report.total == 0 {
+                anyhow::bail!(
+                    "the replay finds no test in {}{}; run the tests again for a new file",
+                    effective_path.display(),
+                    effective_filter.map_or(String::new(), |it| format!(" with the filter `{it}`"))
+                );
+            }
 
             let has_own_dir = output_dir.is_some();
             let output_dir = output_dir.unwrap_or_else(|| default_test_output_dir(&effective_path));
@@ -3992,7 +4001,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
     };
     let counts = std::path::absolute(&options.count_memory_output)?;
     let work = WorkDir::new("run")?;
-    let out = work.path().join("aicore_run_bin");
+    let out = work.path().join("liyana_run_bin");
     let build_code = build_file(options, &policy, opt_level, &out, &work, runtime)?;
     if build_code != EXIT_OK {
         return Ok(RunEnd::NotStarted(build_code));
@@ -5283,6 +5292,8 @@ fn load_test_replay_artifact(
     } else {
         root.join(artifact.path)
     };
+    // The tests can have another name by now, and a run without a test has no failure.
+    check_input(&path)?;
     Ok(LoadedTestReplayArtifact {
         path,
         mode,

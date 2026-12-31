@@ -109,11 +109,27 @@ These names stay, because programs read them and people do not:
 | `aic-compiler-json` and its versions | `liyana contract --json` |
 | `https://aicore.dev/schemas/` | `$id` of the JSON schemas |
 | `aicore_memory_counts` | `kind` of a report about memory |
+| `aic-test-replay-v2` | `schema` of a replay file of `liyana test` |
+| `aicore-pkg-v1` | First line of the text that the signature of a package in a registry is for |
+| `[aic][tls-policy][unsafe] AIC_TLS_POLICY_UNSAFE` | Line that a program writes when it does not check certificates. Tools that watch logs look for it |
 | `aic` as the name of the tool | SARIF, and the source of a diagnostic in an editor |
 | Diagnostic codes such as `E1214` | All messages |
 | `aic_rt_*`, `AicString` and other names of the C runtime | Generated programs. No source of a user names them |
 | `keaz/aicore`, `keaz/aicore-*` | Repositories, addresses of packages, and the signature of a release |
 | `keaz.aic-language-tools` | Identifier of the editor extension. Its title is new |
+
+A message for people has the new name, also in a program that runs: `Liyana panic at src/main.liy:4:11: ..`, `Liyana runtime: out of memory: ..`. It is in the program from its build, so a program from an older version still writes `AICore panic`. The codes, the exit codes and the rest of the line are the same.
+
+The answers of the commands have the same fields, codes, places and versions for a project with the old names and for one with the new names. Only the paths differ, and the digests that are made from them. [`tests/protocol_rename_tests.rs`](../tests/protocol_rename_tests.rs) checks this against the schemas.
+
+### Paths from before
+
+A patch, a checkpoint or a replay can have a path from before a file got its new name. No command uses the new file for such a path without a word about it, and no project gets a file two times:
+
+- A patch for a file that is not there any more is a conflict that names the file with the other ending. So is `create_file` next to it. A receipt from before is out of date.
+- `liyana checkpoint restore` is the way back: a file of the checkpoint takes the place of the same file with its new name, and the answer lists it in `replaced_paths`.
+- `liyana test --replay` fails when it finds no test. A property test keeps the values that it gets for a seed.
+- A lock of a session still holds after the file of its symbol got the ending `.liy`.
 
 ### When both are there
 

@@ -552,7 +552,7 @@ async fn main() -> Int effects { io, concurrency, fs } capabilities { io, concur
         "drop 2; drop 1; text 0; drop 3; 6; drop 2; drop 1; drop 3; drop 4",
         1,
     );
-    assert!(stderr.contains("AICore panic at "), "{stderr}");
+    assert!(stderr.contains("Liyana panic at "), "{stderr}");
     assert!(stderr.contains("index_out_of_bounds"), "{stderr}");
 }
 
@@ -573,7 +573,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 "#;
     let stderr = assert_ends(source, "drop 2; drop 900", 1);
-    assert_eq!(stderr.matches("AICore panic at ").count(), 2, "{stderr}");
+    assert_eq!(stderr.matches("Liyana panic at ").count(), 2, "{stderr}");
     assert!(
         stderr.contains("a `drop` method panicked during another panic"),
         "{stderr}"

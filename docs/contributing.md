@@ -276,7 +276,7 @@ and how to work with a failure.
 `make proofs-check` looks for a wrong proof. It builds each example, and some random
 programs (`scripts/ci/proof-fuzz.py`), with `LIYANA_CHECK_PROOFS=1`. Then a program keeps
 all checks, also those that a normal build leaves out, and it knows which of them the
-compiler proves. When a proved one fails, the program ends with `AICore compiler error:
+compiler proves. When a proved one fails, the program ends with `Liyana compiler error:
 a proof is wrong at FILE:LINE`, and `catch` does not stop this. This is a defect of the
 compiler, never of the program. `make proofs-check-nightly` also compares the output of
 each example with a normal build, and runs the execution tests and more random

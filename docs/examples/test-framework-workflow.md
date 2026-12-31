@@ -30,7 +30,7 @@ A failed `std.testing` assertion prints a structured report, and
 `liyana test --json` copies its fields into the case's `assertion` object:
 
 ```text
-AICore panic at share_test.aic:9:5: assertion failed: assert_eq
+Liyana panic at share_test.aic:9:5: assertion failed: assert_eq
   left: 1
   right: 2
 ```

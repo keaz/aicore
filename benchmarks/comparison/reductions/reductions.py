@@ -197,7 +197,7 @@ def verify(out: Path) -> None:
                         assert len(lines) == len(steps)
                     else:
                         # Each checked update lives at a fixed source location in all three programs.
-                        message = (f"AICore panic at reduce.aic:{6 + 5*index}:5: "
+                        message = (f"Liyana panic at reduce.aic:{6 + 5*index}:5: "
                                    f"integer_overflow{{op:add,type:{name(ty)}}}: {name(ty)} addition overflows")
                         assert result.returncode == 1 and not result.stdout and lines[-1] == message, result
                         assert len(lines) == len(steps) + 1

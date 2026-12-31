@@ -11,7 +11,7 @@ use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions};
 use crate::machine_paths;
 use crate::patch_protocol::{self, PatchDocument, PatchOperation, PatchedProject};
 use crate::project_files::{folder_of_user, SESSIONS};
-use crate::source_files::main_file;
+use crate::source_files::{main_file, with_former_ending};
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,23 @@ pub struct SessionSymbol {
     pub span_end: Option<usize>,
     #[serde(default)]
     pub synthetic: bool,
+}
+
+impl SessionSymbol {
+    /// Whether both are one symbol. The key has the path of the file, and a lock also holds
+    /// after the file got the ending `.liy`.
+    fn is_same(&self, other: &Self) -> bool {
+        let key = self.former_key();
+        self.key == other.key || (key.is_some() && key == other.former_key())
+    }
+
+    /// The key with the file under its ending from before.
+    fn former_key(&self) -> Option<String> {
+        let file = self.file.as_deref()?;
+        let former = with_former_ending(Path::new(file));
+        let (start, end) = self.key.rsplit_once(file)?;
+        Some(format!("{start}{}{end}", former.display()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -346,7 +363,7 @@ pub fn acquire_lock(
         if let Some(index) = state
             .locks
             .iter()
-            .position(|lock| lock.target.key == target.key)
+            .position(|lock| lock.target.is_same(&target))
         {
             let existing = &state.locks[index];
             if !lock_is_expired(existing, now_ms) && existing.session_id != session_id {
@@ -423,7 +440,7 @@ pub fn release_lock(
         let Some(index) = state
             .locks
             .iter()
-            .position(|lock| lock.target.key == target.key)
+            .position(|lock| lock.target.is_same(&target))
         else {
             return Ok(SessionLockResponse {
                 protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -871,7 +888,7 @@ fn analyze_plan(
                 let maybe_lock = state
                     .locks
                     .iter()
-                    .find(|lock| lock.target.key == symbol.key && !lock_is_expired(lock, now_ms));
+                    .find(|lock| lock.target.is_same(symbol) && !lock_is_expired(lock, now_ms));
                 match maybe_lock {
                     Some(lock) if lock.session_id == operation.session_id => {}
                     Some(lock) => conflicts.push(SessionConflictEntry {

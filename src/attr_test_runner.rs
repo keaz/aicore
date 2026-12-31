@@ -256,7 +256,7 @@ fn build_program(
     let options = SuiteOptions {
         file,
         imports,
-        folder: "aicore-attr-test",
+        folder: "liyana-attr-test",
         keeps_folder: env_truthy("LIYANA_TEST_KEEP_HARNESS", false),
         settings,
     };
@@ -461,7 +461,7 @@ fn main() -> Int { let z = 0; 2 / z }
         for (name, position) in expected {
             let case = report.cases.iter().find(|it| it.file.ends_with(name));
             let details = &case.expect("case").details;
-            let message = format!("AICore panic{position}");
+            let message = format!("Liyana panic{position}");
             assert!(details.contains(&message), "{name}: {details}");
         }
     }

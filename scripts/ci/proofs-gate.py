@@ -3,7 +3,7 @@
 
 `liyana check --show-checks` says that some places cannot stop a program. With
 `AIC_CHECK_PROOFS=1`, a program keeps the checks at these places, also in `std`. When one of
-them fails, the proof is wrong, and the program ends with "AICore compiler error: a proof is
+them fails, the proof is wrong, and the program ends with "Liyana compiler error: a proof is
 wrong at ...". This gate builds and runs each example like this, and fails for that message.
 
 When a program fails, it must also fail in a normal build. With `--compare`, each program
@@ -24,7 +24,7 @@ import time
 
 import example_programs as examples
 
-WRONG_PROOF = "AICore compiler error: a proof is wrong"
+WRONG_PROOF = "Liyana compiler error: a proof is wrong"
 
 # Programs whose output differs between two runs, each with the reason.
 NOT_COMPARED = {

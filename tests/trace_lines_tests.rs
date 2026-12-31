@@ -38,7 +38,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
 
-const MESSAGE: &str = "AICore panic at src/shop/stock.aic:6:5: ";
+const MESSAGE: &str = "Liyana panic at src/shop/stock.aic:6:5: ";
 
 struct Program {
     dir: TempDir,

@@ -184,8 +184,8 @@ fn a_panic_names_the_file_of_the_code() {
                 .output();
             let message = text(&output.expect("run the program").stderr);
             let start = match expected {
-                Some(place) => format!("AICore panic at {place}: "),
-                None => "AICore panic: ".to_string(),
+                Some(place) => format!("Liyana panic at {place}: "),
+                None => "Liyana panic: ".to_string(),
             };
             assert!(message.starts_with(&start), "{which}: {start}\n{message}");
         }
@@ -226,7 +226,7 @@ fn law(n: Int) -> () { assert_eq(n, n + 1); }
         "tests/stock_test.aic:12:24: assertion failed: assert_eq".to_string(),
         "tests/plain_test.aic:2:20: assert failed".to_string(),
     ] {
-        let message = format!("AICore panic at {place}");
+        let message = format!("Liyana panic at {place}");
         assert!(report.contains(&message), "{message}\n{report}");
     }
 }

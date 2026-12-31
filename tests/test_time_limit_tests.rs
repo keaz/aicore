@@ -222,7 +222,7 @@ fn takes_the_text_out() -> () effects { io, panic } capabilities { io } {
 
 #[test]
 fn has_the_message() -> () effects { panic } {
-    panic(\"\\nAICore runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\\n\");
+    panic(\"\\nLiyana runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\\n\");
 }
 
 #[test]

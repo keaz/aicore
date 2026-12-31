@@ -4,7 +4,7 @@
 `proof_programs.py` makes the programs. Their functions calculate, loop, index and change
 values, and get many arguments, also the limits of the types. Each program is built with
 `AIC_CHECK_PROOFS=1`, so it keeps the checks that the compiler proves. When one of them
-fails, the program ends with "AICore compiler error: a proof is wrong at ...".
+fails, the program ends with "Liyana compiler error: a proof is wrong at ...".
 
 The first program also runs with `AIC_CHECK_PROOFS=wrong`, which says that each place is
 proved. It must end with this message. So the run also shows that it would find a fault.
@@ -33,7 +33,7 @@ from pathlib import Path
 import example_programs as examples
 from proof_programs import program
 
-WRONG_PROOF = "AICore compiler error: a proof is wrong at "
+WRONG_PROOF = "Liyana compiler error: a proof is wrong at "
 HEAD = re.compile(r"^fn (f\d+)\(")
 # A program with a mistake in a function gets checked again without it.
 ATTEMPTS = 8

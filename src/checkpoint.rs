@@ -12,7 +12,7 @@ use crate::cli_contract::CLI_CONTRACT_VERSION;
 use crate::package_workflow::{is_hidden, is_part_of_package};
 use crate::project_files::{folder_of_user, ProjectFile, CHECKPOINTS};
 use crate::semantic_diff::{self, SemanticDiffReport};
-use crate::source_files::is_source;
+use crate::source_files::{is_source, with_other_ending};
 
 const CHECKPOINT_SCHEMA_VERSION: u32 = 1;
 const CHECKPOINT_PHASE: &str = "checkpoint";
@@ -53,6 +53,9 @@ pub struct CheckpointRestoreResponse {
     pub checkpoint: CheckpointSummary,
     pub restored_files: usize,
     pub restored_paths: Vec<String>,
+    /// The names that restored files had in the project before, when they are other ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replaced_paths: Vec<String>,
     pub verified: bool,
 }
 
@@ -133,7 +136,9 @@ struct RestoreAction {
     rel_path: String,
     target_path: PathBuf,
     temp_path: PathBuf,
-    backup_path: Option<PathBuf>,
+    /// What was there before, and its copy: the file itself, or the same file under its
+    /// other name.
+    replaced: Vec<(PathBuf, PathBuf)>,
 }
 
 pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreateResponse> {
@@ -270,68 +275,26 @@ pub fn restore_checkpoint(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 
+    let renamed = renamed_files(project_root, id, &checkpoint.metadata)?;
     let backup_root =
         checkpoints_root(project_root).join(format!(".tmp-restore-backup-{id}-{}", temp_suffix()));
     let mut actions = Vec::with_capacity(payloads.len());
-
-    for payload in &payloads {
-        let rel_path = safe_relative_path(&payload.rel_path)?;
-        let target_path = project_root.join(&rel_path);
-        let target_parent = target_path
-            .parent()
-            .ok_or_else(|| anyhow!("failed to determine parent for {}", target_path.display()))?;
-        fs::create_dir_all(target_parent)
-            .with_context(|| format!("failed to create {}", target_parent.display()))?;
-        let temp_path = temp_sibling_path(&target_path);
-        fs::write(&temp_path, &payload.bytes)
-            .with_context(|| format!("failed to write {}", temp_path.display()))?;
-        let backup_path = if target_path.exists() {
-            let backup_path = backup_root.join(&rel_path);
-            if let Some(parent) = backup_path.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("failed to create {}", parent.display()))?;
-            }
-            Some(backup_path)
-        } else {
-            None
-        };
-        actions.push(RestoreAction {
-            rel_path: payload.rel_path.clone(),
-            target_path,
-            temp_path,
-            backup_path,
-        });
-    }
-
-    for action in &actions {
-        if let Some(backup_path) = &action.backup_path {
-            if let Err(err) = fs::rename(&action.target_path, backup_path) {
-                rollback_restore(&actions);
-                return Err(err).with_context(|| {
-                    format!(
-                        "failed to stage existing file {} for restore",
-                        action.target_path.display()
-                    )
-                });
-            }
+    let done = prepare_restore(
+        project_root,
+        &backup_root,
+        &payloads,
+        &renamed,
+        &mut actions,
+    )
+    .and_then(|()| commit_restore(&actions));
+    if let Err(error) = done {
+        rollback_restore(&actions);
+        let mut copies = actions.iter().flat_map(|action| &action.replaced);
+        if !copies.any(|(_, backup_path)| backup_path.exists()) {
+            let _ = fs::remove_dir_all(&backup_root);
         }
+        return Err(error);
     }
-
-    let mut committed = 0usize;
-    for action in &actions {
-        if let Err(err) = fs::rename(&action.temp_path, &action.target_path) {
-            rollback_restore(&actions);
-            return Err(err).with_context(|| {
-                format!(
-                    "failed to commit restored file {}",
-                    action.target_path.display()
-                )
-            });
-        }
-        committed += 1;
-    }
-
-    debug_assert_eq!(committed, actions.len());
     let _ = fs::remove_dir_all(&backup_root);
 
     Ok(CheckpointRestoreResponse {
@@ -341,8 +304,114 @@ pub fn restore_checkpoint(
         checkpoint: checkpoint_summary(&checkpoint.metadata),
         restored_files: actions.len(),
         restored_paths: actions.into_iter().map(|action| action.rel_path).collect(),
+        replaced_paths: renamed
+            .into_values()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect(),
         verified: true,
     })
+}
+
+/// Writes each file of the checkpoint next to its place. No file of the project changes.
+fn prepare_restore(
+    project_root: &Path,
+    backup_root: &Path,
+    payloads: &[RestorePayload],
+    renamed: &BTreeMap<String, PathBuf>,
+    actions: &mut Vec<RestoreAction>,
+) -> anyhow::Result<()> {
+    let make_parent = |path: &Path| {
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow!("failed to determine parent for {}", path.display()))?;
+        fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))
+    };
+    for payload in payloads {
+        let rel_path = safe_relative_path(&payload.rel_path)?;
+        let target_path = project_root.join(&rel_path);
+        make_parent(&target_path)?;
+        let mut replaced = Vec::new();
+        for name in std::iter::once(&rel_path).chain(renamed.get(&payload.rel_path)) {
+            let path = project_root.join(name);
+            if path.exists() {
+                let backup_path = backup_root.join(name);
+                make_parent(&backup_path)?;
+                replaced.push((path, backup_path));
+            }
+        }
+        let temp_path = temp_sibling_path(&target_path);
+        actions.push(RestoreAction {
+            rel_path: payload.rel_path.clone(),
+            target_path,
+            temp_path: temp_path.clone(),
+            replaced,
+        });
+        fs::write(&temp_path, &payload.bytes)
+            .with_context(|| format!("failed to write {}", temp_path.display()))?;
+    }
+    Ok(())
+}
+
+fn commit_restore(actions: &[RestoreAction]) -> anyhow::Result<()> {
+    for (path, backup_path) in actions.iter().flat_map(|action| &action.replaced) {
+        fs::rename(path, backup_path).with_context(|| {
+            format!(
+                "failed to stage existing file {} for restore",
+                path.display()
+            )
+        })?;
+    }
+    for action in actions {
+        fs::rename(&action.temp_path, &action.target_path).with_context(|| {
+            format!(
+                "failed to commit restored file {}",
+                action.target_path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The files of the checkpoint that have another name in the project now, such as `src/math.liy`
+/// for `src/math.aic`, with this name. The restored file takes the place of such a file: with
+/// both, the project would have it two times.
+fn renamed_files(
+    project_root: &Path,
+    id: &str,
+    metadata: &CheckpointMetadata,
+) -> anyhow::Result<BTreeMap<String, PathBuf>> {
+    let restored = metadata.files.iter().map(|it| Path::new(&it.path));
+    let restored: BTreeSet<_> = restored.collect();
+    let mut renamed = BTreeMap::new();
+    for path in &restored {
+        let others = other_names(path).into_iter();
+        let mut others = others.filter(|other| !restored.contains(&**other));
+        let Some(other) = others.find(|other| project_root.join(other).exists()) else {
+            continue;
+        };
+        if project_root.join(path).exists() {
+            bail!(
+                "checkpoint `{id}` has `{0}`, and the project has it next to `{1}`. Nothing is \
+                 changed. Delete `{1}` or give it another name, and restore again",
+                path.display(),
+                other.display()
+            );
+        }
+        renamed.insert(path.to_string_lossy().into_owned(), other);
+    }
+    Ok(renamed)
+}
+
+/// The names that the same file can have in its folder.
+fn other_names(path: &Path) -> Vec<PathBuf> {
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    let of_project = ProjectFile::of(name)
+        .into_iter()
+        .flat_map(ProjectFile::names);
+    let of_project = of_project.filter(|other| *other != name);
+    let mut names: Vec<_> = of_project.map(|other| path.with_file_name(other)).collect();
+    names.extend(with_other_ending(path));
+    names
 }
 
 pub fn diff_checkpoint(
@@ -459,6 +528,9 @@ pub fn format_restore_text(response: &CheckpointRestoreResponse) -> String {
     ));
     for path in &response.restored_paths {
         lines.push(format!("  restored {path}"));
+    }
+    for path in &response.replaced_paths {
+        lines.push(format!("  replaced {path}"));
     }
     lines.join("\n")
 }
@@ -881,20 +953,17 @@ fn temp_suffix() -> String {
     )
 }
 
+/// Puts each file back. A file without its copy did not change yet.
 fn rollback_restore(actions: &[RestoreAction]) {
     for action in actions.iter().rev() {
-        if action.target_path.exists() {
+        let _ = fs::remove_file(&action.temp_path);
+        let is_staged = action.replaced.iter().all(|(_, backup)| backup.exists());
+        if is_staged {
             let _ = fs::remove_file(&action.target_path);
         }
-        if action.temp_path.exists() {
-            let _ = fs::remove_file(&action.temp_path);
-        }
-        if let Some(backup_path) = &action.backup_path {
+        for (path, backup_path) in &action.replaced {
             if backup_path.exists() {
-                if let Some(parent) = action.target_path.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::rename(backup_path, &action.target_path);
+                let _ = fs::rename(backup_path, path);
             }
         }
     }
@@ -944,6 +1013,48 @@ mod tests {
             files,
             vec!["aic.toml", "src/main.aic", "src/nested/lib.aic"]
         );
+    }
+
+    /// The second folder takes no file, so the restore ends after it wrote for the first one.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_fails_changes_no_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let project = tempdir().expect("tempdir");
+        let root = project.path();
+        let write = |name: &str, text: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write("aic.toml", "[package]\nname = \"demo\"\n");
+        write("a/one.aic", "module a.one;\n");
+        write("b/two.aic", "module b.two;\n");
+        create_checkpoint(root).expect("create checkpoint");
+        write("a/one.aic", "module a.one;\n// new\n");
+        fs::rename(root.join("b/two.aic"), root.join("b/two.liy")).expect("rename");
+        let mode = |mode: u32| {
+            fs::set_permissions(root.join("b"), fs::Permissions::from_mode(mode)).expect("chmod")
+        };
+        mode(0o555);
+        // The user `root` can write everywhere.
+        let is_read_only = fs::write(root.join("b/probe"), "").is_err();
+        let result = restore_checkpoint(root, "ckpt-0001");
+        mode(0o755);
+        if !is_read_only {
+            return;
+        }
+        assert!(result.is_err());
+        let names = |folder: &str| {
+            let entries = fs::read_dir(root.join(folder)).expect("read folder");
+            let names = entries.map(|entry| entry.expect("entry").file_name());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(names("a"), ["one.aic"]);
+        assert_eq!(names("b"), ["two.liy"]);
+        let text = fs::read_to_string(root.join("a/one.aic")).expect("read");
+        assert!(text.ends_with("// new\n"), "{text}");
     }
 
     #[test]

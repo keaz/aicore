@@ -76,7 +76,7 @@ fn collect(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).into_iter().flatten() {
         let path = entry.expect("entry").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with("aicore-") && name.ends_with(|last: char| last.is_ascii_digit()) {
+        if name.starts_with("liyana-") && name.ends_with(|last: char| last.is_ascii_digit()) {
             found.push(path);
         } else if path.is_dir() {
             collect(&path, found);

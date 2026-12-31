@@ -71,7 +71,7 @@ fail [attribute-test] eggs.aic::one_more_egg_needs_one_more_box -> test exited w
 stdout:
 
 stderr:
-AICore panic at eggs.aic:15:5: assertion failed: assert_eq
+Liyana panic at eggs.aic:15:5: assertion failed: assert_eq
   left: 3
   right: 2
 ```

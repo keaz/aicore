@@ -1263,7 +1263,7 @@ You can rely on the third point, because it is what a [value](#ownership-of-data
 An allocation never fails silently. When there is no memory for a value, the program ends at once with exit code **71** and a message that names the size:
 
 ```text
-AICore runtime: out of memory: cannot allocate 40000000000000000 bytes
+Liyana runtime: out of memory: cannot allocate 40000000000000000 bytes
 ```
 
 - The program itself has this exit code. `liyana run` returns 1 for every program that fails.
@@ -1300,7 +1300,7 @@ A copy of the vector that the program keeps is not changed by an error. [`exampl
 Each nested call needs room on the stack of its thread. A recursion that is too deep ends the program with exit code **70** and a message:
 
 ```text
-AICore runtime: stack overflow: the program has too many nested calls
+Liyana runtime: stack overflow: the program has too many nested calls
 ```
 
 As above, no `drop` method runs, nothing in the program can catch it, and `liyana run` returns 1.

@@ -55,7 +55,7 @@
       "required": ["kind", "target_file", "content"],
       "properties": {
         "kind": { "const": "create_file" },
-        "target_file": { "type": "string", "pattern": "\\.aic$" },
+        "target_file": { "type": "string", "pattern": "\\.(liy|aic)$" },
         "content": { "type": "string" }
       }
     },

@@ -2804,9 +2804,9 @@ void aic_rt_panic(
     aic_rt_file_lock(stderr);
     if (line > 0 && column > 0) {
         const char* colon = file[0] == '\0' ? "" : ":";
-        fprintf(stderr, "AICore panic at %s%s%" PRId64 ":%" PRId64 ": ", file, colon, line, column);
+        fprintf(stderr, "Liyana panic at %s%s%" PRId64 ":%" PRId64 ": ", file, colon, line, column);
     } else {
-        fputs("AICore panic: ", stderr);
+        fputs("Liyana panic: ", stderr);
     }
     fwrite(ptr, 1, (size_t)len, stderr);
     fputc('\n', stderr);
@@ -2840,7 +2840,7 @@ void aic_rt_checked_panic(
     aic_rt_file_lock(stderr);
     fprintf(
         stderr,
-        "AICore compiler error: a proof is wrong at %s:%" PRId64 ": %.*s\n",
+        "Liyana compiler error: a proof is wrong at %s:%" PRId64 ": %.*s\n",
         source == NULL ? "an unknown place" : source, source_line, (int)len, ptr
     );
     aic_rt_file_unlock(stderr);

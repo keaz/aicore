@@ -1509,7 +1509,7 @@ fn a_report_says_when_it_is_not_complete() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n", "{stderr}");
     assert!(output.status.success());
     assert!(
-        stderr.contains("AICore runtime: cannot write `"),
+        stderr.contains("Liyana runtime: cannot write `"),
         "{stderr}"
     );
     assert!(

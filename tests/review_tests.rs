@@ -1332,7 +1332,7 @@ fn wait_until(what: &str, is_done: impl Fn() -> bool) {
 fn folders_of_review(folder: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).expect("read folder");
     let paths = entries.map(|entry| entry.expect("an entry").path());
-    let is_of_review = |path: &PathBuf| path.to_string_lossy().contains("aicore-review-");
+    let is_of_review = |path: &PathBuf| path.to_string_lossy().contains("liyana-review-");
     paths.filter(is_of_review).collect()
 }
 

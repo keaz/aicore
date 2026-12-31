@@ -204,35 +204,35 @@ fn testing_failures_print_structured_reports() {
     let cases = [
         (
             "assert_eq(1 + 2, 4);",
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
         ),
         (
             r#"assert_eq_msg("a\"b\nc\\d", "it's", "names differ");"#,
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
         ),
         (
             r"assert_eq('a', '\n');",
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
         ),
         (
             "assert_eq(1.5, 2.25);",
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
         ),
         (
             r#"assert_ne_msg(7, 7, "ids must differ\nsecond line");"#,
-            "AICore panic at main.aic:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
         ),
         (
             "assert(false);",
-            "AICore panic at main.aic:4:5: assertion failed: assert\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert\n",
         ),
         (
             r#"assert_msg(1 > 2, "one is not above two");"#,
-            "AICore panic at main.aic:4:5: assertion failed: assert\n  message: one is not above two\n",
+            "Liyana panic at main.aic:4:5: assertion failed: assert\n  message: one is not above two\n",
         ),
         (
             r#"fail("unreachable branch");"#,
-            "AICore panic at main.aic:4:5: assertion failed: fail\n  message: unreachable branch\n",
+            "Liyana panic at main.aic:4:5: assertion failed: fail\n  message: unreachable branch\n",
         ),
     ];
     for (body, expected) in cases {
@@ -410,12 +410,12 @@ fn a_panic_inside_std_has_no_place() {
     let source =
         "import std.string;\n\nfn main() -> Int {\n    string.repeat(\"ab\", 9223372036854775807).byte_length()\n}\n";
     let in_std = run_panics(source);
-    assert!(in_std.starts_with("AICore panic: "), "{in_std}");
+    assert!(in_std.starts_with("Liyana panic: "), "{in_std}");
     let source =
         "import std.io;\n\nfn main() -> Int effects { panic } {\n    panic(\"here\");\n    0\n}\n";
     let in_entry = run_panics(source);
     assert!(
-        in_entry.starts_with("AICore panic at main.aic:4:11: here"),
+        in_entry.starts_with("Liyana panic at main.aic:4:11: here"),
         "{in_entry}"
     );
 }

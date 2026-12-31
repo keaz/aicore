@@ -37,7 +37,7 @@ USES_THREADS = re.compile(
 
 REPORT = re.compile(r"^.*(?:ERROR|WARNING|FATAL): (?:Address|Thread)Sanitizer.*$", re.MULTILINE)
 # The compiler refused the program, or it stopped with a panic.
-STOPPED = re.compile(r"^.*(?:\berror(?:\[E\d+\])?:|AICore panic\b).*$", re.MULTILINE)
+STOPPED = re.compile(r"^.*(?:\berror(?:\[E\d+\])?:|Liyana panic\b).*$", re.MULTILINE)
 SUMMARY = re.compile(r"^SUMMARY: .*$", re.MULTILINE)
 
 MODES = {

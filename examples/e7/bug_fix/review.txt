@@ -8,7 +8,7 @@ notes:
     old: test exited with status Some(1)
       stdout:
       stderr:
-      AICore panic at tests/eval_tests.aic:14:5: assertion failed: assert_eq
+      Liyana panic at tests/eval_tests.aic:14:5: assertion failed: assert_eq
         left: 0
         right: 6
     new: passed

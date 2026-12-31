@@ -27,7 +27,7 @@ The panic message is a block of lines. The first names the assertion; each
 further line is `  <field>: <value>`:
 
 ```text
-AICore panic at src/main.aic:12:5: assertion failed: assert_eq
+Liyana panic at src/main.aic:12:5: assertion failed: assert_eq
   left: 3
   right: 4
   message: totals differ
@@ -148,7 +148,7 @@ fn test_ports() -> Result[(), String] {
 ```
 
 ```text
-AICore panic: assertion failed: fail
+Liyana panic: assertion failed: fail
   message: the test returned Err("no port")
 ```
 
@@ -214,7 +214,7 @@ fn prop_order(a: Int, b: Int) -> () effects { panic } {
 ```
 
 ```text
-shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="AICore panic at sums_test.aic:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
+shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="Liyana panic at sums_test.aic:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
 ```
 
 The code has this fault for real callers too. When they never use such numbers, say so in the property: take a smaller type (`a: Int32`, and `a as Int` in the sum), or a type of your own whose generator calls `gen.int_in(-1000, 1000)`.

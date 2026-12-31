@@ -16,7 +16,7 @@ mod support;
 
 use support::library::driver::run_frontend;
 
-const WRONG_PROOF: &str = "AICore compiler error: a proof is wrong at ";
+const WRONG_PROOF: &str = "Liyana compiler error: a proof is wrong at ";
 
 /// The first argument says which place stops the program.
 const EVERY_KIND: &str = r#"import std.env;

@@ -393,7 +393,7 @@ fn main() -> Int { share(12, -3) }
 - The message names the clause and the C function, and the place is the call. When `labs` gives back a negative number, it is:
 
 ```text
-AICore panic at main.aic:6:23: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function: `result >= 0` is false
+Liyana panic at main.aic:6:23: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function: `result >= 0` is false
 ```
 
 - `liyana check` reads the clauses like those of other functions: a call that always breaks one is `E4006`, two that are never true together are `E4001`, and one that says nothing is `E4018`. Each clause that stays a check has the note `E4003`. `liyana check --solver` proves calls, and uses `ensures` as a fact.

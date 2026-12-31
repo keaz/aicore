@@ -200,7 +200,7 @@ def verify_run(binary: Path, mode: str, env: dict, source_file: Path) -> None:
         # Both callbacks fail at this line, once for Packet and once for String.
         lines = source_file.read_text().splitlines()
         line = lines.index("    small[s.len()] == 0") + 1
-        errors = (f"AICore panic at predicate.aic:{line}:5: "
+        errors = (f"Liyana panic at predicate.aic:{line}:5: "
                   "index_out_of_bounds{op:index}: index is out of bounds\n").encode() * 2
     require((done.returncode, done.stdout, done.stderr) == (0, expected(mode), errors),
             f"{binary} {mode}: {done.returncode} {done.stdout!r} {done.stderr!r}")

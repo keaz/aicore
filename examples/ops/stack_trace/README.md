@@ -14,7 +14,7 @@ Below each call that is in a `.aic` file, the trace names the file, the line and
 column:
 
 ```text
-AICore panic at src/shop/stock.aic:16:5: index_out_of_bounds{op:index}: index is out of bounds
+Liyana panic at src/shop/stock.aic:16:5: index_out_of_bounds{op:index}: index is out of bounds
 stack backtrace:
   ...
   2: 2   stack_trace                         0x0000000104fe4fcb aic_price_at + 239

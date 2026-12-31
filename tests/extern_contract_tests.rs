@@ -365,7 +365,7 @@ fn the_claim_of_c_code_is_no_proof_of_the_compiler() {
     for case in ["ensures", "no handle"] {
         let error = text(&run(folder.path(), "program", case).stderr);
         assert!(
-            error.contains("AICore panic at src/c.aic:"),
+            error.contains("Liyana panic at src/c.aic:"),
             "{case}: {error}"
         );
         assert!(!error.contains("a proof is wrong"), "{case}: {error}");

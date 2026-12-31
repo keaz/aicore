@@ -17,7 +17,7 @@ use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{collect_project_sources, read_manifest};
 use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
-use crate::source_files::{self, is_source, MAIN_FILES};
+use crate::source_files::{self, is_source, with_other_ending, MAIN_FILES};
 use crate::spec_files::is_spec_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use crate::synthesize;
@@ -757,6 +757,14 @@ impl PatchedProject {
         if self.files.contains_key(&path) || fs::symlink_metadata(&path).is_ok() {
             return Err(format!("the file `{}` exists already", raw.display()));
         }
+        let other = with_other_ending(&path).filter(|other| self.has_file(other));
+        if let Some(other) = other {
+            let other = other.strip_prefix(&self.root).unwrap_or(&other).display();
+            let raw = raw.display();
+            return Err(format!(
+                "`{other}` is there: `{raw}` would be the same file with another ending"
+            ));
+        }
         let folder = path.ancestors().skip(1).find(|folder| folder.exists());
         if folder.is_some_and(|folder| !folder.is_dir()) || self.is_in_new_file(&path) {
             return Err(format!("the folder of `{}` is a file", raw.display()));
@@ -774,7 +782,11 @@ impl PatchedProject {
         if let Some(raw) = target.file {
             return self.existing_file(raw).ok_or_else(|| {
                 let path = self.root.join(raw);
-                format!("target file does not exist: {}", path.display())
+                let other = with_other_ending(Path::new(raw));
+                let other = other.filter(|other| self.has_file(&self.root.join(other)));
+                let hint =
+                    other.map_or(String::new(), |it| format!("; `{}` is there", it.display()));
+                format!("target file does not exist: {}{hint}", path.display())
             });
         }
         if let Some(symbol) = target.symbol {

@@ -76,7 +76,7 @@ NO_ITEM = {"tag": 0, "value": None}
 
 ALLOCATOR = {"MallocSpaceEfficient": "1", "MALLOC_ARENA_MAX": "1"}
 
-PANIC = re.compile(r"^AICore panic", re.MULTILINE)
+PANIC = re.compile(r"^Liyana panic", re.MULTILINE)
 LEAK = re.compile(r'^.*"(?:memory_leak|open_handle|memory_error)_detected".*$', re.MULTILINE)
 
 

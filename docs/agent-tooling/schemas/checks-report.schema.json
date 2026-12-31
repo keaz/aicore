@@ -257,7 +257,7 @@
               "type": "null"
             }
           ],
-          "description": "`[checks]` in the `aic.toml` of the package. `null` without it, and for a program outside of `src`."
+          "description": "`[checks]` in the `liyana.toml` of the package. `null` without it, and for a program outside of `src`."
         },
         "functions": {
           "type": "array",

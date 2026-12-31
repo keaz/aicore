@@ -17,6 +17,7 @@ use crate::diagnostics::Severity;
 use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
 use crate::settings;
+use crate::source_files::with_former_ending;
 use crate::test_functions::{TestFile, TestFunction, TestKind};
 use crate::test_harness::{collect_sources, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings};
@@ -300,7 +301,7 @@ fn build_programs(
     let options = SuiteOptions {
         file,
         imports: &["std.io", "std.env", "std.testing"],
-        folder: "aicore-property-test",
+        folder: "liyana-property-test",
         keeps_folder: false,
         settings,
     };
@@ -801,9 +802,11 @@ fn call_of_property(case: &PropertyCase) -> String {
 fn compute_case_seed(seed: u64, file: &Path, name: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     seed.hash(&mut hasher);
-    path_in_project(file)
-        .unwrap_or_else(|_| file.to_string_lossy().into_owned())
-        .hash(&mut hasher);
+    // With `file` as it is, a test would get other values when its file gets the ending `.liy`.
+    let place = path_in_project(file);
+    let place = place.unwrap_or_else(|_| file.to_string_lossy().into_owned());
+    let place = with_former_ending(Path::new(&place));
+    place.to_string_lossy().hash(&mut hasher);
     name.hash(&mut hasher);
     hasher.finish()
 }
@@ -1130,7 +1133,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         );
         assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
         let details = failure(&report, "prop_next");
-        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="AICore panic at properties.aic:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
+        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="Liyana panic at properties.aic:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
         assert!(details.ends_with(end), "{details}");
         let details = failure(&report, "prop_long");
         assert!(details.contains(&"ab".repeat(401)), "{details}");
@@ -1182,9 +1185,9 @@ fn main() -> Int { twice(21) }
 
     #[test]
     fn only_the_backtrace_of_a_panic_is_left_out() {
-        let stderr = "AICore panic at a.aic:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
+        let stderr = "Liyana panic at a.aic:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
         let kept =
-            "AICore panic at a.aic:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
+            "Liyana panic at a.aic:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
         assert_eq!(without_backtrace(stderr), kept);
         assert_eq!(without_backtrace("stack backtrace: unavailable\nx"), "x");
     }

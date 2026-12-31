@@ -489,7 +489,7 @@ mod tests {
         let options = SuiteOptions {
             file: &file,
             imports: &["std.io"],
-            folder: "aicore-suite-test",
+            folder: "liyana-suite-test",
             keeps_folder: false,
             settings: &RunSettings::default(),
         };
@@ -616,7 +616,7 @@ fn stays() -> () { assert(true); }
         let options = SuiteOptions {
             file: &folder.path().join("tests.aic"),
             imports: &["std.io"],
-            folder: "aicore-suite-test",
+            folder: "liyana-suite-test",
             keeps_folder: false,
             settings: &settings,
         };

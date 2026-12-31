@@ -628,7 +628,7 @@ static _Noreturn AIC_RT_COLD void aic_rt_out_of_memory(
         (void)snprintf(
             message,
             sizeof(message),
-            "AICore runtime: out of memory: cannot allocate %zu times %zu bytes\n",
+            "Liyana runtime: out of memory: cannot allocate %zu times %zu bytes\n",
             count,
             size
         );
@@ -636,7 +636,7 @@ static _Noreturn AIC_RT_COLD void aic_rt_out_of_memory(
         (void)snprintf(
             message,
             sizeof(message),
-            "AICore runtime: out of memory: cannot allocate %zu bytes\n",
+            "Liyana runtime: out of memory: cannot allocate %zu bytes\n",
             count * size
         );
     }
@@ -680,7 +680,7 @@ static int aic_rt_allocation_must_fail(void) {
         atomic_fetch_add_explicit(&last, 1, memory_order_relaxed) + 1 != number) {
         return 0;
     }
-    (void)fprintf(stderr, "AICore runtime: allocation %" PRId64 " fails for a test\n", number);
+    (void)fprintf(stderr, "Liyana runtime: allocation %" PRId64 " fails for a test\n", number);
     return 1;
 }
 #else
@@ -1085,7 +1085,7 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
     }
     fputs("\n}\n", out);
     if (fflush(out) != 0 || status != 0) {
-        fprintf(stderr, "AICore runtime: cannot write the memory counts: %s\n", strerror(errno));
+        fprintf(stderr, "Liyana runtime: cannot write the memory counts: %s\n", strerror(errno));
     }
 }
 
@@ -1121,7 +1121,7 @@ __attribute__((constructor)) static void aic_rt_count_start(void) {
     aic_rt_count_file = path[0] == '\0' ? NULL : fopen(path, "we");
     if (aic_rt_count_file == NULL) {
         if (path[0] != '\0') {
-            fprintf(stderr, "AICore runtime: cannot write `%s`: %s\n", path, strerror(errno));
+            fprintf(stderr, "Liyana runtime: cannot write `%s`: %s\n", path, strerror(errno));
         }
         return;
     }
@@ -1219,7 +1219,7 @@ static void aic_rt_sys_free(void* ptr) {
  * program. In builds with a sanitizer, the sanitizer reports the overflow.
  */
 static const char aic_rt_stack_overflow_message[] =
-    "AICore runtime: stack overflow: the program has too many nested calls\n";
+    "Liyana runtime: stack overflow: the program has too many nested calls\n";
 
 /* The stack of a task, and the room below it that a large frame cannot skip. A size that the
  * program gives goes up to the next step, so it is the same on each system. */
@@ -1570,7 +1570,7 @@ static void aic_rt_unwind(void) {
         return;
     }
     if (boundary->is_unwinding) {
-        fprintf(stderr, "AICore panic: a `drop` method panicked during another panic\n");
+        fprintf(stderr, "Liyana panic: a `drop` method panicked during another panic\n");
         fflush(stderr);
         return;
     }
@@ -4237,7 +4237,7 @@ static _Noreturn AIC_RT_COLD void aic_rt_mock_stop_over_limit(void) {
     aic_rt_mock_show_start(&aic_rt_mock_stdout, stdout);
     aic_rt_mock_show_start(&aic_rt_mock_stderr, stderr);
     aic_rt_stop(
-        "\nAICore runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\n",
+        "\nLiyana runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\n",
         AIC_RT_EXIT_CAPTURE_LIMIT
     );
 }

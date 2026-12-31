@@ -86,7 +86,7 @@ fn assert_no_allocation_fails_silently(name: &str, source: &str) {
         let place = format!("{name}, allocation {number}");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let note = format!("AICore runtime: allocation {number} fails for a test\n");
+        let note = format!("Liyana runtime: allocation {number} fails for a test\n");
         let Some(message) = stderr.strip_prefix(&note) else {
             assert_eq!(output.status.code(), Some(0), "{place}: {stderr}");
             assert_eq!(stdout, whole, "{place}");
@@ -109,7 +109,7 @@ fn assert_no_allocation_fails_silently(name: &str, source: &str) {
             "{place}: {stderr}"
         );
         assert!(
-            message.starts_with("AICore runtime: out of memory: cannot allocate ")
+            message.starts_with("Liyana runtime: out of memory: cannot allocate ")
                 && message.ends_with(" bytes\n")
                 && message.lines().count() == 1,
             "{place}: {stderr}"
@@ -273,7 +273,7 @@ fn a_size_that_no_memory_has_ends_the_program_with_a_message() {
             &run_source(&source(statement), &[]),
             OUT_OF_MEMORY,
             "start\n",
-            &format!("AICore runtime: out of memory: cannot allocate {size}\n"),
+            &format!("Liyana runtime: out of memory: cannot allocate {size}\n"),
         );
     }
 }
@@ -316,7 +316,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 const OVERFLOW_MESSAGE: &str =
-    "AICore runtime: stack overflow: the program has too many nested calls\n";
+    "Liyana runtime: stack overflow: the program has too many nested calls\n";
 
 #[test]
 fn a_recursion_that_is_too_deep_ends_the_program_with_a_message() {
