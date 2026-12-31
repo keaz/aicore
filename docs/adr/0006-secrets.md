@@ -54,6 +54,12 @@ knows. The compiler may remove a loop that writes zeros into memory that nothing
 A program for a server with high demands turns off core dumps and swap space in the system. `mlock` is not a part of
 this decision: it has a small limit on most systems, and a program that reaches the limit has to go on anyway.
 
+After a timeout, an exact read keeps the bytes already received so the caller can retry. A shorter retry erases
+the part it takes immediately, even while the unread suffix stays in the stream. Closing the stream erases the rest.
+For TLS the runtime asks OpenSSL to clear delivered plaintext from its record buffer. It also overwrites 4 KiB of
+stack scratch space after a successful read. This covers the tested builds. The size of a third-party library's
+stack frames can vary with the platform and version.
+
 ## Other ways that we did not take
 
 - **Erase each `String` at its end.** It makes each program slower, and copies on the stack and in the kernel stay.
@@ -66,5 +72,6 @@ this decision: it has a small limit on most systems, and a program that reaches 
 
 `tests/secret_tests.rs` builds one program with `-O0` to `-O3`. A function in C looks for the bytes in all memory that
 the program can write to. It finds them while the secret lives and not after its end, for each input and after each use.
+The TCP case checks the consumed prefix and the unread suffix separately after a timeout and a shorter retry.
 
 [#760]: https://github.com/keaz/aicore/issues/760

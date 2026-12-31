@@ -735,7 +735,7 @@ static void aic_rt_kept_init(AicKeptBytes* kept) {
 
 /* The bytes can be a part of a secret, see aic_rt_net_tcp_recv_secret. */
 static void aic_rt_kept_free(AicKeptChunk* chunk) {
-    aic_rt_erase(chunk->bytes, chunk->start + chunk->len);
+    aic_rt_erase(chunk->bytes + chunk->start, chunk->len);
     free(chunk);
 }
 
@@ -785,6 +785,8 @@ static size_t aic_rt_kept_take(AicKeptBytes* kept, char* buffer, size_t cap, int
         }
         size_t n = chunk->len < cap - taken ? chunk->len : cap - taken;
         memcpy(buffer + taken, chunk->bytes + chunk->start, n);
+        /* A shorter retry can take a secret and leave the rest of this chunk alive. */
+        aic_rt_erase(chunk->bytes + chunk->start, n);
         taken += n;
         chunk->pos += (int64_t)n;
         chunk->start += n;
@@ -5546,6 +5548,9 @@ static int aic_rt_tls_io_locked(
     } else if (is_write) {
         slot->write_waits = 0;
     } else {
+        /* SSL_OP_CLEANSE_PLAINTEXT clears the record buffer. Also overwrite scratch
+         * space from SSL_read, which can decrypt a whole record for a short read. */
+        aic_rt_erase_stack();
         slot->kept.next_pos += rc;
         if (SSL_pending(slot->ssl) > 0) {
             /* The socket is empty, so another reader would wait for these bytes. */

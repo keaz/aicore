@@ -181,12 +181,19 @@ fn from_environment() -> () effects { env, io, panic } capabilities { env, io } 
     println_str(f"set: {env.get("APP_PASSWORD").is_ok()}");
 }
 
+fn retry_prefix(stream: TcpStream) -> () effects { io, net, panic, time } capabilities { io, net, time } {
+    let Ok(prefix) = net.tcp_recv_secret(stream, 40, 60000) else { panic("no prefix") };
+    use_it(prefix, 5, "retry");
+}
+
 fn from_net(listener: TcpListener) -> () effects { io, net, panic, time } capabilities { io, net, time } {
     let Ok(stream) = net.tcp_accept(listener, 60000) else { panic("no client") };
     let Ok(value) = net.tcp_recv_secret(stream, 40, 60000) else { panic("no data") };
     use_it(value, 4, "net");
-    // The other part never comes.
-    println_str(f"error: {net.tcp_recv_secret(stream, 80, 300).is_err()}, there: {is_there(5)}");
+    // The last 40 bytes never come. Retry only the first half of the 80 saved bytes.
+    println_str(f"error: {net.tcp_recv_secret(stream, 120, 300).is_err()}, there: {is_there(5)}");
+    retry_prefix(stream);
+    println_str(f"saved: {is_there(5)}, {is_there(8)}");
 }
 
 fn from_tls(listener: TcpListener) -> () effects { fs, io, net, panic, time } capabilities { fs, io, net, time } {
@@ -213,6 +220,7 @@ fn main() -> Int effects { env, fs, io, net, panic, time } capabilities { env, f
     println_str(f"after: {is_there(3)}");
     from_net(listener);
     println_str(f"after: {is_there(4)}, {is_there(5)}");
+    println_str(f"saved after close: {is_there(8)}");
     from_tls(listener);
     println_str(f"after: {is_there(6)}, {is_there(7)}");
     0
@@ -230,7 +238,10 @@ set: false
 after: false
 net: 40 bytes, 72, true, there: true
 error: true, there: true
+retry: 40 bytes, 72, true, there: true
+saved: false, true
 after: false, false
+saved after close: false
 tls: 40 bytes, 72, true, there: true
 error: true
 after: false, false
@@ -277,7 +288,7 @@ fn run(dir: &Path, program: &str) -> String {
     lines.read_line(&mut address).expect("read the address");
     let address = address.trim();
     let mut client = TcpStream::connect(address).expect("connect");
-    let parts = [secret(4, 40), secret(5, 40)].concat();
+    let parts = [secret(4, 40), secret(5, 40), secret(8, 40)].concat();
     client.write_all(&parts).expect("send the secrets");
     let mut tls_client = Command::new("openssl")
         .args(["s_client", "-quiet", "-connect", address])
