@@ -702,7 +702,7 @@ fn a_project_keeps_the_answers() {
     let program = Program::new();
     let log = program.dir.path().join("log");
     let z3 = format!("{READ_QUESTION}\necho >> '{}'\necho unsat", log.display());
-    let answers = program.dir.path().join(".aic-cache/solver");
+    let answers = program.dir.path().join(".liyana-cache/solver");
     let check = |expected: &str, questions: usize| {
         let (stdout, code) = program.check(Some(&z3));
         assert!(stdout.contains(expected), "{stdout}");
@@ -723,7 +723,7 @@ fn a_project_keeps_the_answers() {
     // A file outside of a project has no place for the answers.
     check(proof, 1);
     check(proof, 2);
-    assert!(!program.dir.path().join(".aic-cache").exists());
+    assert!(!program.dir.path().join(".liyana-cache").exists());
     let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
     std::fs::write(program.dir.path().join("aic.toml"), manifest).expect("write manifest");
     check(proof, 3);
@@ -773,7 +773,7 @@ fn the_examples_show_a_proof_and_a_counterexample() {
             String::from_utf8_lossy(&output.stdout).into_owned()
         };
         let first = check();
-        assert!(project.path().join(".aic-cache/solver").exists(), "{name}");
+        assert!(project.path().join(".liyana-cache/solver").exists(), "{name}");
         assert_eq!(check(), first, "{name}");
         let found = first.lines().filter(|it| it.starts_with("error["));
         assert_eq!(found.collect::<Vec<_>>(), errors, "{first}");

@@ -174,7 +174,7 @@ Behavior that changes without an error:
 - **A process runs on when its `ProcHandle` goes away,** as before.
 - **A write to a TLS peer that has closed the connection** returns `ConnectionClosed`. Before, it could end the program with the signal `SIGPIPE`.
 - **`async_accept`, `async_tcp_send`, `async_tcp_recv`, `tls_async_send` and `tls_async_recv` that time out** cancel their operation. Before, the operation stayed, 512 of them stopped all later ones, and data that came later was lost. After a send that timed out, the peer can have a part of the data, as with `tcp_send_timeout`. To wait again, use the `_submit` functions.
-- **Files, sockets, TLS streams and processes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one.
+- **Files, sockets, TLS streams and processes have no fixed limit.** The variables `LIYANA_RT_LIMIT_FS_FILES`, `LIYANA_RT_LIMIT_PROC_HANDLES`, `LIYANA_RT_LIMIT_NET_HANDLES` and `LIYANA_RT_LIMIT_TLS_HANDLES` still set one.
 
 ### 10. Tasks, atomics, thread-locals and async operations end by themselves
 
@@ -182,7 +182,7 @@ Behavior that changes without an error:
 
 - **A task that nobody joins drops its result at its end.** Before, the result and the thread stayed until the program ended. A `spawn(...)` whose result nobody uses is fine now, also in a loop.
 - **Only a copy keeps the object.** A program that kept the number of a task or a counter has to keep the value itself, see [section 11](#11-only-std-makes-handles).
-- **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `AIC_RT_LIMIT_CONC_TASKS=128`.
+- **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `LIYANA_RT_LIMIT_CONC_TASKS=128`.
 - **`tl_get` of a thread-local that does not exist** ends the program with a panic: a `requires` clause of `tl_get` is false then. Before, it called itself for ever.
 - **`scope_join_all` returns an error once.** A second call returns `Ok(true)` when no other task failed since then.
 
@@ -254,7 +254,7 @@ With `verify_server: true` and no `server_name`, a client accepted the certifica
 
 ### 14. HTTP and routing are packages
 
-`std.http`, `std.http_server` and `std.router` are gone (#554). HTTP is one protocol of many, and a router is a library, so both are packages now: [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). An `import` of the old modules is `E2100`, and its help has the address of the package. Add the packages to `aic.toml`:
+`std.http`, `std.http_server` and `std.router` are gone (#554). HTTP is one protocol of many, and a router is a library, so both are packages now: [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). An `import` of the old modules is `E2100`, and its help has the address of the package. Add the packages to `liyana.toml`:
 
 ```toml
 [dependencies]
@@ -301,7 +301,7 @@ Behavior that is different: the server gives each connection a task, it answers 
 
 | Before | Now |
 |---|---|
-| `import std.pool;` | `pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import pool;` |
+| `import std.pool;` | `pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }` in `[dependencies]` of `liyana.toml`, and `import pool;` |
 | `import std.retry;` | `retry = { git = "https://github.com/keaz/aicore-retry", tag = "v0.1.0" }` and `import retry;` |
 | a function with `new_pool` | the same with `time` in `effects` and `capabilities`, because the package measures its limits with a clock |
 | a function with `pool_stats` or `close_pool` | the same with `capabilities { concurrency }`, because these functions open a channel |
@@ -318,7 +318,7 @@ The names and the types of the two packages are those of the modules. The file `
 
 | Before | Now |
 |---|---|
-| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
+| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `liyana.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
 | `import std.log;` | `log = { git = "https://github.com/keaz/aicore-log", tag = "v0.1.0" }` and `import log;` |
 | `info("text")`, and the same for `debug`, `warn` and `error` | `info(logger, "text")`. The logger is an argument of the function, or a part of a struct that the function has. |
 | `log(Info(), "text")` | `log(logger, Info, "text")` |

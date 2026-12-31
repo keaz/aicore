@@ -320,7 +320,7 @@ fn no_byte_of_a_secret_stays_in_the_memory() {
                 let program = format!("app{level}");
                 let built = Command::new(support::liyana())
                     .args(["build", "src/main.aic", level, "-o", &program])
-                    .env("AIC_CHECK_LEAKS", "1")
+                    .env("LIYANA_CHECK_LEAKS", "1")
                     .current_dir(dir)
                     .output()
                     .expect("run aic");

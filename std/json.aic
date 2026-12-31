@@ -9,7 +9,7 @@
 ///   Use `map.get` and `map.insert`, then `encode` when the object is ready.
 ///
 /// The forms of the types and the errors are in `docs/reference/json.md`. A text can have at most
-/// 16 MiB (`AIC_RT_LIMIT_JSON_BYTES`) and 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`): a longer or
+/// 16 MiB (`LIYANA_RT_LIMIT_JSON_BYTES`) and 128 levels (`LIYANA_RT_LIMIT_JSON_DEPTH`): a longer or
 /// deeper one is `InvalidInput`.
 ///
 /// ## Example

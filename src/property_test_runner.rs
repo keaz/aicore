@@ -16,6 +16,7 @@ use std::process::Output;
 use crate::diagnostics::Severity;
 use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
+use crate::settings;
 use crate::test_functions::{TestFile, TestFunction, TestKind};
 use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings};
@@ -32,7 +33,7 @@ const MAX_SHOWN_CHARS: usize = 2000;
 const REPORT_MARKER: &str = "aic-property\n";
 
 fn env_truthy(name: &str, default: bool) -> bool {
-    let Some(raw) = std::env::var_os(name) else {
+    let Some(raw) = settings::var_os(name) else {
         return default;
     };
     let text = raw.to_string_lossy();
@@ -400,28 +401,28 @@ impl PropertyRun<'_> {
     /// The bytes on the standard output of a run without a failure.
     fn output(&self, source: &str, only_values: bool) -> Result<Vec<u8>, PropertyRunFailure> {
         let mut command = self.program.command();
-        command.env("AIC_PROP_SOURCE", source);
+        command.env("LIYANA_PROP_SOURCE", source);
         if only_values {
-            command.env("AIC_PROP_VALUES", "1");
+            command.env("LIYANA_PROP_VALUES", "1");
         }
-        command.env("AIC_TEST_MODE", "1");
-        command.env("AIC_TEST_SEED", self.seed.to_string());
-        if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-            command.env("AIC_TEST_TIME_MS", "1767225600000");
+        settings::give(&mut command, "LIYANA_TEST_MODE", "1");
+        settings::give(&mut command, "LIYANA_TEST_SEED", self.seed.to_string());
+        if settings::var_os("LIYANA_TEST_TIME_MS").is_none() {
+            settings::give(&mut command, "LIYANA_TEST_TIME_MS", "1767225600000");
         }
-        let no_real_io_enabled = env_truthy("AIC_TEST_NO_REAL_IO", true);
-        if std::env::var_os("AIC_TEST_NO_REAL_IO").is_none() {
-            command.env("AIC_TEST_NO_REAL_IO", "1");
+        let no_real_io_enabled = env_truthy("LIYANA_TEST_NO_REAL_IO", true);
+        if settings::var_os("LIYANA_TEST_NO_REAL_IO").is_none() {
+            settings::give(&mut command, "LIYANA_TEST_NO_REAL_IO", "1");
         }
-        if std::env::var_os("AIC_TEST_IO_CAPTURE").is_none() {
-            command.env("AIC_TEST_IO_CAPTURE", "1");
+        if settings::var_os("LIYANA_TEST_IO_CAPTURE").is_none() {
+            settings::give(&mut command, "LIYANA_TEST_IO_CAPTURE", "1");
         }
         if no_real_io_enabled {
-            if std::env::var_os("AIC_SANDBOX_DIAGNOSTIC_JSON").is_none() {
-                command.env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
+            if settings::var_os("LIYANA_SANDBOX_DIAGNOSTIC_JSON").is_none() {
+                settings::give(&mut command, "LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1");
             }
-            if std::env::var_os("AIC_SANDBOX_PROFILE").is_none() {
-                command.env("AIC_SANDBOX_PROFILE", "mock-isolation");
+            if settings::var_os("LIYANA_SANDBOX_PROFILE").is_none() {
+                settings::give(&mut command, "LIYANA_SANDBOX_PROFILE", "mock-isolation");
             }
         }
 
@@ -776,11 +777,11 @@ fn call_of_property(case: &PropertyCase) -> String {
         .collect();
     let args = args.join(", ");
     format!(
-        r#"        let property_source = match env.get("AIC_PROP_SOURCE") {{
+        r#"        let property_source = match env.get("LIYANA_PROP_SOURCE") {{
             Ok(text) => text,
             Err(_) => "",
         }};
-        let property_is_shown = match env.get("AIC_PROP_VALUES") {{
+        let property_is_shown = match env.get("LIYANA_PROP_VALUES") {{
             Ok(_) => true,
             Err(_) => false,
         }};

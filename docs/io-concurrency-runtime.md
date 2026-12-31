@@ -229,8 +229,8 @@ shows this.
   that the same mutex protects. Such a cycle is never closed. `--check-leaks` reports
   it by type. Close it with `close_lock` or `close_receiver`.
 - The number of channels, locks and `Arc` values has no fixed limit. Set
-  `AIC_RT_LIMIT_CONC_CHANNELS`, `AIC_RT_LIMIT_CONC_MUTEXES` or
-  `AIC_RT_LIMIT_CONC_ARCS` to get the error `Io` when more are open at the same time.
+  `LIYANA_RT_LIMIT_CONC_CHANNELS`, `LIYANA_RT_LIMIT_CONC_MUTEXES` or
+  `LIYANA_RT_LIMIT_CONC_ARCS` to get the error `Io` when more are open at the same time.
 - The field `handle` belongs to `std` (`E2102`). To use a channel or lock at another
   place, keep a copy of the `Sender`, `Receiver` or lock itself. A copy that was made
   before the close is refused, also when another object uses the slot: the channel
@@ -262,7 +262,7 @@ shows this.
   [Async Operations End by Themselves](#async-operations-end-by-themselves).
 - Tasks, scopes, atomics and thread-locals have no fixed number. Each task has a thread,
   so the system sets a limit, often a few thousand. `try_spawn` returns `Io` then. Set
-  `AIC_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
+  `LIYANA_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
   is not joined or dropped yet.
 - `tl_get` has no error to return, so it has the clause `requires tl.handle != 0`. It is
   always true for the result of `try_thread_local`. The result of the deprecated

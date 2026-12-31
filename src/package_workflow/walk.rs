@@ -10,6 +10,7 @@ use super::{
 use crate::diagnostics::Diagnostic;
 use crate::package_git::address::{folder_inside, kind_of, Kind};
 use crate::package_git::{Failure, GitSource, LockedGit, Request, Wanted};
+use crate::project_files::ProjectFile;
 use crate::span::Span;
 
 /// Where the walk gets the commits of the packages from git.
@@ -26,9 +27,9 @@ pub(super) struct Commits<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Purpose {
-    /// `liyana lock`: the repositories say where their tags are. `aic.lock` is the old one.
+    /// `liyana lock`: the repositories say where their tags are. `liyana.lock` is the old one.
     Lock,
-    /// Each other command: only `aic.lock` counts.
+    /// Each other command: only the lockfile counts.
     Use,
 }
 
@@ -72,7 +73,7 @@ impl<'a> Commits<'a> {
                 return Err(Failure::new(
                     "E2108",
                     format!(
-                        "the package `{name}` is not in `aic.lock`, and `--offline` cannot ask `{}` for {}",
+                        "the package `{name}` is not in the lockfile, and `--offline` cannot ask `{}` for {}",
                         source.url,
                         source.wanted.shown()
                     ),
@@ -83,11 +84,11 @@ impl<'a> Commits<'a> {
                 return Err(Failure::new(
                     "E2106",
                     format!(
-                        "the package `{name}`, {} of `{}`, is not in `aic.lock`",
+                        "the package `{name}`, {} of `{}`, is not in the lockfile",
                         source.wanted.shown(),
                         source.url
                     ),
-                    "run `liyana lock`: only the commit in `aic.lock` says which files a package from git has",
+                    "run `liyana lock`: only the commit in the lockfile says which files a package from git has",
                 ))
             }
         };
@@ -95,7 +96,7 @@ impl<'a> Commits<'a> {
         Ok(commit)
     }
 
-    /// The files of a commit are always the same, so another checksum is a wrong `aic.lock`.
+    /// The files of a commit are always the same, so another checksum is a wrong lockfile.
     fn check_checksum(&self, name: &str, git: &LockedGit, found: &str) -> Result<(), Failure> {
         let mut locked = self.locked();
         match locked.find(|(_, other)| *other == git) {
@@ -114,12 +115,12 @@ pub(super) fn wrong_checksum(name: &str, git: &LockedGit, locked: &str, found: &
             "checksum mismatch for dependency '{name}': expected {locked}, found {found} for the commit `{}`",
             git.commit
         ),
-        "`aic.lock` was changed by hand or by a merge; run `liyana lock` to write it again",
+        "the lockfile was changed by hand or by a merge; run `liyana lock` to write it again",
     )
 }
 
 pub(super) struct Walk<'a, 'lock> {
-    /// The folder of `aic.lock`.
+    /// The folder of the lockfile.
     lock_root: &'a Path,
     commits: &'a mut Commits<'lock>,
     project: PathBuf,
@@ -209,7 +210,7 @@ impl<'a, 'lock> Walk<'a, 'lock> {
         root: PathBuf,
         git: Option<LockedGit>,
     ) -> anyhow::Result<()> {
-        // Two packages can name one commit in two ways. `aic.lock` needs both, because the
+        // Two packages can name one commit in two ways. The lockfile needs both, because the
         // next command looks for what a manifest says.
         let is_new = !self.visited.contains(&root);
         if !is_new && git.is_none() {
@@ -333,10 +334,10 @@ impl<'a, 'lock> Walk<'a, 'lock> {
                 let commit = self.commits.get(&request)?;
                 let git = LockedGit::new(source, commit, String::new());
                 let root = git.root()?;
-                if !root.join("aic.toml").is_file() {
+                if ProjectFile::Manifest.find(&root).is_none() {
                     return Err(Failure::new(
                         "E2134",
-                        format!("the repository `{}` of the package `{name}` has no `aic.toml` in its root", source.url),
+                        format!("the repository `{}` of the package `{name}` has no `liyana.toml` in its root", source.url),
                         "only a package can be a dependency, and it has to be the whole repository",
                     ));
                 }
@@ -345,7 +346,7 @@ impl<'a, 'lock> Walk<'a, 'lock> {
         }
     }
 
-    /// `aic.lock` names a folder from its own place, as `aic.toml` does. So the project works
+    /// The lockfile names a folder from its own place, as the manifest does. So the project works
     /// in another folder and on another computer.
     fn from_lock_root(
         &self,
@@ -391,7 +392,8 @@ impl<'a, 'lock> Walk<'a, 'lock> {
 }
 
 fn manifest_of(root: &Path) -> String {
-    root.join("aic.toml").to_string_lossy().into_owned()
+    let manifest = ProjectFile::Manifest.path_in(root);
+    manifest.to_string_lossy().into_owned()
 }
 
 /// `app -> http -> json`

@@ -453,6 +453,8 @@ class Inputs(unittest.TestCase):
             ({"left.liy": b"", "right.aic": b""}, ["left.liy", "right.aic"]),
             ({"aic.toml": manifest, "src/main.liy": b"", "src/a.liy": b""}, ["."]),
             ({"aic.toml": library, "src/lib.liy": b""}, [".", "src/lib.liy"]),
+            ({"liyana.toml": library, "src/lib.liy": b""}, [".", "src/lib.liy"]),
+            ({"liyana.toml": manifest, "src/main.liy": b"", "src/a.liy": b""}, ["."]),
             ({"aic.toml": manifest, "src/main.aic": b"", "src/a.aic": b""}, ["."]),
             ({"aic.toml": library, "src/lib.aic": b""}, ["."]),
             ({"aic.toml": manifest, "src/a.aic": b""}, [".", "src/a.aic"]),

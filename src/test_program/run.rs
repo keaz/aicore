@@ -13,13 +13,13 @@ use crate::program_guard::Program;
 /// The most bytes that a program may write to one of its two outputs. A loop that
 /// prints would fill the memory long before its time is over.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
-/// How a program ends whose captured output (`AIC_TEST_IO_CAPTURE`) is longer than
+/// How a program ends whose captured output (`LIYANA_TEST_IO_CAPTURE`) is longer than
 /// [`MAX_OUTPUT`]: the exit code, and the end of its standard error. The text of a
 /// panic can be the same, but not with this code. Both are from
 /// `src/codegen/runtime/part01.c`.
 const CAPTURE_LIMIT_EXIT: i32 = 72;
 const CAPTURE_LIMIT_MESSAGE: &str =
-    "\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\n";
+    "\nAICore runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\n";
 /// How much of the output an error shows.
 const SHOWN_CHARS: usize = 2_000;
 

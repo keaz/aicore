@@ -12,7 +12,7 @@ In `src/codegen/`:
 
 - `probe_toolchain()` inspects `clang --version`
 - `MIN_SUPPORTED_LLVM_MAJOR = 14`
-- optional pin `AIC_LLVM_PIN_MAJOR`
+- optional pin `LIYANA_LLVM_PIN_MAJOR`
 - deterministic actionable errors for missing/unsupported/mismatched toolchains
 
 ### ADT lowering and generics

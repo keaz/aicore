@@ -957,7 +957,7 @@ fn aic_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            // Tests that run at the same time change caches such as `.aic-cache`.
+            // Tests that run at the same time change caches such as `.liyana-cache`.
             let is_cache = path
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with('.'));

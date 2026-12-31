@@ -21,8 +21,10 @@ use crate::package_git::address::folder_inside;
 use crate::package_workflow::{
     read_manifest, DependencyPlace, LockedPlace, Lockfile, Manifest, NativeLinkConfig,
 };
+use crate::project_files::ProjectFile;
 use crate::property_test_runner::run_property_tests_with_settings;
 use crate::sandbox::{load_policy, SandboxPolicy};
+use crate::source_files::is_source;
 use crate::test_harness::{
     run_harness_with_settings, CaseEnd, GoldenMode, HarnessCase, HarnessMode,
 };
@@ -251,11 +253,11 @@ fn foreign_code(
     };
     let outside = new.files.checksums.iter().filter(|(path, checksum)| {
         !new.is_in_project(path)
-            && (path.ends_with(".aic") || path.rsplit('/').next() == Some("aic.toml"))
+            && (is_source(Path::new(path)) || is_manifest(path))
             && (is_used(path) || old.files.checksums.get(*path) != Some(*checksum))
     });
     for (path, checksum) in outside {
-        if path.ends_with(".aic") && is_used(path) {
+        if is_source(Path::new(path)) && is_used(path) {
             let (before, now) = (old.source_at(path), new.source_at(path));
             if let Some(source) = &now {
                 for function in source.functions.iter().filter(|it| it.is_extern) {
@@ -305,11 +307,9 @@ fn c_function(
 fn packages(version: &Version) -> BTreeSet<String> {
     let files = version.files.checksums.keys();
     let files = files.filter(|path| version.is_in_project(path));
-    let manifests = files.filter_map(|path| path.strip_suffix("aic.toml"));
-    let folders = manifests.filter(|it| it.is_empty() || it.ends_with('/'));
-    let mut open: Vec<_> = { folders }
-        .map(|it| it.trim_end_matches('/').to_string())
-        .collect();
+    let manifests = files.filter(|path| is_manifest(path));
+    let folders = manifests.map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder));
+    let mut open: Vec<_> = folders.map(str::to_string).collect();
     let mut packages = BTreeSet::new();
     while let Some(folder) = open.pop() {
         if packages.contains(&folder) {
@@ -326,6 +326,11 @@ fn packages(version: &Version) -> BTreeSet<String> {
         packages.insert(folder);
     }
     packages
+}
+
+fn is_manifest(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    ProjectFile::Manifest.has_name(name)
 }
 
 /// The check of the package reports what is wrong with a manifest.
@@ -381,9 +386,10 @@ fn package(old: &Version, new: &Version, folder: &str, found: &mut Found) -> boo
         return true;
     };
     let before = manifest(old, folder);
+    let name = ProjectFile::Manifest.name_in(&new.in_repository(folder));
     let path = match folder {
-        "" => "aic.toml".to_string(),
-        folder => format!("{folder}/aic.toml"),
+        "" => name.to_string(),
+        folder => format!("{folder}/{name}"),
     };
     let path = new.in_project(&path);
     let mut is_known = true;
@@ -420,7 +426,7 @@ fn package(old: &Version, new: &Version, folder: &str, found: &mut Found) -> boo
     is_known
 }
 
-/// The commits of the packages from git. The same `aic.toml` can get other code, also for a
+/// The commits of the packages from git. The same `liyana.toml` can get other code, also for a
 /// package of a package.
 fn lock_files(old: &Version, new: &Version, found: &mut Found) -> bool {
     let locked = |version: &Version, path: &str| {
@@ -438,7 +444,8 @@ fn lock_files(old: &Version, new: &Version, found: &mut Found) -> bool {
         .flat_map(|it| it.files.checksums.keys());
     let paths = paths.filter(|path| {
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-        name == "aic.lock" && (new.is_in_project(path) || new.is_around_project(folder))
+        ProjectFile::Lock.has_name(name)
+            && (new.is_in_project(path) || new.is_around_project(folder))
     });
     let mut is_known = true;
     for path in paths.collect::<BTreeSet<_>>() {

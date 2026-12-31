@@ -226,7 +226,7 @@ pub fn dedup_diagnostics(diagnostics: Vec[Diagnostic]) -> Vec[Diagnostic] {
 }
 
 fn sample(message: String, start: Int) -> Diagnostic {
-    Diagnostic::error("E1001", message, "main.aic", Span::new(start, start + 1))
+    Diagnostic::error("E1001", message, "here.aic", Span::new(start, start + 1))
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn test_only_equal_diagnostics_are_duplicates() -> () effects { panic } {
 
 #[test]
 fn test_the_reasoning_counts_the_fixes() -> () effects { panic } {
-    let bare = Diagnostic::error("E1033", "expected ';'", "main.aic", Span::new(1, 1));
+    let bare = Diagnostic::error("E1033", "expected ';'", "here.aic", Span::new(1, 1));
     let fix = SuggestedFix {
         message: "insert ';'",
         replacement: Some(";"),
@@ -274,7 +274,7 @@ fn test_a_label_belongs_to_the_first_span() -> () effects { panic } {
 fn test_a_file_without_a_source_has_no_positions() -> () effects { panic } {
     let diagnostics = [sample("a", 3), Diagnostic::warning("E6004", "b", "gone", Span::new(1, 2))];
     let shown = attach_line_columns(diagnostics, |file: String| -> Option[String] {
-        if file == "main.aic" {
+        if file == "here.aic" {
             Some("a\nbcd")
         } else {
             None

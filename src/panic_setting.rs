@@ -1,4 +1,4 @@
-//! `[checks] panic = "deny"` in `aic.toml`: each place in the code of a package that can stop
+//! `[checks] panic = "deny"` in `liyana.toml`: each place in the code of a package that can stop
 //! the program is an error, as long as the compiler does not prove that it cannot. With
 //! `"warn"` it is a warning. `#[may_panic(overflow, reason = "..")]` before a function accepts
 //! its places of one kind.
@@ -21,6 +21,7 @@ use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{read_manifest, Manifest};
 use crate::parser;
 use crate::program_tests::is_test;
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
 use crate::span::Span;
 use crate::type_names::written;
@@ -118,7 +119,7 @@ pub(crate) struct Judge {
     root: PathBuf,
     main: PathBuf,
     pub(crate) setting: PanicSetting,
-    /// The place of the setting in `aic.toml`.
+    /// The place of the setting in `liyana.toml`.
     key: Span,
     /// The package is a program, so no code that the compiler does not see gets its values,
     /// and a proof can count on the invariants of its structs.
@@ -263,7 +264,7 @@ impl Judge {
         };
         let message =
             format!("`{entry}` and its modules have {places} that can stop the program: {kinds}");
-        let file = canonical_machine_path(&self.root.join("aic.toml"));
+        let file = canonical_machine_path(&ProjectFile::Manifest.path_in(&self.root));
         Diagnostic::warning(OPEN_PLACES, message, &file, self.key)
             .with_help("`panic = \"deny\"` makes each of them an error")
     }

@@ -23,7 +23,7 @@ module std.panic;
 /// the project, such as `src/main.aic`. For a function of `std` that declares the effect `panic`,
 /// such as `assert_eq`, it is the place of the call. When the panic comes from another function of
 /// `std`, `file` is empty, and `line` and `column` are 0. Then run the program with
-/// `AIC_BACKTRACE=1` to see the functions.
+/// `LIYANA_BACKTRACE=1` to see the functions.
 ///
 /// ## Example
 /// ```aic

@@ -66,7 +66,9 @@ fn no_document_has_a_path_of_a_local_computer() {
 const ARTEFACT_PATHS: &[&str] = &[
     "build.json",
     "examples/e7/task_cli_tooling/build.json",
+    ".liyana/artifacts/exe/0123/a.out",
     ".aic/artifacts/exe/0123/a.out",
+    "examples/e6/pkg_app/.liyana-cache/util-72c0fbf599bea618/liyana.toml",
     "examples/e6/pkg_app/.aic-cache/util-72c0fbf599bea618/aic.toml",
     "examples/e7/task_cli_tooling/.aic-cache/state.json",
     "examples/test/.aic-replay/replay.json",
@@ -148,10 +150,8 @@ fn is_tracked_artefact(path: &str) -> bool {
         || file_name.ends_with(".o")
         || file_name.starts_with(".codex_tmp_")
         || dirs.iter().any(|dir| {
-            matches!(
-                *dir,
-                ".aic" | ".aic-cache" | ".aic-replay" | "target" | "__pycache__" | "graphify-out"
-            )
+            matches!(*dir, "target" | "__pycache__" | "graphify-out")
+                || liyana::project_files::is_of_tool(dir)
         })
 }
 
@@ -186,6 +186,7 @@ fn artefact_classifier_matches_expected_paths() {
         "build.json",
         "examples/test/test_results.json",
         "examples/io/native/demo.o",
+        "examples/e6/pkg_app/.liyana-cache/util-1/liyana.toml",
         "examples/e6/pkg_app/.aic-cache/util-1/aic.toml",
         "examples/test/.aic-replay/a.json",
         "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
@@ -359,8 +360,11 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "perf_gate::write_report",
     "perf_gate::write_trend_report",
     "project::init_project",
+    "project_files::is_of_tool",
     "resolver",
     "resolver::resolve",
+    "source_files::names_of",
+    "source_files::with_other_ending",
     "telemetry::read_events",
     "type_names",
     "type_names::separate",

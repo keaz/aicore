@@ -89,7 +89,7 @@ pub struct PackageTrust {
     pub name: String,
     /// `program`, `dependency` or `std`.
     pub role: &'static str,
-    /// `panic` in `[checks]` of the `aic.toml` of the package.
+    /// `panic` in `[checks]` of the `liyana.toml` of the package.
     pub panic: Option<&'static str>,
     pub c_functions: usize,
     pub unsafe_functions: usize,
@@ -378,7 +378,7 @@ fn is_of_std(module: &str) -> bool {
     module == STD || module.starts_with("std.")
 }
 
-/// `panic` in the `aic.toml` of the package of `file`.
+/// `panic` in the `liyana.toml` of the package of `file`.
 fn setting_of(file: &str) -> Option<&'static str> {
     let root = find_manifest_root(Path::new(file))?;
     let (setting, _) = read_manifest(&root).ok().flatten()?.panic?;

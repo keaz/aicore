@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::allocation_limit::{not_counted, AllocationLimit, Allocations};
 use crate::diagnostics::Diagnostic;
 use crate::driver::diagnostics_pretty;
+use crate::settings;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::RunSettings;
@@ -22,7 +23,7 @@ type CaseResult = (Result<String, Failure>, Option<Allocations>);
 const ATTRIBUTES_CASE: &str = "<attributes>";
 
 fn env_truthy(name: &str, default: bool) -> bool {
-    let Some(raw) = std::env::var_os(name) else {
+    let Some(raw) = settings::var_os(name) else {
         return default;
     };
     let text = raw.to_string_lossy();
@@ -256,7 +257,7 @@ fn build_program(
         file,
         imports,
         folder: "aicore-attr-test",
-        keeps_folder: env_truthy("AIC_TEST_KEEP_HARNESS", false),
+        keeps_folder: env_truthy("LIYANA_TEST_KEEP_HARNESS", false),
         settings,
     };
     let programs = test_suite::build(&calls.collect::<Vec<_>>(), &options);
@@ -309,24 +310,24 @@ fn run_attribute_case(
     seed: u64,
 ) -> anyhow::Result<String> {
     let mut command = program.command();
-    command.env("AIC_TEST_MODE", "1");
-    command.env("AIC_TEST_SEED", seed.to_string());
-    if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-        command.env("AIC_TEST_TIME_MS", "1767225600000");
+    settings::give(&mut command, "LIYANA_TEST_MODE", "1");
+    settings::give(&mut command, "LIYANA_TEST_SEED", seed.to_string());
+    if settings::var_os("LIYANA_TEST_TIME_MS").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_TIME_MS", "1767225600000");
     }
-    let no_real_io_enabled = env_truthy("AIC_TEST_NO_REAL_IO", true);
-    if std::env::var_os("AIC_TEST_NO_REAL_IO").is_none() {
-        command.env("AIC_TEST_NO_REAL_IO", "1");
+    let no_real_io_enabled = env_truthy("LIYANA_TEST_NO_REAL_IO", true);
+    if settings::var_os("LIYANA_TEST_NO_REAL_IO").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_NO_REAL_IO", "1");
     }
-    if std::env::var_os("AIC_TEST_IO_CAPTURE").is_none() {
-        command.env("AIC_TEST_IO_CAPTURE", "1");
+    if settings::var_os("LIYANA_TEST_IO_CAPTURE").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_IO_CAPTURE", "1");
     }
     if no_real_io_enabled {
-        if std::env::var_os("AIC_SANDBOX_DIAGNOSTIC_JSON").is_none() {
-            command.env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
+        if settings::var_os("LIYANA_SANDBOX_DIAGNOSTIC_JSON").is_none() {
+            settings::give(&mut command, "LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1");
         }
-        if std::env::var_os("AIC_SANDBOX_PROFILE").is_none() {
-            command.env("AIC_SANDBOX_PROFILE", "mock-isolation");
+        if settings::var_os("LIYANA_SANDBOX_PROFILE").is_none() {
+            settings::give(&mut command, "LIYANA_SANDBOX_PROFILE", "mock-isolation");
         }
     }
 

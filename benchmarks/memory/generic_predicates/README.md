@@ -19,7 +19,7 @@ python3 -B "$study/measure.py" target/release/liyana target/predicate-study \
   --runs 21 --guards leaks asan tsan
 ```
 
-Choose an unused results directory for each run. Set `AIC_STD_ROOT` when using
+Choose an unused results directory for each run. Set `LIYANA_STD_ROOT` when using
 a compiler built against a different copy of the standard library. The default
 guard checks for leaks. Use `--candidate path/to/aic` to compare a second
 compiler on the exact mixed source with the same standard library. This
@@ -182,7 +182,7 @@ With the same `study` variable and compiler as above, run
 ```sh
 target/release/liyana build "$study/nested_get.aic" -O 2 --count-memory \
   -o target/nested-get
-AIC_COUNT_MEMORY_OUTPUT="$PWD/target/nested-counts.json" target/nested-get
+LIYANA_COUNT_MEMORY_OUTPUT="$PWD/target/nested-counts.json" target/nested-get
 ```
 
 The program prints 42. On the measured revision the conservative build

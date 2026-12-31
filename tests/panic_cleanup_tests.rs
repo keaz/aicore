@@ -62,7 +62,7 @@ fn run_program(source: &str) -> Output {
         .arg(&file)
         .arg("--check-leaks")
         .current_dir(dir.path())
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }

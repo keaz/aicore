@@ -842,9 +842,11 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
         ));
     }
     if dep_context.lockfile_used {
+        let lock = lockfile_path(&project_root);
         lines.push(format!(
-            "lock={}",
-            sha256_file(&lockfile_path(&project_root))?
+            "lock:{}={}",
+            normalize_path(&lock),
+            sha256_file(&lock)?
         ));
     }
     // Offline builds may load a locked copy instead of the source directory.

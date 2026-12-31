@@ -457,8 +457,8 @@ fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{
     let out = Command::new(support::liyana())
         .args(["run", "main.aic"])
         .current_dir(folder.path())
-        .env("AIC_STD_ROOT", &copy)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_STD_ROOT", &copy)
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic");
     let printed = stdout(&out);

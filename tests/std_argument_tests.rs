@@ -137,7 +137,7 @@ fn run(source: &str) -> String {
     let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic");
     let stderr = String::from_utf8_lossy(&output.stderr);

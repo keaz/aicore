@@ -274,7 +274,7 @@ programs that move, share, borrow and change values, some of them with panics. S
 and how to work with a failure.
 
 `make proofs-check` looks for a wrong proof. It builds each example, and some random
-programs (`scripts/ci/proof-fuzz.py`), with `AIC_CHECK_PROOFS=1`. Then a program keeps
+programs (`scripts/ci/proof-fuzz.py`), with `LIYANA_CHECK_PROOFS=1`. Then a program keeps
 all checks, also those that a normal build leaves out, and it knows which of them the
 compiler proves. When a proved one fails, the program ends with `AICore compiler error:
 a proof is wrong at FILE:LINE`, and `catch` does not stop this. This is a defect of the
@@ -283,7 +283,7 @@ each example with a normal build, and runs the execution tests and more random
 programs. No workflow runs it yet, so start it after a change of the proofs. The variable works for `liyana build`, `aic
 run` and `liyana test`, and only for programs, not for libraries. It has one limit: when a
 call of an `async` function breaks a `requires` clause, the message does not say whether
-the call was proved. `AIC_CHECK_PROOFS=wrong` says that each place is proved. Use it to
+the call was proved. `LIYANA_CHECK_PROOFS=wrong` says that each place is proved. Use it to
 test the gate itself: then each check that fails is reported.
 
 `make checks-gate` compares the places that the compiler proves in the examples and in

@@ -136,7 +136,7 @@ fn main() -> Int effects { io } capabilities { io } {
 | `InvalidType(path)` | The JSON has another kind, or the number does not fit into the type. |
 | `InvalidNumber(path)` | An integer has a fraction or is too large for 64 bits (128 for `Int128` and `UInt128`), or a float is out of range. |
 | `UnknownVariant(path, text)` | No variant has the name. The text names it and the variants: `unknown variant 'Cirle', expected 'Circle' or 'Square'`. |
-| `InvalidInput(path)` | The `invariant` of a struct or the condition of a type is false, a key is in an object twice, or the value is nested deeper than 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`). |
+| `InvalidInput(path)` | The `invariant` of a struct or the condition of a type is false, a key is in an object twice, or the value is nested deeper than 128 levels (`LIYANA_RT_LIMIT_JSON_DEPTH`). |
 
 - **The path says where the error is.** It has the names of the text:
 

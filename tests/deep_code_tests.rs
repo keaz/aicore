@@ -58,7 +58,10 @@ fn finish(mut child: Child, what: &str) -> Ran {
 fn aic(folder: &Path, args: &[&str]) -> Ran {
     let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
-    command.env("AIC_STD_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/std"));
+    command.env(
+        "LIYANA_STD_ROOT",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/std"),
+    );
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     finish(command.spawn().expect("start aic"), &args.join(" "))
@@ -442,7 +445,10 @@ fn the_language_server_goes_on_after_deep_code() {
 
     let mut server = Command::new(support::liyana());
     server.arg("lsp").current_dir(folder.path());
-    server.env("AIC_STD_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/std"));
+    server.env(
+        "LIYANA_STD_ROOT",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/std"),
+    );
     server
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

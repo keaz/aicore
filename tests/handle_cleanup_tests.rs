@@ -119,7 +119,7 @@ fn assert_net_output(source: &str, expected: &str) {
 }
 
 /// Writes the program and the module `std.probe`, and returns the path of the program. The
-/// compiler finds the module when `AIC_STD_ROOT` names the folder `std` in `dir`.
+/// compiler finds the module when `LIYANA_STD_ROOT` names the folder `std` in `dir`.
 fn write_program(dir: &Path, source: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("std")).expect("make std");
     let probe = format!("{PROBE}{}", tls_files(dir));
@@ -144,8 +144,8 @@ fn assert_program_with(dir: &Path, source: &str, expected: &str, variables: &[(&
         .arg(&file)
         .arg("--check-leaks")
         .current_dir(dir)
-        .env("AIC_STD_ROOT", dir.join("std"))
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_STD_ROOT", dir.join("std"))
+        .env("LIYANA_LEAK_TRACE", "1")
         .envs(variables.iter().copied())
         .output()
         .expect("run aic");
@@ -1185,7 +1185,7 @@ fn main() -> Int effects { io, proc, env, time, panic } capabilities { io, proc,
     );
     let dir = tempdir().expect("tempdir");
     let expected = "false; exit 3; true; unknown; exit 137; true; unknown; 0";
-    let limit = [("AIC_RT_LIMIT_PROC_HANDLES", "4")];
+    let limit = [("LIYANA_RT_LIMIT_PROC_HANDLES", "4")];
     assert_program_with(dir.path(), &source, expected, &limit);
 }
 
@@ -2830,7 +2830,7 @@ fn ends_with(source: &str, message: &str) {
     let dir = tempdir().expect("tempdir");
     let file = write_program(dir.path(), source);
     let output = Command::new(support::liyana())
-        .env("AIC_STD_ROOT", dir.path().join("std"))
+        .env("LIYANA_STD_ROOT", dir.path().join("std"))
         .arg("run")
         .arg(&file)
         .output()
@@ -2981,7 +2981,7 @@ fn reported_handles(dir: &Path, source: &str) -> serde_json::Value {
     let file = write_program(dir, &format!("{NET_PRELUDE}{source}"));
     let output = Command::new(support::liyana())
         .current_dir(dir)
-        .env("AIC_STD_ROOT", dir.join("std"))
+        .env("LIYANA_STD_ROOT", dir.join("std"))
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

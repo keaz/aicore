@@ -70,7 +70,7 @@ fn build_compiler_mode_fallback_uses_rust_reference_path() {
             "--manifest",
             &manifest_arg,
         ],
-        "AIC_COMPILER_MODE",
+        "LIYANA_COMPILER_MODE",
         "fallback",
     );
     assert_eq!(
@@ -95,7 +95,7 @@ fn a_removed_compiler_mode_gives_an_error_that_names_the_record() {
     let output_arg = output.to_string_lossy().to_string();
     let hello = ["build", "examples/e5/hello_int.aic", "-o", &output_arg];
     let with_option = |mode: &str| run_aic(&[&hello[..], &["--compiler-mode", mode]].concat());
-    let with_variable = |mode: &str| run_aic_with_env(&hello, "AIC_COMPILER_MODE", mode);
+    let with_variable = |mode: &str| run_aic_with_env(&hello, "LIYANA_COMPILER_MODE", mode);
 
     for mode in ["selfhost", "supported", "default", "experimental"] {
         for result in [with_option(mode), with_variable(mode)] {
@@ -119,7 +119,7 @@ fn a_removed_compiler_mode_gives_an_error_that_names_the_record() {
     // The option wins, and an empty variable is no mode.
     let result = run_aic_with_env(
         &[&hello[..], &["--compiler-mode", "reference"]].concat(),
-        "AIC_COMPILER_MODE",
+        "LIYANA_COMPILER_MODE",
         "supported",
     );
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -563,7 +563,7 @@ fn a_policy_that_denies_something_refuses_c_code() {
             .arg("run")
             .args(args)
             .current_dir(dir.path())
-            .env("AIC_STD_ROOT", repo_root().join("std"))
+            .env("LIYANA_STD_ROOT", repo_root().join("std"))
             .output()
             .expect("run aic")
     };
@@ -662,8 +662,8 @@ fn telemetry_trace_id_correlates_runtime_violation_and_event_log() {
             &policy_arg,
         ],
         &[
-            ("AIC_TRACE_ID", trace_id),
-            ("AIC_TELEMETRY_PATH", telemetry_arg.as_str()),
+            ("LIYANA_TRACE_ID", trace_id),
+            ("LIYANA_TELEMETRY_PATH", telemetry_arg.as_str()),
         ],
     );
     assert_eq!(out.status.code(), Some(0), "stderr={:?}", out.stderr);

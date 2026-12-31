@@ -103,7 +103,7 @@ Session lock symbol file segments stay project-relative by design, but still use
 
 ## Search for Sources
 
-A command that gets a folder, or looks through a project, skips the files and folders whose names begin with a point, for example `.git`, `.aic-cache` and `src/._main.aic`. macOS writes files such as `._main.aic` next to the others on a drive with exFAT and into a tar archive. They have no text.
+A command that gets a folder, or looks through a project, skips the files and folders whose names begin with a point, for example `.git`, `.liyana-cache` and `src/._main.aic`. macOS writes files such as `._main.aic` next to the others on a drive with exFAT and into a tar archive. They have no text.
 
 A file or folder that the command line names is used all the same: `liyana check .notes/try.aic`, `liyana fmt .notes`.
 
@@ -132,7 +132,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 - `liyana check`
 - `liyana diag`
 - `liyana explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `remediation`, `spec_refs`, `examples`)
-- `liyana fmt [file or folder] [--check]` (a folder means each `.aic` file below it, without `.aic`, `.aic-cache`, `target` and other generated folders; `--check` writes `format check failed: <path>` to stderr for each file that would change and exits `1`; a path that cannot be used gives `cannot format <path>: <reason>` and exit code `2`)
+- `liyana fmt [file or folder] [--check]` (a folder means each `.aic` file below it, without `.aic`, `.liyana-cache`, `target` and other generated folders; `--check` writes `format check failed: <path>` to stderr for each file that would change and exits `1`; a path that cannot be used gives `cannot format <path>: <reason>` and exit code `2`)
 - `liyana ir`
 - `liyana impact`
 - `liyana suggest-effects`
@@ -264,9 +264,9 @@ Stable `session` flags include:
 Stable `lock` flags include:
 
 - `[path]` (a project or a workspace; default: the current folder)
-- `--offline` (ask no git repository: take the commits from the old `aic.lock` and the files from the cache)
+- `--offline` (ask no git repository: take the commits from the old `liyana.lock` and the files from the cache)
 
-`liyana lock` asks the repositories of the [packages from git](package-workflow.md#packages-from-git) for their tags. The commands that load a program get a commit of `aic.lock` that the cache does not have, and with `--offline` they end with `E2108`. A line on standard error names the package before a fetch. The cache is `packages/git` in `AIC_HOME`, or in `~/.aic`.
+`liyana lock` asks the repositories of the [packages from git](package-workflow.md#packages-from-git) for their tags. The commands that load a program get a commit of `liyana.lock` that the cache does not have, and with `--offline` they end with `E2108`. A line on standard error names the package before a fetch. The cache is `packages/git` in `LIYANA_HOME`, or in `~/.liyana`.
 
 Stable `validate-call` flags include:
 
@@ -307,18 +307,18 @@ and macOS).
 
 Temporary folders: `run`, `build`, `test`, `patch`, `session merge` and the daemon write
 their temporary files to a folder `aicore-<command>-...` in the system's temporary folder
-(`TMPDIR`). The test runners use `.aic-cache/harness/` when the tests belong to a package.
+(`TMPDIR`). The test runners use `.liyana-cache/harness/` when the tests belong to a package.
 The command removes its folder when it ends: after success, after an error, and when it is
 stopped by Ctrl-C, a signal or a time limit (Linux and macOS). Nothing needs the folder
 later. Debug information is in the output of `build` or next to it.
 
 Environment toggles:
 
-- `AIC_LEAK_TRACE=1` lists the live blocks and `AIC_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
-- `AIC_RUN_ASAN=1` enables the same ASan path as `--asan`.
-- `AIC_COUNT_MEMORY_OUTPUT=<FILE>` is the file for the report of a program from `liyana build --count-memory`. `liyana run` sets it itself.
-- `AIC_ASAN=1` enables ASan for direct `liyana build`/codegen compile paths, and `AIC_TSAN=1` enables ThreadSanitizer there.
-- `AIC_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.aic-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
+- `LIYANA_LEAK_TRACE=1` lists the live blocks and `LIYANA_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
+- `LIYANA_RUN_ASAN=1` enables the same ASan path as `--asan`.
+- `LIYANA_COUNT_MEMORY_OUTPUT=<FILE>` is the file for the report of a program from `liyana build --count-memory`. `liyana run` sets it itself.
+- `LIYANA_ASAN=1` enables ASan for direct `liyana build`/codegen compile paths, and `LIYANA_TSAN=1` enables ThreadSanitizer there.
+- `LIYANA_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.liyana-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
 
 Stable `pkg` flags include:
 
@@ -342,7 +342,7 @@ Stable `build` flags include:
 
 `liyana build` prints the warnings of the program to the standard error, and `built <path>` to the standard output. `liyana run` prints no warnings, because the standard error belongs to the program: use `liyana check` for them.
 
-`--compiler-mode reference` names the Rust compiler, which builds every program, also without the option. `fallback` is an older name for it. The environment variable `AIC_COMPILER_MODE` has the same values, and the option wins. For each other value the exit code is `2`. For a mode that was removed, such as `selfhost`, the error names [the record](selfhost/port-decision.md).
+`--compiler-mode reference` names the Rust compiler, which builds every program, also without the option. `fallback` is an older name for it. The environment variable `LIYANA_COMPILER_MODE` has the same values, and the option wins. For each other value the exit code is `2`. For a mode that was removed, such as `selfhost`, the error names [the record](selfhost/port-decision.md).
 
 Stable `debug` flags include:
 
@@ -397,7 +397,7 @@ Time limit:
   `the test did not end within 60s and was stopped`. For a property test it has the values too; the
   runner does not look for smaller ones. For a fixture it shows the start of the standard error, and
   of the standard output as far as the program has sent it. The text of attribute and property tests
-  stays inside of the program (`AIC_TEST_IO_CAPTURE`), so it is lost.
+  stays inside of the program (`LIYANA_TEST_IO_CAPTURE`), so it is lost.
 - A test that writes more than 64 MiB to one of its outputs is stopped and fails too, also one with
   `#[should_panic]`. `details` says `the test wrote more than 64 MiB and was stopped` and shows the
   start of the text for all kinds of tests. Text that a test takes out with `mock_writer_take` does
@@ -707,7 +707,7 @@ A declared effect of the target is a dependency with the relation `effect`, and 
 
 When the project has no such function, the target is looked up in `std`: `map.close_map` and `std.map.close_map` both work, also without a project.
 
-`--project` is a folder or a file. A folder without `aic.toml` works too: the report then uses the `.aic` files in it.
+`--project` is a folder or a file. A folder without `liyana.toml` works too: the report then uses the `.aic` files in it.
 
 Functions of two modules can have one name, and each has its own dependencies and callers. For the program of the project, the type checker says which function a call means. For a file that the program does not load, the name of the call and the imports of the file say it, with these limits:
 
@@ -738,7 +738,7 @@ liyana context --project examples/e7/context_query --for function process_user -
 
 Two more fields are about the whole answer:
 
-- `revision`: a digest of all files that the answer depends on: the sources of the project, the files of the program with those of packages and of `std`, `aic.toml`, `aic.lock` and `aic.workspace.toml`
+- `revision`: a digest of all files that the answer depends on: the sources of the project, the files of the program with those of packages and of `std`, `liyana.toml`, `liyana.lock` and `liyana.workspace.toml`
 - `skipped_files[]`: files with errors, as in `liyana query`. Their functions are in no section and in no `total`, so callers can be missing even when `complete` is `true`. The field is missing when there are none, and in the answer for a cursor. The text output names three of them
 
 `--cursor <next_cursor>` gives the next page. Repeat the target, `--depth` and `--project`:
@@ -1016,7 +1016,7 @@ JSON payloads:
 
 Checkpoint behavior:
 
-- snapshots include deterministic project inputs under the resolved project root: `aic.toml`, `aic.lock`, and `*.aic`
+- snapshots include deterministic project inputs under the resolved project root: `liyana.toml`, `liyana.lock`, and `*.aic`
 - metadata is versioned with `schema_version = 1`; readers reject unknown future versions
 - snapshot manifests and per-file SHA256 hashes are validated before diff/restore proceeds
 - restore uses staged temp files plus rollback of backed-up originals so validation failures never partially rewrite the workspace
@@ -1084,7 +1084,7 @@ JSON payloads:
 
 Session behavior:
 
-- session registry state is persisted under `.aic-sessions/state.json` inside the resolved project root
+- session registry state is persisted under `.liyana-sessions/state.json` inside the resolved project root
 - session ids are deterministic (`sess-0001`, `sess-0002`, ...)
 - lock ownership is exclusive per resolved symbol key; active conflicting acquisitions return `ok: false` with `denied_by`
 - expired leases are reclaimable deterministically; successful reclaims surface `reclaimed_from`
@@ -1116,7 +1116,7 @@ Per-function fields (deterministic ordering by function name):
 Check mode:
 
 - `--check` enables threshold gating.
-- Thresholds are loaded from nearest `aic.toml` `[metrics]` section.
+- Thresholds are loaded from nearest `liyana.toml` `[metrics]` section.
 - `--max-cyclomatic` overrides configured `max_cyclomatic`.
 - Exit code is non-zero when any threshold violation is present.
 
@@ -1267,7 +1267,7 @@ It compares a change with a commit. [The guide](agent-tooling/commands/aic-revie
 
 ## Diagnostics output modes
 
-The input is a file, or a directory with `aic.toml`. A directory has the diagnostics of the main file and of each other file under `src`, also of those that `main` does not import. Without an argument it is the working directory. See [Modules](reference/modules.md#semantics-and-rules).
+The input is a file, or a directory with `liyana.toml`. A directory has the diagnostics of the main file and of each other file under `src`, also of those that `main` does not import. Without an argument it is the working directory. See [Modules](reference/modules.md#semantics-and-rules).
 
 `liyana check` and `liyana diag` expose stable output modes:
 
@@ -1285,7 +1285,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 `--json`, `--sarif`, and `--show-holes` are mutually exclusive for `liyana check`.
 
-`liyana check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `liyana check` refuses. It also asks about each operation that `--show-checks` calls open, and answers with notes only: `E4029` has arguments that stop the program there, and `E4005` can have a proposed `ensures` clause (see "Input that breaks an operation" there). In a project it keeps the answers of `z3` in `.aic-cache/solver/`; this changes no output.
+`liyana check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `liyana check` refuses. It also asks about each operation that `--show-checks` calls open, and answers with notes only: `E4029` has arguments that stop the program there, and `E4005` can have a proposed `ensures` clause (see "Input that breaks an operation" there). In a project it keeps the answers of `z3` in `.liyana-cache/solver/`; this changes no output.
 
 `liyana check` and `liyana diag` also run the functions of the package that have no effects, with a few small arguments (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)). They report the errors `E4026`, `E4027` and `E4028`. `liyana build`, `liyana run` and the editor do not do this. The limits are numbers of steps, so the result is the same on each computer.
 
@@ -1338,7 +1338,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 - `--show-checks=all` also lists the places with a proof.
 - Text: some lines for each place, and at the end the numbers for each kind.
 - `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out`, `setting` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `relies_on`, `reason`, `missing`, `known` and `has_check`. The `answer` is `proved`, `not_reached`, `proved_with_invariant`, `counter`, `accepted` or `open`. A place with `proved_with_invariant` has the structs of the proof in `relies_on`, and `counts` keeps it apart from `proved`. `has_check` says for an `overflow` whether the program tests it there, and a place of another kind does not have it. `without_check` in `counts` is the number of places where it does not, and these places are in the other numbers too. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
-- `setting` is `null` without `[checks] panic` in `aic.toml`. With it, `panic` is `warn` or `deny`, `is_program` says whether a proof with an invariant is enough, `refused` is the number of places that `deny` does not allow, and `dependencies_that_can_stop` has the packages without `panic = "deny"`.
+- `setting` is `null` without `[checks] panic` in `liyana.toml`. With it, `panic` is `warn` or `deny`, `is_program` says whether a proof with an invariant is enough, `refused` is the number of places that `deny` does not allow, and `dependencies_that_can_stop` has the packages without `panic = "deny"`.
 - The exit code is `1` when the program has errors (`programs` is `null`), or when `refused` is not 0. In this case the list has the places, and there is no `E4021`. Other open places are no error.
 - With `--report-shares`, `--report-ownership`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
@@ -1415,12 +1415,12 @@ Agent tooling references:
 
 | Command | Files |
 |---|---|
-| `liyana build` | the output, and a copy of it in `.aic/artifacts/` next to it |
+| `liyana build` | the output, and a copy of it in `.liyana/artifacts/` next to it |
 | `liyana build --manifest <path>` | also the manifest: the hash of the output, and its paths from the folder of the manifest |
-| `liyana test` | `test_results.json` and `replay/` in `.aic-cache/test/` of the project; outside a project, in the folder of the tests |
+| `liyana test` | `test_results.json` and `replay/` in `.liyana-cache/test/` of the project; outside a project, in the folder of the tests |
 | `liyana test --output-dir <DIR>` | the same files in `<DIR>`, for CI |
 
-`.aic/` and `.aic-cache/test/` hide themselves from git with a `.gitignore` of their own. `liyana init` writes a `.gitignore` for the project too, with a line for the default output `main`.
+`.liyana/` and `.liyana-cache/test/` hide themselves from git with a `.gitignore` of their own. `liyana init` writes a `.gitignore` for the project too, with a line for the default output `main`.
 
 `test_results.json` has the report of `liyana test --json` for the last run, in each mode. Its paths start at the root of the project; the report on stdout has the paths as you wrote them.
 
@@ -1429,13 +1429,13 @@ Agent tooling references:
 `clang` needs most of the time of a build. So `liyana` keeps the object files that `clang` made, and uses them again when nothing changed. One cache serves all projects of the user. This holds for all commands that build a program: `build`, `run`, `test`, `bench`, `profile` and the daemon.
 
 - **What decides.** `liyana` checks the program and makes its code in each build. It uses an object again only when `clang` would read the same code with the same options, the same C runtime and headers, the same version of `clang` and `liyana`, and the same variables such as `CPATH`. So there is no list of dependencies, and a changed interface, generic function or contract cannot be missed. The linker runs in each build and reads the C code and the libraries of the program anew. In a release build, the object of the program has [parts of the C runtime](llvm-backend.md#optimization-across-the-c-runtime) in it, so a change of the runtime or of its headers makes both again.
-- **Place.** `~/.aic/cache/build`, or `cache/build` in `AIC_HOME`. `AIC_BUILD_CACHE=<folder>` names another folder, and `AIC_BUILD_CACHE=off` switches the cache off. Only the user can read the folder. A compiler that runs from its build folder keeps the cache there.
-- **Size.** At most 1 GB, or `AIC_BUILD_CACHE_MB=<number>`. When it is full, the objects with the oldest use go first. A build looks at the size at most once in a minute, so the cache can be larger for a short time.
+- **Place.** `~/.liyana/cache/build`, or `cache/build` in `LIYANA_HOME`. `LIYANA_BUILD_CACHE=<folder>` names another folder, and `LIYANA_BUILD_CACHE=off` switches the cache off. Only the user can read the folder. A compiler that runs from its build folder keeps the cache there.
+- **Size.** At most 1 GB, or `LIYANA_BUILD_CACHE_MB=<number>`. When it is full, the objects with the oldest use go first. A build looks at the size at most once in a minute, so the cache can be larger for a short time.
 - **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `liyana` says so in one line and makes all objects again.
-- **Large programs.** A program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). This holds for debug builds, `--debug-info` and `--release`. `clang` runs for several objects at a time: one for each processor, or at most `AIC_BUILD_JOBS=<number>`.
+- **Large programs.** A program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). This holds for debug builds, `--debug-info` and `--release`. `clang` runs for several objects at a time: one for each processor, or at most `LIYANA_BUILD_JOBS=<number>`.
 - **What stays slow.** With `--release`, `clang` optimizes the whole program after each change, and only the machine code comes from the cache. For a program with 44,000 lines, a build after a change of one function needs about 20 seconds with `--release`, and 6 to 8 seconds in a debug build with or without `--debug-info`.
-- **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `liyana` does not notice when the content of such a file changes. `AIC_BUILD_CACHE=off liyana build main.aic` builds once without the cache, and `liyana cache clear` removes the old objects for all later builds.
-- **Scripts.** When `AIC_CLANG` names a script, there is no cache, because nobody knows what the script does.
+- **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `liyana` does not notice when the content of such a file changes. `LIYANA_BUILD_CACHE=off liyana build main.aic` builds once without the cache, and `liyana cache clear` removes the old objects for all later builds.
+- **Scripts.** When `LIYANA_CLANG` names a script, there is no cache, because nobody knows what the script does.
 
 `liyana cache` prints the folder and the size, and `liyana cache clear` removes all objects. The only case that needs this is a changed file that the cache does not see.
 
@@ -1449,7 +1449,7 @@ Earlier versions wrote these files where git sees them. You can delete `build.js
 |---|---|
 | `build.json` in the current folder after each `liyana build` | only with `--manifest build.json` |
 | paths in the manifest as in the command line | paths from the folder of the manifest |
-| `test_results.json` in the folder of the tests, after a run with attribute or property tests | `.aic-cache/test/test_results.json` of the project after each run, or `<DIR>/test_results.json` with `--output-dir <DIR>` |
+| `test_results.json` in the folder of the tests, after a run with attribute or property tests | `.liyana-cache/test/test_results.json` of the project after each run, or `<DIR>/test_results.json` with `--output-dir <DIR>` |
 | `.aic-replay/<id>.json`, schema `aic-test-replay-v1` | `replay/<id>.json` next to the results, schema `aic-test-replay-v2`. Run the tests again for a new file. |
 | other values in a property test for another way to write the path | the same values, so the values of a given seed changed once |
 

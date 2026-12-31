@@ -36,7 +36,7 @@ python3 scripts/release/release_ops.py policy
 ## Response Workflow
 
 1. Detect and classify severity.
-2. Capture telemetry and trace ids (`AIC_TRACE_ID`, `AIC_TELEMETRY_PATH`).
+2. Capture telemetry and trace ids (`LIYANA_TRACE_ID`, `LIYANA_TELEMETRY_PATH`).
 3. Publish no release until the problem is clear.
 4. Reproduce with deterministic commands:
    - `make security-audit`

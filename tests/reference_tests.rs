@@ -937,7 +937,7 @@ fn aic_run(source: &str, args: &[&str]) -> Output {
         .arg("--check-leaks")
         .arg("--")
         .args(args)
-        .env("AIC_LEAK_STATS", "1")
+        .env("LIYANA_LEAK_STATS", "1")
         .output()
         .expect("run aic")
 }

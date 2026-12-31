@@ -16,22 +16,23 @@ A folder check keeps the full syntax of the files it reaches, keyed by canonical
 
 `src/package_workflow.rs`:
 
-- `src/package_workflow/manifest.rs` parses `aic.toml` and `aic.workspace.toml`. `lines` is the only reader of their text; it knows strings and comments, and gives the position of each part. Add a new key to `SECTIONS` there: a key that is not in it gets the warning `E2129`.
+- `src/package_workflow/manifest.rs` parses `liyana.toml` and `liyana.workspace.toml`. `lines` is the only reader of their text; it knows strings and comments, and gives the position of each part. Add a new key to `SECTIONS` there: a key that is not in it gets the warning `E2129`.
 - An error that the user has to fix in one of these files or in the lockfile is a `DiagnosticError` in the `anyhow::Error`. `LoadRequest::load_entry` makes a load result of it, so `--json` and the language server have it. `main` prints it for the other commands and ends with exit code 1. Every other error is an `internal error` with exit code 3.
-- Generates deterministic `aic.lock` via `liyana lock`.
-- `src/package_workflow/walk.rs` goes from the project to all of its packages. It finds two versions of one package (`E2132`), for folders too, and keeps the way to each package. `Purpose::Lock` may ask repositories for tags; `Purpose::Use` takes the commits from `aic.lock`.
-- `src/package_git.rs` has the cache of the packages from git (`<AIC_HOME>/packages/git/<commit>`). It writes into a scratch folder and renames it at the end, so an entry is always complete. `checksum` in the entry finds a damaged one, which is fetched again.
-- `src/package_git/repository.rs` is the only place that runs `git`. Every call goes through `Repository::git`, which allows only the transports `https`, `ssh` and `file`, and turns off hooks and questions. Put `--` before an address. There is no checkout: `liyana` reads the objects and writes the files itself. `src/package_git/address.rs` checks addresses, tags and commits before `git` gets them, also those of `aic.lock`.
+- Generates deterministic `liyana.lock` via `liyana lock`.
+- `src/package_workflow/walk.rs` goes from the project to all of its packages. It finds two versions of one package (`E2132`), for folders too, and keeps the way to each package. `Purpose::Lock` may ask repositories for tags; `Purpose::Use` takes the commits from `liyana.lock`.
+- `src/package_git.rs` has the cache of the packages from git (`<LIYANA_HOME>/packages/git/<commit>`). It writes into a scratch folder and renames it at the end, so an entry is always complete. `checksum` in the entry finds a damaged one, which is fetched again.
+- `src/package_git/repository.rs` is the only place that runs `git`. Every call goes through `Repository::git`, which allows only the transports `https`, `ssh` and `file`, and turns off hooks and questions. Put `--` before an address. There is no checkout: `liyana` reads the objects and writes the files itself. `src/package_git/address.rs` checks addresses, tags and commits before `git` gets them, also those of `liyana.lock`.
 - Lockfile entries include dependency name, resolved path, checksum, resolved version (when available), and source provenance (when available).
 - Build/check/run consume lockfile through package loader when present.
-- `liyana pkg install` changes the manifest with `with_dependencies` in `src/package_registry.rs`: only the values of the installed packages, at their positions. Do not write a path of this computer into `aic.toml` or `aic.lock`; `source_provenance` has the name of the registry (`ResolvedRegistry::portable_name`).
+- `liyana pkg install` changes the manifest with `with_dependencies` in `src/package_registry.rs`: only the values of the installed packages, at their positions. Do not write a path of this computer into `liyana.toml` or `liyana.lock`; `source_provenance` has the name of the registry (`ResolvedRegistry::portable_name`).
 
 Diagnostics:
 
 - `E2132`-`E2134`: two versions of a package, a tag that moved, a repository that gives no package.
-- `E2106`: lockfile drift (`aic.toml` vs `aic.lock`).
-- `E2128`: a line of `aic.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `aic = "..."` in `[package]` does not have this version of `liyana`.
+- `E2106`: lockfile drift (`liyana.toml` vs `liyana.lock`).
+- `E2128`: a line of `liyana.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `liyana = "..."` in `[package]` does not have this version of `liyana`.
 - `E2135`-`E2137`: `language = 1` and `unstable = [..]` in `[package]`. `src/language.rs` has the newest number, and `is_promised` says if the rules of version 1.0 hold. It takes the version of `liyana`, so tests check both sides (`parse_manifest_for`). No part of the compiler asks for the number: add this with the second one ([ADR 0005](../../adr/0005-language-versions.md)).
+- `E2138`: `liyana.toml` next to `aic.toml`, and the same for the other files. `ProjectFile` in `src/project_files.rs` has the names of all files and folders of a project; ask it, and write no name in another place. `check_names` runs where a command reads the file.
 - `E2107`: a dependency without its folder. `Walk` in `src/package_workflow/walk.rs` collects these errors in `LockedPackages::problems`; `liyana lock` stops at the first one, and the other commands go on with the packages that are there.
 - `E2131`: the input of a command is not there. `load` in `src/package_loader.rs` reports it for a program; `input_of` in `src/main.rs` names the commands that check their path with `check_input` first. The daemon has `file_not_found` for it.
 
@@ -55,7 +56,7 @@ Diagnostics:
   - extern declarations lower to wrapper functions + raw native symbol declarations
   - backend emits `E5024` for unsupported extern ABI/lowering mismatches
 - Manifest native linkage:
-  - `aic.toml` `[native]` fields: `libs`, `search_paths` (or `search`), `objects`
+  - `liyana.toml` `[native]` fields: `libs`, `search_paths` (or `search`), `objects`
   - CLI build/run resolves relative paths from project root and passes `-L`, `-l`, and object paths to the linker
 
 Implementation and test references:
@@ -74,10 +75,10 @@ Implementation and test references:
   - `signature_alg`
   - `signature_key_id`
 - Publish signing:
-  - if `AIC_PKG_SIGNING_KEY` is set, publish emits deterministic HMAC-SHA256 signatures over `package/version/checksum`.
-  - key id uses `AIC_PKG_SIGNING_KEY_ID` (default `default`).
+  - if `LIYANA_PKG_SIGNING_KEY` is set, publish emits deterministic HMAC-SHA256 signatures over `package/version/checksum`.
+  - key id uses `LIYANA_PKG_SIGNING_KEY_ID` (default `default`).
 - Install trust policy:
-  - policy config is per registry entry (`aic.registry.json -> registries.<alias>.trust`).
+  - policy config is per registry entry (`liyana.registry.json -> registries.<alias>.trust`).
   - supports:
     - `default`: `allow` or `deny`
     - `allow`: package patterns (`prefix*` or exact)
@@ -102,17 +103,17 @@ Implementation and test references:
 `src/package_workflow.rs` now models workspace package graphs, shared lockfiles, and deterministic build ordering.
 
 - Workspace root manifest:
-  - `aic.workspace.toml` with `[workspace].members = [ ... ]`
+  - `liyana.workspace.toml` with `[workspace].members = [ ... ]`
 - Deterministic graph/order:
   - workspace package dependencies are inferred from member manifests
   - build order is topological with lexical tie-breaks for determinism
 - Shared lockfile:
-  - `liyana lock` on a workspace root (or a member package) writes one shared `aic.lock` at workspace root
+  - `liyana lock` on a workspace root (or a member package) writes one shared `liyana.lock` at workspace root
   - lockfile includes per-member dependency path metadata for scoped resolution
 - Workspace diagnostics:
   - `E2125`: invalid workspace manifest/member metadata
   - `E2126`: workspace package dependency cycle
-  - `E2127`: a loaded module comes from a `std` that is not the one of the compiler. It is an error for the shared `std` and a warning for the other places (`OtherStd::is_error`). `src/build.rs` puts the files of `std/` into the binary (`STD_FILES` in `src/toolchain.rs`). It takes each source ending, and `src/std_inventory.rs` ends the build when a file has another module than its name says, or when two files are one module. It also adds the path of the build folder (`AIC_BUILD_FOLDER`). `Places` in `src/toolchain.rs` has the folders in their order, and none of them belongs to a project. The rest of the compiler tells `std` by the name of a module, so `is_under_std_root` in the loader is the only guard: every other file with `module std.*;` is `E1314`. `check_std` also warns about a file of the project or of a package with the name of a module of `std`. The order of the folders is this: a compiler outside of its build folder is an installed one, which uses the shared `std` and writes it when it is missing. A compiler in a build folder of `cargo` never uses the shared one: when its source folder is gone (`Places::lost`), an import of `std` fails with the reason. `liyana setup` replaces it, and `check_std` in `src/package_loader.rs` compares the files. A copy of the compiler outside of the build folder counts as installed, so a gate that runs one sets `AIC_STD_ROOT`; a test for the installed compiler sets `AIC_HOME` to a temporary folder
+  - `E2127`: a loaded module comes from a `std` that is not the one of the compiler. It is an error for the shared `std` and a warning for the other places (`OtherStd::is_error`). `src/build.rs` puts the files of `std/` into the binary (`STD_FILES` in `src/toolchain.rs`). It takes each source ending, and `src/std_inventory.rs` ends the build when a file has another module than its name says, or when two files are one module. It also adds the path of the build folder (`LIYANA_BUILD_FOLDER`). `Places` in `src/toolchain.rs` has the folders in their order, and none of them belongs to a project. The rest of the compiler tells `std` by the name of a module, so `is_under_std_root` in the loader is the only guard: every other file with `module std.*;` is `E1314`. `check_std` also warns about a file of the project or of a package with the name of a module of `std`. The order of the folders is this: a compiler outside of its build folder is an installed one, which uses the shared `std` and writes it when it is missing. A compiler in a build folder of `cargo` never uses the shared one: when its source folder is gone (`Places::lost`), an import of `std` fails with the reason. `liyana setup` replaces it, and `check_std` in `src/package_loader.rs` compares the files. A copy of the compiler outside of the build folder counts as installed, so a gate that runs one sets `LIYANA_STD_ROOT`; a test for the installed compiler sets `LIYANA_HOME` to a temporary folder
 - CLI integration:
   - `liyana check <workspace-root>` runs all members in deterministic order
   - `liyana build <workspace-root>` emits artifacts to `target/workspace/<package>/`
@@ -155,10 +156,10 @@ Validation hooks:
 
 `src/package_workflow.rs`:
 
-- Computes deterministic package checksum from `aic.toml` + `.aic` files.
+- Computes deterministic package checksum from `liyana.toml` + `.aic` files.
 - Verifies dependency checksums before compilation.
-- Maintains `.aic-cache/` copies for offline builds.
-- `is_part_of_package` says which entries of a package folder count. The checksum, `liyana pkg publish`, `liyana pkg install` and the cache all ask it, because the checksum of a copy has to be the checksum of the source. `liyana coverage`, `liyana checkpoint` and `liyana migrate` ask it too. A command that reads all sources of a project calls `collect_project_sources`, which asks it for each entry: `liyana test`, `liyana symbols`, `liyana context`, `liyana synthesize` and the language server do. Add a new folder of `liyana` there, and do not write a second list. A file that `liyana build` wrote does not count either: `is_build_output` finds its copy in `.aic/artifacts/` by the hash of the content.
+- Maintains `.liyana-cache/` copies for offline builds.
+- `is_part_of_package` says which entries of a package folder count. The checksum, `liyana pkg publish`, `liyana pkg install` and the cache all ask it, because the checksum of a copy has to be the checksum of the source. `liyana coverage`, `liyana checkpoint` and `liyana migrate` ask it too. A command that reads all sources of a project calls `collect_project_sources`, which asks it for each entry: `liyana test`, `liyana symbols`, `liyana context`, `liyana synthesize` and the language server do. Add a new folder of `liyana` there, and do not write a second list. A file that `liyana build` wrote does not count either: `is_build_output` finds its copy in `.liyana/artifacts/` by the hash of the content.
 - Supports offline mode via CLI flag `--offline` on check/build/run/ir/diag.
 
 Diagnostics:

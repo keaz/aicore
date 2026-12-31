@@ -2,7 +2,7 @@
 //!
 //! In [`LENGTHS`], each place in a function `yes_..` is proved, and one place in a
 //! function `no_..` is open. `the_proofs_are_right_in_a_run` runs the program with
-//! `AIC_CHECK_PROOFS=1`, so a wrong proof in it stops the program.
+//! `LIYANA_CHECK_PROOFS=1`, so a wrong proof in it stops the program.
 
 mod support;
 
@@ -797,7 +797,7 @@ const QUESTIONS: usize = 27;
 
 /// A function that divides by zero for the question `ask` when `number` is the length of `v`,
 /// the length of `s` or 0, plus a small number. Where the compiler says that this is never
-/// so, a program with `AIC_CHECK_PROOFS=1` finds a wrong proof.
+/// so, a program with `LIYANA_CHECK_PROOFS=1` finds a wrong proof.
 fn questions(rule: usize, condition: &str, start: &str, number: &str) -> String {
     let others = (-4..=4).flat_map(|more| ["n", "m", "0"].map(|it| format!("{it} + ({more})")));
     let questions = others.enumerate().map(|(ask, other)| {

@@ -1,4 +1,4 @@
-//! The version of the language: `language = 1` in `[package]` of `aic.toml`
+//! The version of the language: `language = 1` in `[package]` of `liyana.toml`
 //! (`docs/adr/0005-language-versions.md`).
 //!
 //! A new number comes only with a change that breaks programs, so today only 1 exists, and no
@@ -18,7 +18,7 @@ pub(crate) fn is_promised(aic: &str) -> bool {
     major.is_some_and(|major: u32| major >= 1)
 }
 
-/// The text of the `aic.toml` that `liyana init` writes, in the version `aic` of the compiler.
+/// The text of the manifest that `liyana init` writes, in the version `aic` of the compiler.
 pub(crate) fn new_manifest(package: &str, main: &str, aic: &str) -> String {
     let language = match is_promised(aic) {
         true => format!("language = {NEWEST}\n"),

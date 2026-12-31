@@ -20,7 +20,7 @@ static START: OnceLock<Instant> = OnceLock::new();
 fn destination() -> Option<&'static Path> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
-        std::env::var_os("AIC_COMPILER_WORK_PATH")
+        crate::settings::var_os("LIYANA_COMPILER_WORK_PATH")
             .filter(|name| !name.is_empty())
             .map(PathBuf::from)
     })

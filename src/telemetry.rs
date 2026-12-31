@@ -39,7 +39,7 @@ pub fn telemetry_enabled() -> bool {
 }
 
 pub fn current_trace_id() -> String {
-    if let Some(explicit) = std::env::var("AIC_TRACE_ID")
+    if let Some(explicit) = crate::settings::var("LIYANA_TRACE_ID")
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
@@ -199,7 +199,7 @@ fn append_event(path: &Path, event: &TelemetryEvent) -> anyhow::Result<()> {
 }
 
 fn telemetry_path() -> Option<PathBuf> {
-    std::env::var("AIC_TELEMETRY_PATH")
+    crate::settings::var("LIYANA_TELEMETRY_PATH")
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())

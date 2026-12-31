@@ -115,7 +115,7 @@ fn fmt_cli_formats_each_file_of_a_folder() {
     write("app/src/main.aic", wide);
     write("app/src/right.aic", "fn one() -> Int {\n    1\n}\n");
     write("app/src/deep/more.aic", wide);
-    write("app/.aic-cache/dep/src/main.aic", wide);
+    write("app/.liyana-cache/dep/src/main.aic", wide);
     write("app/.aic/checkpoints/main.aic", wide);
 
     let expected = "format check failed: app/src/deep/more.aic\n\
@@ -128,7 +128,7 @@ fn fmt_cli_formats_each_file_of_a_folder() {
         read("app/src/deep/more.aic"),
         "fn main() -> Int {\n    (1 & 2) | 3\n}\n"
     );
-    assert_eq!(read("app/.aic-cache/dep/src/main.aic"), wide);
+    assert_eq!(read("app/.liyana-cache/dep/src/main.aic"), wide);
     assert_eq!(fmt(&["--check", "app"]), (Some(0), String::new()));
 
     // A file with a syntax error does not stop the others.
@@ -170,7 +170,7 @@ fn collect_aic_files(dir: &Path, out: &mut Vec<PathBuf>) {
         if path.is_dir() {
             if !matches!(
                 name.to_str(),
-                Some("target" | "node_modules" | ".git" | ".aic-cache")
+                Some("target" | "node_modules" | ".git" | ".liyana-cache")
             ) {
                 collect_aic_files(&path, out);
             }

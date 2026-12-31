@@ -13,6 +13,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::metrics::MetricsThresholds;
 use crate::package_git::{Failure, GitSource, LockedGit, Request};
 use crate::panic_setting::PanicSetting;
+use crate::project_files::{is_of_tool, lock_file, ProjectFile, BUILD_FOLDER, CACHE_FOLDER};
 use crate::project_root::{find_project_root, project_dir};
 use crate::source_files::{self, is_source};
 use crate::span::Span;
@@ -22,9 +23,6 @@ mod walk;
 
 use walk::{Commits, Purpose, Walk};
 
-const LOCKFILE_NAME: &str = "aic.lock";
-const WORKSPACE_MANIFEST_NAME: &str = "aic.workspace.toml";
-const CACHE_DIR_NAME: &str = ".aic-cache";
 const LOCKFILE_SCHEMA_VERSION: u32 = 2;
 /// Only a lockfile with a package from git has this version, so that an earlier `liyana` can read
 /// the others.
@@ -136,7 +134,7 @@ pub struct LockedDependency {
     pub source_provenance: Option<String>,
 }
 
-/// `"path": "deps/util"` or `"git": { ... }` in `aic.lock`.
+/// `"path": "deps/util"` or `"git": { ... }` in `liyana.lock`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum LockedPlace {
@@ -180,7 +178,7 @@ struct WorkspaceGraphNode {
 }
 
 pub fn workspace_manifest_path(root: &Path) -> PathBuf {
-    root.join(WORKSPACE_MANIFEST_NAME)
+    ProjectFile::Workspace.path_in(root)
 }
 
 pub fn read_workspace_manifest(workspace_root: &Path) -> anyhow::Result<Option<WorkspaceManifest>> {
@@ -189,6 +187,9 @@ pub fn read_workspace_manifest(workspace_root: &Path) -> anyhow::Result<Option<W
     if !path.exists() {
         return Ok(None);
     }
+    let as_text = |path: &Path| path.to_string_lossy().into_owned();
+    let names = ProjectFile::Workspace.check_names(&workspace_root, as_text);
+    names.map_err(DiagnosticError::from)?;
     let text = fs::read_to_string(&path)?;
     let shown = path.to_string_lossy();
     let manifest =
@@ -208,7 +209,10 @@ pub fn workspace_build_plan(
                 &workspace_manifest_path(&workspace_root).to_string_lossy(),
                 Span::new(0, 0),
             )
-            .with_help("fix aic.workspace.toml and retry")
+            .with_help(format!(
+                "fix `{}` and run the command again",
+                ProjectFile::Workspace.name_in(&workspace_root)
+            ))
         })
     })?
     else {
@@ -260,20 +264,22 @@ fn build_workspace_plan(
                     &workspace_manifest_path(workspace_root).to_string_lossy(),
                     Span::new(0, 0),
                 )
-                .with_help("each workspace member must contain a valid aic.toml")
+                .with_help("each member of a workspace needs a valid `liyana.toml`")
             })
         })?
         else {
             return Err(Diagnostic::error(
                 "E2125",
                 format!(
-                    "workspace member '{}' is missing aic.toml",
+                    "workspace member '{}' is missing liyana.toml",
                     member_root.display()
                 ),
                 &workspace_manifest_path(workspace_root).to_string_lossy(),
                 Span::new(0, 0),
             )
-            .with_help("create aic.toml for the member or remove it from workspace.members"));
+            .with_help(
+                "create `liyana.toml` for the member, or remove it from `[workspace].members`",
+            ));
         };
 
         if let Some(existing) = name_to_root.get(&member_manifest.package_name) {
@@ -606,11 +612,15 @@ pub(crate) fn resolve_with_checksums(
                 diagnostics.push(
                     Diagnostic::error(
                         "E2106",
-                        "lockfile drift detected between aic.toml and aic.lock",
+                        format!(
+                            "lockfile drift detected between {} and {}",
+                            ProjectFile::Manifest.name_in(&project_root),
+                            ProjectFile::Lock.name_in(&lock_root)
+                        ),
                         &shown(&lock_path),
                         Span::new(0, 0),
                     )
-                    .with_help("run `liyana lock` to regenerate aic.lock from the manifest"),
+                    .with_help("run `liyana lock` to write the lockfile again from the manifest"),
                 );
             }
         }
@@ -658,8 +668,16 @@ pub(crate) fn resolve_with_checksums(
             }
 
             source_roots.insert(source_root.clone());
-            let cache_root = cache_path_for_dep(&lock_root, dep);
+            let mut cache_root = cache_path_for_dep(&lock_root, dep);
             if options.offline {
+                if !cache_root.exists() {
+                    // `--offline` cannot fill the cache, so it also reads the one of before.
+                    let name = cache_root.file_name().unwrap_or_default();
+                    let earlier = lock_root.join(".aic-cache").join(name);
+                    if earlier.exists() {
+                        cache_root = earlier;
+                    }
+                }
                 if !cache_root.exists() {
                     diagnostics.push(
                         Diagnostic::error(
@@ -717,7 +735,7 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&lock_path),
                             Span::new(0, 0),
                         )
-                        .with_help("ensure dependency paths in aic.lock still exist or regenerate lockfile"),
+                        .with_help("ensure dependency paths in the lockfile still exist, or run `liyana lock` to write it again"),
                     );
                     continue;
                 }
@@ -746,7 +764,10 @@ pub(crate) fn resolve_with_checksums(
             diagnostics.push(
                 Diagnostic::error(
                     "E2108",
-                    "offline mode requires an existing aic.lock lockfile",
+                    format!(
+                        "offline mode requires an existing {} lockfile",
+                        name_of(&lock_path)
+                    ),
                     &shown(&lock_root),
                     Span::new(0, 0),
                 )
@@ -756,7 +777,7 @@ pub(crate) fn resolve_with_checksums(
         if let Some(LockedPackages { lock, .. }) = &expected {
             let allowed = workspace_dependencies_of_member(lock, workspace_member_name.as_deref());
             for dep in lock.dependencies.iter().filter(|dep| allowed.has(dep)) {
-                // Without `aic.lock` there is no package from git.
+                // Without a lockfile there is no package from git.
                 let LockedPlace::Path(path) = &dep.place else {
                     continue;
                 };
@@ -779,7 +800,7 @@ pub(crate) fn resolve_with_checksums(
     })
 }
 
-/// The package `dep` of `aic.lock`, without the network.
+/// The package `dep` of the lockfile, without the network.
 fn root_in_cache(dep: &LockedDependency, git: &LockedGit) -> Result<PathBuf, Failure> {
     let source = git.source();
     let request = Request {
@@ -875,8 +896,11 @@ pub fn generate_and_write_lockfile_with(
     options: PackageOptions,
 ) -> anyhow::Result<PathBuf> {
     let project_root = canonical_or_self(project_root.to_path_buf());
-    let lock = generate_lockfile_with(&project_root, options)?;
     let lock_path = lockfile_path(&project_root);
+    let folder = lock_path.parent().unwrap_or(Path::new(""));
+    let names = ProjectFile::Lock.check_names(folder, |path| path.to_string_lossy().into_owned());
+    names.map_err(DiagnosticError::from)?;
+    let lock = generate_lockfile_with(&project_root, options)?;
     let json = serde_json::to_string_pretty(&lock)?;
     fs::write(&lock_path, format!("{json}\n"))?;
     let lock_root = lock_path
@@ -896,6 +920,11 @@ pub fn generate_and_write_lockfile_with(
     }
 
     Ok(lock_path)
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 /// The diagnostic in `err`, or the one that `otherwise` makes for another error.
@@ -939,7 +968,7 @@ fn generate_lockfile_with(
 
     let manifest = read_manifest(&project_root)?.ok_or_else(|| {
         let shown = project_root.to_string_lossy();
-        let message = format!("there is no `aic.toml` in `{shown}`");
+        let message = format!("there is no `liyana.toml` in `{shown}`");
         DiagnosticError::from(
             Diagnostic::error("E2131", message, &shown, Span::new(0, 0))
                 .with_help("only a package has a lockfile; `liyana init` starts one"),
@@ -975,12 +1004,14 @@ impl LockedPackages {
 pub fn read_manifest(project_root: &Path) -> anyhow::Result<Option<Manifest>> {
     let written_root = project_root;
     let project_root = canonical_or_self(written_root.to_path_buf());
-    let path = project_root.join("aic.toml");
-    if !path.exists() {
+    let Some(path) = ProjectFile::Manifest.find(&project_root) else {
         return Ok(None);
-    }
+    };
+    let shown = |path: &Path| message_path(written_root, &project_root, path);
+    let names = ProjectFile::Manifest.check_names(&project_root, shown);
+    names.map_err(DiagnosticError::from)?;
     let text = fs::read_to_string(&path)?;
-    let shown = message_path(written_root, &project_root, &path);
+    let shown = shown(&path);
     let manifest = manifest::parse_manifest(&text, &path, &shown).map_err(DiagnosticError::from)?;
     Ok(Some(manifest))
 }
@@ -1001,14 +1032,21 @@ pub fn native_link_config(project_root: &Path) -> anyhow::Result<NativeLinkConfi
 
 /// The files that say which packages the program of a project has. They can be missing.
 pub fn package_files(project_root: &Path) -> Vec<PathBuf> {
-    let mut files = vec![project_root.join("aic.toml"), lockfile_path(project_root)];
+    // With each name, because a new file with the other one also changes the packages.
+    let both = |kind: ProjectFile, folder: &Path| kind.names().map(|name| folder.join(name));
+    let mut files = Vec::from(both(ProjectFile::Manifest, project_root));
+    files.extend(both(ProjectFile::Lock, &effective_lock_root(project_root)));
     let workspace = find_workspace_root(project_root);
-    files.extend(workspace.map(|root| workspace_manifest_path(&root)));
+    files.extend(
+        workspace
+            .into_iter()
+            .flat_map(|root| both(ProjectFile::Workspace, &root)),
+    );
     files
 }
 
 pub fn lockfile_path(project_root: &Path) -> PathBuf {
-    effective_lock_root(project_root).join(LOCKFILE_NAME)
+    lock_file(&effective_lock_root(project_root))
 }
 
 fn effective_lock_root(project_root: &Path) -> PathBuf {
@@ -1044,6 +1082,9 @@ fn read_lockfile(
     if !path.exists() {
         return Ok(None);
     }
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let names = ProjectFile::Lock.check_names(folder, &shown);
+    names.map_err(DiagnosticError::from)?;
     let text = fs::read_to_string(&path)?;
     let unusable = |message: String| {
         let diagnostic = Diagnostic::error("E2106", message, &shown(&path), Span::new(0, 0));
@@ -1098,20 +1139,22 @@ fn generate_workspace_lockfile_from_plan(
                     &workspace_manifest_path(&plan.root).to_string_lossy(),
                     Span::new(0, 0),
                 )
-                .with_help("workspace members must have valid aic.toml manifests")
+                .with_help("each member of a workspace needs a valid `liyana.toml`")
             })
         })?
         else {
             return Err(Diagnostic::error(
                 "E2125",
                 format!(
-                    "workspace member '{}' is missing aic.toml",
+                    "workspace member '{}' is missing liyana.toml",
                     member.root.display()
                 ),
                 &workspace_manifest_path(&plan.root).to_string_lossy(),
                 Span::new(0, 0),
             )
-            .with_help("add aic.toml to the package directory or remove it from workspace"));
+            .with_help(
+                "create `liyana.toml` for the member, or remove it from `[workspace].members`",
+            ));
         };
 
         let member_packages =
@@ -1230,7 +1273,7 @@ pub(crate) struct PackageRevision {
 
 pub(crate) fn package_revision(root: &Path) -> anyhow::Result<PackageRevision> {
     checksum_of(root, |name| {
-        name == "aic.toml" || is_source(Path::new(name))
+        ProjectFile::Manifest.has_name(name) || is_source(Path::new(name))
     })
 }
 
@@ -1338,7 +1381,7 @@ fn cache_path_for_dep(project_root: &Path, dep: &LockedDependency) -> PathBuf {
         .take(16)
         .collect::<String>();
     project_root
-        .join(CACHE_DIR_NAME)
+        .join(CACHE_FOLDER)
         .join(format!("{}-{}", dep.name, short))
 }
 
@@ -1406,16 +1449,7 @@ pub(crate) fn is_name_in_package(name: &str) -> bool {
     // See `is_hidden`. No package needs them, and they change without a change of the package.
     let is_hidden_source = name.starts_with('.') && is_source(Path::new(name));
     let is_of_macos = name.starts_with("._");
-    let is_of_tool = matches!(
-        name,
-        ".git"
-            | "target"
-            | ".aic"
-            | CACHE_DIR_NAME
-            | ".aic-checkpoints"
-            | ".aic-replay"
-            | ".aic-sessions"
-    );
+    let is_of_tool = matches!(name, ".git" | "target") || is_of_tool(name);
     !is_of_tool && !is_hidden_source && !is_of_macos
 }
 
@@ -1446,14 +1480,21 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     Ok(())
 }
 
-/// Whether `liyana build` wrote the file: it keeps a copy in the folder `.aic` next to it.
+/// Whether `liyana build` wrote the file: it keeps a copy in the folder `.liyana` next to it,
+/// or in `.aic` before it had this name.
 fn is_build_output(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return false;
     };
-    let Ok(kinds) = fs::read_dir(dir.join(".aic").join("artifacts")) else {
+    let folders = [BUILD_FOLDER, ".aic"].map(|folder| dir.join(folder).join("artifacts"));
+    let mut kinds = folders
+        .iter()
+        .filter_map(|it| fs::read_dir(it).ok())
+        .flatten()
+        .peekable();
+    if kinds.peek().is_none() {
         return false;
-    };
+    }
     let Ok(content) = fs::read(path) else {
         return false;
     };
@@ -1519,7 +1560,7 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
 /// Messages print real paths, with one exception: when `written_root` is empty,
 /// the working directory is the project root and the entry path was written from
 /// it (`liyana check src/main.aic`), so files of the project are printed relative
-/// to it as well (`aic.lock`).
+/// to it as well (`liyana.lock`).
 fn message_path(written_root: &Path, project_root: &Path, path: &Path) -> String {
     let relative = if written_root.as_os_str().is_empty() {
         path.strip_prefix(project_root).ok()
@@ -2054,7 +2095,7 @@ max_cyclomatic = 11
 
         generate_and_write_lockfile(dir.path()).expect("write lockfile");
 
-        let cache_root = dir.path().join(".aic-cache");
+        let cache_root = dir.path().join(crate::project_files::CACHE_FOLDER);
         let mut entries = fs::read_dir(&cache_root)
             .expect("read cache")
             .collect::<Result<Vec<_>, _>>()

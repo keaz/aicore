@@ -313,11 +313,11 @@ fn a_program_cannot_give_its_children_other_limits() {
     fs::write(&file, rules).expect("write a policy");
     let output = output_with(
         r#"
-    let opened = options("", "", ["TEA=green", "AIC_SANDBOX_ALLOW_NET=1"], 0);
+    let opened = options("", "", ["TEA=green", "LIYANA_SANDBOX_ALLOW_NET=1"], 0);
     println_str(text(run_program_with("echo", ["a"], opened)));
     println_str(text(pipe_programs_with([["echo", "a"], ["cat"]], opened)));
     println_str(ending(spawn_program_with("echo", ["a"], opened)));
-    let show = "echo $TEA $AIC_SANDBOX_ALLOW_NET";
+    let show = "echo $TEA $LIYANA_SANDBOX_ALLOW_NET";
     println_str(text(run_program_with("sh", ["-c", show], options("", "", ["TEA=green"], 0))));
 "#,
         &["--sandbox-config", file.to_str().expect("UTF-8")],

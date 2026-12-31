@@ -6,7 +6,7 @@
 
 ```bash
 mkdir -p /tmp/http_client/src
-cat > /tmp/http_client/aic.toml <<'TOML'
+cat > /tmp/http_client/liyana.toml <<'TOML'
 [package]
 name = "http_client"
 version = "1.2.0"
@@ -20,15 +20,15 @@ AIC
 liyana pkg publish /tmp/http_client --registry /tmp/aic-registry
 ```
 
-`liyana pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `liyana` writes: `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-replay` and `.aic-sessions`. It leaves out the files `._*` of macOS and `.aic` files whose names begin with a point. It also leaves out a file that `liyana build` wrote into the folder, such as `main` or `main.o`: `liyana build` keeps a copy with the same name and content in the folder `.aic` next to it. Every other file goes into the registry. A program goes there too when its copy in `.aic` is deleted.
+`liyana pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `liyana` writes: `.aic`, `.liyana-cache`, `.liyana-checkpoints`, `.liyana-replay` and `.liyana-sessions`. It leaves out the files `._*` of macOS and `.aic` files whose names begin with a point. It also leaves out a file that `liyana build` wrote into the folder, such as `main` or `main.o`: `liyana build` keeps a copy with the same name and content in the folder `.aic` next to it. Every other file goes into the registry. A program goes there too when its copy in `.aic` is deleted.
 
-The checksum counts `aic.toml` and all `.aic` files that a published package has, so a build does not change it.
+The checksum counts `liyana.toml` and all `.aic` files that a published package has, so a build does not change it.
 
 ## Search and install into a consumer
 
 ```bash
 mkdir -p /tmp/consumer/src
-cat > /tmp/consumer/aic.toml <<'TOML'
+cat > /tmp/consumer/liyana.toml <<'TOML'
 [package]
 name = "consumer_app"
 version = "0.1.0"
@@ -47,7 +47,7 @@ liyana check /tmp/consumer
 
 ## Private registry + scopes + auth
 
-Use `aic.registry.json`:
+Use `liyana.registry.json`:
 
 ```json
 {

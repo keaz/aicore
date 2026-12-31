@@ -222,7 +222,7 @@ fn takes_the_text_out() -> () effects { io, panic } capabilities { io } {
 
 #[test]
 fn has_the_message() -> () effects { panic } {
-    panic(\"\\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\\n\");
+    panic(\"\\nAICore runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\\n\");
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn has_the_exit_code() -> () effects { env } capabilities { env } { exit(72i32);
             details.contains(&format!("\n{stream}:\nthe start")),
             "{details}"
         );
-        assert!(!details.contains("AIC_TEST_IO_CAPTURE"), "{details}");
+        assert!(!details.contains("LIYANA_TEST_IO_CAPTURE"), "{details}");
         assert!(details.len() < 10_000, "{}", details.len());
     }
     assert!(details("::prints_for_one_value").contains("counterexample={n: "));
@@ -296,7 +296,7 @@ fn starts_a_process() -> () effects { proc, env, panic } capabilities { proc, en
     let output = Command::new(support::liyana())
         .args(["test", ".", "--timeout", "3"])
         .current_dir(folder.path())
-        .env("AIC_TEST_NO_REAL_IO", "0")
+        .env("LIYANA_TEST_NO_REAL_IO", "0")
         .output()
         .expect("run aic");
     let text = String::from_utf8_lossy(&output.stdout);

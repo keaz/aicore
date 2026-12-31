@@ -22,11 +22,11 @@ In this repository `make memory-counts` compares the counts of some programs wit
 liyana run --count-memory main.aic                                  # writes memory-counts.json
 liyana run --count-memory --count-memory-output /tmp/a.json main.aic
 liyana build --count-memory main.aic -o app && ./app                # writes memory-counts.json
-AIC_COUNT_MEMORY_OUTPUT=/tmp/a.json ./app
+LIYANA_COUNT_MEMORY_OUTPUT=/tmp/a.json ./app
 ```
 
 - The report is a file. It is never mixed with the output of the program, and the program prints the same as without the option.
-- A program from `liyana build --count-memory` writes to the path in the variable `AIC_COUNT_MEMORY_OUTPUT`. Without the variable it writes `memory-counts.json` in the folder where it runs. The program does not see the variable, and the programs that it starts do not get it.
+- A program from `liyana build --count-memory` writes to the path in the variable `LIYANA_COUNT_MEMORY_OUTPUT`. Without the variable it writes `memory-counts.json` in the folder where it runs. The program does not see the variable, and the programs that it starts do not get it.
 - The option works with each optimization level, for programs (`exe`) and for libraries (`lib`). A library counts when the program that uses it runs, and it writes to `memory-counts.json` too.
 - `liyana run` prints a line to the standard error when the [report is not complete](#reports-that-are-not-complete). The exit code stays the one of the program.
 - The option is not for object files, `wasm32`, Windows and builds of a workspace, and not together with `--check-leaks`, `--asan`, `--tsan` and `--profile`. These end with exit code 2.

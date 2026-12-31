@@ -60,7 +60,7 @@ impl Project {
     fn left(&self) -> Vec<PathBuf> {
         let mut found = Vec::new();
         collect(&self.root.path().join("tmp"), &mut found);
-        collect(&self.root.path().join(".aic-cache"), &mut found);
+        collect(&self.root.path().join(".liyana-cache"), &mut found);
         found
     }
 
@@ -146,7 +146,7 @@ fn never_holds(n: Int) -> () { assert_eq(n, n + 1); }
     files.push(("src/main.aic", GOOD));
     let package = Project::new(&files);
     package.assert_ends(&["test", "cases"], 1);
-    assert!(package.root.path().join(".aic-cache/harness").is_dir());
+    assert!(package.root.path().join(".liyana-cache/harness").is_dir());
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn a_test_folder_stays_on_request() {
     )]);
     let output = project
         .command(&["test", "cases"])
-        .env("AIC_TEST_KEEP_HARNESS", "1")
+        .env("LIYANA_TEST_KEEP_HARNESS", "1")
         .output()
         .expect("run aic");
     assert_eq!(output.status.code(), Some(0), "{output:#?}");
@@ -221,7 +221,7 @@ esac
         let case = format!("{signal} to {target}, during build: {during_build}");
         let mut command = project.command(&["run", "waits.aic"]);
         if during_build {
-            command.env("AIC_CLANG", &slow_clang);
+            command.env("LIYANA_CLANG", &slow_clang);
         }
         let mut run = command.process_group(0).spawn().expect("run aic");
         // The program, or the compiler in its place, writes this file.

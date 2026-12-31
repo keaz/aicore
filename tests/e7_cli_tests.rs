@@ -109,7 +109,7 @@ fn copy_task_cli_tooling_fixture() -> tempfile::TempDir {
         &repo_root().join("examples/e7/task_cli_tooling"),
         project.path(),
     );
-    let _ = fs::remove_dir_all(project.path().join(".aic-cache"));
+    let _ = fs::remove_dir_all(project.path().join(".liyana-cache"));
     project
 }
 
@@ -2768,7 +2768,7 @@ fn checkpoint_command_reports_corrupt_snapshot_without_partial_restore() {
     fs::write(
         project
             .path()
-            .join(".aic-checkpoints/ckpt-0001/files/src/main.aic"),
+            .join(".liyana-checkpoints/ckpt-0001/files/src/main.aic"),
         "module demo.checkpoint;\nfn main() -> Int {\n    999\n}\n",
     )
     .expect("tamper checkpoint snapshot");
@@ -5547,6 +5547,7 @@ fn debug_dap_reports_missing_backend_when_path_is_empty() {
         .args(["debug", "dap"])
         .current_dir(repo_root())
         .env("PATH", "")
+        .env_remove("LIYANA_DEBUG_ADAPTER")
         .env_remove("AIC_DEBUG_ADAPTER")
         .output()
         .expect("run liyana debug dap with empty PATH");
@@ -6552,7 +6553,7 @@ fn test_division_by_zero() -> () {
     assert_eq!(report["total"], 2, "report={report:#}");
     assert_eq!(report["failed"], 0, "report={report:#}");
 
-    let report_file = dir.path().join(".aic-cache/test/test_results.json");
+    let report_file = dir.path().join(".liyana-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -6920,7 +6921,7 @@ fn build_release_defaults_to_o2_and_allows_opt_level_override() {
             "--output",
             &release_output_str,
         ],
-        &[("AIC_TELEMETRY_PATH", &release_telemetry_str)],
+        &[("LIYANA_TELEMETRY_PATH", &release_telemetry_str)],
     );
     assert_eq!(
         release.status.code(),
@@ -6947,7 +6948,7 @@ fn build_release_defaults_to_o2_and_allows_opt_level_override() {
             "--output",
             &override_output_str,
         ],
-        &[("AIC_TELEMETRY_PATH", &override_telemetry_str)],
+        &[("LIYANA_TELEMETRY_PATH", &override_telemetry_str)],
     );
     assert_eq!(
         overridden.status.code(),
@@ -6972,7 +6973,7 @@ fn build_short_o_flag_propagates_and_invalid_opt_level_is_rejected() {
     let short_o = run_aic_in_dir_with_env(
         project.path(),
         &["build", "src/main.aic", "-O1", "--output", &output_path_str],
-        &[("AIC_TELEMETRY_PATH", &telemetry_path_str)],
+        &[("LIYANA_TELEMETRY_PATH", &telemetry_path_str)],
     );
     assert_eq!(
         short_o.status.code(),
@@ -7358,7 +7359,7 @@ fn a_program_with_tls_does_not_build_without_openssl() {
     let clang = clang.to_str().expect("path of clang");
     let (code, text) = aic(
         &["build", "tls.aic"],
-        &[("PATH", empty), ("AIC_CLANG", clang)],
+        &[("PATH", empty), ("LIYANA_CLANG", clang)],
     );
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("`pkg-config` is not in `PATH`"), "{text}");
@@ -7551,7 +7552,7 @@ fn workspace_build_does_not_keep_another_library() {
     assert!(members >= 2);
     assert_eq!(count_of("up-to-date ", &[]), members);
 
-    let with_check = [("AIC_CHECK_LEAKS", "1")];
+    let with_check = [("LIYANA_CHECK_LEAKS", "1")];
     assert_eq!(count_of("built ", &with_check), members);
     assert_eq!(count_of("up-to-date ", &with_check), members);
     assert_eq!(count_of("built ", &[]), members);
@@ -7714,7 +7715,7 @@ impl StdDaemon {
         let root = dir.path().join("std");
         copy_dir_recursive(&repo_root().join("std"), &root);
         let daemon =
-            DaemonHarness::spawn_with_env(&app, &[("AIC_STD_ROOT", root.to_str().unwrap())]);
+            DaemonHarness::spawn_with_env(&app, &[("LIYANA_STD_ROOT", root.to_str().unwrap())]);
         Self { dir, daemon, id: 0 }
     }
 
@@ -7742,7 +7743,7 @@ impl StdDaemon {
         run_aic_in_dir_with_env(
             &self.dir.path().join("app"),
             &args,
-            &[("AIC_STD_ROOT", root.to_str().unwrap())],
+            &[("LIYANA_STD_ROOT", root.to_str().unwrap())],
         )
     }
 
@@ -8300,8 +8301,8 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
             registry.path().to_str().expect("registry"),
         ],
         &[
-            ("AIC_PKG_SIGNING_KEY", "pkg-secret"),
-            ("AIC_PKG_SIGNING_KEY_ID", "corp"),
+            ("LIYANA_PKG_SIGNING_KEY", "pkg-secret"),
+            ("LIYANA_PKG_SIGNING_KEY_ID", "corp"),
         ],
     );
     assert_eq!(
@@ -8729,8 +8730,8 @@ fn an_address_is_no_registry() {
     for command in [&search[..], &install, &publish] {
         let output = run_aic(&[command, &["--registry", address]].concat());
         refused(&output, "`--registry`");
-        let output = run_aic_with_env(command, &[("AIC_PKG_REGISTRY", address)]);
-        refused(&output, "`AIC_PKG_REGISTRY`");
+        let output = run_aic_with_env(command, &[("LIYANA_PKG_REGISTRY", address)]);
+        refused(&output, "`LIYANA_PKG_REGISTRY`");
     }
     for entry in [
         format!(r#"{{ "path": "{address}" }}"#),
@@ -8982,7 +8983,7 @@ fn prop_fails(x: Int) -> () {
     assert!(details.contains("counterexample="), "details={details}");
     assert!(details.contains("shrunk="), "details={details}");
 
-    let report_file = dir.path().join(".aic-cache/test/test_results.json");
+    let report_file = dir.path().join(".liyana-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -9117,7 +9118,7 @@ fn test_rand_and_time_are_deterministic() -> () effects { io, rand, time } capab
 
     assert_eq!(first_report, second_report, "reports must be deterministic");
 
-    let report_file = dir.path().join(".aic-cache/test/test_results.json");
+    let report_file = dir.path().join(".liyana-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -9353,7 +9354,7 @@ fn a_build_does_not_change_the_published_package() {
     run(&[&["build", "util/src/main.aic"], &object[..]].concat());
     // One program is next to its copy, and of one only the copy is left.
     fs::remove_file(util.join("tool")).expect("remove a program");
-    assert!(util.join(".aic").exists() && util.join("src/tool.aic").exists());
+    assert!(util.join(".liyana").exists() && util.join("src/tool.aic").exists());
     run(&["pkg", "publish", "util", "--registry", "after"]);
 
     // The index has the checksum, so it is the same too.
@@ -9377,7 +9378,7 @@ fn a_build_does_not_change_the_published_package() {
     fs::write(app.join("aic.toml"), manifest).expect("write manifest");
     run(&["lock", "app"]);
     run(&["check", "app"]);
-    let cache = files_below(&app.join(".aic-cache"));
+    let cache = files_below(&app.join(".liyana-cache"));
     let names: Vec<&str> = cache
         .keys()
         .filter_map(|name| Some(name.split_once('/')?.1))
@@ -9468,7 +9469,7 @@ fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
         dir.path(),
         &["test", &whole, "--output-dir", &out, "--json"],
     );
-    assert!(!project.join(".aic-cache/test").exists());
+    assert!(!project.join(".liyana-cache/test").exists());
 
     let results = fs::read_to_string(project.join("ci/test_results.json")).expect("results");
     let mut kept: Vec<String> = fs::read_dir(project.join("ci/replay"))
@@ -11050,11 +11051,13 @@ fn a_path_that_is_not_there_is_an_error_with_its_name() {
     }
     assert_eq!(
         message("src"),
-        "there is no program in `src`: it has no `aic.toml` and no `src/main.liy`"
+        "there is no program in `src`: it has no `liyana.toml` and no `src/main.liy`"
     );
     let lock = run_aic_in_dir(tempdir().expect("empty").path(), &["lock"]);
     assert_eq!(lock.status.code(), Some(1), "{lock:?}");
-    assert!(String::from_utf8_lossy(&lock.stderr).contains("error[E2131]: there is no `aic.toml`"));
+    assert!(
+        String::from_utf8_lossy(&lock.stderr).contains("error[E2131]: there is no `liyana.toml`")
+    );
 }
 
 #[test]
@@ -11331,7 +11334,7 @@ fn package_diagnostic_e2108_offline_without_lockfile_or_cache() {
     add_util_dependency(&app);
     let lock = run_aic(&["lock", app_arg]);
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
-    let cache = app.join(".aic-cache");
+    let cache = app.join(".liyana-cache");
     assert!(
         cache.is_dir(),
         "liyana lock should populate {}",
@@ -11705,7 +11708,7 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
     let diag = expect_package_diagnostic(&check, "E2125");
     let message = diag["message"].as_str().expect("message");
     assert!(
-        message.starts_with("workspace member '") && message.ends_with("' is missing aic.toml"),
+        message.starts_with("workspace member '") && message.ends_with("' is missing liyana.toml"),
         "{diag:#}"
     );
     let file = diag["spans"][0]["file"].as_str().expect("span file");
@@ -12264,7 +12267,8 @@ fn main() -> Int {
     .expect("write source");
     let std_root = repo_root().join("std").to_string_lossy().to_string();
     let run = |args: &[&str]| {
-        let output = run_aic_in_dir_with_env(project.path(), args, &[("AIC_STD_ROOT", &std_root)]);
+        let output =
+            run_aic_in_dir_with_env(project.path(), args, &[("LIYANA_STD_ROOT", &std_root)]);
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -12360,7 +12364,7 @@ fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
     let source = source.to_string_lossy().to_string();
     let std_root = repo_root().join("std");
     let env = std_root.to_string_lossy().to_string();
-    let env = [("AIC_STD_ROOT", env.as_str())];
+    let env = [("LIYANA_STD_ROOT", env.as_str())];
 
     let json = run_aic_with_env(&["check", &source, "--json"], &env);
     assert_eq!(json.status.code(), Some(1));
@@ -12398,7 +12402,7 @@ fn std_compat_reports_what_programs_can_no_longer_use() {
     let std_root = dir.path().join("std");
     fs::create_dir_all(&std_root).expect("mkdir std");
     let root = std_root.to_string_lossy().to_string();
-    let run = |args: &[&str]| run_aic_with_env(args, &[("AIC_STD_ROOT", &root)]);
+    let run = |args: &[&str]| run_aic_with_env(args, &[("LIYANA_STD_ROOT", &root)]);
     let module = |modifier: &str| {
         let text = format!(
             "module std.lease;\n{modifier}struct Lease {{ {modifier}id: Int }}\nimpl Lease {{ {modifier}fn number(self) -> Int {{ self.id }} }}\n{modifier}fn lease() -> Lease {{ Lease {{ id: 1 }} }}\n"
@@ -12462,7 +12466,7 @@ fn std_compat_reports_a_parameter_that_is_taken_now() {
     const READS: &str = "lease.id";
     const TAKES: &str = "let read = || -> Int { lease.id }; read()";
     let root = std_root.to_string_lossy().to_string();
-    let run = |args: &[&str]| run_aic_with_env(args, &[("AIC_STD_ROOT", &root)]);
+    let run = |args: &[&str]| run_aic_with_env(args, &[("LIYANA_STD_ROOT", &root)]);
     let baseline = |name: &str| {
         let path = dir.path().join(name);
         fs::write(&path, run(&["std-compat"]).stdout).expect("write baseline");

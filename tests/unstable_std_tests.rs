@@ -91,7 +91,7 @@ impl Project {
         command
             .args(args)
             .current_dir(self.folder.path())
-            .env("AIC_STD_ROOT", self.path("std"));
+            .env("LIYANA_STD_ROOT", self.path("std"));
         command
     }
 

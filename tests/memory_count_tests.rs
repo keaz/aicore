@@ -1185,7 +1185,7 @@ fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
         let path = folder.path().join(format!("{case}-{n}.json"));
         let output = Command::new(&binary)
             .args([&case, &n.to_string()])
-            .env("AIC_COUNT_MEMORY_OUTPUT", &path)
+            .env("LIYANA_COUNT_MEMORY_OUTPUT", &path)
             .output()
             .expect("run drains");
         assert!(output.status.success(), "{case} {n}: {output:?}");
@@ -1471,7 +1471,7 @@ fn a_report_says_when_it_is_not_complete() {
         );
     };
 
-    let large = count_with(vector, &[], &[("AIC_TEST_COUNT_OVERFLOW", "1")]);
+    let large = count_with(vector, &[], &[("LIYANA_TEST_COUNT_OVERFLOW", "1")]);
     assert_eq!(large.stdout(), "2\n");
     problem(&large, "overflow");
     assert_eq!(large.number("allocate.bytes"), i64::MAX as u64);
@@ -1525,7 +1525,7 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
     let body = r#"fn main() -> Int {
         let v = vec.vec_of(1);
         match run_program("/usr/bin/env", vec.new_vec()) {
-            Ok(result) => if result.stdout.contains("AIC_COUNT_MEMORY_OUTPUT") {
+            Ok(result) => if result.stdout.contains("LIYANA_COUNT_MEMORY_OUTPUT") {
                 println_str("inherited");
             } else {
                 println_str("removed");
@@ -1572,7 +1572,7 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
         let mut command = Command::new(folder.path().join("counting"));
         command.current_dir(folder.path());
         if let Some(path) = variable {
-            command.env("AIC_COUNT_MEMORY_OUTPUT", path);
+            command.env("LIYANA_COUNT_MEMORY_OUTPUT", path);
         }
         let output = command.output().expect("run the program");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "removed\n");

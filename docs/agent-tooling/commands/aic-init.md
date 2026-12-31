@@ -57,7 +57,7 @@ Use `liyana init` when an agent needs a clean AICore project root and no existin
   ```
 
 - There is no option to replace them. For a new project in the same folder, delete these files first.
-- Other files, such as `README.md` or `.git`, are no problem. An existing `.gitignore` stays as it is, so add the lines for the files of `liyana` to it: `.aic/`, `.aic-cache/`, `.aic-checkpoints/` and `.aic-sessions/`.
+- Other files, such as `README.md` or `.git`, are no problem. An existing `.gitignore` stays as it is, so add the lines for the files of `liyana` to it: `.liyana/`, `.liyana-cache/`, `.liyana-checkpoints/` and `.liyana-sessions/`.
 
 ## Common failure modes
 

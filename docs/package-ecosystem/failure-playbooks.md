@@ -23,7 +23,7 @@ Symptom:
 
 Actions:
 
-1. verify selected registry alias and scope mapping in `aic.registry.json`.
+1. verify selected registry alias and scope mapping in `liyana.registry.json`.
 2. ensure token source exists (`--token`, `token_env`, or token file path).
 3. rerun install with `--json` and confirm resolved registry path.
 
@@ -49,5 +49,5 @@ Symptom:
 Actions:
 
 1. run `liyana lock <project-or-workspace>` online.
-2. commit `aic.lock` changes.
+2. commit `liyana.lock` changes.
 3. rerun offline check/build.

@@ -8,11 +8,10 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::package_workflow::read_manifest;
-
-const MANIFEST_NAME: &str = "aic.toml";
+use crate::project_files::{ProjectFile, CACHE_FOLDER};
 
 /// The project root for `path` (an entry file or a directory): the nearest
-/// directory at or above it that holds `aic.toml`, see [`find_manifest_root`].
+/// directory at or above it that holds a `liyana.toml`, see [`find_manifest_root`].
 /// Without a manifest it is the directory of `path` itself.
 ///
 /// The result keeps the form `path` is written in: absolute for an absolute
@@ -24,7 +23,7 @@ pub fn find_project_root(path: &Path) -> PathBuf {
     find_manifest_root(path).unwrap_or_else(|| start_dir(path))
 }
 
-/// The nearest directory at or above `path` that holds `aic.toml`, in the form
+/// The nearest directory at or above `path` that holds a manifest, in the form
 /// [`find_project_root`] documents, or `None` for a path outside any project.
 ///
 /// The search follows the path as written, then the working directory, so a
@@ -73,7 +72,7 @@ pub fn shown_path(file: &Path, root: &Path) -> String {
 /// The directory for files that the compiler can make again, or `None` for a path
 /// outside any project.
 pub fn package_cache_root(path: &Path) -> Option<PathBuf> {
-    find_manifest_root(path).map(|root| root.join(".aic-cache"))
+    find_manifest_root(path).map(|root| root.join(CACHE_FOLDER))
 }
 
 /// The directory to open for a project root: an empty root is the working
@@ -130,7 +129,7 @@ pub fn path_in_project(path: &Path) -> io::Result<String> {
 }
 
 fn has_manifest(dir: &Path) -> bool {
-    dir.join(MANIFEST_NAME).exists()
+    ProjectFile::Manifest.find(dir).is_some()
 }
 
 fn start_dir(path: &Path) -> PathBuf {

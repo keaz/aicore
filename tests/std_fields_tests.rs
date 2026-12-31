@@ -42,7 +42,7 @@ fn aic(args: &[&str], dir: &Path) -> Output {
     Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic")
 }

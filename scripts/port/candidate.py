@@ -182,7 +182,7 @@ def names_of(root: Path) -> Names:
             text = (root / file).read_text(encoding="utf-8", errors="replace")
             known |= dict.fromkeys(FUNCTION.findall(text), "a function")
             known |= dict.fromkeys(MODULE.findall(text), "a module")
-        elif path.name == MANIFEST:
+        elif path.name in MANIFEST:
             text = (root / file).read_text(encoding="utf-8", errors="replace")
             known |= dict.fromkeys(PACKAGE.findall(text), "a package")
     for file in (root / corpora.CORPUS / corpora.TEXTS).glob("*.jsonl"):

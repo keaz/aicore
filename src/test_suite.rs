@@ -31,7 +31,7 @@ use crate::test_program::{RunError, RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
 /// The number of the test that the program runs.
-const CASE_VARIABLE: &str = "AIC_TEST_CASE";
+const CASE_VARIABLE: &str = "LIYANA_TEST_CASE";
 
 /// `main` asks this C function for the number. It has no name with the prefix `aic_`,
 /// because the compiler has those for itself. The variable is gone before the program
@@ -43,10 +43,10 @@ const SELECTED_RUNTIME: &str = "#include <stdint.h>
 static int64_t selected = -1;
 
 __attribute__((constructor)) static void select_case_of_test_runner(void) {
-    const char* text = getenv(\"AIC_TEST_CASE\");
+    const char* text = getenv(\"LIYANA_TEST_CASE\");
     if (text != NULL) {
         selected = strtoll(text, NULL, 10);
-        unsetenv(\"AIC_TEST_CASE\");
+        unsetenv(\"LIYANA_TEST_CASE\");
     }
 }
 

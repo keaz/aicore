@@ -23,13 +23,13 @@ static _Thread_local int64_t aic_rt_json_last_error_column = 1;
 
 static void aic_rt_json_limits_init(void) {
     aic_rt_json_depth_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_JSON_DEPTH",
+        "LIYANA_RT_LIMIT_JSON_DEPTH",
         AIC_RT_JSON_DEPTH_DEFAULT,
         1,
         AIC_RT_JSON_DEPTH_MAX
     );
     aic_rt_json_bytes_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_JSON_BYTES",
+        "LIYANA_RT_LIMIT_JSON_BYTES",
         AIC_RT_JSON_BYTES_DEFAULT,
         1,
         AIC_RT_JSON_BYTES_MAX
@@ -2706,7 +2706,7 @@ int64_t aic_rt_regex_replace(
 
 static int aic_rt_backtrace_enabled(void) {
     char value[16];
-    if (aic_rt_env_read("AIC_BACKTRACE", value, sizeof(value)) == 0 &&
+    if (aic_rt_env_read("LIYANA_BACKTRACE", value, sizeof(value)) == 0 &&
         aic_rt_env_read("RUST_BACKTRACE", value, sizeof(value)) == 0) {
         return 0;
     }

@@ -77,7 +77,7 @@ fn run_with(source: &str, flag: &str) -> Output {
         .arg(&file)
         .arg(flag)
         .current_dir(dir.path())
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }

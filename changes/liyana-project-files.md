@@ -1,0 +1,4 @@
+- The files of a project are `liyana.toml`, `liyana.workspace.toml`, `liyana.lock` and `liyana.registry.json`, and `[package]` has the key `liyana` for the version of the tool. A setting is `LIYANA_*`, such as `LIYANA_STD_ROOT`, and the folder of the user is `~/.liyana`. All old names work until version 1.0 ([names](../docs/compatibility-migration-policy.md#the-rename-to-liyana)).
+| The folder of the user is `~/.liyana`, and nothing writes to `~/.aic` any more. Packages that are only there are still read. | Run `liyana setup` once. A script that reads files in `~/.aic` has to read `~/.liyana`, or sets `LIYANA_HOME`. |
+| The caches in a project are in `.liyana-cache`, and the copies of a build in `.liyana`. | A script that reads them has to use the new names. You can delete `.aic-cache` and `.aic`. |
+| A folder with two names of one file, such as `liyana.toml` and `aic.toml`, is the error `E2138`. | Delete the file that is out of date. |

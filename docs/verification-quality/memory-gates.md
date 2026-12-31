@@ -24,7 +24,7 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 
 The first nine are part of `make ci`.
 
-**Levels.** A build with a check (`--check-leaks`, `--asan`, `--tsan`, `AIC_CHECK_PROOFS=1`) has `-O0`, because an optimizer can remove a wrong access before the check sees it. The normal builds in `examples-leak-check`, `memory-fuzz` and `cached-builds` have [the level of a debug build](../llvm-backend.md#optimization-levels-perf-t1), as a user has it: `-O1`, and `-O0` for a large program. So these gates also compare the two levels with each other. `memory-soak`, `memory-speed` and `memory-counts` name `--release`.
+**Levels.** A build with a check (`--check-leaks`, `--asan`, `--tsan`, `LIYANA_CHECK_PROOFS=1`) has `-O0`, because an optimizer can remove a wrong access before the check sees it. The normal builds in `examples-leak-check`, `memory-fuzz` and `cached-builds` have [the level of a debug build](../llvm-backend.md#optimization-levels-perf-t1), as a user has it: `-O1`, and `-O0` for a large program. So these gates also compare the two levels with each other. `memory-soak`, `memory-speed` and `memory-counts` name `--release`.
 
 ## Where the gates run
 
@@ -138,9 +138,9 @@ reduced program (output):
 
 Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
 
-**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `AIC_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `liyana` and `clang`; the programs themselves need less than a tenth of a second.
+**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `LIYANA_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `liyana` and `clang`; the programs themselves need less than a tenth of a second.
 
-Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `AIC_STD_ROOT` set to its `std`).
+Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `LIYANA_STD_ROOT` set to its `std`).
 
 **When the language gets a new form** that moves, shares or borrows a value, add it to `Generator` in `memory_programs.py`. Such a change gives every seed another program, so check the errors in the table below again and choose another `FIRST_SEED` when one is no longer found.
 
@@ -181,7 +181,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 Small blocks are not in this: they come from [the pages of the runtime](../maintainer/implementation/runtime.md#heap-memory-mem-t2-470).
 
-**When it fails,** find out which request does it: leave only one kind in `KINDS`. `AIC_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
+**When it fails,** find out which request does it: leave only one kind in `KINDS`. `LIYANA_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
 
 **What the gate can prove.** These errors were put into the server on purpose, and `make memory-soak` had to find them:
 
@@ -305,7 +305,7 @@ They leave room for a change that is right and costs a program a few operations 
 
 - The compiler decides about each copy and each reference before it knows the target. Clang cannot take an operation away, because the runtime counts it with an atomic addition.
 - The bytes of a block are the size of the elements. All supported targets with counts have pointers of 8 bytes and align each type in the same way. The only exception are `Int128` and `UInt128` on x86-64 with a clang before version 18, which aligns them to 8 bytes instead of 16. So the programs of this gate have no 128-bit integers.
-- The bytes of `bookkeeping` do depend on the system and the environment: the runtime keeps structs of the C library there, and a copy of the variable `AIC_SANDBOX_PROFILE`. They are not compared, only the number of these blocks.
+- The bytes of `bookkeeping` do depend on the system and the environment: the runtime keeps structs of the C library there, and a copy of the variable `LIYANA_SANDBOX_PROFILE`. They are not compared, only the number of these blocks.
 
 The table shows where the counts of all 13 programs were the same:
 
@@ -472,4 +472,4 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 `make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, `make cached-builds` about 35 with three jobs, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
 
-All gates start each program with a time limit, in a process group of its own, and remove its files. Each gate has a build cache of its own (`AIC_BUILD_CACHE`), so it compiles the C runtime once for each set of flags. The key has the flags, so a build with a sanitizer never gets an object from one without it (`tests/build_cache_tests.rs`).
+All gates start each program with a time limit, in a process group of its own, and remove its files. Each gate has a build cache of its own (`LIYANA_BUILD_CACHE`), so it compiles the C runtime once for each set of flags. The key has the flags, so a build with a sanitizer never gets an object from one without it (`tests/build_cache_tests.rs`).

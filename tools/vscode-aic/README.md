@@ -85,7 +85,7 @@ The extension also prefers resolving bare command names (for example `aic`) from
 
 ### The source of `std`
 
-Go to definition (`F12`) on a name of `std`, such as `println_str` or `Map`, opens its real source. On a module name, as in `import std.io;`, it opens the file of the module. The files are in one folder for all projects, `~/.aic/toolchains/<aic-version>/std`, and `aic` uses the same files to compile your program.
+Go to definition (`F12`) on a name of `std`, such as `println_str` or `Map`, opens its real source. On a module name, as in `import std.io;`, it opens the file of the module. The files are in one folder for all projects, `~/.liyana/toolchains/<aic-version>/std`, and `aic` uses the same files to compile your program.
 
 `aic` writes this folder when it is missing. The files are read-only. VS Code lets you type in such a file and asks before it saves. To stop typing too, set `"files.readonlyFromPermissions": true` in the VS Code settings.
 

@@ -424,7 +424,7 @@ fn integration_harness_defaults_std_root_for_offline_cases() {
     let matrix_path = tmp.path().join("protocol-harness.matrix.json");
 
     let command = format!(
-        "python3 -c \"import os,pathlib; pathlib.Path(r'{}').write_text(os.environ.get('AIC_STD_ROOT', ''))\"",
+        "python3 -c \"import os,pathlib; pathlib.Path(r'{}').write_text(os.environ.get('LIYANA_STD_ROOT', ''))\"",
         marker_path.display()
     );
     let matrix = serde_json::json!({
@@ -464,6 +464,7 @@ fn integration_harness_defaults_std_root_for_offline_cases() {
                 .expect("integration harness report path utf-8"),
         )
         .current_dir(&root)
+        .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
         .output()
         .expect("run integration harness offline mode");

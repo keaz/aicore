@@ -60,7 +60,7 @@ enum ConcurrencyError {
     Panic,
     /// The lock or the channel is closed.
     Closed,
-    /// The system or a limit variable, such as `AIC_RT_LIMIT_CONC_TASKS`, allows no more of these
+    /// The system or a limit variable, such as `LIYANA_RT_LIMIT_CONC_TASKS`, allows no more of these
     /// objects.
     Io,
 }
@@ -1638,7 +1638,7 @@ fn select_any_u32[T](
 /// Gives `value` several owners, which can be in different threads. The value is moved and not
 /// copied. Nobody can change it: for that, put a `Mutex` into the closures instead.
 ///
-/// `Io` when the system or `AIC_RT_LIMIT_CONC_ARCS` allows no more of them.
+/// `Io` when the system or `LIYANA_RT_LIMIT_CONC_ARCS` allows no more of them.
 ///
 /// ## Example
 /// ```aic
@@ -2058,7 +2058,7 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 /// Puts `value` behind a lock, so that one thread at a time can use it. The value is moved and not
 /// copied. The last copy of the lock drops it.
 ///
-/// `Io` when the system or `AIC_RT_LIMIT_CONC_MUTEXES` allows no more of them.
+/// `Io` when the system or `LIYANA_RT_LIMIT_CONC_MUTEXES` allows no more of them.
 ///
 /// ## Example
 /// ```aic

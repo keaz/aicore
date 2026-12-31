@@ -83,7 +83,7 @@ Apply known migrations and persist a report:
 liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
 ```
 
-`liyana migrate` changes only files of the project. The folders that `liyana` writes, such as `.aic-checkpoints/` and `.aic-cache/`, and the programs that `liyana build` wrote stay as they are. So `liyana checkpoint create` before a migration gives you a way back.
+`liyana migrate` changes only files of the project. The folders that `liyana` writes, such as `.liyana-checkpoints/` and `.liyana-cache/`, and the programs that `liyana build` wrote stay as they are. So `liyana checkpoint create` before a migration gives you a way back.
 
 ## Sandbox Profiles
 
@@ -134,8 +134,8 @@ The program cannot change its own policy, and `liyana run` refuses a program wit
 Enable structured telemetry events for compiler/runtime phases:
 
 ```bash
-AIC_TRACE_ID=ops-trace-001 \
-AIC_TELEMETRY_PATH=target/ops/telemetry.jsonl \
+LIYANA_TRACE_ID=ops-trace-001 \
+LIYANA_TELEMETRY_PATH=target/ops/telemetry.jsonl \
 liyana check examples/ops/observability_demo/main.aic
 ```
 

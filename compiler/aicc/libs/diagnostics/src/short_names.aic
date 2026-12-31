@@ -84,7 +84,12 @@ impl ShortNames {
     /// standard library.
     pub fn here() -> ShortNames effects { env, fs } capabilities { env, fs } {
         let here = (whole_path("."), "");
-        let of_std = match env.get("AIC_STD_ROOT") {
+        let root_of_std = match env.get("LIYANA_STD_ROOT") {
+            Ok(root) => Ok(root),
+            // The name from before version 1.0.
+            Err(_) => env.get("AIC_STD_ROOT"),
+        };
+        let of_std = match root_of_std {
             Ok(root) if root != "" => [(whole_path(root), "std")],
             _ => [],
         };

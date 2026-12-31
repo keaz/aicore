@@ -1175,7 +1175,7 @@ fn mock_reader_from_lines(lines: Vec[String]) -> MockReader {
 }
 
 /// Makes the lines the standard input of the program. They replace the lines of an earlier
-/// call. After the last line the program reads its real input, but in `aic test` the input ends
+/// call. After the last line the program reads its real input, but in `liyana test` the input ends
 /// there.
 ///
 /// ## Example
@@ -1222,7 +1222,7 @@ fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effec
     }
 }
 
-/// The text that the program wrote to the stream since the last call. Only `aic test` records
+/// The text that the program wrote to the stream since the last call. Only `liyana test` records
 /// it; in a normal run the text is empty.
 ///
 /// ## Example
@@ -1414,7 +1414,7 @@ fn flush_stderr() -> () effects { io } capabilities { io } {
 }
 
 /// Tells whether the standard input is a terminal, so that a person can type an answer. It is
-/// `false` for a pipe, a file, an empty device and a closed stream, in `aic test`, and after
+/// `false` for a pipe, a file, an empty device and a closed stream, in `liyana test`, and after
 /// `install_mock_reader`.
 ///
 /// ## Example
@@ -1427,7 +1427,7 @@ fn stdin_is_terminal() -> Bool effects { io } capabilities { io } {
 
 /// Tells whether the standard output is a terminal, for example to print colors for a person
 /// only. It is `false` for a pipe, a file, an empty device and a closed stream, and in
-/// `aic test`.
+/// `liyana test`.
 ///
 /// ## Example
 /// ```aic
@@ -1439,7 +1439,7 @@ fn stdout_is_terminal() -> Bool effects { io } capabilities { io } {
 
 /// Tells whether the standard error stream is a terminal, for example to show progress to a
 /// person only. It is `false` for a pipe, a file, an empty device and a closed stream, and in
-/// `aic test`.
+/// `liyana test`.
 ///
 /// ## Example
 /// ```aic

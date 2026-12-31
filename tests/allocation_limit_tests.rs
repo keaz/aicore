@@ -19,7 +19,7 @@ fn project(text: &str) -> TempDir {
 fn aic(project: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(support::liyana());
     command.args(args).current_dir(project);
-    command.env("AIC_BACKTRACE", "0");
+    command.env("LIYANA_BACKTRACE", "0");
     command.output().expect("run aic")
 }
 
@@ -366,7 +366,7 @@ fn is_set(name: String) -> Bool effects {{ env }} capabilities {{ env }} {{
 #[test] fn a_plain() {{ assert_eq(numbers(10).len(), 10); }}
 #[test] #[allocation_limit(100)]
 fn b_counts() -> () effects {{ panic, env }} capabilities {{ env }} {{
-    assert(!is_set(\"AIC_COUNT_MEMORY_OUTPUT\") && !is_set(\"AIC_TEST_CASE\"));
+    assert(!is_set(\"LIYANA_COUNT_MEMORY_OUTPUT\") && !is_set(\"LIYANA_TEST_CASE\"));
 }}
 "
     ));
@@ -375,11 +375,14 @@ fn b_counts() -> () effects {{ panic, env }} capabilities {{ env }} {{
         command.args(["test", ".", "--filter", filter]);
         command.current_dir(project.path());
         let kept = tempdir().expect("tempdir");
-        command.env("AIC_TEST_KEEP_HARNESS", "1");
+        command.env("LIYANA_TEST_KEEP_HARNESS", "1");
         command.env("TMPDIR", kept.path());
         let output = command.output().expect("run aic");
         assert!(output.status.success(), "{output:?}");
-        let mut folders = vec![kept.path().to_path_buf(), project.path().join(".aic-cache")];
+        let mut folders = vec![
+            kept.path().to_path_buf(),
+            project.path().join(".liyana-cache"),
+        ];
         let mut programs = Vec::new();
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder).into_iter().flatten().flatten() {

@@ -14,12 +14,13 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
+use crate::settings;
 use crate::toolchain::build_cache_place;
 
 /// `off`, or another folder for the cache.
-pub const ENV_BUILD_CACHE: &str = "AIC_BUILD_CACHE";
+pub const ENV_BUILD_CACHE: &str = "LIYANA_BUILD_CACHE";
 /// The largest size of the cache in megabytes.
-pub const ENV_BUILD_CACHE_MB: &str = "AIC_BUILD_CACHE_MB";
+pub const ENV_BUILD_CACHE_MB: &str = "LIYANA_BUILD_CACHE_MB";
 
 const DEFAULT_LIMIT_MB: u64 = 1024;
 const MB: u64 = 1024 * 1024;
@@ -56,12 +57,12 @@ impl BuildCache {
     /// The cache of this user. There is none when it is switched off, or when there is no
     /// folder for it.
     pub fn of_user() -> Option<Self> {
-        let place = match std::env::var_os(ENV_BUILD_CACHE).filter(|value| !value.is_empty()) {
+        let place = match settings::var_os(ENV_BUILD_CACHE).filter(|value| !value.is_empty()) {
             Some(value) if is_off(&value) => return None,
             Some(folder) => std::path::absolute(folder).ok()?,
             None => build_cache_place()?,
         };
-        let limit = std::env::var(ENV_BUILD_CACHE_MB).ok();
+        let limit = settings::var(ENV_BUILD_CACHE_MB).ok();
         let limit = limit.and_then(|value| value.trim().parse().ok());
         let limit_mb: u64 = limit.unwrap_or(DEFAULT_LIMIT_MB);
         Some(Self::in_place(&place, limit_mb.saturating_mul(MB)))

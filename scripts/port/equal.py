@@ -244,8 +244,9 @@ def inputs_of(files: Iterable[str], text: Any) -> list[str]:
     """
     files = sorted(files)
     sources = [file for file in files if file.endswith(ENDINGS)]
-    packages = {str(PurePosixPath(it).parent) for it in files if PurePosixPath(it).name == MANIFEST}
-    found = ["."] if WORKSPACE in files else []
+    manifests = [file for file in files if PurePosixPath(file).name in MANIFEST]
+    packages = {str(PurePosixPath(file).parent): file for file in manifests}
+    found = ["."] if set(WORKSPACE) & set(files) else []
     if not packages:
         names = [f"{stem}{ending}" for stem in ("main", "src/main") for ending in ENDINGS]
         main = [file for file in names if file in files]
@@ -258,7 +259,7 @@ def inputs_of(files: Iterable[str], text: Any) -> list[str]:
     for folder, own in sorted(of_package.items()):
         if folder not in found:
             found.append(folder)
-        if not set(mains_of(text(str(PurePosixPath(folder) / MANIFEST)), folder)) & set(own):
+        if not set(mains_of(text(packages[folder]), folder)) & set(own):
             found += own
     return found
 

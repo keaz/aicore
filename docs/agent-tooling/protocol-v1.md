@@ -245,7 +245,7 @@ liyana session merge examples/e7/session_protocol/plans/valid_plan.json --projec
 
 Behavior:
 
-- `create` persists deterministic session ids under `.aic-sessions/state.json`
+- `create` persists deterministic session ids under `.liyana-sessions/state.json`
 - `lock acquire` enforces exclusive symbol ownership with reclaimable expiry leases and stale crashed-owner state-lock recovery
 - `conflicts` reports overlap and ownership problems as structured `conflicts[]`, not transport errors
 - `merge` applies a plan in memory, rejects individually invalid patch documents as structured `conflicts[]`, and rejects type/effect-invalid combined state as structured `diagnostics[]`

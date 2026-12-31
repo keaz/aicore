@@ -43,8 +43,8 @@ fn aic(args: &[&str], parts: &str, file: &Path) -> Output {
     Command::new(support::liyana())
         .args(args)
         .arg(file)
-        .env("AIC_LEAK_TRACE", "1")
-        .env("AIC_BUILD_PARTS", parts)
+        .env("LIYANA_LEAK_TRACE", "1")
+        .env("LIYANA_BUILD_PARTS", parts)
         .output()
         .expect("run aic")
 }
@@ -484,7 +484,7 @@ fn a_list_in_a_map_changes_without_a_copy() {
         let output = Command::new(support::liyana())
             .args(["run", "--check-leaks"])
             .arg(&file)
-            .env("AIC_LEAK_STATS", "1")
+            .env("LIYANA_LEAK_STATS", "1")
             .output()
             .expect("run aic");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "1000\n");

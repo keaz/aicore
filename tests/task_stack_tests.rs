@@ -123,7 +123,7 @@ fn a_deep_recursion_works_in_a_task_with_a_large_stack() {
 #[test]
 fn a_deep_recursion_works_with_a_sanitizer() {
     let result = format!("start\n{}\n", walk(LEVELS));
-    for sanitizer in ["AIC_ASAN", "AIC_TSAN"] {
+    for sanitizer in ["LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(&walk_in_a_task(LARGE, LEVELS), &[], &[(sanitizer, "1")]);
         assert_ends(&output, 0, &result, "");
     }
@@ -165,10 +165,10 @@ fn racy() -> () { unsafe { touch() } }
     let build = ["build", ".", "-o", "program"];
     run(Command::new(support::liyana())
         .args(build)
-        .env("AIC_TSAN", "1"));
+        .env("LIYANA_TSAN", "1"));
     let program = path("program");
     let output = Command::new(program)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run program");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "caught\n");
@@ -246,7 +246,7 @@ fn start(size: Int, name: String) -> String effects { io, concurrency } capabili
     ] {
         wanted += &format!("end of note\n{size}: {answer}\n");
     }
-    for check in ["AIC_CHECK_LEAKS", "AIC_ASAN", "AIC_TSAN"] {
+    for check in ["LIYANA_CHECK_LEAKS", "LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(&source, &[], &[(check, "1")]);
         assert_ends(&output, 0, &wanted, "");
     }
@@ -261,7 +261,7 @@ fn the_smallest_stack_has_room_for_a_panic_and_for_texts() {
     }) else { return 9; };
     println_str(match concurrent.join(task) { Err(Panic) => "panic", _ => "no panic" });"#;
     let source = source("", body);
-    for env in [&[][..], &[("AIC_ASAN", "1")], &[("AIC_TSAN", "1")]] {
+    for env in [&[][..], &[("LIYANA_ASAN", "1")], &[("LIYANA_TSAN", "1")]] {
         for flags in [&[][..], &["--debug-info"]] {
             let output = run(&source, flags, env);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -328,7 +328,7 @@ fn started(name: String, panics: Bool) -> Task[Note] effects { io, panic, concur
     let source = source(functions, body);
     let wanted = "end of first, captured\nresult with 15\nend of result with 15\n\
                   end of second, captured\npanic\n1\n1\nno result\n";
-    for check in ["AIC_CHECK_LEAKS", "AIC_ASAN", "AIC_TSAN"] {
+    for check in ["LIYANA_CHECK_LEAKS", "LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(&source, &[], &[(check, "1")]);
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),

@@ -20,10 +20,11 @@ pub fn aic(folder: &TempDir, args: &[&str], mode: Option<&str>) -> Output {
     command
         .args(args)
         .current_dir(folder.path())
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
+        .env_remove("LIYANA_CHECK_PROOFS")
         .env_remove("AIC_CHECK_PROOFS");
     if let Some(mode) = mode {
-        command.env("AIC_CHECK_PROOFS", mode);
+        command.env("LIYANA_CHECK_PROOFS", mode);
     }
     command.output().expect("run liyana")
 }

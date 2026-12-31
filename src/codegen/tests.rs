@@ -2825,7 +2825,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains(
         "const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file"
     ));
-    assert!(runtime_c_source().contains("AIC_BACKTRACE"));
+    assert!(runtime_c_source().contains("LIYANA_BACKTRACE"));
     assert!(runtime_c_source().contains("void* aic_rt_heap_alloc(int64_t size)"));
     assert!(runtime_c_source().contains("memory_leak_detected"));
     assert!(runtime_c_source().contains("#ifdef AIC_RT_CHECK_LEAKS"));
@@ -2887,22 +2887,22 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_time_parse_iso8601("));
     assert!(runtime_c_source().contains("int64_t aic_rt_time_format_rfc3339("));
     assert!(runtime_c_source().contains("int64_t aic_rt_time_format_iso8601("));
-    assert!(runtime_c_source().contains("AIC_TEST_TIME_MS"));
-    assert!(runtime_c_source().contains("AIC_TEST_MODE"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_TIME_MS"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_MODE"));
     assert!(runtime_c_source().contains("int64_t aic_rt_signal_register(int64_t signal_code)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_signal_wait(int64_t* out_signal_code)"));
     assert!(runtime_c_source().contains("void aic_rt_rand_seed(int64_t seed)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_rand_next(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_rand_range(int64_t min_inclusive"));
-    assert!(runtime_c_source().contains("AIC_TEST_SEED"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_SEED"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_mock_io_set_stdin(const char* ptr, int64_t len, int64_t cap)"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_mock_io_take_stdout(char** out_ptr, int64_t* out_len)"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_mock_io_take_stderr(char** out_ptr, int64_t* out_len)"));
-    assert!(runtime_c_source().contains("AIC_TEST_NO_REAL_IO"));
-    assert!(runtime_c_source().contains("AIC_TEST_IO_CAPTURE"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_NO_REAL_IO"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_IO_CAPTURE"));
     assert!(
         runtime_c_source().contains("int64_t aic_rt_conc_join(int64_t handle, int64_t* out_value)")
     );
@@ -3024,7 +3024,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_wait_string("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_shutdown(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_pressure("));
-    assert!(runtime_c_source().contains("\"AIC_RT_LIMIT_TLS_ASYNC_OPS\""));
+    assert!(runtime_c_source().contains("\"LIYANA_RT_LIMIT_TLS_ASYNC_OPS\""));
     assert!(
         runtime_c_source().contains("{.closed = 6, .timeout = 8, .not_found = 5, .invalid = 5}")
     );

@@ -38,7 +38,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 {"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"examples/agent/incremental_demo/app/src/main.aic","offline":false}}
 ```
 
-`input` is a file or a directory with `aic.toml`. A directory is checked as `liyana check <directory>` does: its main file and each other file under `src`.
+`input` is a file or a directory with `liyana.toml`. A directory is checked as `liyana check <directory>` does: its main file and each other file under `src`.
 
 `check` response includes:
 
@@ -138,19 +138,19 @@ Returns final `stats` and exits cleanly.
 Cache fingerprints include:
 
 - canonical input path
-- project root checksum (`aic.toml` and package sources) and the workspace manifest when present
+- project root checksum (`liyana.toml` and package sources) and the workspace manifest when present
 - the lockfile and each resolved dependency, including the copy used for offline work
-- the compiler's standard library version, the ordered lookup roots and the sources in them. A partial `AIC_STD_ROOT` can use files from the next root.
+- the compiler's standard library version, the ordered lookup roots and the sources in them. A partial `LIYANA_STD_ROOT` can use files from the next root.
 - `offline` mode
 - dependency-context diagnostics + lockfile usage markers
 - build parameters (`artifact`, `debug_info`, `output`) for build cache entries
 
 Session state includes:
 
-- deterministic session registry under `.aic-sessions/state.json`
+- deterministic session registry under `.liyana-sessions/state.json`
 - project-relative symbol keys (`kind`, module/name, file, span start) for lock identity
 - lease expiry timestamps (`expires_ms`) for reclaim decisions
-- lock metadata under `.aic-sessions/.state.lock` (`pid`, `host`, `created_ms`, `process_hint`)
+- lock metadata under `.liyana-sessions/.state.lock` (`pid`, `host`, `created_ms`, `process_hint`)
 - stale lock self-healing for crashed owners (dead PID on same host), while preserving live owners
 
 A different file at the same path and length still changes the key. A missing module
@@ -189,7 +189,7 @@ Run:
 liyana daemon < examples/agent/incremental_demo/requests/parse_check_build_shutdown.jsonl
 ```
 
-For stale-lock recovery workflows, first seed a stale `.aic-sessions/.state.lock`, then run:
+For stale-lock recovery workflows, first seed a stale `.liyana-sessions/.state.lock`, then run:
 
 ```bash
 liyana daemon < examples/agent/incremental_demo/requests/session_lock_recovery.jsonl

@@ -16,7 +16,7 @@ only compares: it exits `0` when the file is already canonical and `1` (with
 
 `liyana fmt <folder>` does the same for each `.aic` file below the folder, in the order of
 the paths. It leaves out files and folders whose name starts with a dot (`.aic`,
-`.aic-cache`, `.git`, `._main.aic`), `target` and `node_modules`, and it does not follow
+`.liyana-cache`, `.git`, `._main.aic`), `target` and `node_modules`, and it does not follow
 links to folders. It also leaves out a [spec file](../../cli-contract.md#spec-files), which
 is for `liyana synthesize` and no program. With `--check` it names each file that would change, one
 line for each. A file with a syntax error does not stop the others.

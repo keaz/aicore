@@ -48,8 +48,8 @@ fn assert_lines(source: &str, expected: &[&str]) {
         .args(["run", "--check-leaks"])
         .arg(&file)
         .current_dir(dir.path())
-        .env("AIC_LEAK_TRACE", "1")
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_LEAK_TRACE", "1")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);

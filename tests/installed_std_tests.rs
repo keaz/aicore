@@ -32,10 +32,11 @@ impl Installed {
         command
             .args(args)
             .current_dir(self.folder.path())
-            .env("AIC_HOME", self.folder.path().join("home"))
+            .env("LIYANA_HOME", self.folder.path().join("home"))
+            .env_remove("LIYANA_STD_ROOT")
             .env_remove("AIC_STD_ROOT");
         if let Some(root) = std_root {
-            command.env("AIC_STD_ROOT", root);
+            command.env("LIYANA_STD_ROOT", root);
         }
         command.output().expect("run aic")
     }
@@ -212,7 +213,7 @@ fn a_std_of_another_compiler_gets_a_message() {
     assert!(message.contains("it has other files"), "{message}");
     assert!(installed.folder.path().join("main.aic").exists());
 
-    // The same holds for `AIC_STD_ROOT`.
+    // The same holds for `LIYANA_STD_ROOT`.
     let source = "module app.main;\nimport std.io;\nfn main() -> Int { io.answer() }\n";
     installed.write("main.aic", source);
     let other = installed.write("other/io.aic", OLD_IO);
@@ -328,6 +329,7 @@ fn a_field_that_left_a_type_of_std_names_its_successor() {
             let output = Command::new(support::liyana())
                 .args(["check", "main.aic", "--json"])
                 .current_dir(installed.folder.path())
+                .env_remove("LIYANA_STD_ROOT")
                 .env_remove("AIC_STD_ROOT")
                 .output()
                 .expect("run aic");
@@ -396,6 +398,7 @@ fn a_name_that_left_a_module_of_std_names_its_successor() {
     let output = Command::new(support::liyana())
         .args(["check", "main.aic", "--json", "--max-errors", "1000"])
         .current_dir(installed.folder.path())
+        .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
         .output()
         .expect("run aic");
@@ -422,6 +425,7 @@ fn main() -> Int { send_int(IntChannel { handle: 1 }, 2, 3) }
     let output = Command::new(support::liyana())
         .args(["run", "own.aic", "--propagate-exit-code"])
         .current_dir(installed.folder.path())
+        .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
         .output()
         .expect("run aic");
@@ -440,7 +444,8 @@ fn a_compiler_in_its_build_folder_uses_the_std_of_its_source() {
         let check = Command::new(support::liyana())
             .args(["check", "main.aic", "--json"])
             .current_dir(installed.folder.path())
-            .env("AIC_HOME", &home)
+            .env("LIYANA_HOME", &home)
+            .env_remove("LIYANA_STD_ROOT")
             .env_remove("AIC_STD_ROOT")
             .output()
             .expect("run aic");

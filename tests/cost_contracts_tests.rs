@@ -600,7 +600,7 @@ fn phases_of(command: &[&str], attribute: &str) -> BTreeMap<String, usize> {
         .args(command)
         .arg(program.file())
         .current_dir(program.folder.path())
-        .env("AIC_TELEMETRY_PATH", &events)
+        .env("LIYANA_TELEMETRY_PATH", &events)
         .output()
         .expect("run aic");
     assert!(run.status.success(), "{run:?}");

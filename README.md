@@ -632,7 +632,7 @@ cargo build
 
 ### Toolchain Setup
 
-An installed `liyana` uses one standard library for all projects, in the global AIC toolchain location (default: `~/.aic/toolchains/<aic-version>/std`). The first program that needs it puts it there. After an update of `liyana`, install the new one:
+An installed `liyana` uses one standard library for all projects, in the global AIC toolchain location (default: `~/.liyana/toolchains/<aic-version>/std`). The first program that needs it puts it there. After an update of `liyana`, install the new one:
 
 ```bash
 cargo install --path . --force
@@ -642,8 +642,8 @@ liyana setup
 `cargo run -- <command>` uses the `std/` folder of this repository instead.
 
 Overrides:
-- `AIC_STD_ROOT`: use an explicit std install directory.
-- `AIC_HOME`: change the default base directory used for global toolchains.
+- `LIYANA_STD_ROOT`: use an explicit std install directory.
+- `LIYANA_HOME`: change the default base directory used for global toolchains.
 
 ### Hello World
 
@@ -699,7 +699,7 @@ liyana doc <file> -o <dir>     # Generate API documentation
 liyana lsp                     # Start LSP server
 liyana daemon                  # Start incremental check/build daemon
 liyana explain <code>          # Explain diagnostic code (e.g. E2001)
-liyana lock [path] [--offline] # Lock the commits and checksums of the packages in aic.lock
+liyana lock [path] [--offline] # Lock the commits and checksums of the packages in liyana.lock
 liyana pkg <publish|search|install> ...  # Package management
 liyana std-compat --check      # Std library compatibility/deprecation lint
 liyana verify-intrinsics       # Verify intrinsic bindings
@@ -754,7 +754,7 @@ Additional targets:
 | `make intrinsic-placeholder-guard` | Intrinsic stub policy gate |
 
 `make ci` and `make examples-run` must leave `git status` clean. Build and
-test artefacts (`.aic/`, `.aic-cache/`, `tests/generated/`, `*.o`) are ignored in `.gitignore`,
+test artefacts (`.liyana/`, `.liyana-cache/`, `tests/generated/`, `*.o`) are ignored in `.gitignore`,
 `tests/repo_hygiene_tests.rs` pins those rules, and the CI workflow fails when
 a run leaves changed or untracked files. When a new tool or example writes a
 file inside the checkout, write it to a temporary directory instead, or add an

@@ -152,7 +152,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - two rows share a trigger program, or two non-`reserved` rows share a description (the placeholder
     pattern this test replaced);
   - a trigger does not report its code, or a fix reports it or any error.
-- `E5040` (a program with TLS and no OpenSSL) comes from `compile_with_clang_artifact_with_options_and_runtime` as a `DiagnosticError` (`src/diagnostics.rs`)., the type that errors of `aic.toml` have too. The daemon puts it into `diagnostics`. Use it for each error that the user has to fix and that a step after the check finds.
+- `E5040` (a program with TLS and no OpenSSL) comes from `compile_with_clang_artifact_with_options_and_runtime` as a `DiagnosticError` (`src/diagnostics.rs`)., the type that errors of `liyana.toml` have too. The daemon puts it into `diagnostics`. Use it for each error that the user has to fix and that a step after the check finds.
 - `E5037` and `E5039` are the only `build` rows. `E5039` (an executable without `main`) comes from
   `FrontendOutput::build_diagnostics`, which each command that makes an executable asks before code
   generation. `Resolution::entry_main` is the `main` that starts the program; code generation gives it
@@ -206,7 +206,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 ### Debug adapter bridge (VSCODE-T9)
 
 - CLI bridge command: `liyana debug dap`
-  - resolves backend in order: `--adapter`, `AIC_DEBUG_ADAPTER`, `lldb-dap`, `lldb-vscode`
+  - resolves backend in order: `--adapter`, `LIYANA_DEBUG_ADAPTER`, `lldb-dap`, `lldb-vscode`
   - forwards stdio directly to backend for DAP launch/step/breakpoint/variables/stack operations
 - VSCode extension integration:
   - debug type contribution: `liyana`
@@ -218,7 +218,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 
 ### One program for the tests of a file (PG-T3, #541)
 
-- `test_suite::build` compiles one program for the cases of a file. The attribute runner and the property runner each call it, because a property needs more imports. `main` compares the number of the test with that of each case and runs the statements of this case (`Case::call`). The C function `case_of_test_runner` gives the number: a constructor reads `AIC_TEST_CASE` and removes it, so the test does not see it.
+- `test_suite::build` compiles one program for the cases of a file. The attribute runner and the property runner each call it, because a property needs more imports. `main` compares the number of the test with that of each case and runs the statements of this case (`Case::call`). The C function `case_of_test_runner` gives the number: a constructor reads `LIYANA_TEST_CASE` and removes it, so the test does not see it.
 - One process for each test. Never run two tests in one process: a panic ends it, and the mocks, the environment and the seed are state of the process.
 - An error in a test must not reach the other tests. An error at a test function, or at its case in `main`, belongs to this test, and `Builder::build` tries the program again without the function. Its lines stay, so the other lines keep their numbers. A test that calls a function that is left out gets an error too, and shows that of the called test. An error at another place is the result of each test. For this, the compiler has to report the misuse of a generic function at the call and not in its body; it does (`E1291`, `E1361`).
 - `test_suite::run_files` gives the programs and their runs to `test_jobs::run_all`. The runs of a program come before the next program, so that its folder goes away soon. `--jobs` (`RunSettings::jobs`) is the limit for both kinds of jobs, and for the fixtures.
@@ -251,15 +251,15 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - Effect mocking support (mode `all`):
   - `std.io` exposes `MockReader` / `MockWriter` helpers (`mock_reader_from_lines`, `install_mock_reader`, `mock_writer_take`)
   - runtime IO calls are interceptable in tests via mock APIs and deterministic env controls
-  - attribute/property test subprocesses default to deterministic/isolated IO via `AIC_TEST_NO_REAL_IO=1` and `AIC_TEST_IO_CAPTURE=1` (overridable by caller env)
-  - when `AIC_TEST_NO_REAL_IO=1`, accidental real `fs`/`net`/`proc` calls are rejected with structured `sandbox_policy_violation` diagnostics
+  - attribute/property test subprocesses default to deterministic/isolated IO via `LIYANA_TEST_NO_REAL_IO=1` and `LIYANA_TEST_IO_CAPTURE=1` (overridable by caller env)
+  - when `LIYANA_TEST_NO_REAL_IO=1`, accidental real `fs`/`net`/`proc` calls are rejected with structured `sandbox_policy_violation` diagnostics
 - Replay metadata and deterministic rerun:
   - failing `liyana test --json` runs emit `replay` metadata (`replay_id`, artifact path, seed/time/mock/trace context)
-  - replay artifacts persist under `.aic-cache/test/replay/` of the project, at most 20 (`remove_old_replay_files` in `src/main.rs`)
+  - replay artifacts persist under `.liyana-cache/test/replay/` of the project, at most 20 (`remove_old_replay_files` in `src/main.rs`)
   - `liyana test --replay <id|artifact>` replays with captured deterministic context
 - CI/automation output:
   - JSON mode emits machine-readable report to stdout
-  - each run persists `test_results.json` in `.aic-cache/test/` of the project, or in `--output-dir`; `report_for_file` gives it paths from the root of the project
+  - each run persists `test_results.json` in `.liyana-cache/test/` of the project, or in `--output-dir`; `report_for_file` gives it paths from the root of the project
 - Sample fixtures:
   - `examples/e7/harness/`
   - `examples/e7/test_framework/`

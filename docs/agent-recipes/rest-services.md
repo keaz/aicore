@@ -102,7 +102,7 @@ For a change in a package, run the `ci.sh` of its repository. It checks the form
 
 | Code | Typical trigger | Deterministic fix |
 |---|---|---|
-| `E2100` | `import std.http;`, `import std.http_server;`, `import std.router;` or `import std.url;` | Add the package that the help names to `[dependencies]` in `aic.toml`, and import its module |
+| `E2100` | `import std.http;`, `import std.http_server;`, `import std.router;` or `import std.url;` | Add the package that the help names to `[dependencies]` in `liyana.toml`, and import its module |
 | `E1340` | A handler that runs in `panic.catch` captured a `RefMut` | Keep the state in a `Mutex` |
 | `E2001` | A function uses `net`, `io` or `concurrency` without declaring it | Add the effect to the signature |
 | `E2005` | A caller in the chain does not declare an effect | Declare it in each caller |

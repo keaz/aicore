@@ -230,9 +230,9 @@ Notes on some codes. The catalog has all of them:
 - `E2103`: module import cycle (including a module importing itself).
 - `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits, several bounds of a type parameter or several supertraits of a `dyn` trait have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
-- `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`, or it cannot be read.
-- `E2107`: the folder of a dependency is missing, or its checksum differs from `aic.lock`.
-- `E2108`: `--offline` without `aic.lock`, or a locked dependency missing from the offline cache.
+- `E2106`: `liyana.lock` does not match the lockfile computed from `liyana.toml`, or it cannot be read.
+- `E2107`: the folder of a dependency is missing, or its checksum differs from `liyana.lock`.
+- `E2108`: `--offline` without `liyana.lock`, or a locked dependency missing from the offline cache.
 - `E2109`: offline cache checksum mismatch for a locked dependency.
 - `E2110`: invalid package install spec or version requirement.
 - `E2111`: package manifest read/write error for registry workflows.
@@ -251,17 +251,18 @@ Notes on some codes. The catalog has all of them:
 - `E2124`: package signature verification/trusted-key validation failure.
 - `E2125`: workspace manifest/member metadata is invalid or inconsistent.
 - `E2126`: workspace package dependency cycle detected.
-- `E2127`: the program uses a standard library that does not belong to this compiler. It is an error for the shared one (run `liyana setup`). It is a warning for one that somebody named or edits: the one of `AIC_STD_ROOT` or the one in the source folder of the compiler. The message has the folder and both versions. It is also a warning when a project or a package has a file with the name of a module of `std`, such as `std/io.aic`: nothing uses the file.
-- `E2128`: a line of `aic.toml` cannot be used: a value of another form, a dependency without a `path` and a `git`, or an address, a tag or a commit of git that `liyana` does not allow.
-- `E2129`: warning: `aic.toml` has a key or a section that `liyana` does not know; it does nothing.
-- `E2130`: the package needs another version of `liyana` (`aic = "..."` in `[package]`).
+- `E2127`: the program uses a standard library that does not belong to this compiler. It is an error for the shared one (run `liyana setup`). It is a warning for one that somebody named or edits: the one of `LIYANA_STD_ROOT` or the one in the source folder of the compiler. The message has the folder and both versions. It is also a warning when a project or a package has a file with the name of a module of `std`, such as `std/io.aic`: nothing uses the file.
+- `E2128`: a line of `liyana.toml` cannot be used: a value of another form, a dependency without a `path` and a `git`, or an address, a tag or a commit of git that `liyana` does not allow.
+- `E2129`: warning: `liyana.toml` has a key or a section that `liyana` does not know; it does nothing.
+- `E2130`: the package needs another version of `liyana` (`liyana = "..."` in `[package]`, or `aic = "..."`).
 - `E2131`: the file or the folder on the command line is not there, or it has no program. `liyana check` and `liyana diag` take a package without `main` and `src/main.aic`, but with other files under `src`, as a library.
 - `E2132`: the program needs two versions of one package. The error names both, and the way to each.
-- `E2133`: a tag of a git repository points to another commit than `aic.lock`. The error names both commits.
-- `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `aic.toml`, or a submodule.
+- `E2133`: a tag of a git repository points to another commit than `liyana.lock`. The error names both commits.
+- `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `liyana.toml`, or a submodule.
 - `E2135`: the package is written in a language that this `liyana` does not know (`language = 2` in `[package]`).
-- `E2136`: warning, from version 1.0 of `liyana`: `aic.toml` has no `language`. The fix adds the line.
+- `E2136`: warning, from version 1.0 of `liyana`: `liyana.toml` has no `language`. The fix adds the line.
 - `E2137`: warning: a name in `unstable = [..]` of `[package]` is no unstable part of `std`; it does nothing.
+- `E2138`: a folder has a file of the project with both of its names, such as `liyana.toml` and `aic.toml`.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted. With `liyana check --solver` also a contract or an operation that only `z3` proves: its check stays.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.
@@ -302,7 +303,7 @@ Notes on some codes. The catalog has all of them:
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
 - `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`). Also for an `Ok(..)` or `Err(..)` that nothing uses, as in a branch of a `match` statement.
-- `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `aic.toml`. For packages with `language`, and from version 1.0 of `liyana` for all programs.
+- `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `liyana.toml`. For packages with `language`, and from version 1.0 of `liyana` for all programs.
 
 ## Check/build parity
 
@@ -318,7 +319,7 @@ Any other `E5xxx` after a clean check is a compiler bug: add a checker rule (or 
 
 ### Decisions behind the parity rules
 
-- **`std.*` module names are reserved.** Code generation lowers functions in `std.*` modules to runtime builtins by name, so a user file that claimed a `std.*` name could reach those lowerings with arbitrary signatures (`E5010`, `E5011`). Such a module can also make values out of addresses. Only files under a std root (`AIC_STD_ROOT`, the installed std, or the one in the source folder of the compiler) may declare `module std.*;`; any other file reports `E1314`. A `std/` folder of a project or of a package is no std root: to use another std, set `AIC_STD_ROOT`.
+- **`std.*` module names are reserved.** Code generation lowers functions in `std.*` modules to runtime builtins by name, so a user file that claimed a `std.*` name could reach those lowerings with arbitrary signatures (`E5010`, `E5011`). Such a module can also make values out of addresses. Only files under a std root (`LIYANA_STD_ROOT`, the installed std, or the one in the source folder of the compiler) may declare `module std.*;`; any other file reports `E1314`. A `std/` folder of a project or of a package is no std root: to use another std, set `LIYANA_STD_ROOT`.
 - **User code may declare `intrinsic fn`, but only for intrinsics the compiler implements.** A declaration must name an intrinsic in the backend's binding or builtin-lowering tables and, for a runtime binding, use the signature the binding expects; otherwise it reports `E1315` at the declaration (the same rules as `liyana verify-intrinsics`, `VI1002`/`VI1003`). Calling an intrinsic stays std-only (`E2102`), and an intrinsic declaration does not need `capabilities` (its callers carry the authority).
 - **Constants are evaluated by the checker.** `liyana check` runs the evaluator code generation uses (`src/const_eval.rs`) on every const initializer and struct field default. Integer values are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: Int8 = 1 }` build, and a value that overflows its type is `E1317` instead of a wrapped value. String `==`, `!=`, ordering and `+` evaluate at compile time. So do lists and tuples, and tuple structs and newtypes with their invariants (`src/typecheck/struct_values.rs`), and code generation takes the value that the checker found.
 

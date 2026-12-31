@@ -24,7 +24,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::package_git::checkout::{Checkout, Files};
+use crate::project_files::ProjectFile;
 use crate::semantic_diff::SemanticChange;
+use crate::source_files::is_source;
 use crate::work_dir::WorkDir;
 
 use self::version::Version;
@@ -582,7 +584,8 @@ fn skipped_files(old: &Version, new: &Version, found: &mut Found) {
     for path in &new.files.links {
         let message = "a symbolic link, which the review does not follow";
         // A program can need the file behind it.
-        if path.ends_with(".aic") || path.ends_with("aic.toml") || path.ends_with("aic.lock") {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if is_source(Path::new(path)) || ProjectFile::of(name).is_some() {
             found.unknown(Item::new(Check::Sources, "link", message).at(path, 0));
         } else if !old.files.links.contains(path) {
             found.note(Item::new(Check::Sources, "link", message).at(path, 0));

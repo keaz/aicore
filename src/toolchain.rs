@@ -1,6 +1,6 @@
 //! Where the compiler finds `std`, and how a `std` gets installed.
 //!
-//! An installed compiler uses one folder for all projects, `~/.aic/toolchains/`
+//! An installed compiler uses one folder for all projects, `~/.liyana/toolchains/`
 //! with its version. It never reads the source folder that it was built from,
 //! because that one can have the `std` of another version. Only a compiler that
 //! runs from its build folder, as in tests and with `cargo run`, uses the `std/`
@@ -21,10 +21,11 @@ use std::sync::OnceLock;
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
+use crate::settings;
 use crate::source_files::{is_source, names_of, without_ending};
 
-pub const ENV_AIC_HOME: &str = "AIC_HOME";
-pub const ENV_AIC_STD_ROOT: &str = "AIC_STD_ROOT";
+pub const ENV_HOME: &str = "LIYANA_HOME";
+pub const ENV_STD_ROOT: &str = "LIYANA_STD_ROOT";
 
 /// The files of the std that this compiler was built with (`src/build.rs`).
 pub(crate) const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
@@ -32,7 +33,7 @@ pub(crate) const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), 
 /// The places that can have a `std`.
 #[derive(Debug, Clone, Default)]
 struct Places {
-    /// `AIC_STD_ROOT`.
+    /// `LIYANA_STD_ROOT`.
     configured: Option<PathBuf>,
     /// The `std/` of the source folder, for a compiler that is not installed.
     source: Option<PathBuf>,
@@ -136,7 +137,7 @@ impl Places {
             let help = if is_shared {
                 RUN_SETUP
             } else if is(&self.configured, root) {
-                "`AIC_STD_ROOT` names this folder: remove the variable, or give it the path of a standard library of this compiler"
+                "`LIYANA_STD_ROOT` names this folder: remove the variable, or give it the path of a standard library of this compiler"
             } else {
                 "build the compiler again, because the `std/` in its source folder has changed"
             };
@@ -177,7 +178,7 @@ fn other_version(root: &Path) -> String {
 fn source_is_gone(root: &Path) -> String {
     let root = crate::machine_paths::normalize_separators_path(root);
     format!(
-        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `liyana setup --std-root <folder>` and set `{ENV_AIC_STD_ROOT}` to that folder"
+        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `liyana setup --std-root <folder>` and set `{ENV_STD_ROOT}` to that folder"
     )
 }
 
@@ -228,7 +229,7 @@ fn version_in(root: &Path) -> String {
 }
 
 fn no_place() -> String {
-    format!("cannot resolve global std install location; set {ENV_AIC_STD_ROOT} or {ENV_AIC_HOME}")
+    format!("cannot resolve global std install location; set {ENV_STD_ROOT} or {ENV_HOME}")
 }
 
 fn source_std_root() -> PathBuf {
@@ -240,7 +241,7 @@ fn source_std_root() -> PathBuf {
 fn is_in_build_folder() -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
     *ANSWER.get_or_init(|| {
-        let folder = canonical_or_self(PathBuf::from(env!("AIC_BUILD_FOLDER")));
+        let folder = canonical_or_self(PathBuf::from(env!("LIYANA_BUILD_FOLDER")));
         env::current_exe().is_ok_and(|program| {
             let program = canonical_or_self(program);
             program.starts_with(folder) || is_in_folder_of_cargo(&program)
@@ -257,33 +258,48 @@ fn is_in_folder_of_cargo(program: &Path) -> bool {
 }
 
 fn configured_std_root() -> Option<PathBuf> {
-    non_empty_env(ENV_AIC_STD_ROOT)
+    non_empty_env(ENV_STD_ROOT)
         .map(PathBuf::from)
         .map(canonical_or_self)
 }
 
-pub(crate) fn aic_home_dir() -> Option<PathBuf> {
-    if let Some(path) = non_empty_env(ENV_AIC_HOME) {
+/// The folder of the user for `std`, packages and objects of earlier builds.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    if let Some(path) = non_empty_env(ENV_HOME) {
         return Some(canonical_or_self(PathBuf::from(path)));
     }
 
+    folder_in_home(".liyana")
+}
+
+/// The folder that had this work before the language was called Liyana. Packages that are only
+/// there are read from there, and nothing writes to it. `None` when a setting names the folder,
+/// because that one is the same as before.
+pub(crate) fn earlier_home_dir() -> Option<PathBuf> {
+    match non_empty_env(ENV_HOME) {
+        Some(_) => None,
+        None => folder_in_home(".aic").filter(|folder| folder.is_dir()),
+    }
+}
+
+pub(crate) fn folder_in_home(name: &str) -> Option<PathBuf> {
     env::var_os("HOME")
         .filter(|value| !value.is_empty())
-        .map(|home| canonical_or_self(PathBuf::from(home).join(".aic")))
+        .map(|home| canonical_or_self(PathBuf::from(home).join(name)))
 }
 
 /// The folder for the objects of earlier builds. A compiler that is still in its build
 /// folder keeps them there, so its tests do not touch the files of the user.
 pub(crate) fn build_cache_place() -> Option<PathBuf> {
-    if is_in_build_folder() && non_empty_env(ENV_AIC_HOME).is_none() {
-        return Some(Path::new(env!("AIC_BUILD_FOLDER")).join("aic-build-cache"));
+    if is_in_build_folder() && non_empty_env(ENV_HOME).is_none() {
+        return Some(Path::new(env!("LIYANA_BUILD_FOLDER")).join("liyana-build-cache"));
     }
-    Some(aic_home_dir()?.join("cache").join("build"))
+    Some(home_dir()?.join("cache").join("build"))
 }
 
 /// The `std` that all projects share.
 fn shared_std_root() -> Option<PathBuf> {
-    aic_home_dir().map(|home| {
+    home_dir().map(|home| {
         home.join("toolchains")
             .join(env!("CARGO_PKG_VERSION"))
             .join("std")
@@ -428,7 +444,7 @@ fn write_missing_std(destination: &Path) -> anyhow::Result<()> {
         Err(_) if has_files() => Ok(()),
         written => written.with_context(|| {
             format!(
-                "cannot write the standard library to {}; set {ENV_AIC_HOME} to a folder that `liyana` can write to",
+                "cannot write the standard library to {}; set {ENV_HOME} to a folder that `liyana` can write to",
                 destination.display()
             )
         }),
@@ -499,7 +515,7 @@ fn canonical_or_self(path: PathBuf) -> PathBuf {
 }
 
 fn non_empty_env(name: &str) -> Option<String> {
-    let value = env::var(name).ok()?;
+    let value = settings::var(name).ok()?;
     let trimmed = value.trim();
     if trimmed.is_empty() {
         None
@@ -660,7 +676,7 @@ mod tests {
                 &*folder,
                 "does not exist",
                 "build the compiler again",
-                "AIC_STD_ROOT",
+                "LIYANA_STD_ROOT",
             ] {
                 assert!(error.contains(part), "{error}");
             }
@@ -731,7 +747,7 @@ mod tests {
             error.contains("cannot write the standard library"),
             "{error}"
         );
-        assert!(error.contains("AIC_HOME"), "{error}");
+        assert!(error.contains("LIYANA_HOME"), "{error}");
     }
 
     #[test]
@@ -765,7 +781,7 @@ mod tests {
         };
         let io = old.join("io.aic");
         for (places, expected) in [
-            (configured(&old), "AIC_STD_ROOT"),
+            (configured(&old), "LIYANA_STD_ROOT"),
             (source(&old), "build the compiler again"),
             (shared(&old), "liyana setup"),
         ] {

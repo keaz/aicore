@@ -12,6 +12,7 @@ use crate::package_workflow::{
     is_hidden, read_manifest, resolve_dependency_context, PackageOptions,
 };
 use crate::parser;
+use crate::project_files::ProjectFile;
 use crate::project_root::{find_project_root, project_dir};
 use crate::source_files::{self, is_source, with_other_ending};
 use crate::span::Span;
@@ -152,10 +153,10 @@ fn missing_program(input: &Path) -> DiagnosticError {
             ),
         };
         let message = format!("the package has no file `{main}`");
-        (input.join("aic.toml"), message, help)
+        (ProjectFile::Manifest.path_in(input), message, help)
     } else {
         let message = format!(
-            "there is no program in `{}`: it has no `aic.toml` and no `{default}`",
+            "there is no program in `{}`: it has no `liyana.toml` and no `{default}`",
             input.display()
         );
         let help = format!(
@@ -494,7 +495,7 @@ impl<'a> Loader<'a> {
             let file = machine_paths::normalize_separators_path(&file);
             Some(toolchain::OtherStd {
                 message: format!("only the standard library has `{module}`: '{file}' is not used"),
-                help: "remove the file, or give its module another name; to work on the standard library itself, set `AIC_STD_ROOT` to its folder",
+                help: "remove the file, or give its module another name; to work on the standard library itself, set `LIYANA_STD_ROOT` to its folder",
                 is_error: false,
             })
         });
@@ -673,7 +674,7 @@ impl<'a> Loader<'a> {
                         module.span,
                     )
                     .with_help(
-                        "rename the module: only the standard library that this compiler uses has modules `std.*`, and never a folder of a project or a package. To work on that library, set `AIC_STD_ROOT` to its folder",
+                        "rename the module: only the standard library that this compiler uses has modules `std.*`, and never a folder of a project or a package. To work on that library, set `LIYANA_STD_ROOT` to its folder",
                     ),
                 );
             }
@@ -941,7 +942,7 @@ pub(crate) fn resolve_entry_path(input: &Path, sources: &Sources) -> anyhow::Res
 
 /// Recursively collects the sources under `root` for module indexing.
 ///
-/// Hidden files and directories (`.git`, `.aic-cache`, ...), `target` and `node_modules`
+/// Hidden files and directories (`.git`, `.liyana-cache`, ...), `target` and `node_modules`
 /// are skipped. Unreadable directories are skipped instead of failing the load,
 /// and symlinked directories are visited at most once so link cycles terminate.
 pub(crate) fn collect_sources(root: &Path, out: &mut Vec<PathBuf>) {
@@ -991,8 +992,8 @@ fn path_matches_any_root(path: &Path, roots: &[PathBuf]) -> bool {
 
 /// Names the project's package and every dependency package root.
 ///
-/// A package is named by `[package] name` in its `aic.toml`, or by its root
-/// directory when it has none (a project checked without `aic.toml` is one
+/// A package is named by `[package] name` in its `liyana.toml`, or by its root
+/// directory when it has none (a project checked without `liyana.toml` is one
 /// package). Names stay unique per root: a second root whose name is already
 /// taken is named `name (path)`. The roots, the project root included, come
 /// back deepest first, so a package nested inside another package's tree

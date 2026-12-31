@@ -341,7 +341,7 @@ liyana diff --behavior old/main.aic new/main.aic --fail-on-difference
 liyana diff --behavior old/main.aic new/main.aic --max-steps 1000000
 ```
 
-Both arguments are a file or a folder with `aic.toml`. For the example in this repository the answer is:
+Both arguments are a file or a folder with `liyana.toml`. For the example in this repository the answer is:
 
 ```text
 behavior: 4 changed functions compared, 2 not compared, 1 unchanged

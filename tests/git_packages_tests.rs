@@ -83,7 +83,7 @@ impl Place {
         let mut command = Command::new(liyana());
         command.args(arguments).current_dir(folder);
         command.env("HOME", self.path(home));
-        command.env("AIC_HOME", self.path(home).join(".aic"));
+        command.env("LIYANA_HOME", self.path(home).join(".aic"));
         command.stdin(Stdio::null());
         without_settings(&mut command);
         command
@@ -515,7 +515,7 @@ fn a_repository_without_a_usable_package_is_an_error() {
         "empty = { git = \"../empty\", tag = \"v0.1.0\" }\n",
     );
     let text = place.error("one", &project, &["lock"], "E2134");
-    assert!(text.contains("no `aic.toml`"), "{text}");
+    assert!(text.contains("no `liyana.toml`"), "{text}");
 }
 
 #[test]
@@ -628,6 +628,7 @@ fn run_job(list: &Path) -> Output {
         .args(["scripts/ci/packages.py", "--aic", liyana(), "--list"])
         .arg(list)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("LIYANA_TEST_NO_REAL_IO")
         .env_remove("AIC_TEST_NO_REAL_IO");
     without_settings(&mut command);
     command.output().expect("run the job")
@@ -685,7 +686,7 @@ fn a_socket_opens() -> () effects { net, panic } capabilities { net } {
         &[
             (
                 "packages.txt",
-                &format!("server {server} AIC_TEST_NO_REAL_IO=0\nother {server}\n"),
+                &format!("server {server} LIYANA_TEST_NO_REAL_IO=0\nother {server}\n"),
             ),
             ("wrong.txt", &format!("server {server} PATH=/tmp\n")),
         ],
@@ -699,7 +700,7 @@ fn a_socket_opens() -> () effects { net, panic } capabilities { net } {
     let output = run_job(&list.join("wrong.txt"));
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output).contains("is not `name address AIC_NAME=value ..`"),
+        text(&output).contains("is not `name address LIYANA_NAME=value ..`"),
         "{}",
         text(&output)
     );

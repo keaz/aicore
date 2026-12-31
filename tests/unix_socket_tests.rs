@@ -146,7 +146,7 @@ fn program() -> &'static Path {
             let output = Command::new(support::liyana())
                 .args(["build", "-o"])
                 .args([&binary, &source])
-                .env("AIC_CHECK_LEAKS", "1")
+                .env("LIYANA_CHECK_LEAKS", "1")
                 .output()
                 .expect("run liyana build");
             assert!(output.status.success(), "{}", text(&output));

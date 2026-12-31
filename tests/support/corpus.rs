@@ -20,9 +20,10 @@ use std::sync::OnceLock;
 
 pub const VARIABLE: &str = "AIC_RECORD_CORPUS";
 
-const MANIFEST: &str = "aic.toml";
-const WORKSPACE: &str = "aic.workspace.toml";
-const LOCKFILE: &str = "aic.lock";
+/// The present name of each file and the one from before.
+const MANIFEST: [&str; 2] = ["liyana.toml", "aic.toml"];
+const WORKSPACE: [&str; 2] = ["liyana.workspace.toml", "aic.workspace.toml"];
+const LOCKFILE: [&str; 2] = ["liyana.lock", "aic.lock"];
 
 /// The parts of a record: a name and bytes. A name can come more than once.
 pub type Fields = Vec<(String, Vec<u8>)>;
@@ -461,16 +462,24 @@ fn is_input(path: &Path) -> bool {
     if path.is_dir() {
         return root_with_manifest(&canonical(path)).is_some() || !files_below(path).is_empty();
     }
+    path.is_file() && (is_source(path) || is_one_of(path, MANIFEST) || is_one_of(path, WORKSPACE))
+}
+
+fn is_one_of(path: &Path, names: [&str; 2]) -> bool {
     let name = path.file_name().unwrap_or_default();
-    path.is_file() && (is_source(path) || name == MANIFEST || name == WORKSPACE)
+    names.iter().any(|known| name == *known)
+}
+
+fn has_one_of(folder: &Path, names: [&str; 2]) -> bool {
+    names.iter().any(|name| folder.join(name).is_file())
 }
 
 /// The folder of the package, or of the workspace around it.
 fn root_with_manifest(folder: &Path) -> Option<PathBuf> {
     let package = folder
         .ancestors()
-        .find(|it| it.join(MANIFEST).is_file() || it.join(WORKSPACE).is_file())?;
-    let workspace = package.ancestors().find(|it| it.join(WORKSPACE).is_file());
+        .find(|it| has_one_of(it, MANIFEST) || has_one_of(it, WORKSPACE))?;
+    let workspace = package.ancestors().find(|it| has_one_of(it, WORKSPACE));
     Some(workspace.unwrap_or(package).to_path_buf())
 }
 
@@ -492,7 +501,11 @@ fn files_below(folder: &Path) -> BTreeSet<PathBuf> {
             }
             if path.is_dir() {
                 folders.push(path);
-            } else if is_source(&path) || [MANIFEST, WORKSPACE, LOCKFILE].contains(&name.as_str()) {
+            } else if is_source(&path)
+                || [MANIFEST, WORKSPACE, LOCKFILE]
+                    .into_iter()
+                    .any(|names| is_one_of(&path, names))
+            {
                 files.insert(path);
             }
         }
@@ -620,7 +633,7 @@ impl Tree {
         }
         let mut seen = BTreeSet::new();
         loop {
-            let manifests = tree.files.iter().filter(|file| file.ends_with(MANIFEST));
+            let manifests = tree.files.iter().filter(|file| is_one_of(file, MANIFEST));
             let folders = manifests.flat_map(|file| dependencies(file));
             let folders = folders.map(|folder| canonical(&folder));
             let new = folders

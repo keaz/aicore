@@ -36,7 +36,7 @@ fn aic(command: &[&str], source: &str) -> Output {
         .arg(command[0])
         .arg(&file)
         .args(&command[1..])
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }

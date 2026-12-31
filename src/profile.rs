@@ -11,6 +11,7 @@ use liyana::codegen::{
 };
 use liyana::cost::Settings;
 use liyana::driver::{diagnostics_pretty, has_errors, run_frontend_for_build, FrontendOptions};
+use liyana::project_files::ProjectFile;
 use liyana::project_root::find_project_root;
 use liyana::sandbox::{run_with_policy, SandboxPolicy};
 use liyana::telemetry;
@@ -67,7 +68,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     )?;
     let front = checked.frontend();
     let mut diagnostics = checked.diagnostics();
-    let manifest = project_root.join("aic.toml");
+    let manifest = ProjectFile::Manifest.path_in(&project_root);
     diagnostics.extend(options.policy.errors_for_c_code(front, &link, &manifest));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));

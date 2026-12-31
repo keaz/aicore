@@ -86,12 +86,13 @@ def main() -> int:
     expected, errors = load_expectations()
     results_of_list, problems = read_results()
     errors += problems
-    # `.aic-cache/` holds generated test harness sources (gitignored); they
+    # These folders hold generated test harness sources (gitignored); they
     # are build output, not examples.
+    generated = {".liyana-cache", ".aic-cache"}
     files = sorted(
         str(path.relative_to(ROOT))
         for path in (ROOT / "examples").rglob("*.aic")
-        if ".aic-cache" not in path.relative_to(ROOT).parts
+        if generated.isdisjoint(path.relative_to(ROOT).parts)
     )
     listed = [(it.path, True) for it in results_of_list if it.kind in PASSING]
     listed += [(it.path, False) for it in results_of_list if it.kind == "fails"]

@@ -158,8 +158,8 @@ static size_t test_idle(AicWorkers* workers) {
 
 int main(int argc, char** argv) {
     aic_rt_env_set_args(argc, argv);
-    assert(setenv("AIC_RT_LIMIT_FS_ASYNC_OPS", "8", 1) == 0);
-    assert(setenv("AIC_RT_LIMIT_CONC_TASKS", "64", 1) == 0);
+    assert(setenv("LIYANA_RT_LIMIT_FS_ASYNC_OPS", "8", 1) == 0);
+    assert(setenv("LIYANA_RT_LIMIT_CONC_TASKS", "64", 1) == 0);
     atomic_store(&reject, 1);
     test_submit(1, 7);
     test_pressure(0);

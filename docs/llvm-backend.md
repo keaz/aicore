@@ -37,7 +37,7 @@ A debug program with 1 MB (1,048,576 bytes) of LLVM IR or more is divided into p
 - A function that another part calls has hidden visibility. The linker makes it local, so the program shows no more names than a program in one part.
 - Texts, and functions with `alwaysinline`, are in each part that uses them.
 
-While dividing a program, the compiler keeps declarations for callers in other parts. Each worker rewrites ordinary function bodies only for its current part, writes their debug references and metadata directly into that part and releases the temporary bodies. Inlined helpers remain available to every caller. The optimized path also releases the intermediate module before restoring the target and attributes of each part. These changes keep the partition keys, order and contents stable. `AIC_BUILD_JOBS` limits the `clang` workers. The compiler divides the module using its own worker threads.
+While dividing a program, the compiler keeps declarations for callers in other parts. Each worker rewrites ordinary function bodies only for its current part, writes their debug references and metadata directly into that part and releases the temporary bodies. Inlined helpers remain available to every caller. The optimized path also releases the intermediate module before restoring the target and attributes of each part. These changes keep the partition keys, order and contents stable. `LIYANA_BUILD_JOBS` limits the `clang` workers. The compiler divides the module using its own worker threads.
 
 **With `--debug-info`** each part also has the debug information of its functions (`src/codegen/debug_nodes.rs`), with numbers of its own. It has the lines of the source, so a new line changes each function behind it in the file. For this reason, about eight functions that follow each other go to a part together, and a new line changes few parts. A debugger and a stack trace show the same lines, variables and calls as for a program in one part, except for the names with a checksum. The script with which `gdb` shows values is in the part with `main`, because the linker drops the sections of a part that the program does not use.
 
@@ -47,17 +47,17 @@ A text with something that these files do not know stays in one part. The progra
 
 The same limit decides the [level of a debug build](#optimization-levels-perf-t1): `parts::is_large` is the only place that knows it.
 
-`AIC_BUILD_PARTS=<number>` gives every program this number of parts, and with more than one a debug program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones, in debug and in release builds.
+`LIYANA_BUILD_PARTS=<number>` gives every program this number of parts, and with more than one a debug program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones, in debug and in release builds.
 
 For a repeatable body edit, the measurement script changes the output of `--version` in a temporary copy of `compiler/aicc/tools/aicc/src/main.aic`. After timing the build, the script runs the resulting compiler with that option. The exact output must contain the new marker, with a successful exit, empty stderr and at least one rebuilt object. An all-hit body edit fails the measurement. An unchanged trial restores both edited files to their original contents.
 
 ```sh
-AIC_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --aic target/release/liyana \
+LIYANA_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --aic target/release/liyana \
   --input large --profile debug-info --edit unchanged --edit body --runs 3 \
   --compare --json target/body-edits.json
 ```
 
-Set `AIC_BUILD_PARTS=1` for a whole-module control. With `--compare`, debug executables containing macOS debug maps are compared by code, data, strings and DWARF information including lines. The maps embed temporary object paths and timestamps. Other executables are compared byte for byte. Clean checks and marker executions are outside the measured build. The processor time includes subprocesses, and the JSON keeps individual samples for each build.
+Set `LIYANA_BUILD_PARTS=1` for a whole-module control. With `--compare`, debug executables containing macOS debug maps are compared by code, data, strings and DWARF information including lines. The maps embed temporary object paths and timestamps. Other executables are compared byte for byte. Clean checks and marker executions are outside the measured build. The processor time includes subprocesses, and the JSON keeps individual samples for each build.
 
 `python3 scripts/ci/edit-builds.py` measures builds after an edit, for a small and a large program and for each profile. It shows the time of each step, how many objects are new, the memory of the largest process and the size of the cache.
 
@@ -73,7 +73,7 @@ python3 scripts/ci/edit-builds.py --aic target/release/liyana --input small --pr
 python3 scripts/ci/compiler_work.py --aic target/release/liyana --sizes 4 8 16 --json target/series.json
 ```
 
-For one command, set `AIC_COMPILER_WORK_PATH` to a fresh JSONL path before
+For one command, set `LIYANA_COMPILER_WORK_PATH` to a fresh JSONL path before
 `liyana check`, `liyana build` or `liyana run --profile`. The compiler appends version 1
 events there. The regular telemetry, profile, performance budgets and agent replies
 keep their existing formats. Timing with the work log enabled includes the cost of
@@ -92,7 +92,7 @@ A missing phase or an unavailable CPU measurement is `null`. A measured zero is
 - Backend uses the system `clang` executable.
 - Toolchain probing runs `clang --version` and parses LLVM major.
 - Minimum supported LLVM major is `14` (`MIN_SUPPORTED_LLVM_MAJOR`).
-- Optional reproducible pin: `AIC_LLVM_PIN_MAJOR=<major>`.
+- Optional reproducible pin: `LIYANA_LLVM_PIN_MAJOR=<major>`.
 
 Failure behavior:
 
@@ -328,7 +328,7 @@ Without one of them it is a debug build, and `liyana` chooses the level:
 | a program with less than 1 MB of LLVM IR, usually 600 to 2,000 lines | `-O1`, and each function stays a function of its own | In the middle of the 17 programs of `make program-speed`, it is five times as fast as with `-O0`. `clang` needs less than 0.1 s more, and up to 0.3 s near the limit. |
 | a larger program | `-O0`, [in parts](#large-programs-in-parts) | `clang` needs several times as long with `-O1`: 140 s instead of 25 s for 44,000 lines. |
 | a program with `--debug-info` | `-O0`, a large one [in parts](#large-programs-in-parts) | A debugger shows all variables. |
-| a program with `--check-leaks`, `--asan`, `--tsan`, `--count-memory` or `AIC_CHECK_PROOFS=1` | `-O0` | An optimizer can remove the access or the check that such a build is about. |
+| a program with `--check-leaks`, `--asan`, `--tsan`, `--count-memory` or `LIYANA_CHECK_PROOFS=1` | `-O0` | An optimizer can remove the access or the check that such a build is about. |
 
 - **A program that grows over the limit** gets `-O0` from then on. It does the same, but it can need several times as long, and its builds need less time. `-O1` or `-O0` on the command line gives each program this level.
 - **Each function stays a function of its own.** The functions and closures of the source, of `std` and of packages get the attributes `noinline` and `"disable-tail-calls"="true"`, so a stack trace names the same functions as with `-O0`. `reach::keep_calls` sets them. The helpers that the compiler makes, such as the one that releases a value, still go into their callers. An `-O1` that you write does not set the attributes: that program is faster, and its traces are shorter.

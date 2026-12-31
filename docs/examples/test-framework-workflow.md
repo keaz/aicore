@@ -212,10 +212,10 @@ PY
 ## CI contract
 
 - JSON mode prints a machine-readable report to stdout.
-- Each run also writes this report to `.aic-cache/test/test_results.json` in the project. `--output-dir <DIR>` names another folder, for example one that CI keeps ([all files](../cli-contract.md#files-that-liyana-build-and-liyana-test-write)).
+- Each run also writes this report to `.liyana-cache/test/test_results.json` in the project. `--output-dir <DIR>` names another folder, for example one that CI keeps ([all files](../cli-contract.md#files-that-liyana-build-and-liyana-test-write)).
 - Property failure details include iteration, seed, counterexample, and shrunk input, for example `iteration=3 seed=.. counterexample={line: Line { name: "kP", count: 7 }} shrunk={line: Line { name: "", count: 5 }} failure=..`.
 - Failing runs emit replay metadata (`replay_id`, artifact path, seed/time/mock profile/trace id) and persist an artifact under `replay/` next to the results. The 20 newest stay.
-- Test runner sets deterministic defaults for tests (`AIC_TEST_SEED`, `AIC_TEST_TIME_MS`) and can run with mocked IO isolation (`AIC_TEST_NO_REAL_IO`, `AIC_TEST_IO_CAPTURE`).
+- Test runner sets deterministic defaults for tests (`LIYANA_TEST_SEED`, `LIYANA_TEST_TIME_MS`) and can run with mocked IO isolation (`LIYANA_TEST_NO_REAL_IO`, `LIYANA_TEST_IO_CAPTURE`).
 - In mock isolation mode, accidental real `fs`/`net`/`proc` side effects are rejected with structured diagnostics.
 - `io.stdin_is_terminal()`, `io.stdout_is_terminal()` and `io.stderr_is_terminal()` are `false` in this mode, also when a person runs `liyana test` in a terminal.
 - `fs.scratch_dir()` works in this mode: it gives the test a new, empty directory that goes away at the end ([One directory only](../io-filesystem.md#one-directory-only)).

@@ -20,6 +20,7 @@ use crate::machine_paths::canonical_machine_path_buf;
 use crate::package_loader::{resolve_entry_path, Sources, ON_DISK};
 use crate::package_workflow::{collect_project_sources, workspace_build_plan};
 use crate::parser;
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
 use crate::span::Span;
 use crate::type_names::is_std;
@@ -34,7 +35,7 @@ type Place = (String, usize);
 /// What the programs of a package, or of the packages of a workspace, declare and use.
 #[derive(Default)]
 pub struct PackageItems {
-    /// The folders with an `aic.toml`, and whether the main file there has a `main` function.
+    /// The folders with a `liyana.toml`, and whether the main file there has a `main` function.
     packages: BTreeMap<PathBuf, bool>,
     items: BTreeMap<Place, Item>,
     /// What something outside of the program can use.
@@ -494,7 +495,7 @@ fn has_main(root: &Path) -> bool {
 fn folders_of_workspace(root: &Path) -> Vec<PathBuf> {
     let workspace = root
         .ancestors()
-        .find(|it| it.join("aic.workspace.toml").exists());
+        .find(|it| ProjectFile::Workspace.find(it).is_some());
     let Some(workspace) = workspace else {
         return vec![root.to_path_buf()];
     };

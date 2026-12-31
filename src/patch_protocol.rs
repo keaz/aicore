@@ -15,6 +15,7 @@ use crate::package_check::{check_package, packages_of};
 use crate::package_loader::LoadRequest;
 use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{collect_project_sources, read_manifest};
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
 use crate::source_files::{self, is_source, MAIN_FILES};
 use crate::spec_files::is_spec_file;
@@ -832,7 +833,7 @@ impl PatchedProject {
         }
     }
 
-    /// The main file of the project, which can be missing when no `aic.toml` names it.
+    /// The main file of the project, which can be missing when no `liyana.toml` names it.
     pub fn main_file(&self) -> anyhow::Result<Option<PathBuf>> {
         let manifest = read_manifest(&self.root).context("failed to read the project manifest")?;
         Ok(match manifest {
@@ -933,7 +934,7 @@ impl PatchedProject {
             .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
         let is_user = |file: &PathBuf| {
             // These fixtures of `liyana test` have errors that they expect. A folder with an
-            // own `aic.toml` is another package.
+            // own `liyana.toml` is another package.
             let mut folders = file.ancestors().skip(1).filter_map(|it| it.file_name());
             if folders.any(|name| name == "compile-fail" || name == "golden") {
                 return false;
@@ -997,7 +998,7 @@ impl PatchedProject {
                 let mut names = MAIN_FILES.iter();
                 names.any(|name| is_there(&package.join(name), sources))
             };
-            if package.join("aic.toml").exists() || has_main() {
+            if ProjectFile::Manifest.find(&package).is_some() || has_main() {
                 check_package(&package, sources, |input| visit(input, true))?;
             }
         }
@@ -1290,10 +1291,10 @@ fn check_program(
     }
     let packages = output.module_files.iter().filter_map(|(module, file)| {
         let folders = Path::new(file).ancestors().skip(1);
-        let mut manifests = folders.map(|folder| folder.join("aic.toml"));
+        let mut manifests = folders.filter_map(|folder| ProjectFile::Manifest.find(folder));
         match module.split('.').next() {
             Some("std") => None,
-            _ => manifests.find(|path| path.is_file()),
+            _ => manifests.next(),
         }
     });
     let mut files: BTreeSet<String> = packages.map(|path| display_path(&path)).collect();

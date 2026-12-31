@@ -1482,7 +1482,7 @@ fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } c
 /// How much the async operations of this module have to do, and their limits. `active_ops` counts
 /// those that are not over, and `queue_depth` also those whose result nobody took yet. A new
 /// operation returns `Timeout` when `queue_depth` is at the limit, which the variable
-/// `AIC_RT_LIMIT_TLS_ASYNC_OPS` sets.
+/// `LIYANA_RT_LIMIT_TLS_ASYNC_OPS` sets.
 ///
 /// ## Example
 /// ```aic

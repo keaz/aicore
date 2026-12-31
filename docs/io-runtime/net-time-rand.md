@@ -195,10 +195,10 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 - TCP and UDP sockets close with their owner. `tcp_close` and `udp_close` close one early and take it over.
 - `async_wait_accept(op, ms)` returns the connection of an async accept as a `TcpStream`. There is no function that makes a socket out of a number.
 - Runtime handle ceilings are process-start configurable:
-  - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`
-  - `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_NET_ASYNC_OPS`, `AIC_RT_LIMIT_NET_ASYNC_QUEUE`, `AIC_RT_LIMIT_NET_ASYNC_WORKERS`
-  - `AIC_RT_LIMIT_TLS_HANDLES`, `AIC_RT_LIMIT_TLS_ASYNC_OPS`
-  - `AIC_RT_LIMIT_CONC_TASKS`, `AIC_RT_LIMIT_CONC_CHANNELS`, `AIC_RT_LIMIT_CONC_MUTEXES`, `AIC_RT_LIMIT_CONC_ARCS`
+  - `LIYANA_RT_LIMIT_FS_FILES`, `LIYANA_RT_LIMIT_PROC_HANDLES`
+  - `LIYANA_RT_LIMIT_NET_HANDLES`, `LIYANA_RT_LIMIT_NET_ASYNC_OPS`, `LIYANA_RT_LIMIT_NET_ASYNC_QUEUE`, `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS`
+  - `LIYANA_RT_LIMIT_TLS_HANDLES`, `LIYANA_RT_LIMIT_TLS_ASYNC_OPS`
+  - `LIYANA_RT_LIMIT_CONC_TASKS`, `LIYANA_RT_LIMIT_CONC_CHANNELS`, `LIYANA_RT_LIMIT_CONC_MUTEXES`, `LIYANA_RT_LIMIT_CONC_ARCS`
   - files, processes, sockets, TLS streams, tasks, channels, locks and `Arc` values have no fixed limit unless the variable is set.
   - values outside the accepted range fall back to deterministic defaults.
 - `tcp_listen` asks for the longest queue of new connections that the system allows. The limit is `net.core.somaxconn` on Linux (4096 since Linux 5.4) and `kern.ipc.somaxconn` on macOS (128). An administrator can raise it, and a listener that starts after that has the longer queue. Connections that do not fit wait at the client and try again, or fail there.
@@ -228,7 +228,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
   - `async_wait_any_*` remains a compatibility wrapper over `async_wait_many_*`.
   - `async_runtime_pressure` reports active/queued snapshots and configured limits for adaptive submit gating.
   - `async_ready_set` tells which of thousands of operations is over: [Thousands of connections](../async-event-loop.md#thousands-of-connections).
-  - One event loop serves all operations. `AIC_RT_LIMIT_NET_ASYNC_WORKERS` sets a higher number while keeping the async API surface unchanged.
+  - One event loop serves all operations. `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` sets a higher number while keeping the async API surface unchanged.
   - `queue_depth` is always 0, because each operation starts at once.
   - Parallel async accepts allocate stream handles through the synchronized net handle table so each accepted socket has a unique public handle.
 - Recommended protocol-client defaults:
@@ -236,12 +236,12 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
   - Long-lived pooled connections usually start with `tcp_set_keepalive(..., true)`.
   - Tune keepalive probes with `tcp_set_keepalive_idle_secs`, `tcp_set_keepalive_interval_secs`, and `tcp_set_keepalive_count` when idle-failure detection latency matters.
   - Start buffer sizing with moderate values (for example `8192`-`65536`) and tune by measured throughput/latency.
-  - Set `AIC_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async requests, and `AIC_RT_LIMIT_NET_ASYNC_WORKERS` for the amount of cross-core async socket progress you want per process.
+  - Set `LIYANA_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async requests, and `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` for the amount of cross-core async socket progress you want per process.
 - Sustained-load lifecycle verification is CI-gated:
   - `exec_runtime_net_async_lifecycle_sustained_churn_is_leak_free`
   - `exec_runtime_net_async_multi_worker_service_load_is_stable`
   - `exec_runtime_tls_async_lifecycle_sustained_churn_is_leak_free`
-  - the lifecycle churn tests catch leak/regression paths under low limits, and the multi-worker service-load test exercises concurrent accept/recv/send flow with `AIC_RT_LIMIT_NET_ASYNC_WORKERS=4`.
+  - the lifecycle churn tests catch leak/regression paths under low limits, and the multi-worker service-load test exercises concurrent accept/recv/send flow with `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS=4`.
 - Windows service-library contract:
   - Supported and Windows-smoke-backed: TCP loopback and async accept/recv wait/cancel/shutdown client-transport paths.
   - Partial on Windows: UDP/DNS/socket tuning/shutdown/peer-address helpers are implemented in the shared runtime backend, but are not yet covered by Windows CI smoke.
@@ -310,8 +310,8 @@ fn sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time }
 - `monotonic_ms` is monotonic runtime clock for deadlines/timeouts.
 - Use `deadline_after_ms` + `remaining_ms` to avoid negative sleeps.
 - Deterministic test-mode overrides:
-  - `AIC_TEST_TIME_MS=<ms>` forces `now_ms()` to the provided millisecond value.
-  - `AIC_TEST_MODE=1` forces `now_ms()` to `2026-01-01T00:00:00Z` (`1767225600000`) when `AIC_TEST_TIME_MS` is unset.
+  - `LIYANA_TEST_TIME_MS=<ms>` forces `now_ms()` to the provided millisecond value.
+  - `LIYANA_TEST_MODE=1` forces `now_ms()` to `2026-01-01T00:00:00Z` (`1767225600000`) when `LIYANA_TEST_TIME_MS` is unset.
 
 ### Example
 
@@ -346,7 +346,7 @@ session tokens and anything an attacker must not predict.
   macOS, FreeBSD and OpenBSD, and `/dev/urandom` on other Unix systems.
 - They never fall back to the pseudo-random generator. When the source fails
   they return `Err(Unavailable)`.
-- They cannot be seeded: `seed`, `AIC_TEST_SEED` and `AIC_TEST_MODE` do not
+- They cannot be seeded: `seed`, `LIYANA_TEST_SEED` and `LIYANA_TEST_MODE` do not
   affect them, so their values are not reproducible under `liyana test`.
 - `secure_bytes(0)` is empty; a negative count is `Err(InvalidInput)`;
   `Err(Internal)` means the result could not be allocated.
@@ -364,9 +364,9 @@ session tokens and anything an attacker must not predict.
 - `random_range(a, b)` can give each value from `a` up to, but without, `b`, also for the widest range, and each one is equally likely. For `b <= a` it returns `a`.
 - Use explicit seeds in tests and CI examples.
 - Deterministic test-mode overrides:
-  - `AIC_TEST_SEED=<seed>` forces process-level RNG seed on first random call.
-  - `AIC_TEST_MODE=1` forces deterministic default seed when `AIC_TEST_SEED` is unset.
-  - `liyana test` sets deterministic test-mode environment by default (`AIC_TEST_MODE=1`, default seed/time when unset).
+  - `LIYANA_TEST_SEED=<seed>` forces process-level RNG seed on first random call.
+  - `LIYANA_TEST_MODE=1` forces deterministic default seed when `LIYANA_TEST_SEED` is unset.
+  - `liyana test` sets deterministic test-mode environment by default (`LIYANA_TEST_MODE=1`, default seed/time when unset).
 
 ### Example
 

@@ -260,7 +260,7 @@ fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, Strin
     )
     .expect("clang build");
     let mut command = Command::new(exe);
-    let output = command.env("AIC_BACKTRACE", "1").output();
+    let output = command.env("LIYANA_BACKTRACE", "1").output();
     let output = output.expect("run exe");
     (
         output.status.code().unwrap_or(1),
@@ -1060,7 +1060,7 @@ fn main() -> Int effects { panic } {
         src,
         &[],
         "",
-        &[("AIC_BACKTRACE", "1")],
+        &[("LIYANA_BACKTRACE", "1")],
         |_| {},
     );
     assert_ne!(code, 0, "stderr={stderr}");
@@ -1088,7 +1088,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
 }}
 "#
     );
-    let env = [("AIC_BACKTRACE", "1")];
+    let env = [("LIYANA_BACKTRACE", "1")];
     let (code, _, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(&src, &[], "", &env, |_| {});
     assert_ne!(code, 0, "stderr={stderr}");
@@ -4660,7 +4660,7 @@ sys.stdout.write(text.decode().replace("\r\n", "\n"))
     // `liyana test` runs a test without real input and output. A person can sit at the
     // terminal then too. The program prints nothing, and the exit code has the answer.
     assert_eq!(
-        in_terminal("; echo $?; AIC_TEST_NO_REAL_IO=1 \"$0\"; echo $?"),
+        in_terminal("; echo $?; LIYANA_TEST_NO_REAL_IO=1 \"$0\"; echo $?"),
         "prompt> terminal terminal terminal\nno\n10\n0\n"
     );
 }
@@ -5857,7 +5857,8 @@ import std.result;
 import std.string;
 import std.vec;
 
-const NET: String = "AIC_SANDBOX_ALLOW_NET";
+const NET: String = "LIYANA_SANDBOX_ALLOW_NET";
+const OTHER: String = "AIC_SANDBOX_ALLOW_NET";
 
 fn listens() -> String effects { net } capabilities { net } {
     match net.tcp_listen("127.0.0.1:0") {
@@ -5890,12 +5891,14 @@ fn with(variables: Vec[String]) -> RunOptions {
 fn limited(child: String) -> () effects { env, io, net, proc } capabilities { env, io, net, proc } {
     println_str(f"start: {listens()}");
     println_str(f"set: {changed(env.set(NET, "1"))}, {listens()}");
+    println_str(f"set the other name: {changed(env.set(OTHER, "1"))}, {listens()}");
     println_str(f"remove: {changed(env.remove(NET))}, {listens()}");
     println_str(f"another variable: {changed(env.set("TEA", "green"))}");
     println_str(f"run: {told(proc.run(child))}");
     println_str(f"run_timeout: {told(proc.run_timeout(child, 20000))}");
     println_str(f"run_with: {told(proc.run_with(child, with(["TEA=black"])))}");
     println_str(f"run_with the variable: {told(proc.run_with(child, with([f"{NET}=1"])))}");
+    println_str(f"run_with the other name: {told(proc.run_with(child, with([f"{OTHER}=1"])))}");
     println_str(f"pipe: {told(proc.pipe("echo", child))}");
     let status = match proc.spawn(f"test \"$({child})\" = denied") {
         Ok(handle) => proc.wait(handle).unwrap_or(99),
@@ -5912,8 +5915,10 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
         "test" => {
             // As in `liyana test`, where a program prints nothing.
             let start = listens();
-            let result = changed(env.set("AIC_TEST_NO_REAL_IO", "0"));
-            return if f"{start} {result} {listens()}" == "denied refused denied" { 10 } else { 11 };
+            let result = changed(env.set("LIYANA_TEST_NO_REAL_IO", "0"));
+            let other = changed(env.set("AIC_TEST_NO_REAL_IO", "0"));
+            let all = f"{start} {result} {other} {listens()}";
+            return if all == "denied refused refused denied" { 10 } else { 11 };
         },
         _ => {
             // Without a sandbox, a program can make one for its children.
@@ -5921,7 +5926,7 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
             println_str(f"child: {told(proc.run(f"{program} child"))}");
             println_str(f"free again: {changed(env.remove(NET))}, {listens()}");
             println_str(told(proc.run_with(f"{program} limited", with([f"{NET}=0"]))));
-            let options = with(["AIC_TEST_NO_REAL_IO=1"]);
+            let options = with(["LIYANA_TEST_NO_REAL_IO=1"]);
             println_str(match proc.run_with(f"{program} test", options) {
                 Ok(got) => f"test: {got.status}",
                 Err(_) => "test: not started",
@@ -5931,29 +5936,32 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
     let expected = [
         "free: changed, open",
         "child: denied",
         "free again: changed, open",
         "start: denied",
         "set: refused, denied",
+        "set the other name: refused, denied",
         "remove: refused, denied",
         "another variable: changed",
         "run: denied",
         "run_timeout: denied",
         "run_with: denied",
         "run_with the variable: refused",
+        "run_with the other name: refused",
         "pipe: denied",
         "spawn: 0",
         "test: 10",
     ];
-    assert_eq!(
-        stdout.lines().collect::<Vec<_>>(),
-        expected,
-        "stderr={stderr}"
-    );
+    // Each name can carry the limit, and the program can change none of them then.
+    let swapped = src.replace("LIYANA_", "NEW_").replace("AIC_", "LIYANA_");
+    for src in [src, &swapped.replace("NEW_", "AIC_")] {
+        let (code, stdout, stderr) = compile_and_run(src);
+        assert_eq!(code, 0, "stderr={stderr}");
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(lines, expected, "stderr={stderr}");
+    }
 }
 
 /// The names in the message come from the environment and went into the JSON as they were.
@@ -5970,10 +5978,10 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
 "#;
     let trace = "a\"b\\c\nd";
     let envs = [
-        ("AIC_SANDBOX_ALLOW_FS", "0"),
-        ("AIC_SANDBOX_DIAGNOSTIC_JSON", "1"),
-        ("AIC_SANDBOX_PROFILE", "\t\"x"),
-        ("AIC_TRACE_ID", trace),
+        ("LIYANA_SANDBOX_ALLOW_FS", "0"),
+        ("LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1"),
+        ("LIYANA_SANDBOX_PROFILE", "\t\"x"),
+        ("LIYANA_TRACE_ID", trace),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -6562,7 +6570,7 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
         src,
         &[],
         "",
-        &[("AIC_RT_LIMIT_FS_ASYNC_OPS", "1")],
+        &[("LIYANA_RT_LIMIT_FS_ASYNC_OPS", "1")],
         |_| {},
     );
     assert_eq!(code, 0, "stderr={stderr}");
@@ -8773,9 +8781,9 @@ fn main() -> Int effects { io, rand, time } capabilities { io, rand, time  } {
         &[],
         "",
         &[
-            ("AIC_TEST_MODE", "1"),
-            ("AIC_TEST_SEED", "42"),
-            ("AIC_TEST_TIME_MS", "0"),
+            ("LIYANA_TEST_MODE", "1"),
+            ("LIYANA_TEST_SEED", "42"),
+            ("LIYANA_TEST_TIME_MS", "0"),
         ],
         |_| {},
     );
@@ -10528,7 +10536,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     0
 }
 "#;
-    let envs = [("AIC_RT_LIMIT_CONC_CHANNELS", "128")];
+    let envs = [("LIYANA_RT_LIMIT_CONC_CHANNELS", "128")];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
@@ -12176,7 +12184,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 }
 "#;
     // Without a limit, all 600 start (#753).
-    let limit = [("AIC_RT_LIMIT_NET_ASYNC_OPS", "512")];
+    let limit = [("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "512")];
     for (envs, refused) in [(&limit[..], "88\n"), (&[], "0\n")] {
         let (code, stdout, stderr) =
             compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", envs, |_| {});
@@ -12318,9 +12326,9 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_NET_ASYNC_OPS", "3"),
-        ("AIC_RT_LIMIT_NET_ASYNC_QUEUE", "2"),
-        ("AIC_RT_LIMIT_TLS_ASYNC_OPS", "4"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "3"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_QUEUE", "2"),
+        ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "4"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -13070,8 +13078,8 @@ fn main() -> Int effects { io } capabilities { io  } {
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_JSON_DEPTH", "4"),
-        ("AIC_RT_LIMIT_JSON_BYTES", "48"),
+        ("LIYANA_RT_LIMIT_JSON_DEPTH", "4"),
+        ("LIYANA_RT_LIMIT_JSON_BYTES", "48"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -20333,9 +20341,9 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
         ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_RT_LIMIT_TLS_ASYNC_OPS", "1"),
-        ("AIC_RT_LIMIT_TLS_HANDLES", "4"),
-        ("AIC_RT_LIMIT_NET_HANDLES", "8"),
+        ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "1"),
+        ("LIYANA_RT_LIMIT_TLS_HANDLES", "4"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -20749,7 +20757,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 }
 "#;
 
-    let envs = [("AIC_RT_LIMIT_NET_HANDLES", "1")];
+    let envs = [("LIYANA_RT_LIMIT_NET_HANDLES", "1")];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
@@ -20809,7 +20817,7 @@ fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
 }
 "#;
 
-    let envs = [("AIC_RT_LIMIT_PROC_HANDLES", "1")];
+    let envs = [("LIYANA_RT_LIMIT_PROC_HANDLES", "1")];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
@@ -20909,9 +20917,9 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
-        ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
-        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+        ("LIYANA_RT_LIMIT_CONC_TASKS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_CHANNELS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_MUTEXES", "1"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -21005,9 +21013,9 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_NET_HANDLES", "8"),
-        ("AIC_RT_LIMIT_NET_ASYNC_OPS", "8"),
-        ("AIC_RT_LIMIT_NET_ASYNC_QUEUE", "8"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "8"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_QUEUE", "8"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -21208,10 +21216,10 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_NET_HANDLES", "64"),
-        ("AIC_RT_LIMIT_NET_ASYNC_OPS", "64"),
-        ("AIC_RT_LIMIT_NET_ASYNC_QUEUE", "32"),
-        ("AIC_RT_LIMIT_NET_ASYNC_WORKERS", "4"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "64"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "64"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_QUEUE", "32"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_WORKERS", "4"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -21329,9 +21337,9 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
         ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_RT_LIMIT_TLS_HANDLES", "4"),
-        ("AIC_RT_LIMIT_TLS_ASYNC_OPS", "4"),
-        ("AIC_RT_LIMIT_NET_HANDLES", "8"),
+        ("LIYANA_RT_LIMIT_TLS_HANDLES", "4"),
+        ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "4"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {

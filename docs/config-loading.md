@@ -36,10 +36,10 @@ fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
 }
 ```
 
-## CLI manifest thresholds (`aic.toml`)
+## CLI manifest thresholds (`liyana.toml`)
 
 The `liyana metrics` command also loads deterministic threshold configuration from the nearest
-`aic.toml` file using a `[metrics]` section:
+`liyana.toml` file using a `[metrics]` section:
 
 ```toml
 [metrics]

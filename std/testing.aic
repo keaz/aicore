@@ -19,7 +19,7 @@
 /// `assert_eq` and `assert_ne` take the integer and float types, `Bool`, `Char` and `String`.
 /// Compare other values with `assert(left == right)`.
 ///
-/// `Arbitrary` makes the values for functions with `#[property]`, which `aic test` runs many times.
+/// `Arbitrary` makes the values for functions with `#[property]`, which `liyana test` runs many times.
 /// A `Gen` makes the choices for them.
 /// ```aic
 /// import std.string;
@@ -296,7 +296,7 @@ fn fail(message: String) -> () effects { panic } {
     panic(assertion_report("fail", false, "", "", message));
 }
 
-/// Makes the values of a type for property tests: `aic test` gives them to the functions with
+/// Makes the values of a type for property tests: `liyana test` gives them to the functions with
 /// `#[property]`.
 ///
 /// Numbers, `Bool`, `Char`, `String`, `()`, tuples, `Option`, `Result`, `Vec` and `Box` have it.
@@ -321,10 +321,10 @@ trait Arbitrary[T] {
 }
 
 /// Makes the choices for the values of a property test. A generator (`Arbitrary`) gets it
-/// from `aic test`. `seeded_gen` makes one for other code.
+/// from `liyana test`. `seeded_gen` makes one for other code.
 ///
 /// Each choice is a number, and 0 stands for the simplest one. To make a counterexample
-/// smaller, `aic test` runs the property again with fewer and smaller numbers. So a
+/// smaller, `liyana test` runs the property again with fewer and smaller numbers. So a
 /// generator should decide everything with its `gen`, and nothing with a clock or a
 /// random number.
 struct Gen {
@@ -380,7 +380,7 @@ impl Gen {
     }
 }
 
-/// A `Gen` for code that runs without `aic test`. The same seed gives the same values.
+/// A `Gen` for code that runs without `liyana test`. The same seed gives the same values.
 ///
 /// ## Example
 /// ```aic
@@ -814,7 +814,7 @@ fn aic_arbitrary_step(gen: RefMut[Gen], step: Int) -> () {
 }
 
 /// The `Gen` that `source` describes: `seed 7`, or the choices of an earlier run with spaces
-/// between them, `3 0 17`. `aic test` starts each run of a property with it.
+/// between them, `3 0 17`. `liyana test` starts each run of a property with it.
 ///
 /// ## Example
 /// ```aic
@@ -843,7 +843,7 @@ fn gen_from_text(source: String) -> Gen {
     gen
 }
 
-/// Shows the choices of `gen` to `aic test`, which looks for simpler ones after a failure. The
+/// Shows the choices of `gen` to `liyana test`, which looks for simpler ones after a failure. The
 /// compiler calls it: a test does not need it.
 ///
 /// ## Example
@@ -858,7 +858,7 @@ fn property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io } {
     aic_test_report_intrinsic(f"aic-property\n{choices}\n");
 }
 
-/// Shows an argument of a property to `aic test`: its `debug()` text, or `<Type>` for a type
+/// Shows an argument of a property to `liyana test`: its `debug()` text, or `<Type>` for a type
 /// without `Debug`. The size of the text in bytes comes first, so that it can have any characters.
 /// The compiler calls it: a test does not need it.
 ///
@@ -871,7 +871,7 @@ fn property_value[T](value: T) -> () effects { io } capabilities { io } {
     aic_test_report_intrinsic(f"aic-property\n{string.byte_length(text)}\n{text}\n");
 }
 
-/// Fails when a test function returned an `Err`. `aic test` calls it with the result.
+/// Fails when a test function returned an `Err`. `liyana test` calls it with the result.
 ///
 /// ## Example
 /// ```aic

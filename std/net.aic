@@ -13,7 +13,7 @@
 /// wait for many connections. For a few connections, a task for each one with the simple functions
 /// is easier.
 ///
-/// In `aic test`, and in a sandbox that denies the net, the functions return `PermissionDenied`.
+/// In `liyana test`, and in a sandbox that denies the net, the functions return `PermissionDenied`.
 ///
 /// ## Example
 /// ```aic
@@ -48,7 +48,7 @@ type NetPortU16 = UInt16;
 enum NetError {
     /// No address has this name, or the operation does not exist any more.
     NotFound,
-    /// The system, the sandbox or `aic test` does not allow it.
+    /// The system, the sandbox or `liyana test` does not allow it.
     PermissionDenied,
     /// The other computer answers, but no program listens at the port.
     Refused,
@@ -210,7 +210,7 @@ struct AsyncStringSelectionU32 {
 }
 
 /// How much the async operations have to do. `active_ops` counts those that are not over. At
-/// `op_limit` a new operation returns `Io`. The variable `AIC_RT_LIMIT_NET_ASYNC_OPS` sets this
+/// `op_limit` a new operation returns `Io`. The variable `LIYANA_RT_LIMIT_NET_ASYNC_OPS` sets this
 /// limit, and without it only the memory and the open files limit a program.
 ///
 /// Each operation of this module starts at once, so `queue_depth` is 0 and `queue_limit` limits

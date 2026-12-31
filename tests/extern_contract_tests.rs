@@ -216,8 +216,9 @@ fn aic(folder: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command
+        .env_remove("LIYANA_CHECK_PROOFS")
         .env_remove("AIC_CHECK_PROOFS")
-        .env("AIC_BACKTRACE", "0");
+        .env("LIYANA_BACKTRACE", "0");
     command
 }
 
@@ -229,7 +230,7 @@ fn build(folder: &Path, name: &str, options: &[&str], mode: Option<&str>) {
     let mut command = aic(folder, &["build", "src/main.aic", "-o", name]);
     command.args(options);
     if let Some(mode) = mode {
-        command.env("AIC_CHECK_PROOFS", mode);
+        command.env("LIYANA_CHECK_PROOFS", mode);
     }
     let out = command.output().expect("run aic");
     assert!(out.status.success(), "{}", text(&out.stdout));
@@ -238,7 +239,7 @@ fn build(folder: &Path, name: &str, options: &[&str], mode: Option<&str>) {
 fn run(folder: &Path, name: &str, case: &str) -> Output {
     Command::new(folder.join(name))
         .arg(case)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run the program")
 }
@@ -355,7 +356,7 @@ fn a_clause_is_no_fact_inside_of_its_own_check() {
     }
 }
 
-/// With `AIC_CHECK_PROOFS=1`, a program says that a proof is wrong when a proved check fails.
+/// With `LIYANA_CHECK_PROOFS=1`, a program says that a proof is wrong when a proved check fails.
 /// What `ensures` says about C code is never proved, so the message for it stays the same.
 #[test]
 fn the_claim_of_c_code_is_no_proof_of_the_compiler() {

@@ -298,7 +298,7 @@ pub fn help_for_removed_module(module: &str) -> Option<String> {
     let (_, successor) = REMOVED_MODULES.iter().find(|(name, _)| *name == module)?;
     Some(match successor {
         Successor::Package { address, module } => format!(
-            "a package has it: add {address} to `[dependencies]` in `aic.toml`, and write `import {module};`"
+            "a package has it: add {address} to `[dependencies]` in the manifest, and write `import {module};`"
         ),
         Successor::Advice(text) => text.to_string(),
     })

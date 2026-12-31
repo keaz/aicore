@@ -130,9 +130,9 @@ Supports configuration updates via `workspace/didChangeConfiguration`:
 
 - No diagnostics:
   - Ensure client sends `textDocument/didOpen` and `textDocument/didChange` with full text updates.
-  - Look at the diagnostics of `aic.toml`: with an error there (`E2128`, `E2130`) the files of the program are not checked.
+  - Look at the diagnostics of `liyana.toml`: with an error there (`E2128`, `E2130`) the files of the program are not checked.
 - Wrong module resolution:
-  - Ensure `rootUri` points at workspace root containing `aic.toml` and imports.
+  - Ensure `rootUri` points at workspace root containing `liyana.toml` and imports.
 - Non-deterministic local editor state:
   - Re-check with `liyana check <entry> --json` as canonical confirmation.
 - Formatting/code-action mismatch:

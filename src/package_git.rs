@@ -18,7 +18,7 @@ use crate::diagnostics::Diagnostic;
 use crate::package_workflow::{checksum_of_all_files, replace_dir};
 use crate::span::Span;
 use crate::suggest::closest_name;
-use crate::toolchain::{aic_home_dir, ENV_AIC_HOME};
+use crate::toolchain::{earlier_home_dir, home_dir, ENV_HOME};
 
 pub(crate) mod address;
 pub(crate) mod checkout;
@@ -27,7 +27,7 @@ mod repository;
 use address::{check_commit, check_tag, folder_inside, kind_of, Kind};
 use repository::Repository;
 
-/// What `aic.toml` says about a package from git.
+/// What `liyana.toml` says about a package from git.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GitSource {
     pub url: String,
@@ -49,10 +49,10 @@ impl Wanted {
     }
 }
 
-/// A package from git in `aic.lock`.
+/// A package from git in `liyana.lock`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LockedGit {
-    /// A folder is relative to the folder of `aic.lock`, unless `aic.toml` has a full path.
+    /// A folder is relative to the folder of `liyana.lock`, unless `liyana.toml` has a full path.
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
@@ -84,7 +84,7 @@ impl LockedGit {
         }
     }
 
-    /// Somebody can have changed `aic.lock` by hand.
+    /// Somebody can have changed `liyana.lock` by hand.
     pub(crate) fn check(&self) -> Result<(), String> {
         let wrong = |what: &str, value: &str| {
             let (what, value) = (what.to_string(), value.to_string());
@@ -200,15 +200,15 @@ impl Request<'_> {
         })
     }
 
-    /// The error for a tag that is not where `aic.lock` says.
+    /// The error for a tag that is not where the lockfile says.
     pub(crate) fn moved(&self, tag: &str, locked: &str, found: &str) -> Failure {
         Failure::new(
             "E2133",
             format!(
-                "the tag `{tag}` of the package `{}` has moved: `aic.lock` has the commit `{locked}`, and in `{}` it is now at `{found}`",
+                "the tag `{tag}` of the package `{}` has moved: the lockfile has the commit `{locked}`, and in `{}` it is now at `{found}`",
                 self.name, self.source.url
             ),
-            "a tag of a version must not move, so ask the author of the package; if the new commit is right, delete `aic.lock` and run `liyana lock`",
+            "a tag of a version must not move, so ask the author of the package; if the new commit is right, delete the lockfile and run `liyana lock`",
         )
     }
 
@@ -253,7 +253,8 @@ impl Request<'_> {
                 return Err(failure.clone());
             }
         }
-        let result = self.fetch(commit, &entry);
+        // Nothing is written to the folder from before, also when its entry is damaged.
+        let result = self.fetch(commit, &cache()?.join(commit));
         if let Err(failure) = &result {
             failures.insert(commit.to_string(), (Instant::now(), failure.clone()));
         }
@@ -319,18 +320,29 @@ fn state_of(entry: &Path) -> State {
 }
 
 fn cache() -> Result<PathBuf, Failure> {
-    let home = aic_home_dir().ok_or_else(|| {
+    let home = home_dir().ok_or_else(|| {
         Failure::new(
             "E2134",
             "there is no folder for the cache of packages",
-            format!("set `{ENV_AIC_HOME}` to a folder, or `HOME`"),
+            format!("set `{ENV_HOME}` to a folder, or `HOME`"),
         )
     })?;
-    Ok(home.join("packages").join("git"))
+    Ok(cache_in(&home))
 }
 
+fn cache_in(home: &Path) -> PathBuf {
+    home.join("packages").join("git")
+}
+
+/// The place of the entry for `commit`. An entry that only the folder from before has is used
+/// there, so a project works on without the network.
 fn entry_of(commit: &str) -> Result<PathBuf, Failure> {
-    Ok(cache()?.join(commit))
+    let entry = cache()?.join(commit);
+    let earlier = || Some(cache_in(&earlier_home_dir()?).join(commit));
+    Ok(match entry.exists() {
+        true => entry,
+        false => earlier().filter(|it| it.exists()).unwrap_or(entry),
+    })
 }
 
 fn cannot_write(folder: &Path, error: &anyhow::Error) -> Failure {
@@ -340,7 +352,7 @@ fn cannot_write(folder: &Path, error: &anyhow::Error) -> Failure {
             "cannot write the cache of packages `{}`: {error}",
             folder.display()
         ),
-        format!("`{ENV_AIC_HOME}` names another folder for it"),
+        format!("`{ENV_HOME}` names another folder for it"),
     )
 }
 

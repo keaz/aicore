@@ -58,7 +58,7 @@ impl Project {
         command
             .args(arguments.split_whitespace())
             .current_dir(self.0.path())
-            .env("AIC_STD_ROOT", Path::new(ROOT).join("std"));
+            .env("LIYANA_STD_ROOT", Path::new(ROOT).join("std"));
         command
     }
 
@@ -263,7 +263,7 @@ fn a_build_writes_the_llvm_text_and_starts_no_program() {
         let mut command = project.command(&format!("build . --emit-llvm {options}"));
         command
             .env("PATH", nothing.path())
-            .env("AIC_CLANG", "/no/clang");
+            .env("LIYANA_CLANG", "/no/clang");
         let output = command.output().expect("run aic");
         assert!(output.status.success(), "{options}: {output:?}");
         String::from_utf8(output.stdout).expect("UTF-8")

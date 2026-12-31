@@ -47,7 +47,7 @@ fn run(source: &str, check: &str, limits: &[(&str, &str)]) -> Output {
 }
 
 fn assert_prints(source: &str, limits: &[(&str, &str)], wanted: &str) {
-    for check in ["AIC_CHECK_LEAKS", "AIC_ASAN", "AIC_TSAN"] {
+    for check in ["LIYANA_CHECK_LEAKS", "LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(source, check, limits);
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
@@ -140,6 +140,6 @@ fn main() -> Int effects {{ concurrency, io }} capabilities {{ concurrency, io }
     );
     // The one task that may exist is `first`, and the one channel is that of `first`.
     let wanted = "end of no thread\nIo\nfirst: 1\n";
-    assert_prints(&source, &[("AIC_RT_LIMIT_CONC_TASKS", "1")], wanted);
-    assert_prints(&source, &[("AIC_RT_LIMIT_CONC_CHANNELS", "1")], wanted);
+    assert_prints(&source, &[("LIYANA_RT_LIMIT_CONC_TASKS", "1")], wanted);
+    assert_prints(&source, &[("LIYANA_RT_LIMIT_CONC_CHANNELS", "1")], wanted);
 }

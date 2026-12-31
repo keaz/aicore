@@ -22,7 +22,7 @@ use crate::loop_clauses::measure;
 use crate::span::Span;
 
 /// The name of the variable.
-const VARIABLE: &str = "AIC_CHECK_PROOFS";
+const VARIABLE: &str = "LIYANA_CHECK_PROOFS";
 
 /// The check in the code that belongs to a place. Two checks can have the same span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

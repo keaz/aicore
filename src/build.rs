@@ -50,7 +50,7 @@ fn main() -> io::Result<()> {
     let target = env::var("TARGET").expect("set by cargo");
     let build_folder = build_folder(&out, &target).unwrap_or(&out);
     println!(
-        "cargo:rustc-env=AIC_BUILD_FOLDER={}",
+        "cargo:rustc-env=LIYANA_BUILD_FOLDER={}",
         build_folder.display()
     );
     Ok(())

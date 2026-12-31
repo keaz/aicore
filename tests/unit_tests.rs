@@ -10,7 +10,7 @@ use liyana::formatter::format_program;
 use liyana::ir_builder::build;
 use liyana::project::init_project;
 use liyana::resolver::resolve;
-use liyana::toolchain::ENV_AIC_STD_ROOT;
+use liyana::toolchain::ENV_STD_ROOT;
 use liyana::typecheck::check;
 use tempfile::tempdir;
 
@@ -6944,7 +6944,7 @@ fn main() -> Int {
         .arg(root.join("main.aic"))
         .arg("-o")
         .arg(root.join("main"))
-        .env(ENV_AIC_STD_ROOT, root.join("std"))
+        .env(ENV_STD_ROOT, root.join("std"))
         .output()
         .expect("run liyana build");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -7150,11 +7150,11 @@ fn unit_json_runtime_hardening_limits_and_typed_error_paths_are_wired() {
     let json_source = fs::read_to_string("std/json.aic").expect("read std/json.aic");
 
     assert!(
-        runtime_source.contains("AIC_RT_LIMIT_JSON_DEPTH"),
+        runtime_source.contains("LIYANA_RT_LIMIT_JSON_DEPTH"),
         "json runtime must expose configurable depth limit env"
     );
     assert!(
-        runtime_source.contains("AIC_RT_LIMIT_JSON_BYTES"),
+        runtime_source.contains("LIYANA_RT_LIMIT_JSON_BYTES"),
         "json runtime must expose configurable payload-size limit env"
     );
     assert!(
@@ -7737,7 +7737,7 @@ fn main() -> Int {
     let output = std::process::Command::new(support::liyana())
         .arg("check")
         .arg(root.join("src/main.aic"))
-        .env(ENV_AIC_STD_ROOT, std_root.join("std"))
+        .env(ENV_STD_ROOT, std_root.join("std"))
         .output()
         .expect("run liyana check");
     assert!(
@@ -11489,18 +11489,18 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         .expect("read src/codegen/runtime/part04.c");
 
     {
-        let key = "AIC_RT_LIMIT_FS_FILES";
+        let key = "LIYANA_RT_LIMIT_FS_FILES";
         assert!(
             rt_part01.contains(key),
             "runtime fs layer must expose {key} env override"
         );
     }
     for key in [
-        "AIC_RT_LIMIT_PROC_HANDLES",
-        "AIC_RT_LIMIT_CONC_TASKS",
-        "AIC_RT_LIMIT_CONC_CHANNELS",
-        "AIC_RT_LIMIT_CONC_MUTEXES",
-        "AIC_RT_LIMIT_CONC_ARCS",
+        "LIYANA_RT_LIMIT_PROC_HANDLES",
+        "LIYANA_RT_LIMIT_CONC_TASKS",
+        "LIYANA_RT_LIMIT_CONC_CHANNELS",
+        "LIYANA_RT_LIMIT_CONC_MUTEXES",
+        "LIYANA_RT_LIMIT_CONC_ARCS",
     ] {
         assert!(
             rt_part03.contains(key),
@@ -11508,12 +11508,12 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         );
     }
     for key in [
-        "AIC_RT_LIMIT_NET_HANDLES",
-        "AIC_RT_LIMIT_NET_ASYNC_OPS",
-        "AIC_RT_LIMIT_NET_ASYNC_QUEUE",
-        "AIC_RT_LIMIT_NET_ASYNC_WORKERS",
-        "AIC_RT_LIMIT_TLS_HANDLES",
-        "AIC_RT_LIMIT_TLS_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_NET_HANDLES",
+        "LIYANA_RT_LIMIT_NET_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_NET_ASYNC_QUEUE",
+        "LIYANA_RT_LIMIT_NET_ASYNC_WORKERS",
+        "LIYANA_RT_LIMIT_TLS_HANDLES",
+        "LIYANA_RT_LIMIT_TLS_ASYNC_OPS",
     ] {
         assert!(
             rt_part04.contains(key),
@@ -11528,7 +11528,7 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         "io api reference must document runtime handle-limit configuration"
     );
     assert!(
-        io_api_doc.contains("Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS`"),
+        io_api_doc.contains("Capacity planning baseline: set `LIYANA_RT_LIMIT_NET_ASYNC_OPS`"),
         "io api reference must include capacity planning guidance for async runtime limits"
     );
 }

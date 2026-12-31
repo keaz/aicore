@@ -1,4 +1,4 @@
-//! The addresses, tags and commits that `aic.toml` and `aic.lock` can have.
+//! The addresses, tags and commits that `liyana.toml` and `liyana.lock` can have.
 //!
 //! They come from other people: a package names the repositories of the packages that it
 //! uses. So nothing that `git` could read as an option or as a command gets through here.
@@ -69,7 +69,7 @@ pub(crate) fn kind_of(address: &str) -> Result<Kind, Problem> {
 }
 
 fn has_secret() -> Problem {
-    "has a user name or a password, which would be in `aic.toml` and `aic.lock`".into()
+    "has a user name or a password, which would be in the manifest and in the lockfile".into()
 }
 
 fn check_server(user: Option<&str>, host: &str, path: &str) -> Result<Kind, Problem> {

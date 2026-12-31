@@ -21,6 +21,7 @@ use crate::diagnostics::{dedup_diagnostics, Diagnostic};
 use crate::driver::{sort_diagnostics, FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::sandbox::SandboxPolicy;
+use crate::settings;
 use crate::span::Span;
 use crate::test_functions::PROGRAM_MAIN;
 use crate::test_jobs::default_jobs;
@@ -74,7 +75,7 @@ pub enum TestSandbox {
     Policy(SandboxPolicy),
 }
 
-const NO_REAL_IO: &str = "AIC_TEST_NO_REAL_IO";
+const NO_REAL_IO: &str = "LIYANA_TEST_NO_REAL_IO";
 
 /// How `liyana test` and `liyana coverage` run the test programs.
 #[derive(Debug, Clone)]
@@ -253,10 +254,10 @@ impl TestProgram {
         match &self.sandbox {
             None => {}
             Some(TestSandbox::NoRealIo) => {
-                command.env(NO_REAL_IO, "1");
+                settings::give(command, NO_REAL_IO, "1");
             }
             Some(TestSandbox::Policy(policy)) => {
-                command.env(NO_REAL_IO, "0");
+                settings::give(command, NO_REAL_IO, "0");
                 policy.set_permissions(command);
             }
         }

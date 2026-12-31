@@ -35,5 +35,5 @@ The consumer import flow makes and checks the values of a request with the types
 
 - Resolver picks the highest compatible semver version from a sorted candidate list.
 - Lockfile generation is deterministic.
-- Offline builds consume `.aic-cache/` entries validated against lockfile checksums.
+- Offline builds consume `.liyana-cache/` entries validated against lockfile checksums.
 - Workspace builds use deterministic topological order with lexical tie-breaks.

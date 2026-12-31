@@ -624,12 +624,12 @@ Notes:
 - The field `handle` of these types belongs to `std` (`E2102`), and there is no function that makes a socket out of a number. A program cannot use a socket that it inherits from the process that started it.
 - The tables of files, processes, sockets and TLS streams grow as needed.
 - Runtime handle limits are configurable at process start (invalid/out-of-range values fall back to defaults):
-  - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
-  - `AIC_RT_LIMIT_NET_ASYNC_OPS`, `AIC_RT_LIMIT_TLS_ASYNC_OPS` (default: no fixed limit)
-  - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default: `64`; `async_runtime_pressure` reports it, and it limits nothing, because each operation starts at once)
-  - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (the event loops of `std.net` and `std.tls`; default: `1`, max: `32`)
-  - `AIC_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
-  - `AIC_RT_LIMIT_CONC_TASKS` / `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
+  - `LIYANA_RT_LIMIT_FS_FILES`, `LIYANA_RT_LIMIT_PROC_HANDLES`, `LIYANA_RT_LIMIT_NET_HANDLES`, `LIYANA_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
+  - `LIYANA_RT_LIMIT_NET_ASYNC_OPS`, `LIYANA_RT_LIMIT_TLS_ASYNC_OPS` (default: no fixed limit)
+  - `LIYANA_RT_LIMIT_NET_ASYNC_QUEUE` (default: `64`; `async_runtime_pressure` reports it, and it limits nothing, because each operation starts at once)
+  - `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` (the event loops of `std.net` and `std.tls`; default: `1`, max: `32`)
+  - `LIYANA_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
+  - `LIYANA_RT_LIMIT_CONC_TASKS` / `LIYANA_RT_LIMIT_CONC_CHANNELS` / `LIYANA_RT_LIMIT_CONC_MUTEXES` / `LIYANA_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
   - Tasks, channels and locks end with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves`).
 - The limit of `tcp_connect` holds for all addresses of a name together, but not for the look-up of the name. When an address gives no answer in 250 ms, the next one gets its try at the same time, if possible of the other family (IPv4, IPv6). The first connection wins.
 - `tcp_recv` and async recv wait paths return `NetError::ConnectionClosed` on peer EOF/close.
@@ -664,7 +664,7 @@ Notes:
   - Phase-1 fixed-width wrappers expose non-negative domains via `UInt32` (`*_u32` APIs) without breaking legacy `Int` signatures.
 - Recommended baseline for protocol clients: enable `tcp_set_nodelay(..., true)` for request/response latency and `tcp_set_keepalive(..., true)` for pooled long-lived connections, then tune buffer sizes with measured traffic.
 - Tune keepalive probes with `tcp_set_keepalive_idle_secs`, `tcp_set_keepalive_interval_secs`, and `tcp_set_keepalive_count` when idle-failure detection latency matters.
-- Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async operations, count [the memory for each connection](async-event-loop.md#thousands-of-connections), and raise `AIC_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
+- Capacity planning baseline: set `LIYANA_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async operations, count [the memory for each connection](async-event-loop.md#thousands-of-connections), and raise `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
 - Failover baseline: call `dns_lookup_all(host)` once per retry window, then iterate returned addresses in order while applying your per-attempt timeout budget.
 - For unsupported socket options/platforms, socket-tuning APIs return `NetError::Io` deterministically.
 - Socket-control calls on a socket that the program closed return `NetError::ConnectionClosed`. A shutdown of a stream that the peer closed can return it too: that depends on the platform.

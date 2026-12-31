@@ -50,7 +50,7 @@ fn main() -> Int { LIMIT - 3 }
         let output = Command::new(support::liyana())
             .args(args)
             .current_dir(dir.path())
-            .env("AIC_STD_ROOT", root.join("std"))
+            .env("LIYANA_STD_ROOT", root.join("std"))
             .output()
             .expect("run aic");
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();

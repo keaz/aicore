@@ -3,6 +3,8 @@ use std::path::Path;
 
 use crate::language;
 use crate::lexer::{self, TokenKind};
+use crate::project_files::ProjectFile;
+use crate::source_files::MAIN_FILES;
 
 const MANIFEST: &str = "aic.toml";
 const MAIN: &str = "src/main.aic";
@@ -11,10 +13,10 @@ const MAIN: &str = "src/main.aic";
 /// to the current directory when `liyana build` has no `-o`.
 const INIT_GITIGNORE: &str = "\
 # Files that `liyana` can make again
-.aic/
-.aic-cache/
-.aic-checkpoints/
-.aic-sessions/
+.liyana/
+.liyana-cache/
+.liyana-checkpoints/
+.liyana-sessions/
 
 # The program of `liyana build` without `-o`
 /main
@@ -59,8 +61,10 @@ pub enum InitResult {
 /// Creates a project in `path`. The package has the name of the directory.
 pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
     // A link to a file that does not exist counts too: a write would create that file.
-    let existing: Vec<&str> = [MANIFEST, MAIN]
+    let manifests = ProjectFile::Manifest.names();
+    let existing: Vec<&str> = manifests
         .into_iter()
+        .chain(MAIN_FILES)
         .filter(|file| fs::symlink_metadata(path.join(file)).is_ok())
         .collect();
     if !existing.is_empty() {

@@ -30,17 +30,17 @@ A source file ends in `.liy`. The ending `.aic`, from before the language had th
 
 - Entry loading starts from:
   - file input path, or
-  - directory input resolved to `aic.toml` main entry, else `src/main.liy`
-- The project root is the nearest directory at or above the entry file that contains `aic.toml`. Without a manifest it is the entry file's own directory.
+  - directory input resolved to `liyana.toml` main entry, else `src/main.liy`
+- The project root is the nearest directory at or above the entry file that contains `liyana.toml`. Without a manifest it is the entry file's own directory.
   - Every way to write the entry path gives the same root: `liyana build` (`src/main.aic`), `liyana build ./src/main.aic`, `liyana build .`, an absolute path, `liyana build main.aic` inside `src/`, and `liyana build ../src/main.aic` from another directory of the project. The search starts from the working directory for a relative path, and a `..` in the path leaves the directory before it.
-  - The search follows the path as written, so a symlinked source directory belongs to the project that contains the link. Only when no `aic.toml` is found that way does the search repeat from the real path, with symlinks resolved. The working directory is always its real path: inside a symlinked `src/`, `liyana check main.aic` sees only the link's target, so pass the project directory or an absolute path there.
-  - All commands that take an entry path, a directory or `--project` use this root, also for the lockfile, dependencies, `[native]` paths, `[metrics]` limits and the `.aic-cache/` directory. `examples/core/relative_entry_paths/` is a runnable project for it.
-- `liyana check` of a directory with `aic.toml` checks a package, not only a program: the main file with its imports, and then each other file under `src`, as `liyana check <file>` does.
-  - So an error in a module that nothing imports is found, and a library needs no `src/main.liy`. A `main` with another name in `aic.toml` must exist.
+  - The search follows the path as written, so a symlinked source directory belongs to the project that contains the link. Only when no `liyana.toml` is found that way does the search repeat from the real path, with symlinks resolved. The working directory is always its real path: inside a symlinked `src/`, `liyana check main.aic` sees only the link's target, so pass the project directory or an absolute path there.
+  - All commands that take an entry path, a directory or `--project` use this root, also for the lockfile, dependencies, `[native]` paths, `[metrics]` limits and the `.liyana-cache/` directory. `examples/core/relative_entry_paths/` is a runnable project for it.
+- `liyana check` of a directory with `liyana.toml` checks a package, not only a program: the main file with its imports, and then each other file under `src`, as `liyana check <file>` does.
+  - So an error in a module that nothing imports is found, and a library needs no `src/main.liy`. A `main` with another name in `liyana.toml` must exist.
   - `liyana check` and `liyana check .` are the same. So are `liyana diag`, `liyana diag apply-fixes` and the `check` request of `liyana daemon` for a directory. A workspace checks each member like this.
-  - A directory under `src` with its own `aic.toml` is another package, and is left out. Files outside of `src` are checked only when something imports them, so an example that has an error on purpose belongs there.
+  - A directory under `src` with its own `liyana.toml` is another package, and is left out. Files outside of `src` are checked only when something imports them, so an example that has an error on purpose belongs there.
   - `liyana check src/main.aic` checks the program with that main file, as `liyana build` compiles it. All other commands read only the program too.
-  - Without `aic.toml` a directory is only its `src/main.liy`.
+  - Without `liyana.toml` a directory is only its `src/main.liy`.
 - The loader parses only what the entry needs. It never walks the project directory up front, so checking a single file costs the same in a large or cluttered directory (for example `/tmp`) as in an empty one, regardless of path form or working directory.
 - The entries of a package check share a list of module declarations for each resolved set of dependencies. Discovery reads the files and stops parsing at the end of the imports. The loader checks the body of an imported module even when its file name differs from the declared module name. Each new command sees edits, including changes to the lockfile.
 - For example, `liyana check examples/pkg/workspace_demo --json` checks every member of the sample workspace. The output is `[]` when the check succeeds.
@@ -48,15 +48,15 @@ A source file ends in `.liy`. The ending `.aic`, from before the language had th
 - Import resolution order (first match wins):
   - modules already loaded, and modules declared by resolved package dependencies (not for `std.*` imports)
   - for `std.*` imports, the std roots (first match wins):
-    - `AIC_STD_ROOT` when set
-    - for an installed compiler, the shared std: `$AIC_HOME/toolchains/<aic-version>/std`, with `AIC_HOME` defaulting to `~/.aic`. All projects use this folder, and "go to definition" opens its files. When it is missing or empty, the compiler writes it from the files that it was built with
-    - for a compiler that still runs from its build folder (`cargo run`, `cargo test`, `target/release/liyana`), the `std/` directory of its source tree. It does not look into `AIC_HOME`: when the source tree is gone, an import of `std` is the error `E2100`, which says so. An installed compiler never reads its source tree
+    - `LIYANA_STD_ROOT` when set
+    - for an installed compiler, the shared std: `$LIYANA_HOME/toolchains/<aic-version>/std`, with `LIYANA_HOME` defaulting to `~/.liyana`. All projects use this folder, and "go to definition" opens its files. When it is missing or empty, the compiler writes it from the files that it was built with
+    - for a compiler that still runs from its build folder (`cargo run`, `cargo test`, `target/release/liyana`), the `std/` directory of its source tree. It does not look into `LIYANA_HOME`: when the source tree is gone, an import of `std` is the error `E2100`, which says so. An installed compiler never reads its source tree
   - The files of a std root can have each of the [two endings](#the-ending-of-a-source), also mixed. A file with `.liy` comes first in its folder. Two files of one module in the same folder are `E2105`
   - A std file that is not the one that the compiler was built with is reported as `E2127`. For the shared std it is an error, because nobody chose this std. For the other folders, which somebody named or edits, it is a warning. The text counts, and not the ending. No command but `liyana setup` replaces a std that is there
   - for other imports, the conventional file `<root>/a/b.liy` or `<root>/src/a/b.liy` for `import a.b;`, when that file declares `module a.b;`
-  - otherwise the loader indexes the project root once, reading the declarations of the sources below it, and resolves the import by its `module` declaration. The index skips hidden files and directories (`.git`, `.aic-cache`, `._main.liy`, ...), `target`, `node_modules`, unreadable directories and files, and visits symlinked directories at most once.
+  - otherwise the loader indexes the project root once, reading the declarations of the sources below it, and resolves the import by its `module` declaration. The index skips hidden files and directories (`.git`, `.liyana-cache`, `._main.liy`, ...), `target`, `node_modules`, unreadable directories and files, and visits symlinked directories at most once.
   - finally, the conventional file path even if its `module` declaration differs. That file is loaded, but its items belong to the module it declares, which the import does not name, so they are not reachable through this import.
-- Only files under a std root may declare `module std.*;` (`E1314`). A module of `std` calls intrinsics and makes values out of addresses, so a folder of a project or of a package is never a std root. To work on the standard library itself, set `AIC_STD_ROOT` to its folder, or use a compiler from the build folder of that source tree.
+- Only files under a std root may declare `module std.*;` (`E1314`). A module of `std` calls intrinsics and makes values out of addresses, so a folder of a project or of a package is never a std root. To work on the standard library itself, set `LIYANA_STD_ROOT` to its folder, or use a compiler from the build folder of that source tree.
 - An import of `std.io` always finds the file of the standard library. When the project has a file with `module std.io;` in the place for it (`std/io.aic` or `src/std/io.aic`), or a package has such a module, nothing uses it, and the warning `E2127` names it.
 - Errors in files that are never imported (syntax errors, invalid UTF-8) do not affect the check.
 - Duplicate module declarations for the same module path are rejected with `E2105` when that module is imported. The conventional file counts first: one with the other ending in the other of the two folders is a duplicate, and any other file with the same module is not looked for. Duplicates of modules nobody imports are not reported. The entry file may declare the same module as another file (for example the copy `liyana test` checks); the entry shadows the other declaration.
@@ -78,11 +78,11 @@ A source file ends in `.liy`. The ending `.aic`, from before the language had th
   - `type` aliases and `const` items have no modifier (`E1091`); every module can use them.
   - A public trait with a private [supertrait](./generics.md#supertraits) can be used everywhere, and implemented only in the module of the supertrait.
 - Package boundary: every loaded module belongs to exactly one package.
-  - A file under the root of a dependency (a directory with its own `aic.toml`, listed under `[dependencies]`) belongs to that dependency's package. When package roots nest (a dependency in `deps/util` inside the project), the deepest root that contains the file wins.
-  - Every other file belongs to the project's package: the directory of the nearest `aic.toml` above the entry file.
-  - A project without `aic.toml` is one package: the entry file's directory and every non-std module loaded from it. There `pub(crate)` and `pub` behave the same.
+  - A file under the root of a dependency (a directory with its own `liyana.toml`, listed under `[dependencies]`) belongs to that dependency's package. When package roots nest (a dependency in `deps/util` inside the project), the deepest root that contains the file wins.
+  - Every other file belongs to the project's package: the directory of the nearest `liyana.toml` above the entry file.
+  - A project without `liyana.toml` is one package: the entry file's directory and every non-std module loaded from it. There `pub(crate)` and `pub` behave the same.
   - Std modules belong to no package and are exempt.
-  - A package is named by `[package] name` in its `aic.toml`, or by its directory when it has none. Diagnostics use this name.
+  - A package is named by `[package] name` in its `liyana.toml`, or by its directory when it has none. Diagnostics use this name.
 - Direct-import visibility: each module sees its own functions, and those of the modules that it imports itself.
   - An `import` counts only for the module that has it. The imports of the main file say nothing about a name in another module, and an imported module does not pass its own imports on.
   - So a function of another module needs the import wherever its name is written alone: in a call, as a value (`apply(price)`), in a contract and in the invariant of a struct. Without the import it is `E2102`, in each module of the program. When only one module of the program has a function with the name, `liyana diag apply-fixes` adds the import to the file that needs it (for a name without a call, only where a function is expected). When several have one, the help names them, and the choice is yours.
@@ -133,7 +133,7 @@ A type can have several methods with one name: an inherent one, and one of each 
 
 ## Example
 
-A project with an `aic.toml` (`main = "src/main.aic"`) and two files. Run it with `liyana run .` from the project directory:
+A project with a `liyana.toml` (`main = "src/main.aic"`) and two files. Run it with `liyana run .` from the project directory:
 
 ```aic fragment
 // src/util/math.aic
@@ -191,7 +191,7 @@ For a module that `std` had in an older version, the error says so, and the help
 
 ```text
 error[E2100]: `std.pool` is not a part of `std` any more
-  help: a package has it: add https://github.com/keaz/aicore-pool to `[dependencies]` in `aic.toml`, and write `import pool;`
+  help: a package has it: add https://github.com/keaz/aicore-pool to `[dependencies]` in `liyana.toml`, and write `import pool;`
 ```
 
 ## Diagnostic mapping

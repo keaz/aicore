@@ -628,7 +628,7 @@ Rules:
 - A negative number, a name, text, two attributes on one test and any other place are `E1387`. `liyana check` finds them. On a function that is no test, the help names `#[no_alloc]`.
 - `#[property]` cannot have a limit (`E1387`). Each case has other values, so one number would be too high for most cases or too low for some. Write a `#[test]` with the values that matter.
 - The number is the same with each optimization level, with `--release`, and on macOS and Linux. It can differ where the program itself does something else, for example with the length of a path or of an environment variable. A new version of `liyana` can change what a function of `std` requests.
-- Only the tests with a limit are compiled with the counters, as a program of their own. They run a little slower. The other tests stay as they are. `AIC_CHECK_LEAKS`, `AIC_ASAN` and `AIC_TSAN` have no effect on a test with a limit.
+- Only the tests with a limit are compiled with the counters, as a program of their own. They run a little slower. The other tests stay as they are. `LIYANA_CHECK_LEAKS`, `LIYANA_ASAN` and `LIYANA_TSAN` have no effect on a test with a limit.
 - `liyana test --json` has the numbers in [`allocations`](../cli-contract.md#allocations-of-a-test), also when the test passes. `liyana review` reports a limit that is higher or gone.
 
 Examples: [`allocation_limit.aic`](../../examples/test/allocation_limit.aic) and [`allocation_limit_exceeded.aic`](../../examples/test/allocation_limit_exceeded.aic).
@@ -1100,20 +1100,20 @@ fn main() -> Int effects { io } capabilities { io } {
 - A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free`, `unknown_pointer` or `not_shared` (a lock got a value with storage that only its thread may count).
 - The values of thread-locals in the main thread are released before the check and are not reported as leaks.
 - More output, on stderr, for `--check-leaks` runs:
-  - `AIC_LEAK_TRACE=1` lists every live block with its allocation site and size.
-  - `AIC_LEAK_STATS=1` prints the number of allocations and the largest amount of live heap memory. A loop that runs in constant memory has the same `peak_bytes` for any number of turns:
+  - `LIYANA_LEAK_TRACE=1` lists every live block with its allocation site and size.
+  - `LIYANA_LEAK_STATS=1` prints the number of allocations and the largest amount of live heap memory. A loop that runs in constant memory has the same `peak_bytes` for any number of turns:
 
 ```json
 {"code":"memory_usage","allocations":1828005,"peak_bytes":3426}
 ```
 
 - ASan path:
-  - `liyana run --asan <input>` or `AIC_RUN_ASAN=1 liyana run <input>`
-  - `AIC_ASAN=1` for direct build/codegen compile paths.
+  - `liyana run --asan <input>` or `LIYANA_RUN_ASAN=1 liyana run <input>`
+  - `LIYANA_ASAN=1` for direct build/codegen compile paths.
   - AddressSanitizer checks each read and write of the program and of the runtime. It finds a plain read of a released block, which `--check-leaks` cannot see.
 - Counts of the work, not of errors: `liyana run --count-memory <input>` writes how many blocks and bytes the program asks for, how much it copies and how often it counts a reference, see [Counts of Memory Operations](memory-counts.md).
 - ThreadSanitizer path:
-  - `liyana run --tsan <input>`, and `AIC_TSAN=1` for direct build/codegen compile paths. Not together with `--asan`.
+  - `liyana run --tsan <input>`, and `LIYANA_TSAN=1` for direct build/codegen compile paths. Not together with `--asan`.
   - It reports two threads that use the same memory at the same time without a lock. AICore code alone cannot do that, so a report is a bug in the compiler, the runtime or your own C code.
 
 ## Vec Capacity APIs
@@ -1225,7 +1225,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 It prints `failed: division_by_zero{op:div,type:Int}: integer division by zero` and `next order`.
 
-- **What `info` has.** `message`, and the `line` and `column` in the file with `main`. Both are 0 when the place is not known: the panic comes from another file, or from inside of `std`. Run the program with `AIC_BACKTRACE=1` to see the functions then. The message is never empty, and it also goes to standard error, as for every panic.
+- **What `info` has.** `message`, and the `line` and `column` in the file with `main`. Both are 0 when the place is not known: the panic comes from another file, or from inside of `std`. Run the program with `LIYANA_BACKTRACE=1` to see the functions then. The message is never empty, and it also goes to standard error, as for every panic.
 - **What is released:** everything that the closure owns, as in a task. A captured value with one owner, such as a file, moves into the closure and ends with it, as for every closure.
 - **The closure cannot change a value outside of itself.** A panic can stop it between two changes, and then the program would go on with a value that is half changed. So it cannot capture a `RefMut` (`E1340`) or change a captured variable (`E1341`). Return the new value, and assign it in the `Ok` case. A captured `Ref` is allowed, so a closure that only reads the value behind a `RefMut` `r` can capture `let value = &*r;`.
 - **Effects.** `catch` has the effects of the closure without `panic`, because no panic leaves it. So a function that catches its own `panic(..)` does not declare it ([Effect variables](./effects.md#effect-variables)).
@@ -1293,7 +1293,7 @@ A copy of the vector that the program keeps is not changed by an error. [`exampl
 
 `try_reserve` tells you what the system says. Linux and macOS promise more memory than they have, and stop a process later when it uses too much. So also set a limit of your own for sizes from outside.
 
-**For tests.** In a `--check-leaks` run, `AIC_TEST_FAIL_ALLOCATION=n` makes the n-th allocation of the program fail.
+**For tests.** In a `--check-leaks` run, `LIYANA_TEST_FAIL_ALLOCATION=n` makes the n-th allocation of the program fail.
 
 ## Running out of stack
 
@@ -1363,7 +1363,7 @@ These limits belong to the model. No later version is planned to remove them.
 | A closure or `dyn` value stays until the end of its scope, also after its last use. | Put it into a block of its own. |
 | A program cannot use a socket, file or process that it inherits from the process that started it: no function makes a handle out of a number. | Open the resource in the program, for example connect to an address that the other process passes on. |
 | The compiler does not see what C code does. | A function called through `extern "C"` must not free its arguments or keep them. `--asan` finds many mistakes. |
-| Freed memory goes back to [an allocator](#where-memory-comes-from), which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `AIC_LEAK_STATS=1`, and not the size of the process. |
+| Freed memory goes back to [an allocator](#where-memory-comes-from), which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `LIYANA_LEAK_STATS=1`, and not the size of the process. |
 
 ## Tail Calls
 

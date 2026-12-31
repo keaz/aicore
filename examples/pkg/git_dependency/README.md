@@ -19,6 +19,6 @@ liyana lock
 liyana run
 ```
 
-`liyana lock` writes the commit of the tag and a checksum of the files into `aic.lock`. From then on, `liyana run --offline` works too, because the package is in the cache.
+`liyana lock` writes the commit of the tag and a checksum of the files into `liyana.lock`. From then on, `liyana run --offline` works too, because the package is in the cache.
 
 `scripts/ci/examples.sh` runs these commands.

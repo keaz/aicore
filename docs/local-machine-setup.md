@@ -98,14 +98,16 @@ liyana setup
 The path of the folder:
 
 ```text
-~/.aic/toolchains/<aic-version>/std
+~/.liyana/toolchains/<aic-version>/std
 ```
 
 Optional overrides:
 
-- `AIC_HOME`: changes base directory (`<AIC_HOME>/toolchains/<aic-version>/std`)
-- `AIC_STD_ROOT`: sets an explicit std directory
+- `LIYANA_HOME`: changes base directory (`<LIYANA_HOME>/toolchains/<aic-version>/std`)
+- `LIYANA_STD_ROOT`: sets an explicit std directory
 - `liyana setup --std-root /absolute/path/to/std`
+
+Until version 1.0, each setting also has the name `AIC_*` that it had before, such as `AIC_HOME`. The new name counts when both are set. Without a setting, `liyana` leaves `~/.aic` as it is, and older versions can go on with it. Delete that folder when no older version and no project needs it any more.
 
 An installed `liyana` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/liyana`) is not installed: it needs its source folder, and says so when the folder is gone.
 
@@ -113,7 +115,7 @@ The files are read-only, so that nobody changes them by accident, for example in
 
 A `std` with files that end in `.aic`, as older versions wrote it, stays valid as long as the text of each file is the one of this `liyana`. After `liyana setup` the files have the names that this `liyana` was built with.
 
-Run `liyana setup` again after each update of `liyana`. No other command replaces a `std` that is there. When this folder has a `std` that does not belong to the compiler, a program that uses it gets the error `E2127`. The message has the folder and the versions of both. For a `std` that you name with `AIC_STD_ROOT`, it is a warning.
+Run `liyana setup` again after each update of `liyana`. No other command replaces a `std` that is there. When this folder has a `std` that does not belong to the compiler, a program that uses it gets the error `E2127`. The message has the folder and the versions of both. For a `std` that you name with `LIYANA_STD_ROOT`, it is a warning.
 
 ## 5. Verify installation
 
@@ -137,7 +139,7 @@ liyana check src/main.aic
 liyana run src/main.aic
 ```
 
-The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `liyana` writes. In a folder that has an `aic.toml` or a `src/main.aic` already, `liyana init` changes nothing and ends with the exit code 1.
+The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `liyana` writes. In a folder that has a `liyana.toml` or a `src/main.aic` already, `liyana init` changes nothing and ends with the exit code 1.
 
 `liyana init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
 
@@ -154,9 +156,9 @@ The package has the name of the folder. A name that no module can have is change
 When the message says that the folder has other files, choose a folder for `std` alone. Otherwise, set one of these and retry:
 
 ```bash
-export AIC_HOME="$HOME/.aic"
+export LIYANA_HOME="$HOME/.liyana"
 # or
-export AIC_STD_ROOT="$HOME/.aic/toolchains/manual/std"
+export LIYANA_STD_ROOT="$HOME/.liyana/toolchains/manual/std"
 ```
 
 ### `error[E5040]`: the program uses a function that needs OpenSSL
@@ -171,4 +173,4 @@ export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
 
 - Read the help of the error `E2100`. It says when `liyana` cannot write the folder, when the folder has the `std` of another compiler, or when a compiler that is not installed lost its source folder.
 - Run `liyana setup` again.
-- If needed, pin explicit location with `AIC_STD_ROOT`.
+- If needed, pin explicit location with `LIYANA_STD_ROOT`.

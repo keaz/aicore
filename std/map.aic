@@ -108,7 +108,7 @@ fn new_map[K, V]() -> Map[K, V] {
 
 /// Ends the map and releases its keys and values. A program needs it only to give the memory back
 /// early, because a map also ends with its owner. A use of the map after the call is an error of
-/// `aic check`.
+/// `liyana check`.
 ///
 /// ## Example
 /// ```aic

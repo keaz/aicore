@@ -1,8 +1,8 @@
-//! `AIC_CHECK_PROOFS=1`: a program keeps the checks that the compiler proves, and says that
+//! `LIYANA_CHECK_PROOFS=1`: a program keeps the checks that the compiler proves, and says that
 //! the proof is wrong when one of them fails.
 //!
 //! No proof of the compiler is known to be wrong. So most tests use
-//! `AIC_CHECK_PROOFS=wrong`, which says that each place is proved. Then each check that fails
+//! `LIYANA_CHECK_PROOFS=wrong`, which says that each place is proved. Then each check that fails
 //! is a wrong proof, and the program must say so.
 
 use std::fs;
@@ -271,7 +271,7 @@ struct Program {
     file: PathBuf,
 }
 
-/// Builds `source` with `AIC_CHECK_PROOFS=mode`, or without the variable.
+/// Builds `source` with `LIYANA_CHECK_PROOFS=mode`, or without the variable.
 fn build(source: &str, mode: Option<&str>) -> Program {
     let folder = tempdir().expect("a folder");
     let source_file = folder.path().join("main.aic");
@@ -291,9 +291,13 @@ fn build(source: &str, mode: Option<&str>) -> Program {
 
 fn aic(args: &[&str], file: &Path, mode: Option<&str>) -> Command {
     let mut command = Command::new(support::liyana());
-    command.args(args).arg(file).env_remove("AIC_CHECK_PROOFS");
+    command
+        .args(args)
+        .arg(file)
+        .env_remove("LIYANA_CHECK_PROOFS")
+        .env_remove("AIC_CHECK_PROOFS");
     if let Some(mode) = mode {
-        command.env("AIC_CHECK_PROOFS", mode);
+        command.env("LIYANA_CHECK_PROOFS", mode);
     }
     command
 }
@@ -302,7 +306,7 @@ impl Program {
     fn run(&self, args: &[&str]) -> Output {
         Command::new(&self.file)
             .args(args)
-            .env("AIC_BACKTRACE", "0")
+            .env("LIYANA_BACKTRACE", "0")
             .output()
             .expect("run the program")
     }

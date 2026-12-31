@@ -7,6 +7,8 @@
 # example/self-host scripts. Compilers before issue 542 also wrote
 # `build.json`, `test_results.json` and `.aic-replay/`.
 build.json
+.liyana/
+.liyana-cache/
 .aic/
 .aic-cache/
 .aic-replay/

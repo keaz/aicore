@@ -196,7 +196,7 @@ fn peer_path(target: &Path, role: &str) -> io::Result<PathBuf> {
     let pid = std::process::id();
     for _ in 0..32 {
         let number = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = target.with_file_name(format!(".{name}.aic-patch-{role}-{pid}-{number}.tmp"));
+        let path = target.with_file_name(format!(".{name}.liyana-patch-{role}-{pid}-{number}.tmp"));
         if !path.exists() {
             return Ok(path);
         }

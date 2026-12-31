@@ -15,6 +15,7 @@ use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::package_workflow::collect_project_sources;
 use crate::parser;
+use crate::settings;
 use crate::test_jobs::run_all;
 use crate::test_program::{RunError, RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
@@ -289,12 +290,12 @@ fn run_pass_case(path: &Path, settings: &RunSettings) -> anyhow::Result<String> 
     )?;
 
     let mut command = program.command();
-    command.env("AIC_TEST_MODE", "1");
-    if std::env::var_os("AIC_TEST_SEED").is_none() {
-        command.env("AIC_TEST_SEED", "0");
+    settings::give(&mut command, "LIYANA_TEST_MODE", "1");
+    if settings::var_os("LIYANA_TEST_SEED").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_SEED", "0");
     }
-    if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-        command.env("AIC_TEST_TIME_MS", "1767225600000");
+    if settings::var_os("LIYANA_TEST_TIME_MS").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_TIME_MS", "1767225600000");
     }
     let output = program.output(&mut command)?;
     if !output.status.success() {

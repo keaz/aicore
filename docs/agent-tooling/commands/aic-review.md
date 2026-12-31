@@ -65,7 +65,7 @@ Notes do not change the verdict. They say what is normal in a good change, and g
 4. It runs the tests of the candidate.
 5. It reads the files of the checkout again. When they changed during the review, the verdict is `incomplete`.
 
-The review leaves out symbolic links and submodules, and says so. It also leaves out the folders `.aic` and `.aic-cache`: they have answers of earlier runs, and a commit could bring wrong ones.
+The review leaves out symbolic links and submodules, and says so. It also leaves out the folders `.aic` and `.liyana-cache`: they have answers of earlier runs, and a commit could bring wrong ones.
 
 ## Reasons
 
@@ -86,7 +86,7 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | | `promise_removed` | A promise about costs such as `#[no_alloc]` is gone. | |
 | `authority` | `effect_added`, `capability_added` | A function has more effects or capabilities than before. | |
 | | `c_code_changed`, `native_code_changed` | A C function is new or changed, or `[native]` links something else. This also counts for the packages of the repository that the project uses. | |
-| | `dependencies_changed` | A package uses other packages, or `aic.lock` has other commits of packages from git. | review |
+| | `dependencies_changed` | A package uses other packages, or `liyana.lock` has other commits of packages from git. | review |
 | | `test_rules_changed` | The change has another policy for the tests. | review |
 | `public_api` | `signature_changed` | A public function has other parameters or another result type. | review |
 | | `public_change` | Another change that breaks the users of something public. | review |
@@ -202,7 +202,7 @@ The check `regression_tests` passes when at least one test shows the defect and 
 
 - A file in a folder `tests` that no program imports is there for the tests. The base gets it as a whole, and also the data files in these folders. When the base has the module of such a file as code of the program, the file is code too, and the base keeps its own.
 - From each other file, the base gets the test functions and the items that are not `pub` and that only tests use.
-- `aic.toml`, `aic.lock`, C code and the policy of `--sandbox-config` stay as the base has them.
+- `liyana.toml`, `liyana.lock`, C code and the policy of `--sandbox-config` stay as the base has them.
 
 `regression.put_in_base` lists all of it.
 

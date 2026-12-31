@@ -40,7 +40,7 @@ static void check_failure(size_t len, int64_t bytes) {
     if (child == 0) {
         alarm(5);
         if (len == 0 && bytes == sizeof(Entry)) {
-            assert(setenv("AIC_TEST_FAIL_ALLOCATION", "1", 1) == 0);
+            assert(setenv("LIYANA_TEST_FAIL_ALLOCATION", "1", 1) == 0);
         }
         AicRtMapType type = {.entry_size = bytes};
         AicMapSlot slot = {.len = len, .type = &type};

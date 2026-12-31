@@ -6,7 +6,7 @@ use liyana::ast::{FloatLiteralSuffix, FloatLiteralWidth, Item, Stmt, TypeKind};
 use liyana::driver::has_errors;
 use liyana::formatter::format_program;
 use liyana::ir_builder::build;
-use liyana::toolchain::ENV_AIC_STD_ROOT;
+use liyana::toolchain::ENV_STD_ROOT;
 use tempfile::tempdir;
 
 mod support;
@@ -55,7 +55,7 @@ fn with_local_std_root<T>(f: impl FnOnce() -> T) -> T {
         .join("std")
         .to_string_lossy()
         .into_owned();
-    let _std_root = ScopedEnvVar::set(ENV_AIC_STD_ROOT, std_root);
+    let _std_root = ScopedEnvVar::set(ENV_STD_ROOT, std_root);
     f()
 }
 

@@ -85,7 +85,7 @@ impl Shop {
         let output = Command::new(support::liyana())
             .args(args)
             .current_dir(self.root())
-            .env("AIC_TELEMETRY_PATH", &events)
+            .env("LIYANA_TELEMETRY_PATH", &events)
             .output()
             .expect("run aic");
         let text = fs::read_to_string(events).expect("the events");

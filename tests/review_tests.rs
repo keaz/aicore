@@ -1458,11 +1458,11 @@ fn a_clause_says_who_proved_it_and_whether_the_program_checks_it() {
 #[test]
 fn a_review_takes_no_answers_from_the_change() {
     let shop = Shop::new();
-    shop.write(".aic-cache/solver/answer", "x");
+    shop.write(".liyana-cache/solver/answer", "x");
     shop.write(".aic/notes.aic", "this is no program");
     let (code, report) = shop.report(&[]);
     assert_eq!((code, decision(&report)), (0, 0), "{report:#}");
-    let added = [".aic-cache/solver/answer", ".aic/notes.aic"];
+    let added = [".aic/notes.aic", ".liyana-cache/solver/answer"];
     assert_eq!(report["changed_files"]["added"], json!(added));
 }
 
@@ -1805,7 +1805,7 @@ fn a_lock_file_can_bring_other_code() {
         let mut command = Command::new(support::liyana());
         command.arg("lock").current_dir(shop.root());
         let (code, _, error) = output_of({
-            command.env("AIC_HOME", home.path());
+            command.env("LIYANA_HOME", home.path());
             command
         });
         assert_eq!(code, 0, "{error}");
@@ -1819,7 +1819,7 @@ fn a_lock_file_can_bring_other_code() {
     shop.git(&["branch", "--force", "base"]);
     let review = || {
         let mut command = shop.command(&["--json"]);
-        command.env("AIC_HOME", home.path());
+        command.env("LIYANA_HOME", home.path());
         lines_of(&report_of(command).1)
     };
     assert_eq!(review(), Vec::<String>::new());

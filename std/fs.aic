@@ -5,7 +5,7 @@
 /// functions follow links, except where the text says something else.
 ///
 /// Functions that take a path need `capabilities { fs }`. A function that shall use only one
-/// directory can take a `Dir` instead and needs no capability. In `aic test`, and in a sandbox that
+/// directory can take a `Dir` instead and needs no capability. In `liyana test`, and in a sandbox that
 /// denies files, the functions return `PermissionDenied`; only `scratch_dir` also works in `aic
 /// test`.
 ///
@@ -41,7 +41,7 @@ import std.vec;
 enum FsError {
     /// There is nothing with this name, or a directory on the way to it is missing.
     NotFound,
-    /// The system, the sandbox or `aic test` does not allow it. For a `Dir`, also a name that leads
+    /// The system, the sandbox or `liyana test` does not allow it. For a `Dir`, also a name that leads
     /// out of the directory.
     PermissionDenied,
     /// Something with this name is there already.
@@ -195,7 +195,7 @@ struct AsyncFsBytesOp {
 /// `active_ops` counts file tasks until a wait takes their result or the task ends without
 /// an owner. This includes explicit tasks whose name starts with `fs.`. They can bring the
 /// count above `op_limit`, the limit for new async submissions. Its default is 128 and
-/// `AIC_RT_LIMIT_FS_ASYNC_OPS` sets it. Idle workers do not count. There is no queue,
+/// `LIYANA_RT_LIMIT_FS_ASYNC_OPS` sets it. Idle workers do not count. There is no queue,
 /// so `queue_depth` and `queue_limit` are always 0.
 struct FsAsyncRuntimePressure {
     active_ops: Int,
@@ -2464,7 +2464,7 @@ fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { 
 /// only what the program puts into it.
 ///
 /// The directory and all that is in it go away with the value that this function returns, also
-/// after a panic. After `env.exit` or a crash the directory can stay. It works in `aic test` too,
+/// after a panic. After `env.exit` or a crash the directory can stay. It works in `liyana test` too,
 /// where other files are refused.
 ///
 /// It fails with the error of the system when there can be no directory in the one for temporary

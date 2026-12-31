@@ -801,7 +801,7 @@ fn the_program_allocates_only_where_the_answer_says_so() {
                 .arg(package.main())
                 .arg("--")
                 .args(arguments)
-                .env("AIC_LEAK_STATS", "1")
+                .env("LIYANA_LEAK_STATS", "1")
                 .output()
                 .expect("run the program");
             let errors = String::from_utf8_lossy(&output.stderr).into_owned();

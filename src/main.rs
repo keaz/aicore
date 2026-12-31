@@ -76,6 +76,7 @@ use liyana::perf_gate::{
 use liyana::port_forms;
 use liyana::port_tables;
 use liyana::project::{init_project, InitResult};
+use liyana::project_files::{ProjectFile, BUILD_FOLDER, CACHE_FOLDER};
 use liyana::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use liyana::property_test_runner::run_property_tests_with_settings;
 use liyana::review;
@@ -86,6 +87,7 @@ use liyana::sarif::diagnostics_to_sarif;
 use liyana::scaffold;
 use liyana::semantic_diff;
 use liyana::session;
+use liyana::settings;
 use liyana::source_files::main_file_here;
 use liyana::std_policy::{
     collect_std_api_snapshot, compare_snapshots, default_std_root, StdApiSnapshot,
@@ -468,7 +470,7 @@ enum Command {
     Lock {
         #[arg(default_value = ".")]
         path: PathBuf,
-        /// Do not ask a git repository: use the commits of the old aic.lock and the cache
+        /// Do not ask a git repository: use the commits of the old liyana.lock and the cache
         #[arg(long)]
         offline: bool,
     },
@@ -652,7 +654,7 @@ enum Command {
         #[arg(long, value_name = "ID_OR_ARTIFACT")]
         replay: Option<String>,
         /// The folder for `test_results.json` and the replay files [default:
-        /// `.aic-cache/test` in the project].
+        /// `.liyana-cache/test` in the project].
         #[arg(long, value_name = "DIR")]
         output_dir: Option<PathBuf>,
         #[arg(long)]
@@ -1266,7 +1268,7 @@ fn parse_positive_usize(value: &str) -> Result<usize, String> {
 }
 
 fn env_flag_enabled(name: &str) -> bool {
-    let Ok(value) = std::env::var(name) else {
+    let Ok(value) = settings::var(name) else {
         return false;
     };
     let trimmed = value.trim();
@@ -2674,7 +2676,7 @@ fn run_cli() -> anyhow::Result<i32> {
             EXIT_OK
         }
         Command::Lock { path, offline } => {
-            // A workspace root needs no `aic.toml` of its own; do not move on
+            // A workspace root needs no `liyana.toml` of its own; do not move on
             // to a project around the workspace.
             let root = if workspace_manifest_path(&path).exists() {
                 path
@@ -3982,10 +3984,10 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
     let runtime = RuntimeInstrumentationOptions {
         check_leaks: options.check_leaks,
         asan: options.asan
-            || (!options.tsan && !options.count_memory && env_flag_enabled("AIC_RUN_ASAN")),
+            || (!options.tsan && !options.count_memory && env_flag_enabled("LIYANA_RUN_ASAN")),
         tsan: options.tsan,
         count_memory: options.count_memory,
-        check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
+        check_proofs: env_flag_enabled("LIYANA_CHECK_PROOFS"),
         system_allocator: options.system_allocator,
     };
     let counts = std::path::absolute(&options.count_memory_output)?;
@@ -4058,13 +4060,14 @@ fn resolve_debug_adapter_executable(explicit: Option<&Path>) -> anyhow::Result<P
         );
     }
 
-    if let Some(raw) = env::var_os("AIC_DEBUG_ADAPTER") {
+    if let Some(raw) = settings::var_os("LIYANA_DEBUG_ADAPTER") {
         let path = PathBuf::from(raw);
         if is_executable_file(&path) {
             return Ok(path);
         }
         anyhow::bail!(
-            "AIC_DEBUG_ADAPTER is set but not executable: {}",
+            "{} is set but not executable: {}",
+            settings::name_in_use("LIYANA_DEBUG_ADAPTER"),
             path.to_string_lossy()
         );
     }
@@ -5173,7 +5176,7 @@ fn resolve_test_seed(cli_seed: Option<u64>) -> u64 {
         return seed;
     }
 
-    std::env::var("AIC_TEST_SEED")
+    settings::var("LIYANA_TEST_SEED")
         .ok()
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .unwrap_or(0)
@@ -5219,15 +5222,15 @@ const TEST_REPLAY_SCHEMA: &str = "aic-test-replay-v2";
 const TEST_REPLAY_LIMIT: usize = 20;
 
 fn default_test_output_dir(path: &Path) -> PathBuf {
-    find_project_root(path).join(".aic-cache").join("test")
+    find_project_root(path).join(CACHE_FOLDER).join("test")
 }
 
 fn current_time_ms_string() -> String {
-    std::env::var("AIC_TEST_TIME_MS").unwrap_or_else(|_| "1767225600000".to_string())
+    settings::var("LIYANA_TEST_TIME_MS").unwrap_or_else(|_| "1767225600000".to_string())
 }
 
 fn current_trace_id() -> Option<String> {
-    std::env::var("AIC_TRACE_ID")
+    settings::var("LIYANA_TRACE_ID")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -5294,12 +5297,13 @@ fn load_test_replay_artifact(
 }
 
 fn set_env_guarded(name: &str, value: Option<String>, guard: &mut EnvGuard) {
-    let previous = std::env::var(name).ok();
-    guard.0.push((name.to_string(), previous));
-    if let Some(value) = value {
-        std::env::set_var(name, value);
-    } else {
-        std::env::remove_var(name);
+    for name in settings::names_of(name) {
+        let previous = std::env::var(&name).ok();
+        match &value {
+            Some(value) => std::env::set_var(&name, value),
+            None => std::env::remove_var(&name),
+        }
+        guard.0.push((name, previous));
     }
 }
 
@@ -5311,21 +5315,21 @@ fn apply_test_runtime_env_overrides(
 ) -> EnvGuard {
     let mut guard = EnvGuard(Vec::new());
     if let Some(value) = replay_time_ms {
-        set_env_guarded("AIC_TEST_TIME_MS", Some(value.to_string()), &mut guard);
+        set_env_guarded("LIYANA_TEST_TIME_MS", Some(value.to_string()), &mut guard);
     }
     if let Some(value) = replay_trace_id {
-        set_env_guarded("AIC_TRACE_ID", Some(value.to_string()), &mut guard);
+        set_env_guarded("LIYANA_TRACE_ID", Some(value.to_string()), &mut guard);
     }
     if let Some(value) = replay_mock_no_real_io {
         set_env_guarded(
-            "AIC_TEST_NO_REAL_IO",
+            "LIYANA_TEST_NO_REAL_IO",
             Some(if value { "1" } else { "0" }.to_string()),
             &mut guard,
         );
     }
     if let Some(value) = replay_mock_io_capture {
         set_env_guarded(
-            "AIC_TEST_IO_CAPTURE",
+            "LIYANA_TEST_IO_CAPTURE",
             Some(if value { "1" } else { "0" }.to_string()),
             &mut guard,
         );
@@ -5403,11 +5407,11 @@ fn persist_test_replay_artifact(
         seed,
         opt_level: report.opt_level,
         time_ms: current_time_ms_string(),
-        mock_no_real_io: std::env::var("AIC_TEST_NO_REAL_IO")
+        mock_no_real_io: settings::var("LIYANA_TEST_NO_REAL_IO")
             .ok()
             .map(|value| env_flag_enabled_value(&value))
             .unwrap_or(true),
-        mock_io_capture: std::env::var("AIC_TEST_IO_CAPTURE")
+        mock_io_capture: settings::var("LIYANA_TEST_IO_CAPTURE")
             .ok()
             .map(|value| env_flag_enabled_value(&value))
             .unwrap_or(true),
@@ -5601,7 +5605,11 @@ fn build_file(
     )?;
     let front = checked.frontend();
     let mut diagnostics = checked.diagnostics();
-    diagnostics.extend(policy.errors_for_c_code(front, &link, &project_root.join("aic.toml")));
+    diagnostics.extend(policy.errors_for_c_code(
+        front,
+        &link,
+        &ProjectFile::Manifest.path_in(&project_root),
+    ));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(EXIT_DIAGNOSTIC_ERROR);
@@ -5769,7 +5777,7 @@ impl CheckData {
 }
 
 /// Identifies what the check of `input` depends on. Empty when an error of the project,
-/// such as a broken `aic.toml`, leaves this open: the diagnostics have that error.
+/// such as a broken `liyana.toml`, leaves this open: the diagnostics have that error.
 fn fingerprint_of(input: &Path, offline: bool, has_errors: bool) -> anyhow::Result<String> {
     match compute_input_fingerprint(input, offline) {
         Err(_) if has_errors => Ok(String::new()),
@@ -5995,7 +6003,7 @@ fn content_addressed_artifact_path(
     let file_name = output
         .file_name()
         .unwrap_or_else(|| std::ffi::OsStr::new("artifact"));
-    aic_dir_of(output)
+    build_folder_of(output)
         .join("artifacts")
         .join(artifact.as_str())
         .join(output_sha256)
@@ -6003,15 +6011,15 @@ fn content_addressed_artifact_path(
 }
 
 /// The directory for the copies of a built file, next to it.
-fn aic_dir_of(output: &Path) -> PathBuf {
-    output.parent().unwrap_or(Path::new("")).join(".aic")
+fn build_folder_of(output: &Path) -> PathBuf {
+    output.parent().unwrap_or(Path::new("")).join(BUILD_FOLDER)
 }
 
 fn materialize_content_addressed_artifact(
     output: &Path,
     content_addressed_path: &Path,
 ) -> anyhow::Result<()> {
-    create_ignored_dir(&aic_dir_of(output))?;
+    create_ignored_dir(&build_folder_of(output))?;
     if let Some(parent) = content_addressed_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -6100,11 +6108,12 @@ fn compiler_of_mode(mode: &str) -> Result<ReferenceCompiler, String> {
     }
 }
 
-/// The same for the variable `AIC_COMPILER_MODE`, which counts when the option is not there.
+/// The same for the variable `LIYANA_COMPILER_MODE`, which counts when the option is not there.
 fn compiler_of_environment() -> Result<ReferenceCompiler, String> {
-    match std::env::var("AIC_COMPILER_MODE") {
+    match settings::var("LIYANA_COMPILER_MODE") {
         Ok(mode) if !mode.trim().is_empty() => {
-            compiler_of_mode(&mode).map_err(|message| format!("AIC_COMPILER_MODE: {message}"))
+            let name = settings::name_in_use("LIYANA_COMPILER_MODE");
+            compiler_of_mode(&mode).map_err(|message| format!("{name}: {message}"))
         }
         _ => Ok(ReferenceCompiler),
     }

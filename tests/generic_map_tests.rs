@@ -47,7 +47,7 @@ fn run(source: &str) -> Output {
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }

@@ -149,9 +149,9 @@ fn run_case(root: &Path, run: &ScheduledRun) -> StressOutcome {
     let output = Command::new(support::liyana())
         .args(["run", run.case_path.as_str()])
         .current_dir(root)
-        .env("AIC_TEST_MODE", "1")
-        .env("AIC_TEST_SEED", run.seed.to_string())
-        .env("AIC_TRACE_ID", trace_id)
+        .env("LIYANA_TEST_MODE", "1")
+        .env("LIYANA_TEST_SEED", run.seed.to_string())
+        .env("LIYANA_TRACE_ID", trace_id)
         .output()
         .expect("run aic stress case");
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -441,7 +441,7 @@ fn select2_ends_at_its_time_limit_in_a_sandbox_without_a_clock() {
         .expect("run liyana build");
     assert!(built.status.success(), "{built:?}");
     let mut command = Command::new(&binary);
-    command.env("AIC_SANDBOX_ALLOW_TIME", "0");
+    command.env("LIYANA_SANDBOX_ALLOW_TIME", "0");
     let output = run_for(&mut command, Duration::from_secs(30));
     assert!(output.status.success(), "{output:?}");
     assert_eq!(

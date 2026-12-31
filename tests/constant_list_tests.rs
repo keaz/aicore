@@ -118,7 +118,7 @@ GET,HEAD 10 true 0
     for (args, env) in [
         (&["run", "--check-leaks"][..], &[][..]),
         (&["run", "--release"], &[]),
-        (&["run"], &[("AIC_ASAN", "1")]),
+        (&["run"], &[("LIYANA_ASAN", "1")]),
     ] {
         let folder = tempdir().expect("make a folder");
         let output = aic(folder.path(), ALL_KINDS, args, env);

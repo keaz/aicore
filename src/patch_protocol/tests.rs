@@ -819,7 +819,8 @@ fn a_fresh_receipt_allows_the_apply() {
     for name in [MAIN, "src/app/lib.aic"] {
         assert!(receipt.files[&file(name)].is_some(), "{name}");
     }
-    for name in ["src/app/new.aic", "aic.toml", "aic.lock"] {
+    let packages = ["liyana.toml", "liyana.lock", "aic.toml", "aic.lock"];
+    for name in packages.into_iter().chain(["src/app/new.aic"]) {
         assert_eq!(receipt.files[&file(name)], None, "{name}");
     }
     assert!(!receipt.files.contains_key(&file("notes/other.aic")));

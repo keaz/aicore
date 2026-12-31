@@ -5,7 +5,7 @@
 ## Workspace manifest
 
 ```toml
-# aic.workspace.toml
+# liyana.workspace.toml
 [workspace]
 members = ["packages/app", "packages/tool", "packages/util"]
 ```
@@ -24,13 +24,13 @@ Behavior guarantees:
 
 - deterministic topological package ordering
 - cycle rejection with explicit path (`E2126`)
-- shared lockfile at workspace root (`aic.lock`)
+- shared lockfile at workspace root (`liyana.lock`)
 - member dependency resolution scoped by workspace lock metadata
 - repeated builds without changes print `up-to-date`
 
 ## Lockfile semantics
 
-`aic.lock` entries include:
+`liyana.lock` entries include:
 
 - dependency package name
 - resolved path

@@ -208,7 +208,7 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     let output = Command::new(support::liyana())
         .args(args)
         .arg(&in_parts)
-        .env("AIC_BUILD_PARTS", "16")
+        .env("LIYANA_BUILD_PARTS", "16")
         .output()
         .expect("run aic");
     assert!(output.status.success(), "{output:?}");

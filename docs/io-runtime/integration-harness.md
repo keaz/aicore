@@ -23,7 +23,7 @@ This document defines the generic container-backed integration harness used to v
 Harness script:
 
 - `scripts/ci/integration-harness.py`
-- Defaults `AIC_STD_ROOT` to `<repo>/std` for case commands when unset to keep replay checks pinned to repository std APIs.
+- Defaults `LIYANA_STD_ROOT` to `<repo>/std` for case commands when unset to keep replay checks pinned to repository std APIs.
 
 Report artifact:
 

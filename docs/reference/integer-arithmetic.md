@@ -191,7 +191,7 @@ aic_add(INT64_MAX, 1);
 ```
 
 When the full runtime is linked as well, its strong `aic_rt_panic` replaces
-the fallback, which adds the `AIC_BACKTRACE` stack trace. Executables
+the fallback, which adds the `LIYANA_BACKTRACE` stack trace. Executables
 (`--artifact exe`) always link the runtime and have no fallback.
 
 A module that copies or releases shared values gets weak fallbacks of the

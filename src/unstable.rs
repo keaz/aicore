@@ -2,7 +2,7 @@
 //! promise about compatibility does not cover them (`docs/compatibility-migration-policy.md`).
 //!
 //! A package with the promise of version 1.0 (see [`crate::language`]) names each unstable
-//! part that it uses, in `unstable = ["std.concurrent.select_any"]` of `aic.toml`. Another use
+//! part that it uses, in `unstable = ["std.concurrent.select_any"]` of `liyana.toml`. Another use
 //! is `E6010`. The search is the one of the editor (`crate::lsp_names`), so it knows methods,
 //! aliases and variables with the same name. It costs nothing for a program that loads no
 //! module of `std` with such a part.
@@ -18,6 +18,7 @@ use crate::lsp_names::{files_of_items, Names};
 use crate::package_loader::Sources;
 use crate::package_workflow::{read_manifest, Manifest};
 use crate::parser;
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
 use crate::source_files::names_of;
 use crate::span::Span;
@@ -187,7 +188,7 @@ impl Package {
                     .map(|name| format!("\"{name}\""))
                     .collect();
                 let names = names.join(", ");
-                format!("to use it all the same, write `unstable = [{names}]` in `[package]` of `aic.toml`")
+                format!("to use it all the same, write `unstable = [{names}]` in `[package]` of `liyana.toml`")
             }
             None => "only a package can use it: `liyana init` starts one".to_string(),
         };
@@ -201,7 +202,7 @@ fn contains(name: &str, path: &str) -> bool {
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Reports the unstable parts of `std` that a package uses without their names in `aic.toml`,
+/// Reports the unstable parts of `std` that a package uses without their names in `liyana.toml`,
 /// and the names there that do nothing. The program must have no errors.
 pub(crate) fn check(front: FrontendOutput, sources: &Sources) -> FrontendOutput {
     check_for(language::AIC, front, sources)
@@ -260,7 +261,7 @@ fn check_for(aic: &str, mut front: FrontendOutput, sources: &Sources) -> Fronten
 
 /// A warning for each name in `unstable = [..]` that is no unstable part of `std`.
 fn useless_names(package: &Package, parts: &[Part]) -> Vec<Diagnostic> {
-    let file = package.folder.join("aic.toml");
+    let file = ProjectFile::Manifest.path_in(&package.folder);
     let useless = package.allowed().filter(|(name, _)| {
         !parts.iter().any(|part| contains(name, &part.path)) && !is_unstable_in_std(name)
     });

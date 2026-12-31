@@ -48,7 +48,7 @@ The receipt has:
 - `project_root`: the folder of the project
 - `operations`: a digest of the operations in their order. The layout of the JSON does not matter
 - `edits`: a digest of the texts that the patch gives its files
-- `files`: a digest of each file that the patch depends on, or `null` for a path that must have no file. These are the files that the patch changes or creates, the files of the program that the type check read (also those of packages and of `std`), and `aic.toml`, `aic.lock` and `aic.workspace.toml`. When an operation has no `target_file` and names a symbol, all `.aic` files of the project belong to it, and a new one makes the receipt old
+- `files`: a digest of each file that the patch depends on, or `null` for a path that must have no file. These are the files that the patch changes or creates, the files of the program that the type check read (also those of packages and of `std`), and `liyana.toml`, `liyana.lock` and `liyana.workspace.toml`. When an operation has no `target_file` and names a symbol, all `.aic` files of the project belong to it, and a new one makes the receipt old
 
 A change of any other file does not matter. All of this is checked before the first write, and the files once more when the new texts are ready and only the renames are left.
 
@@ -563,7 +563,7 @@ Common conflict kinds:
 A preview and an apply refuse a patch when `liyana check` without options would refuse the project afterwards. The check covers the programs that `liyana check <project>` covers: the main program, each file under `src` that it does not use, and the members of a workspace. It also covers each changed file that is in none of them, such as one in `tests`. It finds:
 
 - errors of syntax, names, types, effects and contracts;
-- with [`[checks] panic = "deny"`](../reference/contracts.md#a-package-that-cannot-stop-by-mistake) in `aic.toml`, each place that can stop the program (`E4021`);
+- with [`[checks] panic = "deny"`](../reference/contracts.md#a-package-that-cannot-stop-by-mistake) in `liyana.toml`, each place that can stop the program (`E4021`);
 - functions that fail when the check runs them (`E4026` to `E4028`), such as a function that breaks its own `ensures`.
 
 `liyana check <project>` does not read the files outside of `src`, such as tests. A document that changes a signature or a type, or that replaces or removes something, can break them. So the patch also gets the errors of syntax, names, types, effects and contracts in each such file of the package that has the name. An error that the file had before does not matter. The files in the folders `compile-fail` and `golden` are left out, because their errors are what they test. In the example [above](#a-new-parameter), the patch is refused when it forgets the test.

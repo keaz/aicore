@@ -10,6 +10,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions};
 use crate::machine_paths;
 use crate::patch_protocol::{self, PatchDocument, PatchOperation, PatchedProject};
+use crate::project_files::{folder_of_user, SESSIONS};
 use crate::source_files::main_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
@@ -17,7 +18,6 @@ use serde::{Deserialize, Serialize};
 
 const SESSION_SCHEMA_VERSION: u32 = 1;
 const SESSION_PHASE: &str = "session";
-const SESSIONS_DIR_NAME: &str = ".aic-sessions";
 const STATE_FILE_NAME: &str = "state.json";
 const STATE_LOCK_NAME: &str = ".state.lock";
 const STATE_LOCK_SCHEMA_VERSION: u32 = 1;
@@ -1440,7 +1440,7 @@ fn read_lock_metadata(path: &Path) -> Result<StateLockMetadata, String> {
 }
 
 fn stale_lock_ttl_ms() -> u64 {
-    std::env::var("AIC_SESSION_LOCK_STALE_MS")
+    crate::settings::var("LIYANA_SESSION_LOCK_STALE_MS")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok())
         .filter(|value| *value > 0)
@@ -1512,7 +1512,7 @@ fn write_state(project_root: &Path, state: &SessionState) -> anyhow::Result<()> 
 }
 
 fn sessions_root(project_root: &Path) -> PathBuf {
-    project_root.join(SESSIONS_DIR_NAME)
+    folder_of_user(project_root, SESSIONS)
 }
 
 fn state_path(project_root: &Path) -> PathBuf {
@@ -1605,7 +1605,7 @@ mod tests {
     }
 
     fn write_state_lock_metadata(root: &Path, metadata: &StateLockMetadata) {
-        let sessions_root = root.join(SESSIONS_DIR_NAME);
+        let sessions_root = super::sessions_root(root);
         fs::create_dir_all(&sessions_root).expect("create sessions dir");
         let lock_path = sessions_root.join(STATE_LOCK_NAME);
         let encoded = serde_json::to_vec(metadata).expect("encode lock metadata");

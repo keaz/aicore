@@ -176,7 +176,7 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 ## Runtime Architecture
 
 - One thread, the event loop, waits for all operations of `std.net` and `std.tls`. It starts with the first operation and sleeps while nothing happens. The number of threads does not depend on the number of connections or operations.
-- `AIC_RT_LIMIT_NET_ASYNC_WORKERS` sets the number of event loops (default `1`, max `32`), for programs whose async traffic needs more than one core. A connection belongs to one loop, so its operations keep their order.
+- `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` sets the number of event loops (default `1`, max `32`), for programs whose async traffic needs more than one core. A connection belongs to one loop, so its operations keep their order.
 - An operation starts at once, in the thread that submits it. When the socket is ready already, it is over before the submit returns. Otherwise the loop registers the socket and finishes the operation when the socket gets ready.
 - You can submit both a read and a write on one stream before waiting, as in the [event loop example](../examples/io/async_net_event_loop.aic).
 - A descriptor number can be reused as soon as the socket closes. An event names the handle of its socket and not the descriptor, so an old event never reaches a new socket.
@@ -209,7 +209,7 @@ A program can have as many operations as its memory and the open files of the sy
 | TCP | 0.7 KB | 1 for all |
 | TLS 1.3 | 50 KB, most of it of OpenSSL | the same one |
 
-The numbers leave out the buffers of the system. Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `AIC_RT_LIMIT_NET_ASYNC_OPS` and `AIC_RT_LIMIT_TLS_ASYNC_OPS`.
+The numbers leave out the buffers of the system. Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `LIYANA_RT_LIMIT_NET_ASYNC_OPS` and `LIYANA_RT_LIMIT_TLS_ASYNC_OPS`.
 
 ## File workers
 
@@ -223,15 +223,15 @@ The six `fs.async_*_submit` calls use the file workers. Explicit calls to `fs.sp
 
 ## Backpressure and Determinism
 
-- Without a setting there is no fixed limit for the operations of `std.net` and `std.tls`. Above `AIC_RT_LIMIT_NET_ASYNC_OPS`, a submit returns `NetError::Io`, and above `AIC_RT_LIMIT_TLS_ASYNC_OPS` it returns `TlsError::Timeout`. An operation has its place until the program takes its result, or until its last copy goes away.
+- Without a setting there is no fixed limit for the operations of `std.net` and `std.tls`. Above `LIYANA_RT_LIMIT_NET_ASYNC_OPS`, a submit returns `NetError::Io`, and above `LIYANA_RT_LIMIT_TLS_ASYNC_OPS` it returns `TlsError::Timeout`. An operation has its place until the program takes its result, or until its last copy goes away.
 - During `async_shutdown`, a submit returns `NetError::Timeout`.
 - Wait calls are single-consumer per operation handle.
 - Timeout while waiting does not destroy the in-flight operation; later wait can retry with the same value. The wrappers that submit and wait in one call cancel it.
-- Fs async submission is bounded by `AIC_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
+- Fs async submission is bounded by `LIYANA_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
 - `async_runtime_pressure` snapshots expose `active_ops`, `queue_depth`, `op_limit`, and `queue_limit`.
 - Net async pressure is process-wide:
   - `active_ops` counts the operations that are not over.
-  - `queue_depth` is always 0, because each operation starts at once. `queue_limit` tells the value of `AIC_RT_LIMIT_NET_ASYNC_QUEUE`, which limits nothing any more.
+  - `queue_depth` is always 0, because each operation starts at once. `queue_limit` tells the value of `LIYANA_RT_LIMIT_NET_ASYNC_QUEUE`, which limits nothing any more.
 - `std.fs.async_runtime_pressure` snapshots expose active fs task count and configured fs async op limit; current task-backed backend reports `queue_depth = 0` and `queue_limit = 0`.
 - `tls_async_runtime_pressure` snapshots expose active in-flight ops plus occupied-slot pressure.
 - TLS operations have no queue either: `queue_depth` mirrors occupied TLS async slots and `queue_limit` mirrors the configured TLS async slot limit.

@@ -26,7 +26,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 fn aic(args: &[&str], entry: &Path) -> Output {
     let mut command = Command::new(support::liyana());
     command.args(args).arg(entry);
-    command.env("AIC_LEAK_TRACE", "1");
+    command.env("LIYANA_LEAK_TRACE", "1");
     command.output().expect("run aic")
 }
 

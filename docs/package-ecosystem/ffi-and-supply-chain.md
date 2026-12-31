@@ -41,12 +41,12 @@ Reference sources: `examples/pkg/ffi_zlib.aic`, `examples/io/ffi_string_view_dem
 Publish with signature metadata:
 
 ```bash
-AIC_PKG_SIGNING_KEY=secret \
-AIC_PKG_SIGNING_KEY_ID=corp \
+LIYANA_PKG_SIGNING_KEY=secret \
+LIYANA_PKG_SIGNING_KEY_ID=corp \
   liyana pkg publish /tmp/pkg --registry /tmp/registry
 ```
 
-Install with trusted key verification using `aic.registry.json` trust policy:
+Install with trusted key verification using `liyana.registry.json` trust policy:
 
 - `require_signed`
 - `require_signed_for`

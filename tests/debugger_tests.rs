@@ -116,7 +116,7 @@ fn stops_with(options: &[&str], marks: &[&str], parts: &str, has_script: bool) -
     let output = Command::new(support::liyana())
         .args(["build", "main.aic", "--debug-info", "-o", "program"])
         .args(options)
-        .env("AIC_BUILD_PARTS", parts)
+        .env("LIYANA_BUILD_PARTS", parts)
         .current_dir(dir.path())
         .output()
         .expect("run aic");

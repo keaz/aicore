@@ -128,7 +128,8 @@ def problems(rows: dict[str, Row], root: Path) -> Iterator[str]:
         elif name not in there:
             command = f"set {name} --state {REMOVED}" if row.state == EQUAL else "prune"
             yield f"{name}: there is no such file: python3 scripts/port/ledger.py {command}"
-        if row.state == EQUAL and f"{CANDIDATE}/{row.package}/{MANIFEST}" not in candidate:
+        manifests = {f"{CANDIDATE}/{row.package}/{name}" for name in MANIFEST}
+        if row.state == EQUAL and manifests.isdisjoint(candidate):
             yield f"{name}: `{EQUAL}`, but {CANDIDATE}/{row.package} is no package"
 
 

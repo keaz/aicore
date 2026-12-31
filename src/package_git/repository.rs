@@ -13,6 +13,7 @@ use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use super::Wanted;
 use crate::package_workflow::is_name_in_package;
 use crate::program_guard::Program;
+use crate::project_files::ProjectFile;
 use crate::source_files::is_source;
 
 /// What `git` said, or what is wrong with the repository.
@@ -171,7 +172,8 @@ impl Repository {
             }
             if kind == EntryKind::Link {
                 // It can lead out of the package.
-                if is_source(Path::new(&path)) || path.ends_with("aic.toml") {
+                let name = path.rsplit('/').next().unwrap_or(&path);
+                if is_source(Path::new(&path)) || ProjectFile::Manifest.has_name(name) {
                     return Err(format!(
                         "`{path}` is a symbolic link, and `liyana` reads only files"
                     ));

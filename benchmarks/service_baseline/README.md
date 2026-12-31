@@ -41,8 +41,8 @@ Run the following from the repository root with Python 3.9 or later.
 ```sh
 server=benchmarks/service_baseline/idle_streams.aic
 driver=benchmarks/service_baseline/idle_streams.py
-AIC_BUILD_CACHE=off /path/to/old/aic build --release "$server" -o /tmp/echo-before
-AIC_BUILD_CACHE=off /path/to/new/aic build --release "$server" -o /tmp/echo-after
+LIYANA_BUILD_CACHE=off /path/to/old/aic build --release "$server" -o /tmp/echo-before
+LIYANA_BUILD_CACHE=off /path/to/new/aic build --release "$server" -o /tmp/echo-after
 python3 "$driver" /tmp/echo-before /tmp/echo-after --requests 0 --rounds 2
 python3 "$driver" /tmp/echo-before /tmp/echo-after --seconds 0 --requests 12000 --rounds 20
 ```

@@ -467,7 +467,7 @@ error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
 
-In a project (a folder with `aic.toml`), `z3` answers each question once. The answers are in `.aic-cache/solver/`, so a second check of the same program starts no question. A question contains only what matters for its clause, so a change in one function leaves the answers for the others. You can delete the folder at any time; leave `.aic-cache/` out of version control.
+In a project (a folder with `liyana.toml`), `z3` answers each question once. The answers are in `.liyana-cache/solver/`, so a second check of the same program starts no question. A question contains only what matters for its clause, so a change in one function leaves the answers for the others. You can delete the folder at any time; leave `.liyana-cache/` out of version control.
 
 The answers do not depend on the computer or on time: the questions have fixed seeds and a fixed number of steps, and only one version of `z3` is right (`E4009`).
 
@@ -651,7 +651,7 @@ A proof counts only when each fact in it comes from the compiler, or from someth
 
 An overflow that needs more than 100 years has no proof, so its check stays too. All other kinds keep their checks. For an index this is a decision after a measurement: without the proved index checks, the programs of `make program-speed` need about 3 % more cycles, because LLVM then arranges some loops in a worse way.
 
-`AIC_CHECK_PROOFS=1 liyana run` keeps all these checks, and stops the program with a message of its own when a proof is wrong. `make proofs-check` runs the examples and random programs this way.
+`LIYANA_CHECK_PROOFS=1 liyana run` keeps all these checks, and stops the program with a message of its own when a proof is wrong. `make proofs-check` runs the examples and random programs this way.
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
@@ -786,7 +786,7 @@ The program checks an invariant after each change, and a panic stops the code wh
 
 ## A package that cannot stop by mistake
 
-A package can ask for a proof at each of its [places that can stop a program](#the-places-that-can-stop-a-program). It says so in `aic.toml`:
+A package can ask for a proof at each of its [places that can stop a program](#the-places-that-can-stop-a-program). It says so in `liyana.toml`:
 
 ```toml
 [package]
@@ -869,7 +869,7 @@ Example: `examples/verify/strict_package/`.
 
 ## A function that never panics
 
-`#[no_panic]` before a function or method with a body is a promise: no panic leaves a call of it. The compiler checks this for the function and for everything that it calls, also in other packages, in `std` and in the C code of the runtime. It needs no setting in `aic.toml`.
+`#[no_panic]` before a function or method with a body is a promise: no panic leaves a call of it. The compiler checks this for the function and for everything that it calls, also in other packages, in `std` and in the C code of the runtime. It needs no setting in `liyana.toml`.
 
 The promise is for arguments that keep the function's own `requires` clause. **A call with a wrong argument still stops the program.** Only a caller that also has `#[no_panic]` has to prove the clause. The function's own `ensures` clause is different: when the compiler does not prove it, the promise is broken.
 
@@ -1012,7 +1012,7 @@ Example: `examples/verify/trust_report.aic`. For tools: [the schema](../agent-to
 - **A program that does not end**, or tasks that wait for each other. Only a `total fn` has a proof that it ends.
 - **A wrong result without a panic**, for example after `saturating_add`.
 - **Errors in C code**: in the C functions that the program calls, in the runtime and in libraries such as OpenSSL. A declaration can also have a wrong type or miss an effect.
-- **The libraries and the C files of `[native]` in `aic.toml`.** The report has only the declarations in the program, not what is linked to it.
+- **The libraries and the C files of `[native]` in `liyana.toml`.** The report has only the declarations in the program, not what is linked to it.
 - **Errors in the compiler, in its proofs, in LLVM and in `clang`.**
 - **The world outside**: a lost connection, a full disk, a signal.
 

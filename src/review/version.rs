@@ -11,7 +11,9 @@ use crate::lexer;
 use crate::machine_paths::canonical_machine_path;
 use crate::package_git::checkout::Files;
 use crate::parser;
+use crate::project_files::is_of_tool;
 use crate::semantic_diff::{render_expr, render_type};
+use crate::source_files::is_source;
 use crate::spec_files::is_spec_file;
 use crate::test_functions::{TestFile, TestKind};
 
@@ -78,7 +80,7 @@ impl Version {
         let sources = paths.filter_map(|path| {
             let path = path.strip_prefix(&version.project)?;
             let text = fs::read_to_string(version.path(path)).ok()?;
-            let is_source = path.ends_with(".aic") && !is_of_aic(path);
+            let is_source = is_source(Path::new(path)) && !is_written_by_tool(path);
             (is_source && !is_spec_file(&text)).then(|| (path.to_string(), Source::new(path, text)))
         });
         version.sources = sources.collect();
@@ -88,7 +90,12 @@ impl Version {
     /// Takes the folders that `liyana` writes out of the copy. They have answers of `z3` for
     /// example, and a commit can bring such a file with a wrong answer.
     fn remove_answers(&self) -> Result<(), String> {
-        for path in self.files.checksums.keys().filter(|path| is_of_aic(path)) {
+        for path in self
+            .files
+            .checksums
+            .keys()
+            .filter(|path| is_written_by_tool(path))
+        {
             let file = self.folder.join(path);
             fs::remove_file(&file).map_err(|error| format!("cannot remove `{path}`: {error}"))?;
         }
@@ -175,8 +182,8 @@ impl Version {
 }
 
 /// Whether a file is in a folder that `liyana` writes itself.
-fn is_of_aic(path: &str) -> bool {
-    path.split('/').any(|it| it == ".aic" || it == ".aic-cache")
+fn is_written_by_tool(path: &str) -> bool {
+    path.split('/').any(is_of_tool)
 }
 
 /// The modules that more than one file of a version declares.

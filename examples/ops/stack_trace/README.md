@@ -7,7 +7,7 @@ exist.
 
 ```bash
 liyana build examples/ops/stack_trace/src/main.aic --debug-info -o stack_trace
-AIC_BACKTRACE=1 ./stack_trace
+LIYANA_BACKTRACE=1 ./stack_trace
 ```
 
 Below each call that is in a `.aic` file, the trace names the file, the line and the

@@ -13,7 +13,7 @@ use crate::package_loader::Sources;
 /// The steps after the frontend. The default is `liyana check` without an option.
 #[derive(Debug, Clone, Copy)]
 pub struct Steps<'a> {
-    /// `[checks] panic = ".."` in `aic.toml`.
+    /// `[checks] panic = ".."` in `liyana.toml`.
     pub panics: bool,
     /// Runs the functions without effects.
     pub runs: bool,

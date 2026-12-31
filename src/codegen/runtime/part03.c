@@ -3478,7 +3478,7 @@ static pthread_once_t aic_rt_proc_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_proc_limits_init(void) {
     aic_rt_proc_table_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_PROC_HANDLES",
+        "LIYANA_RT_LIMIT_PROC_HANDLES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
@@ -4201,7 +4201,7 @@ int64_t aic_rt_proc_run_programs(
 #error "AIC runtime Windows support requires AIC_RT_WINDOWS_SHARED_RUNTIME before part03 concurrency runtime"
 #else
 /* How many operations of `async_read_text_submit` and its family run at the same
- * time, unless AIC_RT_LIMIT_FS_ASYNC_OPS says something else. Each one has a
+ * time, unless LIYANA_RT_LIMIT_FS_ASYNC_OPS says something else. Each one has a
  * thread. */
 #define AIC_RT_FS_ASYNC_OPS 128
 
@@ -4440,31 +4440,31 @@ static pthread_once_t aic_rt_conc_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_conc_limits_init(void) {
     aic_rt_conc_task_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_TASKS",
+        "LIYANA_RT_LIMIT_CONC_TASKS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_conc_channel_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_CHANNELS",
+        "LIYANA_RT_LIMIT_CONC_CHANNELS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_conc_mutex_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_MUTEXES",
+        "LIYANA_RT_LIMIT_CONC_MUTEXES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_conc_arc_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_ARCS",
+        "LIYANA_RT_LIMIT_CONC_ARCS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_fs_async_op_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_FS_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_FS_ASYNC_OPS",
         aic_rt_conc_task_limit < AIC_RT_FS_ASYNC_OPS ? aic_rt_conc_task_limit : AIC_RT_FS_ASYNC_OPS,
         1,
         aic_rt_conc_task_limit

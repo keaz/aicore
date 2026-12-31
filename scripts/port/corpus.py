@@ -40,13 +40,15 @@ VARIABLE = "AIC_RECORD_CORPUS"
 VERSION = 1
 # The value of `--test` when only files of the repository came or went.
 NO_TEST = "none"
-MANIFEST = "aic.toml"
-WORKSPACE = "aic.workspace.toml"
+# The names of a project file, the present one first.
+MANIFEST = ("liyana.toml", "aic.toml")
+WORKSPACE = ("liyana.workspace.toml", "aic.workspace.toml")
+LOCKFILE = ("liyana.lock", "aic.lock")
 # The endings of a source, the present one first.
 ENDINGS = (".liy", ".aic")
 SOURCES = (
     *(f"*{ending}" for ending in ENDINGS),
-    *(f":(glob)**/{name}" for name in (MANIFEST, WORKSPACE, "aic.lock")),
+    *(f":(glob)**/{name}" for name in (*MANIFEST, *WORKSPACE, *LOCKFILE)),
 )
 # A shorter text can be equal to a file of the repository by chance.
 SHORTEST_COPY = 64
@@ -128,14 +130,15 @@ class Repository:
 
     def package_of(self, name: str) -> str | None:
         for folder in Path(name).parents:
-            if str(folder / MANIFEST) in self.files:
+            if any(str(folder / manifest) in self.files for manifest in MANIFEST):
                 return folder.as_posix()
         return None
 
     def kind_of(self, name: str) -> str:
         if name in self.files:
             return "file"
-        return "workspace" if str(Path(name) / WORKSPACE) in self.files else "package"
+        is_workspace = any(str(Path(name) / workspace) in self.files for workspace in WORKSPACE)
+        return "workspace" if is_workspace else "package"
 
     def same_as(self, name: str, text: bytes) -> str | None:
         """The file with this text. When there are more, the one with the most similar name."""
@@ -335,7 +338,7 @@ def source_of(record: Record, repository: Repository) -> tuple[str, Entry, Comma
         shown = places.without_run(name, text)
         same = repository.same_as(name, text) or repository.same_as(name, shown)
         files[name] = same or shown
-    kind = "workspace" if any(Path(name).name == WORKSPACE for name in files) else "package"
+    kind = "workspace" if any(Path(name).name in WORKSPACE for name in files) else "package"
     return identifier(files), Entry(kind, files), command_of(record, places, None)
 
 

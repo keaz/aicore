@@ -30,6 +30,7 @@ use crate::package_loader::{LoadOptions, LoadRequest, PackageLoadResult, Sources
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
+use crate::project_files::ProjectFile;
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
 use crate::source_files::is_source;
@@ -260,7 +261,7 @@ impl FrontendOutput {
         found
     }
 
-    /// Adds the errors and warnings of `[checks] panic = ".."` in `aic.toml` (see
+    /// Adds the errors and warnings of `[checks] panic = ".."` in `liyana.toml` (see
     /// [`panic_setting`]). A command that checks or builds a program calls this. One that
     /// only reads a program does not: its answer helps to repair such an error.
     pub fn check_panic_setting(&mut self, sources: &Sources) {
@@ -943,7 +944,7 @@ impl NamedProgram {
 fn entry_of(path: &Path) -> anyhow::Result<PathBuf> {
     match package_loader::resolve_entry_path(path, &ON_DISK) {
         // The load reports the error of the manifest.
-        Err(err) if err.is::<DiagnosticError>() => Ok(path.join("aic.toml")),
+        Err(err) if err.is::<DiagnosticError>() => Ok(ProjectFile::Manifest.path_in(path)),
         entry => entry,
     }
 }

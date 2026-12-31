@@ -43,8 +43,8 @@ intrinsic fn aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) ->
 /// Sets the start of the numbers. All threads share one generator, so the same seed gives the same
 /// numbers only when the calls come in the same order.
 ///
-/// A program that never calls it starts with the time. In `aic test`, the start is always the same,
-/// and the variable `AIC_TEST_SEED` chooses another one.
+/// A program that never calls it starts with the time. In `liyana test`, the start is always the same,
+/// and the variable `LIYANA_TEST_SEED` chooses another one.
 ///
 /// ## Example
 /// ```aic

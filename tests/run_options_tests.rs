@@ -29,7 +29,7 @@ impl Project {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(support::liyana());
         command.args(args).current_dir(self.0.path());
-        command.env("AIC_TELEMETRY_PATH", self.path("events.jsonl"));
+        command.env("LIYANA_TELEMETRY_PATH", self.path("events.jsonl"));
         command
     }
 
@@ -181,7 +181,7 @@ fn a_run_has_the_level_of_its_options() {
     }
     let build = |options: &[&str], parts: &str| {
         let mut command = project.command(&["build", "good.aic", "-o", "good"]);
-        command.args(options).env("AIC_BUILD_PARTS", parts);
+        command.args(options).env("LIYANA_BUILD_PARTS", parts);
         let output = command.output().expect("run aic");
         assert!(output.status.success(), "{options:?}: {output:?}");
         project.levels()
@@ -237,7 +237,7 @@ fn a_test_run_names_its_level_and_a_replay_keeps_it() {
     assert_eq!(test(&["--replay", of_plain]).0, "debug");
     assert_eq!(test(&["--replay", &id, "--release"]).0, "O2");
 
-    let results = fs::read_to_string(project.path(".aic-cache/test/test_results.json"));
+    let results = fs::read_to_string(project.path(".liyana-cache/test/test_results.json"));
     let results: Value = serde_json::from_str(&results.expect("results")).expect("JSON");
     assert_eq!(results["opt_level"], "O2");
 

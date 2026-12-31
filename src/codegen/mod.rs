@@ -2607,11 +2607,11 @@ impl RuntimeInstrumentationOptions {
     /// What the environment asks for. The gates build programs with these checks.
     pub fn from_env() -> Self {
         Self {
-            check_leaks: env_flag_enabled("AIC_CHECK_LEAKS"),
-            asan: env_flag_enabled("AIC_ASAN"),
-            tsan: env_flag_enabled("AIC_TSAN"),
+            check_leaks: env_flag_enabled("LIYANA_CHECK_LEAKS"),
+            asan: env_flag_enabled("LIYANA_ASAN"),
+            tsan: env_flag_enabled("LIYANA_TSAN"),
             count_memory: false,
-            check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
+            check_proofs: env_flag_enabled("LIYANA_CHECK_PROOFS"),
             system_allocator: false,
         }
     }
@@ -3277,7 +3277,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
 }
 
 pub(crate) fn env_flag_enabled(name: &str) -> bool {
-    let Ok(value) = std::env::var(name) else {
+    let Ok(value) = crate::settings::var(name) else {
         return false;
     };
     let trimmed = value.trim();
@@ -3437,7 +3437,7 @@ fn pkg_config_flags(kind: &str, package: &str) -> Result<Vec<String>, String> {
 /// exits with status 1. The definition is weak: when the runtime is linked
 /// too (the runtime object in a `lib` archive, or a runtime library next to
 /// an `obj`), its strong `aic_rt_panic` takes precedence, which adds the
-/// `AIC_BACKTRACE` stack trace. The fallback uses only `write` (`_write` on
+/// `LIYANA_BACKTRACE` stack trace. The fallback uses only `write` (`_write` on
 /// Windows) and `exit`.
 fn add_library_panic_fallback(llvm_ir: &str, windows: bool) -> String {
     if !llvm_ir.contains("call void @aic_rt_panic(")
@@ -4141,7 +4141,7 @@ fn probe_toolchain(clang_bin: &str) -> anyhow::Result<ToolchainInfo> {
 /// The `clang` for this build and its version.
 fn resolve_clang_binary() -> anyhow::Result<(String, ToolchainInfo)> {
     let working = |path: String| probe_toolchain(&path).ok().map(|info| (path, info));
-    let explicit = std::env::var("AIC_CLANG").ok();
+    let explicit = crate::settings::var("LIYANA_CLANG").ok();
     let explicit = explicit.filter(|path| !path.trim().is_empty());
     let mut found = explicit.and_then(working);
     found = found.or_else(|| working("clang".to_string()));
@@ -4151,7 +4151,7 @@ fn resolve_clang_binary() -> anyhow::Result<(String, ToolchainInfo)> {
             .or_else(|| resolve_xcrun_clang_path().and_then(working));
     }
     found.context(
-        "failed to locate a working clang toolchain. Set AIC_CLANG to a valid clang binary",
+        "failed to locate a working clang toolchain. Set LIYANA_CLANG to a valid clang binary",
     )
 }
 
@@ -4173,11 +4173,12 @@ fn resolve_xcrun_clang_path() -> Option<String> {
 }
 
 fn ensure_supported_toolchain(info: &ToolchainInfo) -> anyhow::Result<()> {
-    let pinned_major = std::env::var("AIC_LLVM_PIN_MAJOR")
+    let pinned_major = crate::settings::var("LIYANA_LLVM_PIN_MAJOR")
         .ok()
         .map(|value| {
             value.parse::<u32>().with_context(|| {
-                format!("AIC_LLVM_PIN_MAJOR must be an integer major version, got '{value}'")
+                let name = crate::settings::name_in_use("LIYANA_LLVM_PIN_MAJOR");
+                format!("{name} must be an integer major version, got '{value}'")
             })
         })
         .transpose()?;
@@ -4525,7 +4526,7 @@ fn codesign_macos_binary(path: &Path) -> anyhow::Result<()> {
 }
 
 fn resolve_codesign_binary() -> PathBuf {
-    if let Ok(path) = std::env::var("AIC_CODESIGN") {
+    if let Ok(path) = crate::settings::var("LIYANA_CODESIGN") {
         if !path.trim().is_empty() {
             return PathBuf::from(path);
         }

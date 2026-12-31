@@ -66,7 +66,7 @@ pub struct ProgramChecks {
     pub counts: BTreeMap<&'static str, Counts>,
     /// The functions for `liyana test`, which the report leaves out.
     pub tests_left_out: usize,
-    /// `[checks]` of `aic.toml`. `null` without it.
+    /// `[checks]` of `liyana.toml`. `null` without it.
     pub setting: Option<Setting>,
     pub functions: Vec<FunctionChecks>,
 }

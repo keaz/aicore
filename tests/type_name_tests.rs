@@ -331,7 +331,7 @@ fn declared_types(program: &ast::Program) -> impl Iterator<Item = &str> {
 fn aic_files(dir: &Path, files: &mut Vec<PathBuf>, extension: &str) {
     for entry in fs::read_dir(dir).expect("read folder") {
         let entry = entry.expect("entry");
-        // Tests that run at the same time change caches such as `.aic-cache`.
+        // Tests that run at the same time change caches such as `.liyana-cache`.
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }

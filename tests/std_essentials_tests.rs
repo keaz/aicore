@@ -21,8 +21,8 @@ fn aic(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     command
         .args(args)
         .current_dir(cwd)
-        .env("AIC_STD_ROOT", repo_root().join("std"))
-        .env("AIC_BACKTRACE", "0");
+        .env("LIYANA_STD_ROOT", repo_root().join("std"))
+        .env("LIYANA_BACKTRACE", "0");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -156,7 +156,7 @@ fn main() -> Int effects { io, rand } capabilities { io, rand } {
     0
 }
 "#;
-    let envs = [("AIC_TEST_SEED", "7"), ("AIC_TEST_MODE", "1")];
+    let envs = [("LIYANA_TEST_SEED", "7"), ("LIYANA_TEST_MODE", "1")];
     let (ok_a, first, err_a) = run(source, &[], &envs);
     let (ok_b, second, err_b) = run(source, &[], &envs);
     assert!(ok_a && ok_b, "{err_a}{err_b}");

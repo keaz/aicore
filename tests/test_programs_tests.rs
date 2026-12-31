@@ -22,7 +22,7 @@ fn aic_test(project: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(support::liyana());
     command.args(["test", "."]).args(args).current_dir(project);
     // A stack trace has addresses, which differ in each process.
-    command.env("AIC_BACKTRACE", "0");
+    command.env("LIYANA_BACKTRACE", "0");
     command
 }
 
@@ -68,7 +68,7 @@ fn mark() -> Bool effects { env } capabilities { env } {
 #[test] #[should_panic] fn f_does_not_panic() { assert(true); }
 #[test] fn g_has_no_mark() -> () effects { env } capabilities { env } { assert(!mark()); }
 #[test] fn h_does_not_see_the_runner() -> () effects { env } capabilities { env } {
-    assert(match env.get(\"AIC_TEST_CASE\") { Ok(_) => false, Err(_) => true });
+    assert(match env.get(\"LIYANA_TEST_CASE\") { Ok(_) => false, Err(_) => true });
 }
 #[property(iterations = 3)]
 fn i_fails(n: Int) -> () effects { env } capabilities { env } { assert(mark() || n == n + 1); }
@@ -180,7 +180,7 @@ fn main() -> Int { 0 }
         let mut command = Command::new(support::liyana());
         command
             .args(["test", path, "--json"])
-            .env("AIC_BACKTRACE", "0");
+            .env("LIYANA_BACKTRACE", "0");
         let output = command.current_dir(project.path()).output();
         let output = output.expect("run aic");
         assert_eq!(output.status.code(), Some(1), "{path}: {output:?}");
@@ -212,7 +212,7 @@ fn compiler_runs(tests: &str) -> usize {
     let clang = project.path().join("clang.sh");
     fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).expect("permissions");
     let output = aic_test(project.path(), &[])
-        .env("AIC_CLANG", clang)
+        .env("LIYANA_CLANG", clang)
         .output();
     let output = output.expect("run aic");
     assert_eq!(output.status.code(), Some(0), "{output:?}");

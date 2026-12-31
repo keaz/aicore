@@ -34,7 +34,7 @@ fn aic(args: &[&str], path: &Path) -> Output {
     Command::new(support::liyana())
         .args(args)
         .arg(path)
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }

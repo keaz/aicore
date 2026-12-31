@@ -16,7 +16,7 @@ cargo run --quiet --bin liyana -- metrics examples/metrics/src/main.aic --check 
 
 ## With manifest thresholds
 
-When `examples/metrics/aic.toml` includes:
+When `examples/metrics/liyana.toml` includes:
 
 ```toml
 [metrics]

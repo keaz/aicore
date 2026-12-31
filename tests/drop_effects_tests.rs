@@ -718,7 +718,7 @@ fn run(source: &str) -> String {
         .arg(&file)
         .current_dir(dir.path())
         .env(
-            "AIC_STD_ROOT",
+            "LIYANA_STD_ROOT",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("std"),
         )
         .output()

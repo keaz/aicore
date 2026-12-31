@@ -32,14 +32,14 @@ fn run_file_with_leak_check(file: &Path, args: &[&str], env: &[(&str, &str)]) ->
     let mut command = Command::new(support::liyana());
     let std = file.with_file_name("std");
     if std.is_dir() {
-        command.env("AIC_STD_ROOT", std);
+        command.env("LIYANA_STD_ROOT", std);
     }
     command.arg("run").arg(file).arg("--check-leaks");
     if !args.is_empty() {
         command.arg("--").args(args);
     }
     command
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .envs(env.iter().copied())
         .output()
         .expect("run aic")
@@ -82,7 +82,7 @@ fn assert_drop_order(body: &str, expected: &[&str]) {
 }
 
 fn memory_usage(source: &str, iterations: &str) -> (String, u64, u64) {
-    let output = run_with_leak_check(source, &[iterations], &[("AIC_LEAK_STATS", "1")]);
+    let output = run_with_leak_check(source, &[iterations], &[("LIYANA_LEAK_STATS", "1")]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
     let line = stderr
@@ -2368,10 +2368,10 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 "#
     );
     let limits = [
-        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
-        ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
-        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
-        ("AIC_RT_LIMIT_CONC_ARCS", "4096"),
+        ("LIYANA_RT_LIMIT_CONC_TASKS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_CHANNELS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_MUTEXES", "1"),
+        ("LIYANA_RT_LIMIT_CONC_ARCS", "4096"),
     ];
     let output = run_with_leak_check(&source, &[], &limits);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -2773,8 +2773,8 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 "#,
         &[],
         &[
-            ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
-            ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+            ("LIYANA_RT_LIMIT_CONC_CHANNELS", "1"),
+            ("LIYANA_RT_LIMIT_CONC_MUTEXES", "1"),
         ],
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -4200,7 +4200,7 @@ fn rounds_with_a_drop_at_each_stop(source: &str) -> Vec<String> {
     std::fs::write(&clang, DROPS_AT_EACH_STOP).expect("write script");
     std::fs::set_permissions(&clang, PermissionsExt::from_mode(0o755)).expect("chmod script");
     let clang = clang.to_str().expect("path");
-    let output = run_with_leak_check(source, &[], &[("AIC_CLANG", clang)]);
+    let output = run_with_leak_check(source, &[], &[("LIYANA_CLANG", clang)]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
@@ -5531,7 +5531,12 @@ fn a_growing_vector_leaves_its_old_buffer_to_others() {
     // The leak check makes each growth without a second owner a `realloc` that moves. A
     // normal program uses `realloc` from 16 KB.
     let dir = tempdir().expect("tempdir");
-    let checked = build_program(dir.path(), "checked", GROWTH, &[("AIC_CHECK_LEAKS", "1")]);
+    let checked = build_program(
+        dir.path(),
+        "checked",
+        GROWTH,
+        &[("LIYANA_CHECK_LEAKS", "1")],
+    );
     let normal = build_program(dir.path(), "normal", GROWTH, &[]);
     let small = [
         "8:28 9:29 8:28 8:28 9:30 9:31 16:56",
@@ -5633,8 +5638,8 @@ fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concu
 "#;
     let dir = tempdir().expect("tempdir");
     for (name, variable, lengths) in [
-        ("checked", "AIC_CHECK_LEAKS", &["8", "2048"][..]),
-        ("threads", "AIC_TSAN", &["2048"][..]),
+        ("checked", "LIYANA_CHECK_LEAKS", &["8", "2048"][..]),
+        ("threads", "LIYANA_TSAN", &["2048"][..]),
     ] {
         let program = build_program(dir.path(), name, source, &[(variable, "1")]);
         for length in lengths {
@@ -5667,7 +5672,7 @@ fn main() -> Int {
 }
 "#;
     // ThreadSanitizer needs memory of its own.
-    let program = build_program(dir.path(), "large", source, &[("AIC_TSAN", "0")]);
+    let program = build_program(dir.path(), "large", source, &[("LIYANA_TSAN", "0")]);
     let peak = memory::peak_memory(&program);
     assert!(peak > 32 << 20, "{peak} bytes, but the elements need 32 MB");
     assert!(peak < 48 << 20, "{peak} bytes");
@@ -8044,7 +8049,7 @@ STEPS    }
         .arg(&file)
         .arg("-o")
         .arg(&binary)
-        .env("AIC_CHECK_LEAKS", "1")
+        .env("LIYANA_CHECK_LEAKS", "1")
         .output()
         .expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
@@ -8055,7 +8060,7 @@ STEPS    }
 fn growing_text_usage(binary: &Path, step: usize, turns: u64) -> (u64, u64, u64) {
     let output = Command::new(binary)
         .args([step.to_string(), turns.to_string()])
-        .env("AIC_LEAK_STATS", "1")
+        .env("LIYANA_LEAK_STATS", "1")
         .output()
         .expect("run the program");
     let stderr = String::from_utf8_lossy(&output.stderr);

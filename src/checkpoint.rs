@@ -10,11 +10,12 @@ use sha2::{Digest, Sha256};
 
 use crate::cli_contract::CLI_CONTRACT_VERSION;
 use crate::package_workflow::{is_hidden, is_part_of_package};
+use crate::project_files::{folder_of_user, ProjectFile, CHECKPOINTS};
 use crate::semantic_diff::{self, SemanticDiffReport};
+use crate::source_files::is_source;
 
 const CHECKPOINT_SCHEMA_VERSION: u32 = 1;
 const CHECKPOINT_PHASE: &str = "checkpoint";
-const CHECKPOINTS_DIR_NAME: &str = ".aic-checkpoints";
 const CHECKPOINT_FILES_DIR_NAME: &str = "files";
 const CHECKPOINT_METADATA_NAME: &str = "metadata.json";
 
@@ -385,7 +386,7 @@ pub fn diff_checkpoint(
             }
             (Some(old_file), Some(new_file)) => {
                 summary.modified += 1;
-                if path.ends_with(".aic") {
+                if is_source(Path::new(&path)) {
                     match semantic_diff::diff_files(&old_file.actual_path, &new_file.actual_path) {
                         Ok(report) => {
                             summary.semantic_breaking += report.summary.breaking;
@@ -749,9 +750,8 @@ fn collect_checkpointable_paths_from(
 
 fn should_capture_file(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
-    name == "aic.toml"
-        || name == "aic.lock"
-        || path.extension().and_then(OsStr::to_str) == Some("aic")
+    let kind = ProjectFile::of(name);
+    matches!(kind, Some(ProjectFile::Manifest | ProjectFile::Lock)) || is_source(path)
 }
 
 fn next_checkpoint_id(project_root: &Path) -> anyhow::Result<String> {
@@ -790,7 +790,7 @@ fn checkpoint_summary(metadata: &CheckpointMetadata) -> CheckpointSummary {
 }
 
 fn checkpoints_root(project_root: &Path) -> PathBuf {
-    project_root.join(CHECKPOINTS_DIR_NAME)
+    folder_of_user(project_root, CHECKPOINTS)
 }
 
 fn checkpoint_dir(project_root: &Path, id: &str) -> PathBuf {
@@ -870,7 +870,7 @@ fn temp_sibling_path(target_path: &Path) -> PathBuf {
         .and_then(OsStr::to_str)
         .unwrap_or("checkpoint");
     let suffix = temp_suffix();
-    target_path.with_file_name(format!(".{file_name}.aic-checkpoint-{suffix}.tmp"))
+    target_path.with_file_name(format!(".{file_name}.liyana-checkpoint-{suffix}.tmp"))
 }
 
 fn temp_suffix() -> String {
@@ -1026,7 +1026,7 @@ mod tests {
         let created = create_checkpoint(project.path()).expect("create checkpoint");
         let metadata_path = project
             .path()
-            .join(".aic-checkpoints")
+            .join(crate::project_files::CHECKPOINTS[0])
             .join(&created.checkpoint.id)
             .join("metadata.json");
         let mut metadata: Value =

@@ -1,4 +1,4 @@
-//! The text of `aic.toml` and `aic.workspace.toml`.
+//! The text of `liyana.toml` and `liyana.workspace.toml`.
 //!
 //! Both are TOML with one value on each line; only a list can have several. A key or a section that `liyana` does
 //! not know is a warning, because `liyana` works without it. Each other line that
@@ -17,12 +17,14 @@ use crate::panic_setting::PanicSetting;
 use crate::span::Span;
 use crate::suggest::closest_name;
 
-/// The sections of `aic.toml` with their keys. `[dependencies]` has the names of
+/// The sections of a manifest with their keys. `[dependencies]` has the names of
 /// packages as keys.
 const SECTIONS: [(&str, &[&str]); 5] = [
     (
         "package",
-        &["name", "version", "main", "aic", "language", "unstable"],
+        &[
+            "name", "version", "main", "liyana", "aic", "language", "unstable",
+        ],
     ),
     ("dependencies", &[]),
     ("checks", &["panic"]),
@@ -38,6 +40,9 @@ const SECTIONS: [(&str, &[&str]); 5] = [
         ],
     ),
 ];
+
+/// The keys for the version of `liyana` that a package needs, the present one first.
+const TOOL_KEYS: [&str; 2] = ["liyana", "aic"];
 
 const DEPENDENCY_KEYS: [&str; 6] = [
     "path",
@@ -213,12 +218,12 @@ fn in_repository(name: &str, address: &str) -> String {
     format!("write `{name} = {{ git = \"{address}\", tag = \"v0.1.0\" }}` for a package in a git repository")
 }
 
-/// Parses `aic.toml`; diagnostics print `shown` for its path.
+/// Parses a manifest; diagnostics print `shown` for its path.
 pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Manifest, Diagnostic> {
     parse_manifest_for(language::AIC, text, path, shown)
 }
 
-/// Parses `aic.toml` with the rules of the version `aic` of the compiler for `language`.
+/// Parses a manifest with the rules of the version `aic` of the compiler for `language`.
 fn parse_manifest_for(
     aic: &str,
     text: &str,
@@ -230,8 +235,18 @@ fn parse_manifest_for(
         warnings: Vec::new(),
     };
     // A manifest for another version can have more that this one cannot read.
-    if let Some(needed) = value_of(text, "package", "aic") {
-        reader.check_version(needed)?;
+    let versions = TOOL_KEYS.map(|key| value_of(text, "package", key));
+    if let [Some(_), Some(old)] = versions {
+        return Err(reader.error(
+            old,
+            "`liyana` and `aic` in `[package]` are two names for one version",
+            "remove the line with `aic`: `liyana` is the present name",
+        ));
+    }
+    for (key, needed) in TOOL_KEYS.into_iter().zip(versions) {
+        if let Some(needed) = needed {
+            reader.check_version(key, needed)?;
+        }
     }
     let folder = path.parent().and_then(|folder| folder.file_name());
     let folder = folder.and_then(|name| name.to_str()).unwrap_or("package");
@@ -281,7 +296,7 @@ fn parse_manifest_for(
             ("package", "name") => package_name = Some(reader.string(value)?),
             ("package", "main") => main = Some(reader.string(value)?),
             ("package", "version") => version = Some(reader.string(value)?),
-            ("package", "aic" | "language") => {}
+            ("package", "liyana" | "aic" | "language") => {}
             ("package", "unstable") => unstable = reader.strings_with_places(value)?,
             ("dependencies", name) => dependencies.push(reader.dependency(name, value)?),
             ("checks", "panic") => panic = Some((reader.panic_setting(value)?, value.span())),
@@ -321,7 +336,7 @@ fn parse_manifest_for(
     })
 }
 
-/// Parses `aic.workspace.toml`; diagnostics print `shown` for its path.
+/// Parses the file of a workspace; diagnostics print `shown` for its path.
 pub(super) fn parse_workspace_manifest(
     text: &str,
     shown: &str,
@@ -409,13 +424,13 @@ impl Reader<'_> {
         })
     }
 
-    fn check_version(&self, value: Text) -> Result<(), Diagnostic> {
+    fn check_version(&self, key: &str, value: Text) -> Result<(), Diagnostic> {
         let needed = self.string(value)?;
         let requirement = VersionReq::parse(&needed).map_err(|message| {
             self.error(
                 value,
                 message,
-                "a version has three numbers: write `aic = \">=0.1.0\"`, or `aic = \">=0.1.0,<0.3.0\"`",
+                format!("a version has three numbers: write `{key} = \">=0.1.0\"`, or `{key} = \">=0.1.0,<0.3.0\"`"),
             )
         })?;
         let this = env!("CARGO_PKG_VERSION");
@@ -433,9 +448,9 @@ impl Reader<'_> {
             self.file,
             value.span(),
         )
-        .with_help(
-            "use a `liyana` with this version, or change `aic` in `[package]` when the package works with this one",
-        ))
+        .with_help(format!(
+            "use a `liyana` with this version, or change `{key}` in `[package]` when the package works with this one"
+        )))
     }
 
     /// The number of `language = 1`. The language of a newer `liyana` is one clear error, before
@@ -637,7 +652,7 @@ impl Reader<'_> {
     fn unknown_section(&mut self, name: Text) {
         let help = match name.text.split_once('.') {
             _ if name.text == "workspace" => {
-                "a workspace has its members in `aic.workspace.toml`".to_string()
+                "a workspace has its members in `liyana.workspace.toml`".to_string()
             }
             Some(("dependencies", dependency)) => {
                 format!("write `{dependency} = {{ path = \"...\" }}` in `[dependencies]`")
@@ -749,6 +764,28 @@ mod tests {
             let text = format!("[package]\nlanguage = {wrong}\n");
             let error = parse_for("1.4.0", &text).expect_err(wrong);
             assert_eq!(error.code, "E2128", "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_needed_version_has_two_names() {
+        for key in TOOL_KEYS {
+            let text = |needed: &str| format!("[package]\n{key} = \"{needed}\"\n");
+            let manifest = parse_for("0.9.0", &text(">=0.1.0")).expect("manifest");
+            assert_eq!(manifest.warnings, [], "{key}");
+            let error = parse_for("0.9.0", &text(">=9.0.0")).expect_err("a newer version");
+            assert_eq!(error.code, "E2130");
+            let help = error.help.concat();
+            assert!(help.contains(&format!("change `{key}`")), "{help}");
+        }
+        for text in [
+            "[package]\nliyana = \"*\"\naic = \"*\"\n",
+            "[package]\naic = \"*\"\nliyana = \"*\"\n",
+        ] {
+            let error = parse_for("0.9.0", text).expect_err("two names");
+            assert_eq!(error.code, "E2128");
+            assert!(error.message.contains("two names"), "{}", error.message);
+            assert_eq!(error.spans[0].start, text.find("aic = ").expect("aic") + 6);
         }
     }
 

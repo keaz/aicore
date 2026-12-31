@@ -79,7 +79,7 @@ make port-corpus TEST=ownership_tests
 ### The Files
 
 - `tests/port/corpus.json` has one line for each entry. The key is the identifier: the path for a file or a folder of the repository, and a checksum of the names and texts for all others.
-  - `kind`: `file`, `package` (a folder with more than one file, or with `aic.toml`) or `workspace` (with `aic.workspace.toml`).
+  - `kind`: `file`, `package` (a folder with more than one file, or with `liyana.toml`) or `workspace` (with `liyana.workspace.toml`).
   - `package`: for a file of the repository, the folder of its package.
   - `used`: the Rust file, the test, and the commands of the test. `run` has the arguments of `liyana`, and `call` has the function of the library. `{file}` is the only file of the entry, and `{entry}` is its folder. `{host}` is the target of the computer, and `{other}` is Linux on the other processor (`x86_64-linux` or `aarch64-linux`). `in` is the working folder inside the entry. `of` is the input of a function. When it is a path without `{entry}`, the entry is a new file for that place of the repository, such as a new module of `std`. A tracked file that no test compiles has no `used`.
 - `tests/port/corpus/<test file>.jsonl` has the texts of the entries that are not in the repository, one line for each entry. When tests of more files use an entry, it is in the first one. A file with the same text as a tracked file is only `same_as` with its path. So a change of `std` does not change the packages that have a copy of it.
@@ -103,7 +103,7 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 ### Equal On Each Computer
 
 - The folder of a test is `/entry` in the texts, another temporary folder is `/temporary/1`, and the repository is `/repository`. `/tmp` in a source is `/temporary` too, because on Linux nothing tells such a text from the folder of a test. The corpus has no path of a computer, no time and no name of a user.
-- Some tests make a repository of git, and a commit has the time in its checksum. So the commits, and the checksums of the packages from git, are zeros in `aic.toml`, `aic.lock` and the arguments. The same is true for an argument that a test takes from an answer and that the compiler makes from a path: a cursor of `liyana context` and the identifier of a replay.
+- Some tests make a repository of git, and a commit has the time in its checksum. So the commits, and the checksums of the packages from git, are zeros in `liyana.toml`, `liyana.lock` and the arguments. The same is true for an argument that a test takes from an answer and that the compiler makes from a path: a cursor of `liyana context` and the identifier of a replay.
 - A test must compile the same source in each run. A source with a port, a process number, a time, a new key or a result of the C library is an error of the test. Give the value to the program as an argument or in its environment, or put it into a module that the test adds to `std`. `make port-corpus` refuses a private key.
 - A test for one system does not run on the others. Its entries stay as long as the function of the test is in its file. The same is true for tests that need `z3` or a debugger that is not there. To add such a test, run `make port-corpus TEST=<file>` on that system.
 
@@ -132,7 +132,7 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 | `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
 | `tools/aicc` | The program `aicc` | `src/main.rs` |
 
-`aicc` has `--version`, `tokens` and `syntax`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens` and `syntax`, because a form always has such paths. `std/` stands for the folder in `AIC_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
+`aicc` has `--version`, `tokens` and `syntax`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens` and `syntax`, because a form always has such paths. `std/` stands for the folder in `LIYANA_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
 
 The parser gives a reasoning only for `E1033`, so `libs/diagnostics` has only that part of `src/diagnostic_reasoning.rs`, with its texts written out. `#676` ports the rest, and the catalog that the texts come from.
 

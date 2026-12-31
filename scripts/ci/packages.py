@@ -40,7 +40,7 @@ import example_programs as examples
 from proved_places import Functions, compared, read_programs, report_of, written
 
 LIST = Path(__file__).with_name("packages.txt")
-SETTING = re.compile(r"(AIC_[A-Z0-9_]+)=(\S*)")
+SETTING = re.compile(r"((?:LIYANA|AIC)_[A-Z0-9_]+)=(\S*)")
 VERSION = re.compile(r"refs/tags/(v?(\d+)\.(\d+)\.(\d+))$")
 PROVED = examples.ROOT / "benchmarks/checks/packages.json"
 TIME_LIMIT = 600  # seconds for one command
@@ -64,7 +64,7 @@ def read_list(file: Path) -> list[Package]:
             continue
         settings = [SETTING.fullmatch(word) for word in words[2:]]
         if len(words) < 2 or None in settings or any(word.startswith("-") for word in words):
-            raise SystemExit(f"{file}: `{line}` is not `name address AIC_NAME=value ..`")
+            raise SystemExit(f"{file}: `{line}` is not `name address LIYANA_NAME=value ..`")
         settings = dict(setting.groups() for setting in settings)
         packages.append(Package(words[0], words[1], settings))
     return packages

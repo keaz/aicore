@@ -83,7 +83,7 @@ Gates, fuzzing, speed, releases and the port of the compiler to AICore. The [ind
 ### Compiler work
 
 `src/telemetry/work.rs` appends one event per phase when the process starts
-with `AIC_COMPILER_WORK_PATH` set. Give each invocation a new file. An event is
+with `LIYANA_COMPILER_WORK_PATH` set. Give each invocation a new file. An event is
 identified by `process` and `id`. `parent` refers to another event in that process,
 which can appear later in the file. `start_ns` is relative to the first event in the
 process. `elapsed_ns` includes children. `self_ns` subtracts only direct children
@@ -196,7 +196,7 @@ Verifier-focused examples:
 - Linux implementation:
   - `prlimit` wrapper in `run_with_limits(...)`
 - Permissions in the runtime (`part01.c`):
-  - `aic_rt_sandbox()` has the settings. `aic_rt_env_set_args` calls it before the program starts, and it reads the environment only then. Do not read `AIC_SANDBOX_*` or `AIC_TEST_NO_REAL_IO` in another place, because the program can change its environment.
+  - `aic_rt_sandbox()` has the settings. `aic_rt_env_set_args` calls it before the program starts, and it reads the environment only then. Do not read `LIYANA_SANDBOX_*` or `LIYANA_TEST_NO_REAL_IO` in another place, because the program can change its environment.
   - `aic_rt_sandbox_keeps(name)` says which variables nobody may change. Each function that changes the environment, or takes variables for a child, asks it.
 - C code: `SandboxPolicy::errors_for_c_code` gives `E5041` for each `extern` function and for `[native]`, when the policy denies something. `build_file` in `src/main.rs` and `run_profiled` in `src/profile.rs` call it before they generate code. A new way to run a program with a policy must call it too.
 
@@ -337,7 +337,7 @@ uses `if` and `exit 1`.
 ## The First Compiler In AICore Is Gone (SELF-T13, #672)
 
 - The first compiler in AICore, its gates and its documents are removed. `docs/selfhost/README.md` says what it was, and names the last commit with it.
-- `compiler_of_mode` in `src/main.rs` reads `--compiler-mode` and `AIC_COMPILER_MODE`. `reference` is the only mode, with older names. A removed mode is an error that names `docs/selfhost/port-decision.md`. `a_removed_compiler_mode_gives_an_error_that_names_the_record` in `tests/e9_release_ops_tests.rs` tests it.
+- `compiler_of_mode` in `src/main.rs` reads `--compiler-mode` and `LIYANA_COMPILER_MODE`. `reference` is the only mode, with older names. A removed mode is an error that names `docs/selfhost/port-decision.md`. `a_removed_compiler_mode_gives_an_error_that_names_the_record` in `tests/e9_release_ops_tests.rs` tests it.
 - Its diagnostic codes are `retired` in the catalog, and stay registered, so that no new error gets one of them. `E5200` belongs to `aicc` now. `E1060` and `E1071` are `internal`, because the parser still has a check for them.
 - The ledger has the role of the old audit of Rust files: `scripts/port/ledger.py check` fails for a file in `src/` without an entry, and for an entry without its file.
 - `the_records_of_the_port_have_the_parts_that_others_name` and `no_document_offers_the_compiler_in_aicore_for_programs` in `tests/repo_hygiene_tests.rs` check the documents.

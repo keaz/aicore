@@ -74,14 +74,14 @@ fn assert_no_allocation_fails_silently(name: &str, source: &str) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let binary = build(&file, &[], &[("AIC_CHECK_LEAKS", "1")]);
+    let binary = build(&file, &[], &[("LIYANA_CHECK_LEAKS", "1")]);
     let whole = run(&binary, &[]);
     assert_eq!(whole.status.code(), Some(0), "{name}: {whole:?}");
     let whole = String::from_utf8_lossy(&whole.stdout);
     for number in 1.. {
         let output = run(
             &binary,
-            &[("AIC_TEST_FAIL_ALLOCATION", &number.to_string())],
+            &[("LIYANA_TEST_FAIL_ALLOCATION", &number.to_string())],
         );
         let place = format!("{name}, allocation {number}");
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -395,8 +395,8 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     let ends = |room: &str, count: &str, number: &str| {
         let file = dir.path().join("main.aic");
         std::fs::write(&file, program(room, count)).expect("write source");
-        let binary = build(&file, &[], &[("AIC_CHECK_LEAKS", "1")]);
-        let output = run(&binary, &[("AIC_TEST_FAIL_ALLOCATION", number)]);
+        let binary = build(&file, &[], &[("LIYANA_CHECK_LEAKS", "1")]);
+        let output = run(&binary, &[("LIYANA_TEST_FAIL_ALLOCATION", number)]);
         let text = String::from_utf8_lossy(&output.stdout).replace('\n', " ");
         (output.status.code(), text)
     };
@@ -432,12 +432,12 @@ fn main() -> Int effects { io } capabilities { io } {
 "#,
     )
     .unwrap();
-    let binary = build(&source, &["--release"], &[("AIC_CHECK_LEAKS", "1")]);
+    let binary = build(&source, &["--release"], &[("LIYANA_CHECK_LEAKS", "1")]);
     // An eager allocation for all five elements would fail after printing
     // 0 but before the mapper has printed 1.
     let mut saw_first = false;
     for n in 1..=16 {
-        let output = run(&binary, &[("AIC_TEST_FAIL_ALLOCATION", &n.to_string())]);
+        let output = run(&binary, &[("LIYANA_TEST_FAIL_ALLOCATION", &n.to_string())]);
         if output.status.success() {
             assert_eq!(output.stdout, b"0\n1\n2\n3\n4\n5\n5\n");
             break;

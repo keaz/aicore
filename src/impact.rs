@@ -465,7 +465,7 @@ impl OtherFiles {
         let root = root.unwrap_or_default();
         let loaded = loaded_files(front);
         // The other fixtures of `liyana test` hold programs that do not run. A
-        // directory with an own `aic.toml` is another package.
+        // directory with an own `liyana.toml` is another package.
         paths.retain(|path| {
             let label = path.to_string_lossy();
             !has_directory(&label, "compile-fail")

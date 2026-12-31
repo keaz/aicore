@@ -369,7 +369,7 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
         let mut command = Command::new(support::liyana());
         command.args(["build", "--release"]).arg(&file);
         command.arg("-o").arg(&program);
-        let out = command.env("AIC_CHECK_PROOFS", checks_proofs).output();
+        let out = command.env("LIYANA_CHECK_PROOFS", checks_proofs).output();
         let out = out.expect("run aic");
         assert!(out.status.success(), "{}", text(&out.stderr));
         program
@@ -379,7 +379,7 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
         let outputs = programs.each_ref().map(|program| {
             let mut command = Command::new(program);
             // A stack trace has the name of the program and addresses.
-            command.env("AIC_BACKTRACE", "0");
+            command.env("LIYANA_BACKTRACE", "0");
             let out = command.args(vec!["x"; arguments]).output().expect("run it");
             (out.status.code(), text(&out.stdout), text(&out.stderr))
         });

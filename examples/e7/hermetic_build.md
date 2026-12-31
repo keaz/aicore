@@ -26,5 +26,5 @@ The paths start at the folder of the manifest: `output_path` is `cli_smoke.herme
 `content_addressed_artifact_path` points to a materialized content-addressed copy under:
 
 ```text
-<output-parent>/.aic/artifacts/<artifact-kind>/<sha256>/<output-filename>
+<output-parent>/.liyana/artifacts/<artifact-kind>/<sha256>/<output-filename>
 ```

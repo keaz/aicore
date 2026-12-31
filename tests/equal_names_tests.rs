@@ -38,7 +38,7 @@ fn assert_lines(files: &[(&str, &str)], expected: &[&str]) {
     let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&entry)
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);

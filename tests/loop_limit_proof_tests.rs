@@ -3,7 +3,7 @@
 //!
 //! In [`LIMITS`], each place in a function `yes_..` is proved, and one place in a function
 //! `no_..` is open. `the_proofs_are_right_in_a_run` runs the program with
-//! `AIC_CHECK_PROOFS=1`, so a wrong proof in it stops the program.
+//! `LIYANA_CHECK_PROOFS=1`, so a wrong proof in it stops the program.
 
 mod support;
 
@@ -993,7 +993,7 @@ const CONDITIONS: [&str; 8] = [
 
 /// For each operator, type and condition, a function with the result `r` that divides by zero
 /// when `r` is one of many values. Where the compiler says that it never is, a program with
-/// `AIC_CHECK_PROOFS=1` finds a wrong proof.
+/// `LIYANA_CHECK_PROOFS=1` finds a wrong proof.
 fn all_operators() -> String {
     let mut functions = String::new();
     let mut calls = String::new();

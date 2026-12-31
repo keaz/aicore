@@ -73,7 +73,7 @@ fn build_with(options: &[&str], environment: &[(&str, &str)]) -> Program {
 /// The trace of `program`, which must end with the panic and its exit code.
 fn trace(program: &Path) -> String {
     let output = Command::new(program)
-        .env("AIC_BACKTRACE", "1")
+        .env("LIYANA_BACKTRACE", "1")
         .output()
         .expect("run the program");
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -105,7 +105,7 @@ fn a_panic_in_the_third_function_shows_three_lines() {
 /// The three functions are in three objects, and each one has lines of its own.
 #[test]
 fn a_program_in_parts_shows_the_same_lines() {
-    let in_parts = [("AIC_BUILD_PARTS", "32")];
+    let in_parts = [("LIYANA_BUILD_PARTS", "32")];
     a_trace_has_three_lines(&build_with(&["--debug-info"], &in_parts));
 }
 
@@ -131,7 +131,7 @@ fn another_working_folder_and_a_link_find_the_lines() {
     std::os::unix::fs::symlink(&program.path, &link).expect("link");
     let output = Command::new(&link)
         .current_dir(other.path())
-        .env("AIC_BACKTRACE", "1")
+        .env("LIYANA_BACKTRACE", "1")
         .output()
         .expect("run the program");
     let stderr = String::from_utf8_lossy(&output.stderr);
