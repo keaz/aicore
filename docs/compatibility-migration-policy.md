@@ -72,6 +72,99 @@ A new part of `std` can have the mark `#[unstable]`. The guarantees of this docu
 - A part that loses the mark is stable from then on. A stable part cannot get the mark: this is a breaking change.
 - No other package can use the mark. A package says with its version what can change.
 
+## The Rename To Liyana
+
+AICore gets the name **Liyana** ([#768](https://github.com/keaz/aicore/issues/768)). The reasons are in the [decision record](adr/0007-liyana-name.md). The meaning of a program does not change.
+
+Version 0.3.0 has the new names. No patch version has a part of the rename. Before 0.3.0, nothing changes for users.
+
+### The names
+
+"Both" means that the tools read the old and the new name from 0.3.0 until 1.0, and write the new one.
+
+| What | Old | New | Old name |
+|---|---|---|---|
+| Language | AICore | Liyana | Only in old releases, old pages and the names below that stay |
+| Command | `aic` | `liyana` | Both. `aic` does the same, with one line about the new name on standard error |
+| Source file | `.aic` | `.liy` | Both |
+| Main file without `main` in the manifest | `src/main.aic` | `src/main.liy` | Both |
+| Manifest | `aic.toml` | `liyana.toml` | Both |
+| Version of the tool, in `[package]` | `aic = ">=0.1.0"` | `liyana = ">=0.3.0"` | Both |
+| Workspace | `aic.workspace.toml` | `liyana.workspace.toml` | Both |
+| Lock file | `aic.lock` | `liyana.lock` | Both |
+| Registry settings | `aic.registry.json` | `liyana.registry.json` | Both |
+| Settings in the environment that a page names, also for programs that run | `AIC_*` | `LIYANA_*` | Both |
+| Folder of the user | `~/.aic` | `~/.liyana` | See [below](#folders) |
+| Folders in a project | `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-sessions`, `.aic-replay` | `.liyana`, `.liyana-cache` and so on | See [below](#folders) |
+| Downloads | `aicore-<tag>-<system>.tar.gz` with `aic` | `liyana-<tag>-<system>.tar.gz` with `liyana` and `aic` | Old releases keep their files and their way to check them |
+| Code block in Markdown | `aic` | `liyana` | Both |
+| Editor: language and settings | `aic`, `aic.*` | `liyana`, `liyana.*` | Both |
+| Compiler in its own language | `aicc`, `compiler/aicc/` | `liyanac`, `compiler/liyanac/` | None: it is not released |
+| Rust crate | `aicore` | `liyana` | None: it is not published |
+
+These names stay, because programs read them and people do not:
+
+| Name | Where |
+|---|---|
+| `aic-compiler-json` and its versions | `liyana contract --json` |
+| `https://aicore.dev/schemas/` | `$id` of the JSON schemas |
+| `aicore_memory_counts` | `kind` of a report about memory |
+| `aic` as the name of the tool | SARIF, and the source of a diagnostic in an editor |
+| Diagnostic codes such as `E1214` | All messages |
+| `aic_rt_*`, `AicString` and other names of the C runtime | Generated programs. No source of a user names them |
+| `keaz/aicore`, `keaz/aicore-*` | Repositories, addresses of packages, and the signature of a release |
+| `keaz.aic-language-tools` | Identifier of the editor extension. Its title is new |
+
+### When both are there
+
+- **Two sources for one module**, such as `app/math.aic` and `app/math.liy`: an error that names both files. This includes `src/main.aic` next to `src/main.liy`. Delete the old one, or give one of them another name.
+- **Two manifests, workspace files, lock files or registry settings in one folder**: an error that names both files. The search for a project stops at the nearest folder with one of the two names.
+- **`aic` and `liyana` in one `[package]`**: an error.
+- **A variable with both names**: the new name counts, without a message.
+- **Old and new packages in one program**: this works. Each package has its own names. Both endings can also be in one package, for different modules.
+- **`main = "src/main.aic"` when only `src/main.liy` is there**: an error that shows the line to write. The tools do not guess.
+
+A project with `aic.toml` keeps `aic.lock`, so older versions of the tool can still work in it. `liyana migrate` moves the sources, the manifest and the lock file together.
+
+### Folders
+
+- `LIYANA_HOME` names the folder of the user, and `AIC_HOME` when only that one is set. Without both it is `~/.liyana`. The standard library is installed there again.
+- Nothing in `~/.aic` is changed or removed. A package from git or a registry that is only there is read from there.
+- In a project, the folders for sessions, checkpoints and replays are used under their old name as long as the new one is not there. Results of builds and caches are made again. `liyana migrate` moves what belongs to the user.
+
+### When the old names go away
+
+Version 1.0 is the first one that can remove them. All of this has to be true before:
+
+1. A release with a line in "Changes that break older programs" says which version removes them.
+2. In at least one minor version, each use of an old command, source file or project file gives a warning that names `liyana migrate`.
+3. The packages in `scripts/ci/packages.txt`, `aicore-web` and `aicore-postgres-client` have a release with the new names.
+4. The command line contract gets version 2.0, because a command goes away.
+
+Afterwards an old name is an error that names `liyana migrate`, and never a file that is left out without a message. `liyana migrate` still reads the old names.
+
+### Entries in `changes/`
+
+Each part comes with its line for the change log, in the same commit:
+
+| Issue | What the line says | Breaks something |
+|---|---|---|
+| [#770](https://github.com/keaz/aicore/issues/770) | The command is `liyana`, and `aic` still works | A script that expects nothing on standard error of `aic` |
+| [#771](https://github.com/keaz/aicore/issues/771) | Source files end in `.liy` | Two files for one module with both endings |
+| [#772](https://github.com/keaz/aicore/issues/772) | A folder in `LIYANA_STD_ROOT` can have both endings | No |
+| [#773](https://github.com/keaz/aicore/issues/773) | New names for project files, settings and folders | A script that reads `~/.aic` or `.aic-cache` |
+| [#776](https://github.com/keaz/aicore/issues/776) | `liyana migrate` moves a project | No |
+| [#778](https://github.com/keaz/aicore/issues/778) | `liyana init` makes the new files | A script that expects `aic.toml` after `init` |
+| [#781](https://github.com/keaz/aicore/issues/781) | The editor knows `.liy` | No |
+| [#782](https://github.com/keaz/aicore/issues/782) | New names of the downloads | A script that downloads a release |
+
+### How the upgrade is tested
+
+- `tests/upgrade_tests.rs` works with a workspace of version 0.1.0 (`tests/upgrade/workspace-0.1`) and compares the command line contract with the one from before the rename.
+- `last_release.py` checks the examples and packages of the last release with their old names.
+- `python3 scripts/release/rename_baseline.py compare` finds a source that got lost in a move, or that has both endings.
+- The numbers from before the rename, and the failures that were there already, are in the [baseline](maintainer/liyana-baseline.md).
+
 ## Migration Workflow
 
 1. Propose breaking change with migration impact section.

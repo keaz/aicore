@@ -1,0 +1,12 @@
+module shapes.area;
+
+import shapes.sides;
+
+pub fn rectangle(width: Int, height: Int) -> Int {
+    width * height
+}
+
+pub fn square(side: Int) -> Int {
+    let both = sides.equal(side);
+    rectangle(both.width, both.height)
+}

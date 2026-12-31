@@ -581,6 +581,7 @@ docs-check:
 	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null
 	python3 scripts/release/release_ops.py policy
 	python3 scripts/release/last_release_tests.py
+	python3 scripts/release/rename_baseline_tests.py
 	python3 scripts/release/last_release.py removals
 
 # The language has no `null`. A comment may name it, for example the one of JSON.

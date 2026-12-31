@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "package": "workspace-0.1",
+  "dependencies": [
+    {
+      "name": "shapes",
+      "path": "packages/shapes",
+      "checksum": "sha256:a50a96a38e163e4211e4727024a10f62f76df09624b574bd1575c041c400873f"
+    }
+  ],
+  "workspace": {
+    "members": [
+      {
+        "name": "app",
+        "path": "packages/app",
+        "main": "src/main.aic",
+        "workspace_dependencies": [
+          "shapes"
+        ],
+        "dependency_paths": [
+          "packages/shapes"
+        ]
+      },
+      {
+        "name": "cli",
+        "path": "packages/cli",
+        "main": "src/start.aic",
+        "workspace_dependencies": [
+          "shapes"
+        ],
+        "dependency_paths": [
+          "packages/shapes"
+        ]
+      },
+      {
+        "name": "shapes",
+        "path": "packages/shapes",
+        "main": "src/shapes/area.aic",
+        "workspace_dependencies": [],
+        "dependency_paths": []
+      }
+    ]
+  }
+}

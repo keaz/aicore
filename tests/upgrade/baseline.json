@@ -1,0 +1,553 @@
+{
+  "commit": "1775e000da8e4ed50edc15c7a6f30809a0dc4833",
+  "sources": {
+    "benchmarks": 137,
+    "compiler": 83,
+    "examples": 654,
+    "std": 33,
+    "tests": 91,
+    "tools": 2
+  },
+  "manifests": {
+    "aic.toml": 68,
+    "aic.workspace.toml": 2,
+    "aic.lock": 1,
+    "aic.registry.json": 1
+  },
+  "example_programs": 552,
+  "rust_tests": {
+    "src": 1264,
+    "tests": 2935
+  },
+  "cli_contract": {
+    "version": "1.0",
+    "protocol": {
+      "name": "aic-compiler-json",
+      "supported_versions": [
+        "1.0",
+        "1.1",
+        "1.2"
+      ]
+    },
+    "exit_codes": [
+      "0",
+      "1",
+      "2",
+      "3"
+    ],
+    "commands": {
+      "init": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": []
+      },
+      "setup": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": [
+          "--std-root"
+        ]
+      },
+      "cache": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": []
+      },
+      "check": {
+        "output_modes": [
+          "text",
+          "json",
+          "sarif"
+        ],
+        "stable_flags": [
+          "--json",
+          "--sarif",
+          "--offline",
+          "--warn-unused",
+          "--report-shares",
+          "--show-panics",
+          "--report-ownership",
+          "--show-checks",
+          "--trust",
+          "--function",
+          "--profile",
+          "--solver"
+        ]
+      },
+      "ast": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--json",
+          "--offline"
+        ]
+      },
+      "impact": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--offline"
+        ]
+      },
+      "suggest-effects": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--offline"
+        ]
+      },
+      "suggest-contracts": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--json",
+          "--offline"
+        ]
+      },
+      "validate-call": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--arg",
+          "--project",
+          "--offline"
+        ]
+      },
+      "validate-type": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--project",
+          "--offline"
+        ]
+      },
+      "suggest": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--partial",
+          "--project",
+          "--limit"
+        ]
+      },
+      "context": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--for",
+          "--depth",
+          "--limit",
+          "--cursor",
+          "--project",
+          "--protocol",
+          "--ownership",
+          "--json"
+        ]
+      },
+      "query": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--project",
+          "--kind",
+          "--name",
+          "--module",
+          "--effects",
+          "--has-contract",
+          "--has-invariant",
+          "--generic-over",
+          "--has-requires",
+          "--has-ensures",
+          "--limit",
+          "--ownership",
+          "--json"
+        ]
+      },
+      "symbols": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--project",
+          "--format",
+          "--json"
+        ]
+      },
+      "scaffold": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "subcommands:struct,enum,fn,match,test",
+          "struct --field",
+          "struct --with-invariant",
+          "enum --variant",
+          "fn --param",
+          "fn --return",
+          "fn --effect",
+          "fn --capability",
+          "fn --requires",
+          "fn --ensures",
+          "match --arm",
+          "match --exhaustive",
+          "test --for",
+          "test --run-pass",
+          "test --compile-fail",
+          "--json"
+        ]
+      },
+      "synthesize": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--from",
+          "--project",
+          "--emit-dir",
+          "--json"
+        ]
+      },
+      "patch": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--preview",
+          "--apply",
+          "--project",
+          "--protocol",
+          "--json"
+        ]
+      },
+      "coverage": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--check",
+          "--min",
+          "--report",
+          "--offline",
+          "--timeout"
+        ]
+      },
+      "metrics": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--check",
+          "--max-cyclomatic"
+        ]
+      },
+      "bench": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": [
+          "--budget",
+          "--output",
+          "--compare"
+        ]
+      },
+      "diag": {
+        "output_modes": [
+          "text",
+          "json",
+          "sarif",
+          "fix-json"
+        ],
+        "stable_flags": [
+          "--json",
+          "--sarif",
+          "--offline",
+          "--warn-unused",
+          "subcommands:apply-fixes",
+          "apply-fixes --dry-run",
+          "apply-fixes --warn-unused"
+        ]
+      },
+      "fmt": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": [
+          "--check"
+        ]
+      },
+      "grammar": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--ebnf",
+          "--json"
+        ]
+      },
+      "ir": {
+        "output_modes": [
+          "json",
+          "text"
+        ],
+        "stable_flags": [
+          "--emit",
+          "--offline"
+        ]
+      },
+      "ir-migrate": {
+        "output_modes": [
+          "json"
+        ],
+        "stable_flags": []
+      },
+      "migrate": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--dry-run",
+          "--json",
+          "--report"
+        ]
+      },
+      "lock": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": [
+          "--offline"
+        ]
+      },
+      "pkg": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "subcommands",
+          "--json",
+          "--registry",
+          "--registry-config",
+          "--token"
+        ]
+      },
+      "build": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": [
+          "--artifact",
+          "--compiler-mode",
+          "--debug-info",
+          "--release",
+          "--opt-level",
+          "--offline"
+        ]
+      },
+      "doc": {
+        "output_modes": [
+          "text"
+        ],
+        "stable_flags": [
+          "--output",
+          "--format",
+          "--offline"
+        ]
+      },
+      "std-compat": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--check",
+          "--baseline"
+        ]
+      },
+      "diff": {
+        "output_modes": [
+          "json",
+          "text"
+        ],
+        "stable_flags": [
+          "--semantic",
+          "--fail-on-breaking",
+          "--ownership",
+          "--before",
+          "--after",
+          "--fail-on-regression",
+          "--behavior",
+          "--fail-on-difference",
+          "--max-steps",
+          "--json"
+        ]
+      },
+      "review": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--base",
+          "--head",
+          "--json",
+          "--solver",
+          "--offline",
+          "--timeout",
+          "--seed",
+          "--max-steps",
+          "--accept",
+          "--reason",
+          "--sandbox-config",
+          "--evidence",
+          "--require-evidence",
+          "--bug-fix"
+        ]
+      },
+      "run": {
+        "output_modes": [
+          "text",
+          "profile-json"
+        ],
+        "stable_flags": [
+          "--offline",
+          "--release",
+          "--opt-level",
+          "--propagate-exit-code",
+          "--sandbox",
+          "--sandbox-config",
+          "--profile",
+          "--profile-output"
+        ]
+      },
+      "explain": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--json"
+        ]
+      },
+      "lsp": {
+        "output_modes": [
+          "json-rpc"
+        ],
+        "stable_flags": []
+      },
+      "debug": {
+        "output_modes": [
+          "dap-stdio"
+        ],
+        "stable_flags": [
+          "subcommands:dap",
+          "dap --adapter"
+        ]
+      },
+      "daemon": {
+        "output_modes": [
+          "json-rpc"
+        ],
+        "stable_flags": []
+      },
+      "test": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--mode",
+          "--filter",
+          "--seed",
+          "--replay",
+          "--json",
+          "--output-dir",
+          "--update-golden",
+          "--check-golden",
+          "--timeout",
+          "--jobs",
+          "--release",
+          "--opt-level"
+        ]
+      },
+      "testgen": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "--strategy",
+          "--for",
+          "--project",
+          "--emit-dir",
+          "--seed",
+          "--solver",
+          "--json"
+        ]
+      },
+      "checkpoint": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "subcommands:create,list,restore,diff",
+          "--json",
+          "create --project",
+          "list --project",
+          "restore --project",
+          "diff --project",
+          "diff --to"
+        ]
+      },
+      "session": {
+        "output_modes": [
+          "text",
+          "json"
+        ],
+        "stable_flags": [
+          "subcommands:create,list,lock,conflicts,merge",
+          "--json",
+          "create --project",
+          "create --label",
+          "create --now-ms",
+          "list --project",
+          "list --now-ms",
+          "lock acquire --for",
+          "lock acquire --lease-ms",
+          "lock acquire --operation-id",
+          "lock acquire --project",
+          "lock acquire --now-ms",
+          "lock release --for",
+          "lock release --project",
+          "lock release --now-ms",
+          "conflicts --project",
+          "merge --project",
+          "merge --offline",
+          "merge --now-ms"
+        ]
+      }
+    }
+  }
+}

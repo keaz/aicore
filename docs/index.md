@@ -29,7 +29,7 @@ Find the part for you. The first line of a page outside of `reference/`, `std-ap
 7. [Reference](reference/syntax.md): the rules of the language
 8. [Language features only](prod-readiness/service-and-p2p-capability-boundary.md#the-rule): what belongs in a package
 
-Decisions about the design are in `adr/`: [memory model](adr/0001-memory-model.md), [ownership](adr/0002-ownership-memory-model.md), [capabilities](adr/0003-capabilities.md), [cost model](adr/0004-cost-model.md), [language versions](adr/0005-language-versions.md), [secrets in memory](adr/0006-secrets.md).
+Decisions about the design are in `adr/`: [memory model](adr/0001-memory-model.md), [ownership](adr/0002-ownership-memory-model.md), [capabilities](adr/0003-capabilities.md), [cost model](adr/0004-cost-model.md), [language versions](adr/0005-language-versions.md), [secrets in memory](adr/0006-secrets.md), [the name Liyana](adr/0007-liyana-name.md).
 
 ## I am an AI agent, or I work with one
 

@@ -1,0 +1,9 @@
+import app.math;
+import shapes.area;
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let total = math.add(area.rectangle(6, 5), area.square(3));
+    print_int(total);
+    0
+}
