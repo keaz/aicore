@@ -829,7 +829,7 @@ enum BuildArtifact {
 }
 
 /// The compiler in `src/`. A value of `--compiler-mode` can only name this one, until the
-/// compiler in `compiler/aicc/` is a choice.
+/// compiler in `compiler/liyanac/` is a choice.
 #[derive(Debug, Clone, Copy)]
 struct ReferenceCompiler;
 

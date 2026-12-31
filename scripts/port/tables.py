@@ -5,8 +5,8 @@
     tables.py check --liyana PATH   are they what the Rust compiler has? (`make port-tables-check`)
 
 The hidden command `liyana port-tables` prints the tables of the Rust compiler as JSON
-(`src/port_tables.rs`), for `compiler/aicc/libs/tables/`. `nodes.py` reads the nodes of the syntax
-tree in `src/ast.rs`, for `compiler/aicc/libs/ast/`. `docs/selfhost/port-plan.md` says more.
+(`src/port_tables.rs`), for `compiler/liyanac/libs/tables/`. `nodes.py` reads the nodes of the syntax
+tree in `src/ast.rs`, for `compiler/liyanac/libs/ast/`. `docs/selfhost/port-plan.md` says more.
 """
 
 from __future__ import annotations
@@ -23,18 +23,17 @@ from typing import Any
 import corpus as corpora
 import nodes
 from corpus import ROOT, Unusable
-from liyana_names import is_source
+import liyana_names
+from liyana_names import ENDINGS, is_source
 
-PACKAGE = Path("compiler/aicc/libs/tables")
+PACKAGE = Path("compiler/liyanac/libs/tables")
 VERSION = 1
 HEADER = "// `make port-tables` writes this file from a table of the Rust compiler. Do not edit.\n"
-# The names in `compiler/aicc/`, which are the ones from before.
-ENDING, MANIFEST_NAME = ".aic", "aic.toml"
 MANIFEST = f"""# `make port-tables` writes this package. Do not edit it.
 [package]
 name = "tables"
 version = "0.1.0"
-main = "src/keywords{ENDING}"
+main = "src/keywords{ENDINGS[0]}"
 """
 ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
@@ -247,7 +246,7 @@ def run(aic: str, *arguments: str) -> str:
 
 
 def formatted(aic: str, folder: Path, name: str, source: str) -> str:
-    path = folder / f"{name}{ENDING}"
+    path = folder / f"{name}{ENDINGS[0]}"
     corpora.write(path, source)
     run(aic, "fmt", str(path))
     return path.read_text(encoding="utf-8")
@@ -260,15 +259,15 @@ def files_of(aic: str, root: Path) -> dict[Path, str]:
         raise Unusable(f"this tool reads version {VERSION} of the tables, not {tables['version']}")
     source = (root / nodes.SOURCE).read_text(encoding="utf-8")
     keywords = {it["word"] for it in tables["keywords"]}
-    made = {PACKAGE / MANIFEST_NAME: MANIFEST}
+    made = {PACKAGE / liyana_names.MANIFEST[0]: MANIFEST}
     with tempfile.TemporaryDirectory() as name_of_folder:
         folder = Path(name_of_folder)
         for name, text_of_file in sources(tables).items():
             imports = "import std.vec;\n" if "Vec[" in text_of_file else ""
             text_of_file = f"{HEADER}module tables.{name};\n\n{imports}{text_of_file}"
-            made[PACKAGE / f"src/{name}{ENDING}"] = formatted(aic, folder, name, text_of_file)
+            made[PACKAGE / f"src/{name}{ENDINGS[0]}"] = formatted(aic, folder, name, text_of_file)
         for name, text_of_file in nodes.sources(source, keywords).items():
-            made[nodes.PACKAGE / f"src/{name}{ENDING}"] = formatted(aic, folder, name, text_of_file)
+            made[nodes.PACKAGE / f"src/{name}{ENDINGS[0]}"] = formatted(aic, folder, name, text_of_file)
     return made
 
 
@@ -297,7 +296,7 @@ def check(root: Path, files: dict[Path, str], aic: str) -> None:
         raise Unusable(
             "these files are not what the tables and the nodes of the Rust compiler give:\n"
             + "".join(f"    {name}\n" for name in different)
-            + "Run\n\n    make port-tables\n\nand commit `compiler/aicc/`. "
+            + "Run\n\n    make port-tables\n\nand commit `compiler/liyanac/`. "
             "`docs/selfhost/port-plan.md` says what these files are."
         )
     for name in files:

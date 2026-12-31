@@ -218,7 +218,7 @@ fn each_function_of_std_with_a_clause_has_a_wrong_call() {
     let mut with_clause = BTreeSet::new();
     for entry in fs::read_dir(std).expect("read std") {
         let path = entry.expect("entry").path();
-        if path.extension().is_none_or(|it| it != "aic") {
+        if !support::corpus::is_source(&path) {
             continue;
         }
         let source = fs::read_to_string(&path).expect("read module");

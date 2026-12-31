@@ -121,32 +121,32 @@ class Tables(unittest.TestCase):
         new = {**self.tables["diagnostic_codes"][-1], "code": "E9998"}
         codes = [*self.tables["diagnostic_codes"], new]
         aic = self.compiler_with({**self.tables, "diagnostic_codes": codes})
-        self.assert_old(aic, "src/diagnostic_codes.aic")
+        self.assert_old(aic, "src/diagnostic_codes.liy")
         self.assertEqual(self.run_tool("write", aic)[0], 0)
         self.assertEqual(self.run_tool("check", aic)[0], 0)
         # The files are too new for the compiler without the code.
-        self.assert_old(LIYANA, "src/diagnostic_codes.aic")
+        self.assert_old(LIYANA, "src/diagnostic_codes.liy")
 
     def test_a_file_that_somebody_edits_adds_or_removes_is_wrong(self) -> None:
         self.run_tool("write")
-        with open(self.package / "src/keywords.aic", "a") as file:
+        with open(self.package / "src/keywords.liy", "a") as file:
             file.write("// more\n")
-        (self.package / "src/more.aic").write_text("module tables.more;\n")
-        (self.package / "aic.toml").unlink()
-        self.assert_old(LIYANA, "aic.toml", "src/keywords.aic", "src/more.aic")
+        (self.package / "src/more.liy").write_text("module tables.more;\n")
+        (self.package / "liyana.toml").unlink()
+        self.assert_old(LIYANA, "liyana.toml", "src/keywords.liy", "src/more.liy")
         self.run_tool("write")
         self.assertEqual(self.run_tool("check")[0], 0)
 
     def test_a_new_field_of_a_node_makes_the_files_old(self) -> None:
         self.run_tool("write")
-        by_hand = self.root / nodes.PACKAGE / "src/values.aic"
+        by_hand = self.root / nodes.PACKAGE / "src/values.liy"
         by_hand.write_text("module ast.values;\n")
         self.assertEqual(self.run_tool("check")[0], 0)
         source = self.source.read_text()
         self.assertEqual(source.count("    pub tail: Option<Box<Expr>>,\n"), 1)
         field = "    pub tail: Option<Box<Expr>>,\n    pub is_new: bool,\n"
         self.source.write_text(source.replace("    pub tail: Option<Box<Expr>>,\n", field))
-        files = [str(nodes.PACKAGE / f"src/{name}.aic") for name in ("nodes", "written")]
+        files = [str(nodes.PACKAGE / f"src/{name}.liy") for name in ("nodes", "written")]
         self.assert_old(LIYANA, *files)
         self.assertEqual(self.run_tool("write")[0], 0)
         for file in files:
@@ -169,18 +169,18 @@ class Tables(unittest.TestCase):
         word = {"word": '"\\ {x} \n\t\r é `', "token": "\\n"}
         tables = {**self.tables, "keywords": [*self.tables["keywords"], word]}
         self.assertEqual(self.run_tool("write", self.compiler_with(tables))[0], 0)
-        for file in self.package.glob("src/*.aic"):
+        for file in self.package.glob("src/*.liy"):
             text = file.read_text().replace("\npub struct", "\n#[derive(Serialize)]\npub struct")
             text = text.replace("\npub enum", "\n#[derive(Serialize)]\npub enum")
             file.write_text(text.replace("\nimport ", "\nimport std.json;\nimport ", 1))
         app = self.folder / "app"
         (app / "src").mkdir(parents=True)
-        (app / "aic.toml").write_text(
-            '[package]\nname = "app"\nmain = "src/main.aic"\n\n'
+        (app / "liyana.toml").write_text(
+            '[package]\nname = "app"\nmain = "src/main.liy"\n\n'
             f'[dependencies]\ntables = {{ path = "{self.package}" }}\n'
         )
         shown = "".join(f"    show({name}())?;\n" for name in NAMES)
-        (app / "src/main.aic").write_text(PROGRAM.replace("SHOWN", shown + "    Ok(0)"))
+        (app / "src/main.liy").write_text(PROGRAM.replace("SHOWN", shown + "    Ok(0)"))
         done = subprocess.run([LIYANA, "run", str(app)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout[-500:] + done.stderr)
         version, _, lists = done.stdout.partition("\n")

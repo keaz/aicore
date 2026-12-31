@@ -852,7 +852,7 @@ fn every_error_of_std_has_debug() {
     let mut files: Vec<_> = std::fs::read_dir(std_dir)
         .expect("read std")
         .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|it| it == "aic"))
+        .filter(|path| support::corpus::is_source(path))
         .collect();
     files.sort();
     for file in files {

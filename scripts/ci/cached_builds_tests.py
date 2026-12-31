@@ -99,7 +99,7 @@ class CachedBuildsTests(unittest.TestCase):
         with self.limits(debug=0.5, release=60):
             code, text = self.run_gate(seconds=0.6)
             self.assertEqual(code, 1, text)
-            self.assertIn("compiler/aicc: a build after a change of one file needs", text)
+            self.assertIn("compiler/liyanac: a build after a change of one file needs", text)
             code, text = self.run_gate("--option=--release", seconds=0.6)
             self.assertEqual(code, 0, text)
         with self.limits(debug=60, release=0.5):
@@ -120,7 +120,7 @@ class CachedBuildsTests(unittest.TestCase):
         with mock.patch.object(gate, "COMPILER_TIMEOUT_SECONDS", 3):
             code, text = self.run_gate(seconds=60)
         self.assertEqual(code, 1, text)
-        self.assertIn("compiler/aicc: no result after 3 s", text)
+        self.assertIn("compiler/liyanac: no result after 3 s", text)
 
 
 if __name__ == "__main__":

@@ -231,7 +231,7 @@
 "src/lsp/revisions.rs": {"issue": 698, "package": "libs/servers", "state": "not-started"},
 "src/lsp_names.rs": {"issue": 698, "package": "libs/servers", "state": "not-started"},
 "src/machine_paths.rs": {"issue": 673, "package": "libs/diagnostics", "state": "in-work"},
-"src/main.rs": {"issue": 686, "package": "tools/aicc", "state": "not-started"},
+"src/main.rs": {"issue": 686, "package": "tools/liyanac", "state": "not-started"},
 "src/mangle.rs": {"issue": 680, "package": "libs/ir", "state": "not-started"},
 "src/match_usefulness.rs": {"issue": 675, "package": "libs/typecheck", "state": "not-started"},
 "src/metrics.rs": {"issue": 696, "package": "libs/reports", "state": "not-started"},

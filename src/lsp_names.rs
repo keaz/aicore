@@ -2751,7 +2751,7 @@ mod tests {
                 let path = dir.path().join(name);
                 fs::create_dir_all(path.parent().expect("parent")).expect("folder");
                 fs::write(&path, text).expect("file");
-                if name.ends_with(".aic") {
+                if crate::source_files::is_source(&path) {
                     paths.push(path);
                 }
             }

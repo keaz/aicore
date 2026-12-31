@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The numbers of a gate of the port: two compilers for the corpus and for single files (#671).
 
-    gate.py --reference target/release/liyana --candidate target/port/aicc
+    gate.py --reference target/release/liyana --candidate target/port/liyanac
 
 It prints tables for the record of the gate, and writes all numbers to
 `target/port-equal/gate.json`. `make port-gate` starts it.

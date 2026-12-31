@@ -964,7 +964,7 @@ fn aic_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
             if recursive && !is_cache {
                 aic_files(&path, true, out);
             }
-        } else if path.extension().is_some_and(|ext| ext == "aic") {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }
@@ -1576,7 +1576,7 @@ fn parser_accepted_corpus_matches_grammar() {
             "{path} is listed in RECOGNIZER_EXCEPTIONS but the grammar accepts it now"
         );
     }
-    // These files are in the corpus of the port, so the parser of `compiler/aicc` reads each rule.
+    // These files are in the corpus of the port, so the parser of `compiler/liyanac` reads each rule.
     let without_a_file: Vec<String> = syntactic_rules(&main_grammar())
         .into_iter()
         .filter(|rule| !report.used.contains(rule))

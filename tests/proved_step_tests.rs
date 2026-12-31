@@ -409,9 +409,7 @@ fn the_list_of_checks_says_the_same_as_the_code() {
     let files = |folder: &str| {
         let files = fs::read_dir(root().join(folder)).expect("a folder");
         let files = files.map(|it| it.expect("a file").path());
-        let mut files: Vec<_> = files
-            .filter(|it| it.extension().is_some_and(|it| it == "aic"))
-            .collect();
+        let mut files: Vec<_> = files.filter(|it| support::corpus::is_source(it)).collect();
         files.sort();
         files
     };

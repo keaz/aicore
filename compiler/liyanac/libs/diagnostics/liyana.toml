@@ -1,0 +1,8 @@
+[package]
+name = "diagnostics"
+version = "0.1.0"
+main = "src/diagnostics.liy"
+
+[dependencies]
+json_text = { path = "../json_text" }
+source = { path = "../source" }

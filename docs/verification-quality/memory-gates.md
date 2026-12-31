@@ -392,7 +392,7 @@ After a change of `model_version`, or of the first number in `schema_version`, a
 
 ## A build after a change
 
-`make cached-builds` also changes one number in `compiler/aicc/tools/aicc/src/main.aic` and builds the new compiler again. It prints the time and compares it with a limit: 30 seconds for a debug build and 60 seconds for a release build. Nothing else of the gate runs beside this build.
+`make cached-builds` also changes one number in `compiler/liyanac/tools/liyanac/src/main.liy` and builds the new compiler again. It prints the time and compares it with a limit: 30 seconds for a debug build and 60 seconds for a release build. Nothing else of the gate runs beside this build.
 
 What the build does again:
 
@@ -407,7 +407,7 @@ The second part of the release build is there because the changed function is in
 
 So the time of a release build after a change grows with the program, and the cache cannot help. These times are from a quiet Mac with 14 processors:
 
-| `aicc` | LLVM text | Debug | Release | of it, the optimizer |
+| `liyanac` | LLVM text | Debug | Release | of it, the optimizer |
 |---|---:|---:|---:|---:|
 | `9c102b2b`, before the parser | 2.7 MB | 0.9 s | 2.3 s | 1.5 s |
 | `b535eb92`, with the parser | 13.2 MB | 4.2 s | 11.2 s | 5.6 s |

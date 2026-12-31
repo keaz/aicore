@@ -55,7 +55,7 @@ fn collect_sources(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             collect_sources(&path, out);
-        } else if path.extension().map(|ext| ext == "aic").unwrap_or(false) {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }

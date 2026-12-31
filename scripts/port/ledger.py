@@ -29,7 +29,7 @@ from corpus import MANIFEST, ROOT, Corpus, Unusable
 
 LEDGER = Path("docs/selfhost/port-ledger.json")
 SOURCES = "src"
-CANDIDATE = "compiler/aicc"
+CANDIDATE = "compiler/liyanac"
 VERSION = 1
 
 # The order is the way of a file. A file that the candidate never gets has the last one.

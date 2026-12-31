@@ -338,10 +338,10 @@ uses `if` and `exit 1`.
 
 - The first compiler in AICore, its gates and its documents are removed. `docs/selfhost/README.md` says what it was, and names the last commit with it.
 - `compiler_of_mode` in `src/main.rs` reads `--compiler-mode` and `LIYANA_COMPILER_MODE`. `reference` is the only mode, with older names. A removed mode is an error that names `docs/selfhost/port-decision.md`. `a_removed_compiler_mode_gives_an_error_that_names_the_record` in `tests/e9_release_ops_tests.rs` tests it.
-- Its diagnostic codes are `retired` in the catalog, and stay registered, so that no new error gets one of them. `E5200` belongs to `aicc` now. `E1060` and `E1071` are `internal`, because the parser still has a check for them.
+- Its diagnostic codes are `retired` in the catalog, and stay registered, so that no new error gets one of them. `E5200` belongs to `liyanac` now. `E1060` and `E1071` are `internal`, because the parser still has a check for them.
 - The ledger has the role of the old audit of Rust files: `scripts/port/ledger.py check` fails for a file in `src/` without an entry, and for an entry without its file.
 - `the_records_of_the_port_have_the_parts_that_others_name` and `no_document_offers_the_compiler_in_aicore_for_programs` in `tests/repo_hygiene_tests.rs` check the documents.
-- `scripts/ci/edit-builds.py`, `scripts/ci/report-times.py` and `benchmarks/comparison/cost-emission/trial.py` use `compiler/aicc/` as the large program. Numbers from before this change are for the first compiler, with 44,000 lines, and cannot be compared with new ones.
+- `scripts/ci/edit-builds.py`, `scripts/ci/report-times.py` and `benchmarks/comparison/cost-emission/trial.py` use `compiler/liyanac/` as the large program. Numbers from before this change are for the first compiler, with 44,000 lines, and cannot be compared with new ones.
 
 ## One Corpus With All Inputs Of The Comparison (SELF-T2, #661)
 
@@ -380,7 +380,7 @@ uses `if` and `exit 1`.
 - `scripts/port/candidate_tests.py` breaks each rule once in a small repository. `make port-rules-check` runs it first.
 - `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog. It compares `libs/ast` with `serde_json` for 1,000 random trees and for two trees with 2,000 levels.
 - `tests/port/random_tree.rs` makes a random value of each type that `serde` can read, and the text that `std.json` reads as the same value. It takes the variant that was the least frequent until then. The test fails when a variant is in the trees fewer than 5 times, or when an optional field, a list or a `bool` always has the same content.
-- `scripts/ci/cached-builds.py` changes one file of `aicc` and builds it again: with objects from the cache, with the same bytes as a build without it, and in less than 30 seconds, or 60 seconds for a release build ([reason](../../verification-quality/memory-gates.md#a-build-after-a-change)). This build runs alone, after all others. `scripts/ci/cached_builds_tests.py` tests that.
+- `scripts/ci/cached-builds.py` changes one file of `liyanac` and builds it again: with objects from the cache, with the same bytes as a build without it, and in less than 30 seconds, or 60 seconds for a release build ([reason](../../verification-quality/memory-gates.md#a-build-after-a-change)). This build runs alone, after all others. `scripts/ci/cached_builds_tests.py` tests that.
 
 ## The Names In The Scripts (#777)
 

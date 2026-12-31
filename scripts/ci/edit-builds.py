@@ -79,11 +79,11 @@ INPUTS = {
         },
     ),
     "large": Input(
-        "compiler/aicc",
-        "tools/aicc",
-        "libs/parser/src/functions.aic",
+        "compiler/liyanac",
+        "tools/liyanac",
+        "libs/parser/src/functions.liy",
         {
-            "body": [('println_str(f"aicc {COMPILER_VERSION}")', 'print_str("edit-{n}")')],
+            "body": [('println_str(f"liyanac {COMPILER_VERSION}")', 'print_str("edit-{n}")')],
             "line": [
                 (
                     "        let block = self.parse_block()?;\n",
@@ -104,7 +104,7 @@ INPUTS = {
                 ),
             ],
         },
-        body_file="tools/aicc/src/main.aic",
+        body_file="tools/liyanac/src/main.liy",
     ),
 }
 

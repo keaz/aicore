@@ -5,6 +5,7 @@
 mod c_source;
 #[path = "cost_model/mod.rs"]
 mod cost_model;
+mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -31,7 +32,7 @@ fn cases() -> Vec<PathBuf> {
     let mut cases: Vec<PathBuf> = fs::read_dir(CASES)
         .expect("read the cases")
         .map(|entry| entry.expect("a case").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "aic"))
+        .filter(|path| support::corpus::is_source(path))
         .collect();
     cases.sort();
     assert!(!cases.is_empty());
@@ -762,7 +763,7 @@ fn programs(folder: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.expect("an entry").path();
         if path.is_dir() {
             programs(&path, out);
-        } else if path.extension().is_some_and(|extension| extension == "aic") {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }

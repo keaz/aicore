@@ -227,7 +227,7 @@ fn golden_parse_diagnostics_for_common_mistakes() {
     let mut cases = fs::read_dir(dir)
         .expect("read diagnostics dir")
         .map(|entry| entry.expect("entry").path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "aic"))
+        .filter(|path| support::corpus::is_source(path))
         .collect::<Vec<_>>();
     cases.sort();
     assert!(!cases.is_empty());

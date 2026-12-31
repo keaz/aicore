@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -33,7 +35,7 @@ fn collect_aic_files(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             collect_aic_files(&path, out);
-        } else if path.extension().map(|ext| ext == "aic").unwrap_or(false) {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }
@@ -53,7 +55,7 @@ const RECOVERY_SNIPPETS: &[&str] = &[
 #[test]
 fn parser_terminates_within_step_budget_on_repo_sources_and_recovery_mutations() {
     let mut files = Vec::new();
-    for dir in ["examples", "std", "tests/fuzz", "compiler/aicc/libs"] {
+    for dir in ["examples", "std", "tests/fuzz", "compiler/liyanac/libs"] {
         collect_aic_files(&repo_root().join(dir), &mut files);
     }
     files.sort();

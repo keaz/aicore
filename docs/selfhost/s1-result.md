@@ -8,7 +8,7 @@ S1 is the first part of [the port](port-plan.md) and the test of the whole plan 
 
 ## What Was Measured
 
-- The reference is `liyana`, and the candidate is `aicc`, both from `b65388d1`.
+- The reference is `liyana`, and the candidate is `aicc`, both from `b65388d1`. Since `#779` the candidate is called `liyanac` and is in `compiler/liyanac/`. This record keeps the name and the paths of its time.
 - Both are release builds: `cargo build --release` and `liyana build --release`.
 - The commands are `tokens` and `syntax`. `ast --json` has the results of later parts and belongs to S2 (`#680`).
 - The corpus has 11,880 entries. All 23,760 pairs are equal: output, errors and exit code.

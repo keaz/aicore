@@ -61,7 +61,7 @@ fn closed_fields() -> Vec<Closed> {
     let mut closed = Vec::new();
     for entry in std::fs::read_dir(root).expect("read std") {
         let path = entry.expect("entry of std").path();
-        if path.extension().is_none_or(|it| it != "aic") {
+        if !support::corpus::is_source(&path) {
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("read a module of std");

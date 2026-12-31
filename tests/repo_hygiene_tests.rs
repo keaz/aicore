@@ -584,8 +584,8 @@ fn no_document_offers_the_compiler_in_aicore_for_programs() {
                 "self-host compiler as a supported",
                 "supported compiler path",
                 "release-grade self-host",
-                "aicc is supported",
-                "aicc builds every program",
+                "liyanac is supported",
+                "liyanac builds every program",
             ] {
                 if line.contains(claim) {
                     wrong.push(format!("{file}:{}: {claim}", index + 1));

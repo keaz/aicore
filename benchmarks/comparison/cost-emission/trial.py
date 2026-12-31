@@ -14,7 +14,7 @@ from overlay import build
 
 HERE = Path(__file__).resolve().parent
 SMALL = "benchmarks/speed/orders.aic"
-LARGE = "compiler/aicc/tools/aicc"
+LARGE = "compiler/liyanac/tools/liyanac"
 CORE = (
     "generic_impls", "closure_fn_values", "closure_capture_by_value",
     "async_ping", "async_trait_methods", "dyn_trait_objects",

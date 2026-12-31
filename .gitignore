@@ -1,7 +1,7 @@
 /target
 # `liyana build` of a workspace writes its libraries there.
 /examples/**/target/
-/compiler/aicc/**/target/
+/compiler/liyanac/**/target/
 
 # Artefacts written by `liyana build`, `liyana test`, `liyana testgen` and the
 # example/self-host scripts. Compilers before issue 542 also wrote

@@ -75,9 +75,9 @@ SELECTED = [
     "examples/verify/quantifier_violation.aic",
 ]
 
-COMPILER = "compiler/aicc"
+COMPILER = "compiler/liyanac"
 # A change in one of its files, and what the program does then.
-CHANGED_FILE = "tools/aicc/src/main.aic"
+CHANGED_FILE = "tools/liyanac/src/main.liy"
 CHANGE = ("EXIT_USAGE_ERROR: Int = 2;", "EXIT_USAGE_ERROR: Int = 3;")
 CHANGED_EXIT = 3
 # A build after a change has less time than this. The debug build is for the daily work on
@@ -174,7 +174,7 @@ class ChangedCompiler:
 
     def build(self, cache: str) -> tuple[bytes, dict[str, int]]:
         env = {**IN_PARTS, "LIYANA_BUILD_CACHE": cache}
-        target = str(self.workspace / "tools/aicc")
+        target = str(self.workspace / "tools/liyanac")
         timeout = COMPILER_TIMEOUT_SECONDS
         return build(self.aic, target, self.scratch, env, self.options, timeout)
 

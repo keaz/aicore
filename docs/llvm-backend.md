@@ -49,7 +49,7 @@ The same limit decides the [level of a debug build](#optimization-levels-perf-t1
 
 `LIYANA_BUILD_PARTS=<number>` gives every program this number of parts, and with more than one a debug program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones, in debug and in release builds.
 
-For a repeatable body edit, the measurement script changes the output of `--version` in a temporary copy of `compiler/aicc/tools/aicc/src/main.aic`. After timing the build, the script runs the resulting compiler with that option. The exact output must contain the new marker, with a successful exit, empty stderr and at least one rebuilt object. An all-hit body edit fails the measurement. An unchanged trial restores both edited files to their original contents.
+For a repeatable body edit, the measurement script changes the output of `--version` in a temporary copy of `compiler/liyanac/tools/liyanac/src/main.liy`. After timing the build, the script runs the resulting compiler with that option. The exact output must contain the new marker, with a successful exit, empty stderr and at least one rebuilt object. An all-hit body edit fails the measurement. An unchanged trial restores both edited files to their original contents.
 
 ```sh
 LIYANA_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --liyana target/release/liyana \

@@ -10,7 +10,7 @@ This document describes the current AICore compiler/runtime architecture as impl
 
 - CLI orchestration: `src/main.rs`, `src/cli_contract.rs`, `src/coverage.rs`, `src/impact.rs`, `src/profile.rs`
 - Frontend pipeline: `src/package_loader.rs`, `src/parser.rs`, `src/ir_builder.rs`, `src/resolver.rs`, `src/typecheck.rs`, `src/effects.rs`, `src/contracts.rs`, `src/driver.rs`
-- Backend/code generation: `src/codegen/` (runtime C in `src/codegen/runtime/`). The compiler in `compiler/aicc/` is the port to AICore, and the CLI does not use it ([plan](selfhost/port-plan.md)).
+- Backend/code generation: `src/codegen/` (runtime C in `src/codegen/runtime/`). The compiler in `compiler/liyanac/` is the port to Liyana, and the CLI does not use it ([plan](selfhost/port-plan.md)).
 - Tooling surfaces: `src/lsp.rs`, `src/daemon.rs`, `src/docgen.rs`, `src/diag_fixes.rs`
 - Package/workspace workflows: `src/package_workflow.rs`, `src/package_registry.rs`
 - Verification and test harness support: `src/conformance.rs`, `src/differential.rs`, `src/fuzzing.rs`, `src/execution_matrix.rs`, `src/perf_gate.rs`, `src/test_harness.rs`

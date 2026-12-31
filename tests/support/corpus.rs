@@ -445,7 +445,9 @@ fn common_folder(a: &Path, b: &Path) -> PathBuf {
     pairs.take_while(|(a, b)| a == b).map(|(a, _)| a).collect()
 }
 
-fn is_source(path: &Path) -> bool {
+/// Whether the file is a source. The second ending is the one from before the language was
+/// called Liyana.
+pub fn is_source(path: &Path) -> bool {
     let ending = path.extension();
     ending.is_some_and(|ending| ending == "liy" || ending == "aic")
 }

@@ -53,7 +53,7 @@ help:
 	@echo "  make test-e9       Run E9 release/security operations tests"
 	@echo "  make port-corpus   Write the corpus of the port again: all inputs of the tests (TEST=<file in tests/>, lib or none for a part)"
 	@echo "  make port-corpus-check Check that the corpus has each source that the last tests compiled"
-	@echo "  make port-build    Build the new compiler with the Rust compiler, to target/port/aicc"
+	@echo "  make port-build    Build the new compiler with the Rust compiler, to target/port/liyanac"
 	@echo "  make port-test     Run the unit tests of its packages"
 	@echo "  make port-rules-check Check that its source is formatted, uses all that it has, and has no long function"
 	@echo "  make port-names-check Check that no text in it names a part of this repository"
@@ -216,15 +216,15 @@ port-corpus-check:
 	python3 scripts/port/corpus_tests.py
 	python3 scripts/port/corpus.py check
 
-# The candidate: the compiler in compiler/aicc/, built with the reference.
-PORT_CANDIDATE := target/port/aicc
+# The candidate: the compiler in compiler/liyanac/, built with the reference.
+PORT_CANDIDATE := target/port/liyanac
 
 port-build:
 	@mkdir -p $(dir $(PORT_CANDIDATE))
-	$(COPY_LIYANA) && "$$liyana" build compiler/aicc/tools/aicc --release -o $(PORT_CANDIDATE)
+	$(COPY_LIYANA) && "$$liyana" build compiler/liyanac/tools/liyanac --release -o $(PORT_CANDIDATE)
 
 port-test:
-	$(COPY_LIYANA) && "$$liyana" test compiler/aicc
+	$(COPY_LIYANA) && "$$liyana" test compiler/liyanac
 
 port-rules-check:
 	$(COPY_LIYANA) && LIYANA="$$liyana" python3 scripts/port/candidate_tests.py \
@@ -271,7 +271,7 @@ port-ledger-check:
 port-status:
 	@python3 scripts/port/ledger.py status
 
-# The tables and the nodes that both compilers share, as Liyana source in compiler/aicc/libs/.
+# The tables and the nodes that both compilers share, as Liyana source in compiler/liyanac/libs/.
 port-tables:
 	$(COPY_LIYANA) && python3 scripts/port/tables.py write --liyana "$$liyana"
 

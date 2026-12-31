@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The rules for the source of the new compiler in compiler/aicc/ (#667).
+"""The rules for the source of the new compiler in compiler/liyanac/ (#667).
 
     candidate.py rules --liyana PATH   formatted, nothing unused, no long function
                                    (`make port-rules-check`)
@@ -32,12 +32,12 @@ MOST_LINES = 150
 # their texts are those of the reference.
 GENERATED = (
     f"{CANDIDATE}/libs/tables/",
-    f"{CANDIDATE}/libs/ast/src/nodes.aic",
-    f"{CANDIDATE}/libs/ast/src/written.aic",
+    f"{CANDIDATE}/libs/ast/src/nodes.liy",
+    f"{CANDIDATE}/libs/ast/src/written.liy",
 )
 STD = "std/"
 # The program may say its own name.
-PROGRAM = "aicc"
+PROGRAM = "liyanac"
 
 
 # ---- Form, unused code and long functions ----

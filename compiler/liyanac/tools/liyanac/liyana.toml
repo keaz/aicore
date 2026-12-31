@@ -1,0 +1,10 @@
+[package]
+name = "liyanac"
+version = "0.1.0"
+main = "src/main.liy"
+
+[dependencies]
+diagnostics = { path = "../../libs/diagnostics" }
+forms = { path = "../../libs/forms" }
+source = { path = "../../libs/source" }
+tables = { path = "../../libs/tables" }

@@ -77,8 +77,8 @@ class Ledger(unittest.TestCase):
     def test_a_file_with_a_partner_keeps_its_entry(self) -> None:
         self.run_tool("set", "src/lexer.rs", "--state", "equal")
         self.assertEqual(self.rows()["src/lexer.rs"], {**LEXER, "state": "equal"})
-        self.assert_wrong("src/lexer.rs: `equal`, but compiler/aicc/libs/lexer is no package")
-        self.put("compiler/aicc/libs/lexer/aic.toml", "")
+        self.assert_wrong("src/lexer.rs: `equal`, but compiler/liyanac/libs/lexer is no package")
+        self.put("compiler/liyanac/libs/lexer/liyana.toml", "")
         self.assertEqual(self.run_tool("check")[0], 0)
         self.run_tool("set", "src/lexer.rs", "--state", "removed")
         self.assert_wrong("says `removed`, but the file is there")

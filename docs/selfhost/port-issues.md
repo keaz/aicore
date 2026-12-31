@@ -29,7 +29,7 @@ Three gaps of the language are known before the work starts:
 ## Words Of This File
 
 - **Reference:** the Rust compiler, `liyana`.
-- **Candidate:** the new compiler in AICore. Its proposed place is `compiler/aicc/`, and its program is `aicc` until it becomes `liyana` (SELF-T36).
+- **Candidate:** the new compiler in AICore. Its proposed place is `compiler/liyanac/`, and its program is `liyanac` until it becomes `liyana` (SELF-T36).
 - **Corpus:** all inputs of the comparison (SELF-T2).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal. An issue adds pairs. No change removes a pair without a reason in the commit message.
@@ -80,7 +80,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 **Scope.**
 
 - A new record, `docs/selfhost/port-plan.md`, that completes `port-decision.md` and does not change its decision.
-- The place `compiler/aicc/` and the program name `aicc`. The frozen compiler stays in `compiler/aic/` until SELF-T13.
+- The place `compiler/liyanac/` and the program name `liyanac`. The frozen compiler stays in `compiler/aic/` until SELF-T13.
 - The owner decides when each phase can start: now, or after the tag `v1.0.0`. The record names the decision and its date.
 - A number for each gate: time and peak memory of the candidate divided by those of the reference. Proposed: at most 3.0 for S1 (decided), 2.0 for S2 to S4, and 1.5 for the default in S5.
 - The six rules of this file, and the form of the evidence in an issue.
@@ -174,7 +174,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 **Scope.**
 
 - `docs/selfhost/port-ledger.json`: each tracked file under `src/` has a state (`not-started`, `in-work`, `equal`, `removed`, `stays-in-rust`), the package of the candidate, and the issue. `make port-ledger-check` fails for a file without an entry. It replaces `docs/selfhost/rust-reference-retirement.v1.json` when SELF-T13 removes the old gates.
-- A hidden command of the reference writes the tables as JSON. `scripts/port/tables.py` writes AICore source from it into `compiler/aicc/libs/tables/`. `make ci` fails when the generated files are old.
+- A hidden command of the reference writes the tables as JSON. `scripts/port/tables.py` writes AICore source from it into `compiler/liyanac/libs/tables/`. `make ci` fails when the generated files are old.
 - A short report: lines of Rust in each state, and the share of the ratchet list.
 
 **Acceptance criteria.**
@@ -238,9 +238,9 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Scope.**
 
-- `compiler/aicc/` as a workspace: `libs/source`, `libs/diagnostics`, `libs/json_text`, `libs/tables` (SELF-T5) and `tools/aicc`.
-- `aicc` has `--version` and refuses each other command with one fixed diagnostic.
-- `make port-build` builds `aicc` with the reference, and `make port-test` runs `liyana test` for each package. Both are parts of `make ci`.
+- `compiler/liyanac/` as a workspace: `libs/source`, `libs/diagnostics`, `libs/json_text`, `libs/tables` (SELF-T5) and `tools/liyanac`.
+- `liyanac` has `--version` and refuses each other command with one fixed diagnostic.
+- `make port-build` builds `liyanac` with the reference, and `make port-test` runs `liyana test` for each package. Both are parts of `make ci`.
 - Rules that CI checks for all sources of the candidate: `liyana fmt --check`, `liyana check --warn-unused` without a finding, no function with more than a fixed number of lines (proposed: 150), and `make port-names-check`: no text of the candidate names a file, a function or a package of the repository.
 - `libs/json_text` writes numbers, texts and nested values as `serde_json` does, in the short and in the long form.
 - `libs/diagnostics` writes a diagnostic as text and as JSON as `src/diagnostics.rs` does.
@@ -251,7 +251,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 - [ ] A test gives 500 JSON values (texts with all escapes, numbers at the limits, floats, deep values) to `serde_json` and to `libs/json_text`, and the bytes are equal.
 - [ ] A test compares 50 diagnostics of the reference with the output of `libs/diagnostics`, as text and as JSON.
 - [ ] A source of the candidate that breaks one of the rules makes `make ci` fail. A test proves each rule.
-- [ ] A build of `aicc` after a change of one file needs less than 30 seconds (`make cached-builds` has the case).
+- [ ] A build of `liyanac` after a change of one file needs less than 30 seconds (`make cached-builds` has the case).
 
 **Out of scope.** Lexer and parser.
 
@@ -265,12 +265,12 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Problem.** The first part of the port. Rust source: `src/lexer.rs` and `src/lexer/` (2,757 lines).
 
-**Scope.** `compiler/aicc/libs/lexer`, with all tokens, literals of all bases and widths, f-strings, comments, and all lexer errors (`E0001` to `E0003` and the others of the lexer). The command `aicc tokens`.
+**Scope.** `compiler/liyanac/libs/lexer`, with all tokens, literals of all bases and widths, f-strings, comments, and all lexer errors (`E0001` to `E0003` and the others of the lexer). The command `liyanac tokens`.
 
 **Acceptance criteria.**
 
 - [ ] `tokens` is equal for all entries of the corpus, also for those with errors. The pairs are on the ratchet list.
-- [ ] The files of `tests/fuzz/corpus` and `tests/fuzz/regressions` are equal too, and no input ends `aicc` with a panic.
+- [ ] The files of `tests/fuzz/corpus` and `tests/fuzz/regressions` are equal too, and no input ends `liyanac` with a panic.
 - [ ] Time and memory ratio for the whole corpus are in the issue.
 - [ ] The unit tests of `src/lexer.rs` exist as tests of the package, and `liyana test` runs them.
 - [ ] The ledger says `equal` for the files of the lexer.
@@ -281,7 +281,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Problem.** Rust source: `src/ast.rs`, `src/ast_types.rs` (2,013 lines). The JSON of the tree comes from `serde`, so the order and the names of the fields are a part of the form.
 
-**Scope.** `compiler/aicc/libs/ast` with all nodes, and a writer for the JSON of each node. The writer is generated from a description of the nodes, or written by hand, but one test proves that no node and no field is missing.
+**Scope.** `compiler/liyanac/libs/ast` with all nodes, and a writer for the JSON of each node. The writer is generated from a description of the nodes, or written by hand, but one test proves that no node and no field is missing.
 
 **Acceptance criteria.**
 
@@ -295,7 +295,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Problem.** Rust source: `src/parser.rs` and `src/parser/` (15,548 lines). The parser also continues after an error, limits the depth of the source, and proposes corrections for forms of other languages (#552).
 
-**Scope.** `compiler/aicc/libs/parser` and the command `aicc syntax`. All items, statements, expressions, patterns, types, attributes and contracts. The same recovery after an error, the same limits of depth (`src/parser/levels.rs`), the same help texts and fixes.
+**Scope.** `compiler/liyanac/libs/parser` and the command `liyanac syntax`. All items, statements, expressions, patterns, types, attributes and contracts. The same recovery after an error, the same limits of depth (`src/parser/levels.rs`), the same help texts and fixes.
 
 **Acceptance criteria.**
 
@@ -303,7 +303,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 - [ ] The diagnostics of the parser are equal as text and as JSON for all entries with a parse error, with all codes, spans, help texts and fixes.
 - [ ] The cases of `tests/deep_code_tests.rs` give the same result with the candidate.
 - [ ] `docs/grammar.ebnf`: each rule has at least one entry of the corpus. The issue lists the rules that had none, and adds entries.
-- [ ] No input of the fuzz corpus ends `aicc` with a panic or with exit code 70.
+- [ ] No input of the fuzz corpus ends `liyanac` with a panic or with exit code 70.
 
 ### [SELF-T12] The gate of S1: measure, and decide to continue or to stop
 
@@ -313,7 +313,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Scope.**
 
-- Measure `tokens` and `syntax` for the whole corpus and for the five largest files, on Linux and macOS: time, peak memory, and the size of `aicc`.
+- Measure `tokens` and `syntax` for the whole corpus and for the five largest files, on Linux and macOS: time, peak memory, and the size of `liyanac`.
 - For a ratio above the limit, find the cause with a profile, and name the planned change of the compiler or of `std` that corrects it.
 - A record `docs/selfhost/s1-result.md` with the numbers, the list of gaps that S1 found (each with its issue), the number of exceptions, and the decision of the owner: continue, or stop as `port-decision.md` describes.
 
@@ -353,13 +353,13 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Problem.** Rust source: `src/package_loader.rs`, `src/project.rs`, `src/project_root.rs`, `src/resolver.rs`, `src/std_policy.rs`, `src/std_names.rs`, `src/type_names.rs` and the parts of `src/driver.rs` that load a program (about 7,700 lines). Without them, the candidate can read only one file.
 
-**Scope.** Find the root of a project, read `aic.toml` and `aic.lock`, load the packages of a program from folders and from the cache of git packages (the fetch is SELF-T28), load `std`, resolve imports and names, apply the visibility rules and the rules of `std_policy`. The command `aicc check` with the diagnostics of these parts, and the form "resolved modules and names" of SELF-T4.
+**Scope.** Find the root of a project, read `aic.toml` and `aic.lock`, load the packages of a program from folders and from the cache of git packages (the fetch is SELF-T28), load `std`, resolve imports and names, apply the visibility rules and the rules of `std_policy`. The command `liyanac check` with the diagnostics of these parts, and the form "resolved modules and names" of SELF-T4.
 
 **Acceptance criteria.**
 
 - [ ] The form "resolved modules and names" is equal for all entries of the corpus.
 - [ ] All diagnostics of these parts (the `E21xx` codes, and the codes for imports and visibility) are equal for the entries that have them.
-- [ ] `std` is embedded in `aicc` in the same way as in `liyana`, and `AIC_STD_ROOT` has the same effect.
+- [ ] `std` is embedded in `liyanac` in the same way as in `liyana`, and `AIC_STD_ROOT` has the same effect.
 - [ ] A workspace and a package with a git dependency in the cache are entries of the corpus and are equal.
 
 ### [SELF-T15] Type check 1: declarations, generics, traits and associated types
@@ -454,7 +454,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Problem.** Rust source: `src/ir.rs`, `src/ir_builder.rs`, `src/ir_builder/`, `src/template_lowering.rs`, `src/mangle.rs` (about 4,400 lines). After this issue, the candidate does all of `liyana check`.
 
-**Scope.** The intermediate form with its identifiers (`docs/id-allocation.md`), `aicc ir --emit json` and `--emit text`, `ir-migrate`, and the gate.
+**Scope.** The intermediate form with its identifiers (`docs/id-allocation.md`), `liyanac ir --emit json` and `--emit text`, `ir-migrate`, and the gate.
 
 **Acceptance criteria.**
 
@@ -463,7 +463,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 - [ ] `check`, as text and as JSON, with each option that changes the output, is equal for **all** entries of the corpus. The ratchet list has them all.
 - [ ] The list of exceptions has at most 20 entries, each with an issue.
 - [ ] Time and memory ratio of `check` are at most the number of SELF-T1 for: the whole corpus, `std`, and the candidate itself.
-- [ ] `aicc check compiler/aicc` reports no error: the candidate accepts its own source.
+- [ ] `liyanac check compiler/liyanac` reports no error: the candidate accepts its own source.
 - [ ] A record `docs/selfhost/s2-result.md` has the numbers.
 
 ---
@@ -483,7 +483,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 **Acceptance criteria.**
 
 - [ ] The LLVM text at `-O0` is equal for all entries of the corpus that use only these parts. The issue names the count.
-- [ ] A program that adds two numbers builds with `aicc`, runs, and overflows with the same message and exit code as with `liyana`.
+- [ ] A program that adds two numbers builds with `liyanac`, runs, and overflows with the same message and exit code as with `liyana`.
 - [ ] The order of all functions, types and names in the text does not depend on a hash or on a thread. Two runs are equal.
 
 ### [SELF-T23] Code generation 2: generics, traits, closures, collections and texts
@@ -532,7 +532,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S3. **Depends on:** SELF-T25. **Size:** L.
 
-**Problem.** Rust source: `src/codegen/objects.rs`, `src/codegen/parts.rs`, `src/toolchain.rs`, `src/build_cache.rs`, `src/build.rs`, and the C runtime that `liyana` carries in itself. After this issue, `aicc build` gives a program without the reference.
+**Problem.** Rust source: `src/codegen/objects.rs`, `src/codegen/parts.rs`, `src/toolchain.rs`, `src/build_cache.rs`, `src/build.rs`, and the C runtime that `liyana` carries in itself. After this issue, `liyanac build` gives a program without the reference.
 
 **Scope.** Find and check `clang`, write the C runtime or use the prepared one (#566), compile the parts in parallel, reuse the results of the last build (#574) with the same keys, link with the same arguments, optimization across the runtime. `clang` starts with a list of arguments (#558). The gate.
 
@@ -556,14 +556,14 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Problem.** `liyana` reads its command line with the Rust library `clap`. The help texts, the errors for a wrong option and the exit codes are a contract (`docs/cli-contract.md`, `src/cli_contract.rs`). `std.args` left `std` with #559, so the candidate needs its own reader.
 
-**Scope.** A reader for the command line in `compiler/aicc/libs/cli`, written for the candidate and not for `std`. The five commands with all their options, the environment variables that `liyana` reads, colours and the check for a terminal, `--json` everywhere, the exit codes, and `run` with the exit code of the program (#538).
+**Scope.** A reader for the command line in `compiler/liyanac/libs/cli`, written for the candidate and not for `std`. The five commands with all their options, the environment variables that `liyana` reads, colours and the check for a terminal, `--json` everywhere, the exit codes, and `run` with the exit code of the program (#538).
 
 **Acceptance criteria.**
 
 - [ ] `--help` of the program and of the five commands is equal to the reference.
 - [ ] 200 wrong command lines (unknown option, missing value, two options that exclude each other) give equal output and exit code. The cases are files in `tests/port/cli/`.
-- [ ] `scripts/ci/cli-smoke.sh` passes with `aicc` for these commands.
-- [ ] The cases of `tests/e7_cli_tests.rs` for these commands pass with `aicc`.
+- [ ] `scripts/ci/cli-smoke.sh` passes with `liyanac` for these commands.
+- [ ] The cases of `tests/e7_cli_tests.rs` for these commands pass with `liyanac`.
 
 ### [SELF-T28] Packages: manifest, lock file, git dependencies and language versions
 
@@ -593,7 +593,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 - [ ] `test --json` is equal for all packages of `examples/test/` and for the tests of `std`.
 - [ ] The order of the report does not depend on the number of jobs.
 - [ ] `make std-doc-check` passes with the candidate.
-- [ ] `aicc test` runs all tests of `compiler/aicc/`, with the same results as `liyana test`.
+- [ ] `liyanac test` runs all tests of `compiler/liyanac/`, with the same results as `liyana test`.
 
 ### [SELF-T30] The tests of the repository run with either compiler
 

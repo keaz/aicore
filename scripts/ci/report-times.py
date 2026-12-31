@@ -80,11 +80,11 @@ INPUTS = {
         "benchmarks/speed", "orders.aic", "orders.aic", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
     ),
     "large": Input(
-        "compiler/aicc",
-        "tools/aicc",
-        "tools/aicc/src/main.aic",
-        "`aicc` does not have this command",
-        "`aicc` does not have this command {n}",
+        "compiler/liyanac",
+        "tools/liyanac",
+        "tools/liyanac/src/main.liy",
+        "`liyanac` does not have this command",
+        "`liyanac` does not have this command {n}",
         "unknown_command",
     ),
 }

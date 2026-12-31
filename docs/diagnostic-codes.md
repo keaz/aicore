@@ -22,7 +22,7 @@ Codes that are registered but not reported by the Rust compiler:
   the first compiler in Liyana, which `#672` removed.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1060`, `E1061`, `E1071`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
-- Of the compiler in Liyana: `aicc` reports `E5200` for a command that it does not have
+- Of the compiler in Liyana: `liyanac` reports `E5200` for a command that it does not have
   ([the port](selfhost/README.md)).
 
 ## Subsystem ranges
@@ -362,7 +362,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E5024` | Backstop for an extern function with a non-`C` ABI or no native symbol name; the checker reports `E2120` first. | Use `extern \"C\"` plain signatures and wrapper functions. |
 | `E5025` | `break` reached backend outside loop context. | Ensure `break` is only emitted inside `loop`/`while`. |
 | `E5026` | `continue` reached backend outside loop context. | Ensure `continue` is only emitted inside `loop`/`while`. |
-| `E5200` | `aicc`, the compiler in Liyana, does not have this command. | Use `liyana`. |
+| `E5200` | `liyanac`, the compiler in Liyana, does not have this command. | Use `liyana`. |
 | `E6001` | Deprecated std API usage warning (for example `std.time.now`). | Migrate to replacement API shown in diagnostic help (for example `std.time.now_ms`). |
 | `E6002` | `liyana std-compat --check` detected baseline incompatibility. | Keep compatibility (or deprecate first), then regenerate baseline only for intentional additive API change. |
 | `E6003` | Typed hole (`_`) was accepted and inferred from context. | Replace `_` with the inferred concrete type when finalizing API/contracts. |

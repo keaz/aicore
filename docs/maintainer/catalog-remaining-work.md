@@ -22,7 +22,7 @@ cargo test --locked --test diagnostic_catalog_tests
 - Verification: the catalog test and the full `make ci` passed after the Wave 0 integration
   (all roadmap work up to #463 and #469 merged on `main`).
 - Since #672 there is no mode `selfhost`: its codes are `retired`, except `E1060` and `E1071`
-  (`internal`) and `E5200` (`cli`, from `aicc`).
+  (`internal`) and `E5200` (`cli`, from `liyanac`).
 
 ## 1. Check/build parity gaps (done)
 

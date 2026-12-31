@@ -1,5 +1,0 @@
-# `make port-tables` writes this package. Do not edit it.
-[package]
-name = "tables"
-version = "0.1.0"
-main = "src/keywords.aic"

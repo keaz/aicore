@@ -3986,7 +3986,7 @@ fn verify_intrinsics_std_runtime_bindings_emit_stable_json() {
     assert_eq!(report["issue_count"], 0);
     let files = fs::read_dir("std").expect("read std").filter(|entry| {
         let path = entry.as_ref().expect("an entry of std").path();
-        path.extension().is_some_and(|it| it == "aic")
+        support::corpus::is_source(&path)
     });
     assert_eq!(
         report["files_scanned"].as_u64(),

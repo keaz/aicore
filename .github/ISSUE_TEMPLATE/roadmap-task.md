@@ -25,7 +25,7 @@ Roadmap: #420
 
 ## Two Compilers
 
-Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit (`docs/selfhost/port-plan.md`).
+Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/liyanac/` in the same commit (`docs/selfhost/port-plan.md`).
 
 ## Definition of Done (repository policy, see AGENTS.md)
 

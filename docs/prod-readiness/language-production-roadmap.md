@@ -177,4 +177,4 @@ The language is considered production-ready when:
 
 ## Process
 
-Every child issue follows the workflow and Definition of Done in `AGENTS.md`. Work on the two compilers follows [the plan of the port](../selfhost/port-plan.md#a-change-that-touches-both-compilers): an issue changes the Rust compiler, and its partner in `compiler/aicc/` where the ledger says `equal` ([#563](https://github.com/keaz/aicore/issues/563), [decision](../selfhost/port-decision.md)).
+Every child issue follows the workflow and Definition of Done in `AGENTS.md`. Work on the two compilers follows [the plan of the port](../selfhost/port-plan.md#a-change-that-touches-both-compilers): an issue changes the Rust compiler, and its partner in `compiler/liyanac/` where the ledger says `equal` ([#563](https://github.com/keaz/aicore/issues/563), [decision](../selfhost/port-decision.md)).

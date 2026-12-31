@@ -14,7 +14,7 @@ fn modules(folder: &Path, prefix: &str, found: &mut Vec<String>) {
         let name = format!("{prefix}.{stem}");
         if path.is_dir() {
             modules(&path, &name, found);
-        } else if path.extension().is_some_and(|it| it == "aic") {
+        } else if support::corpus::is_source(&path) {
             found.push(name);
         }
     }

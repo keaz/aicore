@@ -174,7 +174,7 @@ fn collect_aic_files(dir: &Path, out: &mut Vec<PathBuf>) {
             ) {
                 collect_aic_files(&path, out);
             }
-        } else if path.extension().is_some_and(|ext| ext == "aic") {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }

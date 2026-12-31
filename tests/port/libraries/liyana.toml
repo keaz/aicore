@@ -1,0 +1,10 @@
+[package]
+name = "port_libraries"
+version = "0.1.0"
+main = "src/main.liy"
+
+[dependencies]
+ast = { path = "../../../compiler/liyanac/libs/ast" }
+diagnostics = { path = "../../../compiler/liyanac/libs/diagnostics" }
+json_text = { path = "../../../compiler/liyanac/libs/json_text" }
+source = { path = "../../../compiler/liyanac/libs/source" }

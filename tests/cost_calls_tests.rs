@@ -717,7 +717,7 @@ fn the_search_finds_what_joining_until_stable_finds() {
     let mut files: Vec<PathBuf> = fs::read_dir("tests/cost_model/cases")
         .expect("read the cases")
         .map(|entry| entry.expect("a case").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "aic"))
+        .filter(|path| support::corpus::is_source(path))
         .collect();
     files.extend(
         [

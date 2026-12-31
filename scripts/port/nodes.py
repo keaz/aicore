@@ -16,10 +16,10 @@ from typing import NamedTuple
 from corpus import Unusable
 
 SOURCE = Path("src/ast.rs")
-PACKAGE = Path("compiler/aicc/libs/ast")
+PACKAGE = Path("compiler/liyanac/libs/ast")
 HEADER = "// `make port-tables` writes this file from the nodes in `src/ast.rs`. Do not edit.\n"
 
-# Nodes that `serde` does not write from their declaration. `src/values.aic` has them by hand.
+# Nodes that `serde` does not write from their declaration. `src/values.liy` has them by hand.
 BY_HAND = {"Span", "IntPatternValue"}
 SIMPLE = {
     "String": "String",
