@@ -647,7 +647,7 @@ fn resolve_auth_token(
     }
 
     let env_name = registry.token_env.as_deref()?;
-    let Ok(value) = std::env::var(env_name) else {
+    let Ok(value) = settings::var_named_in_file(env_name) else {
         return None;
     };
     let trimmed = value.trim();

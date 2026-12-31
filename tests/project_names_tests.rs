@@ -411,6 +411,33 @@ fn a_setting_works_with_each_name() {
     assert_eq!(run(&[(old, "12"), (new, "11")]), "11\n11\n12\n");
 }
 
+/// The compiler also reads the value of a setting with each name, and not only whether it is
+/// there: `wrong` says that each place is proved.
+#[test]
+fn the_compiler_reads_the_value_of_a_setting_with_each_name() {
+    let place = Place::new();
+    let source = "import std.vec;\n\nfn at(values: Vec[Int], index: Int) -> Int {\n    values[index]\n}\nfn main() -> Int {\n    at([1], 3)\n}\n";
+    place.write("main.aic", source);
+    let error_of = |settings: &[(&str, &str)]| {
+        let mut build = place.command(
+            liyana().as_ref(),
+            "",
+            &["build", "main.aic", "-o", "program"],
+        );
+        ok(build.envs(settings.iter().copied()));
+        let run = place.command(&place.path("program"), "", &[]).output();
+        String::from_utf8_lossy(&run.expect("run the program").stderr).into_owned()
+    };
+    let (new, old) = ("LIYANA_CHECK_PROOFS", "AIC_CHECK_PROOFS");
+    let message = "a proof is wrong";
+    assert!(!error_of(&[(old, "1")]).contains(message));
+    for settings in [vec![(new, "wrong")], vec![(old, "wrong")]] {
+        let error = error_of(&settings);
+        assert!(error.contains(message), "{settings:?}: {error}");
+    }
+    assert!(!error_of(&[(old, "wrong"), (new, "1")]).contains(message));
+}
+
 /// The checkpoints of before are the ones of the project until a folder has the new name.
 #[test]
 fn checkpoints_from_before_stay_in_use() {
