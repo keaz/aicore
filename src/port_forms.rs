@@ -17,7 +17,7 @@ use crate::diagnostics::{attach_line_columns, shown_file, Diagnostic};
 use crate::driver::{has_errors, FrontendOptions, NamedProgram};
 use crate::ir;
 use crate::lexer;
-use crate::package_loader::{check_input, collect_aic_files};
+use crate::package_loader::{check_input, collect_sources};
 use crate::parser;
 use crate::resolver::{FunctionInfo, Resolution, ROOT_MODULE};
 use crate::span::Span;
@@ -83,7 +83,7 @@ fn sources_of(input: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> {
     let mut files = vec![input.to_path_buf()];
     if input.is_dir() {
         files.clear();
-        collect_aic_files(input, &mut files);
+        collect_sources(input, &mut files);
     }
     let read = |file: PathBuf| Ok((file.clone(), fs::read_to_string(file)?));
     files.into_iter().map(read).collect()

@@ -2378,9 +2378,9 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E2105",
             mode: "package",
-            description: "The same module name is declared by more than one source file in the project and that module is imported.",
-            trigger: "Produced by `liyana check main.aic` when two sibling files both declare `module app.dup;` and `main.aic` imports `app.dup`; needs multiple files. Exercised by `src/package_loader.rs::tests::duplicate_module_is_reported_once_when_imported`.",
-            fix: "Rename or delete one of the duplicate module declarations so each module path is declared by exactly one file.",
+            description: "The same module name is declared by more than one source file in the project and that module is imported. Or a file of the program is there with both endings, such as `app/math.liy` and `app/math.aic`.",
+            trigger: "Produced by `liyana check main.aic` when two sibling files both declare `module app.dup;` and `main.aic` imports `app.dup`; needs multiple files. Exercised by `src/package_loader.rs::tests::duplicate_module_is_reported_once_when_imported` and `tests/source_endings_tests.rs`.",
+            fix: "Rename or delete one of the duplicate module declarations so each module path is declared by exactly one file. Of two files with both endings, delete the one that is out of date.",
         },
         DiagnosticCode {
             code: "E2106",
@@ -2560,9 +2560,9 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E2131",
             mode: "package",
-            description: "The file or the folder that a command got is not there, or it has no program: a folder without `aic.toml` and `src/main.aic`, or a package without the file that `main` names. For `liyana check` and `liyana diag`, a package with other files under `src`, but without `main` and `src/main.aic`, is a library and no error.",
+            description: "The file or the folder that a command got is not there, or it has no program: a folder without `aic.toml` and `src/main.liy`, or a package without the file that `main` names. For `liyana check` and `liyana diag`, a package with other files under `src`, but without `main` and `src/main.liy`, is a library and no error.",
             trigger: "Produced by `liyana check missing.aic`, and by `liyana test missing` or `liyana symbols --project missing`. Exercised by `tests/e7_cli_tests.rs::a_path_that_is_not_there_is_an_error_with_its_name`.",
-            fix: "Correct the path, which is relative to the folder in which `liyana` runs, or `main` in `[package]` of `aic.toml`.",
+            fix: "Correct the path, which is relative to the folder in which `liyana` runs, or `main` in `[package]` of `aic.toml`. When the file is there with the other ending, the help names it.",
         },
         DiagnosticCode {
             code: "E2132",

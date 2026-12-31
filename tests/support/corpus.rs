@@ -445,7 +445,8 @@ fn common_folder(a: &Path, b: &Path) -> PathBuf {
 }
 
 fn is_source(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "aic")
+    let ending = path.extension();
+    ending.is_some_and(|ending| ending == "liy" || ending == "aic")
 }
 
 /// A program or an object file that a build wrote, for tests with a name such as `tool.aic`.

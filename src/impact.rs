@@ -18,7 +18,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::machine_paths::canonical_machine_path;
-use crate::package_loader::{collect_aic_files, resolve_entry_path};
+use crate::package_loader::{collect_sources, resolve_entry_path, ON_DISK};
 use crate::parser;
 use crate::project_root::{find_manifest_root, project_dir};
 use crate::spec_files::is_spec_file;
@@ -460,7 +460,7 @@ impl OtherFiles {
         let mut paths = Vec::new();
         let root = find_manifest_root(input);
         if let Some(root) = &root {
-            collect_aic_files(project_dir(root), &mut paths);
+            collect_sources(project_dir(root), &mut paths);
         }
         let root = root.unwrap_or_default();
         let loaded = loaded_files(front);
@@ -571,8 +571,8 @@ fn unknown_callers(
 /// has no `main` function.
 fn is_library(input: &Path) -> bool {
     let entry = match find_manifest_root(input) {
-        Some(root) => resolve_entry_path(project_dir(&root)).ok(),
-        None => resolve_entry_path(input).ok(),
+        Some(root) => resolve_entry_path(project_dir(&root), &ON_DISK).ok(),
+        None => resolve_entry_path(input, &ON_DISK).ok(),
     };
     let Some(source) = entry.and_then(|entry| fs::read_to_string(entry).ok()) else {
         return true;

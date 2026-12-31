@@ -32,6 +32,7 @@ use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
+use crate::source_files::is_source;
 use crate::telemetry;
 use crate::type_names;
 use crate::typecheck::{self, TypecheckOutput};
@@ -103,7 +104,7 @@ impl FrontendOutput {
             return None;
         };
         let file = error.spans.first().map(|span| Path::new(&span.file));
-        let is_source = file.is_some_and(|file| file.extension().is_some_and(|it| it == "aic"));
+        let is_source = file.is_some_and(is_source);
         let is_of_package = error.code == "E2131" || !is_source;
         let is_alone = self.ast.items.is_empty() && error.is_error();
         (is_alone && is_of_package).then(|| error.clone().into())
@@ -940,7 +941,7 @@ impl NamedProgram {
 
 /// The file where the program at `path` starts.
 fn entry_of(path: &Path) -> anyhow::Result<PathBuf> {
-    match package_loader::resolve_entry_path(path) {
+    match package_loader::resolve_entry_path(path, &ON_DISK) {
         // The load reports the error of the manifest.
         Err(err) if err.is::<DiagnosticError>() => Ok(path.join("aic.toml")),
         entry => entry,

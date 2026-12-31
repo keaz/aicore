@@ -117,11 +117,12 @@ These names stay, because programs read them and people do not:
 
 ### When both are there
 
-- **Two sources for one module**, such as `app/math.aic` and `app/math.liy`: an error that names both files. This includes `src/main.aic` next to `src/main.liy`. Delete the old one, or give one of them another name.
+- **One source with both endings**, such as `app/math.aic` and `app/math.liy`: an error that names both files, when the program uses one of them. This includes `src/main.aic` next to `src/main.liy`, and two files that declare different modules. Delete the old one, or give one of them another name.
+- **One module in two files with different endings**, `app/math.aic` and `src/app/math.liy`: the same error.
 - **Two manifests, workspace files, lock files or registry settings in one folder**: an error that names both files. The search for a project stops at the nearest folder with one of the two names.
 - **`aic` and `liyana` in one `[package]`**: an error.
 - **A variable with both names**: the new name counts, without a message.
-- **Old and new packages in one program**: this works. Each package has its own names. Both endings can also be in one package, for different modules.
+- **Old and new packages in one program**: this works. Each package has its own names. Both endings can also be in one package, for files with different names.
 - **`main = "src/main.aic"` when only `src/main.liy` is there**: an error that shows the line to write. The tools do not guess.
 
 A project with `aic.toml` keeps `aic.lock`, so older versions of the tool can still work in it. `liyana migrate` moves the sources, the manifest and the lock file together.

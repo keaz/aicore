@@ -35,7 +35,7 @@ pub fn sources_of(input: String) -> Result[Vec[SourceFile], FormError]
     };
     let mut paths = [input];
     if is_folder(input) {
-        paths = collect_aic_files(input);
+        paths = collect_sources(input);
     };
     let mut sources = [];
     for path in paths {
@@ -77,8 +77,9 @@ fn source_text(path: String) -> Result[String, FormError] effects { fs } capabil
     }
 }
 
-/// Each `.aic` file below a folder, without hidden files and without `target` and `node_modules`.
-fn collect_aic_files(root: String) -> Vec[String] effects { env, fs } capabilities { env, fs } {
+/// Each source below a folder, without hidden files and without `target` and `node_modules`.
+fn collect_sources(root: String) -> Vec[String] effects { env, fs } capabilities { env, fs } {
+    let endings = ["liy", "aic"];
     let mut found = [];
     let mut visited: Vec[String] = [];
     // The paths that come next, from the last one to the first one.
@@ -86,7 +87,7 @@ fn collect_aic_files(root: String) -> Vec[String] effects { env, fs } capabiliti
     while let Some(next) = vec.last(left) {
         left = vec.pop(left);
         if !is_folder(next) {
-            if path.extension(next) == "aic" {
+            if vec.contains(endings, path.extension(next)) {
                 found = vec.push(found, next);
             };
             continue;

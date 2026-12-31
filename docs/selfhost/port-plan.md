@@ -66,7 +66,7 @@ S1 measures `liyana syntax`, and not `liyana ast --json`. `liyana ast --json` al
 
 ## The Corpus
 
-`tests/port/corpus.json` lists all inputs of the comparison (`#661`): each `.aic` file that git tracks, and each source that a Rust test compiles.
+`tests/port/corpus.json` lists all inputs of the comparison (`#661`): each `.liy` or `.aic` file that git tracks, and each source that a Rust test compiles.
 
 **A test with a new source needs a new corpus.** `make ci` fails and names the command. For the tests of one file it is:
 

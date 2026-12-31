@@ -11050,7 +11050,7 @@ fn a_path_that_is_not_there_is_an_error_with_its_name() {
     }
     assert_eq!(
         message("src"),
-        "there is no program in `src`: it has no `aic.toml` and no `src/main.aic`"
+        "there is no program in `src`: it has no `aic.toml` and no `src/main.liy`"
     );
     let lock = run_aic_in_dir(tempdir().expect("empty").path(), &["lock"]);
     assert_eq!(lock.status.code(), Some(1), "{lock:?}");

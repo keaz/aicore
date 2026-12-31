@@ -42,7 +42,12 @@ VERSION = 1
 NO_TEST = "none"
 MANIFEST = "aic.toml"
 WORKSPACE = "aic.workspace.toml"
-SOURCES = ("*.aic", *(f":(glob)**/{name}" for name in (MANIFEST, WORKSPACE, "aic.lock")))
+# The endings of a source, the present one first.
+ENDINGS = (".liy", ".aic")
+SOURCES = (
+    *(f"*{ending}" for ending in ENDINGS),
+    *(f":(glob)**/{name}" for name in (MANIFEST, WORKSPACE, "aic.lock")),
+)
 # A shorter text can be equal to a file of the repository by chance.
 SHORTEST_COPY = 64
 # These run the tests that `cargo test` ignores, because they need another program.
@@ -470,7 +475,7 @@ def of_json(value: Any) -> bytes | str:
 def new_and_old_files(corpus: Corpus, repository: Repository) -> Iterator[str]:
     """The files of the repository that came or went. An update needs no test for them."""
     for name in sorted(repository.files):
-        if name.endswith(".aic") and name not in corpus.entries:
+        if name.endswith(ENDINGS) and name not in corpus.entries:
             yield f"{name}: this file has no entry"
     for name, entry in corpus.entries.items():
         is_there = name in repository.files or name in repository.folders
@@ -655,7 +660,7 @@ def update(old: Corpus, repository: Repository, folder: Path, ran: Ran) -> Corpu
     """The entries of the tests that ran are new, and all others stay."""
     new = Corpus(old.folder)
     for name in repository.files:
-        if name.endswith(".aic"):
+        if name.endswith(ENDINGS):
             new.entries[name] = tracked(name, repository)
     recorded: set[Origin] = set()
     unknown: set[str] = set()

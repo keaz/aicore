@@ -519,6 +519,38 @@ fn a_repository_without_a_usable_package_is_an_error() {
 }
 
 #[test]
+fn a_package_with_the_new_ending_works() {
+    let place = Place::new();
+    let value = "module http.parts.value;\npub fn value() -> Int {\n    7\n}\n";
+    let main = "module http.main;\nimport http.parts.value;\npub fn value() -> Int {\n    value.value()\n}\n";
+    let manifest = "[package]\nname = \"http\"\n";
+    let files = [
+        ("aic.toml", manifest),
+        ("src/main.liy", main),
+        ("src/http/parts/value.liy", value),
+    ];
+    let (http, _) = place.commit("http", &files, "v0.1.0");
+    let dependency = "http = { git = \"../http\", tag = \"v0.1.0\" }\n";
+    let project = place.project("app", "http", dependency);
+    place.ok("one", &project, &["lock"]);
+    for arguments in [
+        &["check", "."][..],
+        &["check", ".", "--offline"],
+        &["build", "."],
+    ] {
+        place.ok("one", &project, arguments);
+    }
+    assert_eq!(place.ok("one", &project, &["run", "."]), "7\n");
+
+    // A source that is a link can lead out of the package.
+    std::os::unix::fs::symlink("/etc/hosts", Path::new(&http).join("src/more.liy")).expect("link");
+    place.commit("http", &[], "v0.2.0");
+    let project = place.project("app", "http", &dependency.replace("0.1", "0.2"));
+    let text = place.error("one", &project, &["lock"], "E2134");
+    assert!(text.contains("`src/more.liy` is a symbolic link"), "{text}");
+}
+
+#[test]
 fn a_workspace_and_a_folder_in_a_repository_work() {
     let place = Place::new();
     let http = "[package]\nname = \"http\"\n[dependencies]\njson = { path = \"deps/json\" }\n";

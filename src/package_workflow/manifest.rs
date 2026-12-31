@@ -310,7 +310,7 @@ fn parse_manifest_for(
     Ok(Manifest {
         package_name: package_name.unwrap_or_else(|| folder.to_string()),
         version,
-        main: main.unwrap_or_else(|| "src/main.aic".to_string()),
+        main,
         dependencies,
         native,
         metrics,
@@ -772,7 +772,7 @@ mod tests {
 
         let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
         assert_eq!(manifest.package_name, "a = #[1], b");
-        assert_eq!(manifest.main, " x ");
+        assert_eq!(manifest.main.as_deref(), Some(" x "));
         assert!(manifest.warnings.is_empty(), "{:?}", manifest.warnings);
         assert!(value_of(text, "native", "name").is_none());
     }

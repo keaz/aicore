@@ -17,7 +17,7 @@ use crate::diagnostics::{Diagnostic, Lines};
 use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::machine_paths::{canonical_machine_path, canonical_machine_path_buf};
-use crate::package_loader::{source_text, Sources};
+use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{read_manifest, Manifest};
 use crate::parser;
 use crate::program_tests::is_test;
@@ -134,7 +134,7 @@ impl Judge {
         let manifest = read_manifest(&root).ok().flatten()?;
         let (setting, key) = manifest.panic?;
         let root = canonical_machine_path_buf(&root);
-        let main = canonical_machine_path_buf(&root.join(&manifest.main));
+        let main = main_of(&root, &manifest, sources);
         let judge = Self {
             counts_on_invariants: product == Product::Program && has_main(&main, sources),
             root,
@@ -184,7 +184,7 @@ impl Judge {
     ) -> Vec<String> {
         let mut names = BTreeSet::new();
         for (root, manifest) in self.dependencies(front) {
-            let main = canonical_machine_path_buf(&root.join(&manifest.main));
+            let main = main_of(&root, &manifest, sources);
             if !is_strict(&manifest) || !has_main(&main, sources) {
                 continue;
             }
@@ -307,6 +307,11 @@ fn is_strict(manifest: &Manifest) -> bool {
 }
 
 /// Whether the file at `path` has a `main` function.
+fn main_of(root: &Path, manifest: &Manifest, sources: &Sources) -> PathBuf {
+    let main = manifest.main_file(root, |file| is_there(file, sources));
+    canonical_machine_path_buf(&root.join(main))
+}
+
 fn has_main(path: &Path, sources: &Sources) -> bool {
     let shown = path.to_string_lossy();
     let Some(text) = source_text(sources, &shown) else {

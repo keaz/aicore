@@ -13,9 +13,10 @@ use crate::full_check::{complete_check, Steps};
 use crate::machine_paths;
 use crate::package_check::{check_package, packages_of};
 use crate::package_loader::LoadRequest;
-use crate::package_loader::{source_text, Sources};
+use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{collect_project_sources, read_manifest};
 use crate::project_root::find_manifest_root;
+use crate::source_files::{self, is_source, MAIN_FILES};
 use crate::spec_files::is_spec_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use crate::synthesize;
@@ -731,14 +732,21 @@ impl PatchedProject {
     /// The path of a file of the project, on the disk or not.
     fn existing_file(&self, raw: &str) -> Option<PathBuf> {
         let path = machine_paths::canonical_machine_path_buf(&self.root.join(raw));
-        (self.files.contains_key(&path) || path.exists()).then_some(path)
+        self.has_file(&path).then_some(path)
+    }
+
+    fn has_file(&self, path: &Path) -> bool {
+        self.files.contains_key(path) || path.exists()
     }
 
     /// The path of a file that is not there yet.
     fn new_file(&self, raw: &str) -> Result<PathBuf, String> {
         let raw = Path::new(raw);
-        if raw.extension().is_none_or(|extension| extension != "aic") {
-            return Err("create_file requires a `target_file` that ends in `.aic`".to_string());
+        if !is_source(raw) {
+            let [present, former] = source_files::ENDINGS;
+            return Err(format!(
+                "create_file requires a `target_file` that ends in `.{present}`, or in `.{former}`"
+            ));
         }
         let path = machine_paths::canonical_machine_path_buf(&self.root.join(raw));
         let goes_up = raw.components().any(|part| part == Component::ParentDir);
@@ -771,9 +779,10 @@ impl PatchedProject {
         if let Some(symbol) = target.symbol {
             return self.file_of_symbol(target.kinds, symbol);
         }
-        self.existing_file("src/main.aic").ok_or_else(|| {
+        self.default_main_file().ok_or_else(|| {
             let kind = operation.kind();
-            format!("{kind} requires `target_file` when `src/main.aic` is missing")
+            let [present, former] = MAIN_FILES;
+            format!("{kind} requires `target_file` when `{present}` and `{former}` are missing")
         })
     }
 
@@ -827,9 +836,17 @@ impl PatchedProject {
     pub fn main_file(&self) -> anyhow::Result<Option<PathBuf>> {
         let manifest = read_manifest(&self.root).context("failed to read the project manifest")?;
         Ok(match manifest {
-            Some(manifest) => Some(self.root.join(manifest.main)),
-            None => self.existing_file("src/main.aic"),
+            Some(manifest) => {
+                let main = manifest.main_file(&self.root, |file| self.has_file(file));
+                Some(self.root.join(main))
+            }
+            None => self.default_main_file(),
         })
+    }
+
+    fn default_main_file(&self) -> Option<PathBuf> {
+        let mut names = MAIN_FILES.into_iter();
+        names.find_map(|name| self.existing_file(name))
     }
 
     /// Finds the errors that `liyana check` finds for the project with the texts after the last
@@ -977,8 +994,8 @@ impl PatchedProject {
             .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
         for package in packages {
             let has_main = || {
-                let main = machine_paths::canonical_machine_path_buf(&package.join("src/main.aic"));
-                main.exists() || sources.contains_key(&main)
+                let mut names = MAIN_FILES.iter();
+                names.any(|name| is_there(&package.join(name), sources))
             };
             if package.join("aic.toml").exists() || has_main() {
                 check_package(&package, sources, |input| visit(input, true))?;

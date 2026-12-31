@@ -14,6 +14,7 @@ use crate::metrics::MetricsThresholds;
 use crate::package_git::{Failure, GitSource, LockedGit, Request};
 use crate::panic_setting::PanicSetting;
 use crate::project_root::{find_project_root, project_dir};
+use crate::source_files::{self, is_source};
 use crate::span::Span;
 
 pub(crate) mod manifest;
@@ -48,7 +49,8 @@ pub struct DependencyContext {
 pub struct Manifest {
     pub package_name: String,
     pub version: Option<String>,
-    pub main: String,
+    /// `main = "src/start.liy"`. [`Manifest::main_file`] also has the file without this line.
+    pub main: Option<String>,
     pub dependencies: Vec<ManifestDependency>,
     pub native: NativeLinkConfig,
     pub metrics: MetricsThresholds,
@@ -61,6 +63,14 @@ pub struct Manifest {
     pub panic: Option<(PanicSetting, Span)>,
     /// The keys and sections that `liyana` does not know, and a missing `language`.
     pub warnings: Vec<Diagnostic>,
+}
+
+impl Manifest {
+    /// The file of the program, relative to the folder `root` of the package.
+    pub fn main_file(&self, root: &Path, exists: impl Fn(&Path) -> bool) -> &str {
+        let written = self.main.as_deref();
+        written.unwrap_or_else(|| source_files::main_file(root, exists))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,7 +401,10 @@ fn build_workspace_plan(
             members.push(WorkspaceBuildMember {
                 name: node.name.clone(),
                 root: node.root.clone(),
-                main: node.manifest.main.clone(),
+                main: node
+                    .manifest
+                    .main_file(&node.root, Path::exists)
+                    .to_string(),
                 workspace_dependencies: node.workspace_dependencies.clone(),
             });
         }
@@ -1217,7 +1230,7 @@ pub(crate) struct PackageRevision {
 
 pub(crate) fn package_revision(root: &Path) -> anyhow::Result<PackageRevision> {
     checksum_of(root, |name| {
-        name == "aic.toml" || Path::new(name).extension() == Some(OsStr::new("aic"))
+        name == "aic.toml" || is_source(Path::new(name))
     })
 }
 
@@ -1380,7 +1393,7 @@ pub fn is_part_of_package(path: &Path) -> bool {
 }
 
 /// Whether the name begins with a point. A search for sources skips such files and folders,
-/// because a tool or the system wrote them: macOS writes `._main.aic` next to `main.aic` on a
+/// because a tool or the system wrote them: macOS writes `._main.liy` next to `main.liy` on a
 /// drive with exFAT and into a tar archive, and it has no text. A file that the user names is
 /// used all the same, so only a search asks here.
 pub fn is_hidden(path: &Path) -> bool {
@@ -1391,7 +1404,7 @@ pub fn is_hidden(path: &Path) -> bool {
 /// The same as [`is_part_of_package`] for the name of a file or folder that is not on the disk.
 pub(crate) fn is_name_in_package(name: &str) -> bool {
     // See `is_hidden`. No package needs them, and they change without a change of the package.
-    let is_hidden_source = name.starts_with('.') && name.ends_with(".aic");
+    let is_hidden_source = name.starts_with('.') && is_source(Path::new(name));
     let is_of_macos = name.starts_with("._");
     let is_of_tool = matches!(
         name,
@@ -1406,7 +1419,7 @@ pub(crate) fn is_name_in_package(name: &str) -> bool {
     !is_of_tool && !is_hidden_source && !is_of_macos
 }
 
-/// Adds the `.aic` files of the project in the folder `root`, without those that do not belong
+/// Adds the sources of the project in the folder `root`, without those that do not belong
 /// to the package. A folder that does not exist has no files.
 pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if !root.exists() {
@@ -1421,8 +1434,7 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     for entry in entries {
         let path = entry.path();
         let is_dir = path.is_dir();
-        let is_source = is_dir || path.extension() == Some(OsStr::new("aic"));
-        if !is_source || is_hidden(&path) || !is_part_of_package(&path) {
+        if !(is_dir || is_source(&path)) || is_hidden(&path) || !is_part_of_package(&path) {
             continue;
         }
         if is_dir {
@@ -1611,7 +1623,7 @@ http = { path = "deps/http", resolved_version = "1.2.3", source_provenance = "re
             .expect("manifest")
             .expect("manifest present");
         assert_eq!(manifest.package_name, "app");
-        assert_eq!(manifest.main, "src/main.aic");
+        assert_eq!(manifest.main.as_deref(), Some("src/main.aic"));
         assert_eq!(manifest.dependencies.len(), 3);
         let http_dep = manifest
             .dependencies

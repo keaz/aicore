@@ -26,7 +26,7 @@ use crate::ir;
 use crate::lexer::{lex, tokens_in_template, TokenKind};
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
-use crate::package_loader::{resolve_entry_path, Sources};
+use crate::package_loader::{resolve_entry_path, Sources, ON_DISK};
 use crate::parameter_modes::MAX_PROGRAMS;
 use crate::parser::{self, STRUCT_LET_TMP_PREFIX};
 use crate::project_root::{find_project_root, project_dir};
@@ -2052,7 +2052,7 @@ impl Names {
     /// The same entry is chosen for a warm lookup and a new search.
     pub(crate) fn project_entry(file: &Path) -> Option<PathBuf> {
         let root = find_project_root(file);
-        resolve_entry_path(project_dir(&root))
+        resolve_entry_path(project_dir(&root), &ON_DISK)
             .ok()
             .filter(|entry| entry.exists() && *entry != file)
     }

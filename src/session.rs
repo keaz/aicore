@@ -10,6 +10,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions};
 use crate::machine_paths;
 use crate::patch_protocol::{self, PatchDocument, PatchOperation, PatchedProject};
+use crate::source_files::main_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
@@ -958,7 +959,7 @@ fn touched_symbols_for_document(
             None => None,
         };
         let file = (file.or_else(|| symbol.as_ref()?.file.clone()))
-            .unwrap_or_else(|| "src/main.aic".to_string());
+            .unwrap_or_else(|| main_file(project_root, Path::exists).to_string());
         let new_items: Vec<_> = (operation.new_items()?.into_iter())
             .map(|(kind, name)| pending_symbol(kind.as_str(), &name, &file))
             .collect();

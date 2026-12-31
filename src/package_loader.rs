@@ -8,9 +8,12 @@ use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::impl_heads;
 use crate::lexer;
 use crate::machine_paths;
-use crate::package_workflow::{is_hidden, resolve_dependency_context, PackageOptions};
+use crate::package_workflow::{
+    is_hidden, read_manifest, resolve_dependency_context, PackageOptions,
+};
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
+use crate::source_files::{self, is_source, with_other_ending};
 use crate::span::Span;
 use crate::std_policy::help_for_removed_module;
 use crate::toolchain;
@@ -112,35 +115,54 @@ pub fn check_input(input: &Path) -> Result<(), DiagnosticError> {
     let shown = input.to_string_lossy();
     let message = format!("there is no file or folder `{shown}`");
     let error = Diagnostic::error("E2131", message, &shown, Span::new(0, 0));
-    let help = "the path is relative to the folder in which `liyana` runs";
-    Err(match input.is_relative() {
-        true => error.with_help(help).into(),
-        false => error.into(),
-    })
+    let there = with_other_ending(input).filter(|other| other.exists());
+    let help = match there {
+        Some(other) => format!("`{}` is there: name this file", other.display()),
+        None if input.is_relative() => {
+            "the path is relative to the folder in which `liyana` runs".to_string()
+        }
+        None => return Err(error.into()),
+    };
+    Err(error.with_help(help).into())
 }
 
-/// The error for an `input` without the file `entry` of its program.
-fn missing_program(input: &Path, entry: &Path) -> DiagnosticError {
+/// Whether a file is on the disk, or has a text before it is written.
+pub(crate) fn is_there(file: &Path, sources: &Sources) -> bool {
+    file.is_file() || sources.contains_key(&canonical_or_self(file.to_path_buf()))
+}
+
+/// The error for an `input` without the file of its program.
+fn missing_program(input: &Path) -> DiagnosticError {
     if let Err(error) = check_input(input) {
         return error;
     }
-    let manifest = input.join("aic.toml");
-    let main = entry.strip_prefix(input).unwrap_or(entry).display();
-    let (file, message, help) = if manifest.exists() {
-        (
-            manifest.as_path(),
-            format!("the package has no file `{main}`"),
-            "`main` in `[package]` names the file of the program; `src/main.aic` is the default",
-        )
-    } else {
-        (
-            input,
-            format!(
-                "there is no program in `{}`: it has no `aic.toml` and no `{main}`",
-                input.display()
+    let default = source_files::MAIN_FILES[0];
+    let manifest = read_manifest(input).ok().flatten();
+    let (file, message, help) = if let Some(manifest) = manifest {
+        let main = manifest.main.as_deref().unwrap_or(default);
+        let other = with_other_ending(Path::new(main));
+        let other = other.filter(|other| input.join(other).is_file());
+        let help = match other {
+            Some(other) => {
+                let other = machine_paths::normalize_separators_path(&other);
+                format!("`{other}` is there: write `main = \"{other}\"` in `[package]`")
+            }
+            None => format!(
+                "`main` in `[package]` names the file of the program; `{default}` is the default"
             ),
-            "name a file with the ending `.aic`, or start a project with `liyana init`",
-        )
+        };
+        let message = format!("the package has no file `{main}`");
+        (input.join("aic.toml"), message, help)
+    } else {
+        let message = format!(
+            "there is no program in `{}`: it has no `aic.toml` and no `{default}`",
+            input.display()
+        );
+        let help = format!(
+            "name a file with the ending `.{}`, or start a project with `liyana init`",
+            source_files::ENDINGS[0]
+        );
+        (input.to_path_buf(), message, help)
     };
     Diagnostic::error("E2131", message, &file.to_string_lossy(), Span::new(0, 0))
         .with_help(help)
@@ -348,26 +370,59 @@ impl<'a> Loader<'a> {
     fn lookup_module(&mut self, key: &str) -> Option<PathBuf> {
         self.register_candidates(key);
         let path = self.module_index.get(key)?.clone();
-        if let Some(duplicates) = self.duplicate_modules.get(key) {
-            if self.reported_duplicates.insert(key.to_string()) {
-                for (duplicate, span) in duplicates {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E2105",
-                            format!("duplicate module declaration '{}'", key),
-                            &machine_paths::normalize_separators_path(duplicate),
-                            *span,
-                        )
-                        .with_help(format!(
-                            "module '{}' is already declared in {}",
-                            key,
-                            path.display()
-                        )),
-                    );
-                }
-            }
-        }
+        self.report_duplicates(key, &path);
         Some(path)
+    }
+
+    /// Reports E2105 once for the other files that declare the module `key` of `path`.
+    fn report_duplicates(&mut self, key: &str, path: &Path) {
+        let Some(duplicates) = self.duplicate_modules.get(key) else {
+            return;
+        };
+        if !self.reported_duplicates.insert(key.to_string()) {
+            return;
+        }
+        for (duplicate, span) in duplicates {
+            // The visit of `path` has the error about this one.
+            if with_other_ending(path).is_some_and(|other| other == *duplicate) {
+                continue;
+            }
+            let error = Diagnostic::error(
+                "E2105",
+                format!("duplicate module declaration '{key}'"),
+                &machine_paths::normalize_separators_path(duplicate),
+                *span,
+            );
+            let mut help = format!("module '{key}' is already declared in {}", path.display());
+            if path.extension() != duplicate.extension() {
+                help += "; delete the file that is out of date, or give its module another name";
+            }
+            self.diagnostics.push(error.with_help(help));
+        }
+    }
+
+    /// Reports E2105 when `file`, which the program uses, is there with the other ending too.
+    /// One of the two is out of date, and nothing else says which one the program has.
+    fn check_other_ending(&mut self, file: &Path) {
+        let Some(other) = with_other_ending(file).filter(|other| self.has_file(other)) else {
+            return;
+        };
+        // A link can give one file both names.
+        if canonical_or_self(other.clone()) == file {
+            return;
+        }
+        let is_new = file
+            .extension()
+            .is_some_and(|it| it == source_files::ENDINGS[0]);
+        let (new, old) = if is_new {
+            (file, &*other)
+        } else {
+            (&*other, file)
+        };
+        let new = machine_paths::normalize_separators_path(new);
+        let old = machine_paths::normalize_separators_path(old);
+        self.diagnostics
+            .push(source_files::error_of_two(&new, &old));
     }
 
     /// Loads the program. A `for` loop or a range needs `std.iterator`, but most programs
@@ -555,6 +610,7 @@ impl<'a> Loader<'a> {
             return Ok(());
         }
 
+        self.check_other_ending(&canonical);
         self.ensure_parsed(&canonical)?;
         if !is_entry && !self.needs_whole_iterator {
             self.leave_collections_out(&canonical);
@@ -723,9 +779,8 @@ impl<'a> Loader<'a> {
         Ok(None)
     }
 
-    /// Whether a file is on the disk, or has a text before it is written.
     fn has_file(&self, path: &Path) -> bool {
-        path.is_file() || self.sources.contains_key(path)
+        is_there(path, self.sources)
     }
 
     /// The file of a module of `std`.
@@ -770,19 +825,25 @@ impl<'a> Loader<'a> {
         None
     }
 
+    /// The files that `import a.b;` means when they are there. The ones with the present
+    /// ending come first in each folder.
     fn conventional_candidates(&self, path: &[String]) -> Vec<PathBuf> {
-        let rel = format!("{}.aic", path.join("/"));
-        vec![
-            self.project_root.join(&rel),
-            self.project_root.join("src").join(&rel),
-        ]
+        let names = source_files::names_of(&path.join("/"));
+        let folders = [self.project_root.clone(), self.project_root.join("src")];
+        let files = folders
+            .iter()
+            .flat_map(|folder| names.iter().map(|name| folder.join(name)));
+        files.collect()
     }
 
-    /// Resolves `import a.b;` to `a/b.aic` or `src/a/b.aic` under the project
+    /// Resolves `import a.b;` to `a/b.liy` or `src/a/b.liy` under the project
     /// root without scanning the project, when that file declares `module a.b;`.
+    /// Another one of these files with the same module and the other ending is an error.
     fn conventional_module_file(&mut self, path: &[String]) -> Option<PathBuf> {
+        let mut found: Option<PathBuf> = None;
         for candidate in self.conventional_candidates(path) {
-            if !self.has_file(&candidate) {
+            let has_ending_of = |found: &PathBuf| found.extension() == candidate.extension();
+            if found.as_ref().is_some_and(has_ending_of) || !self.has_file(&candidate) {
                 continue;
             }
             let canonical = canonical_or_self(candidate);
@@ -798,10 +859,13 @@ impl<'a> Loader<'a> {
                 .map(|module| module.span);
             if let Some(span) = declared {
                 self.register_module(path, &canonical, span);
-                return Some(canonical);
+                found.get_or_insert(canonical);
             }
         }
-        None
+        if let Some(found) = &found {
+            self.report_duplicates(&path.join("."), found);
+        }
+        found
     }
 
     fn is_under_std_root(file: &Path) -> bool {
@@ -853,27 +917,29 @@ impl<'a> Loader<'a> {
 
 /// The file that a program starts with: `input` itself, or the main file of
 /// the project in that folder.
-pub(crate) fn resolve_entry_path(input: &Path) -> anyhow::Result<PathBuf> {
-    if input.is_dir() {
-        if let Some(manifest) = crate::package_workflow::read_manifest(input)? {
-            return Ok(input.join(manifest.main));
-        }
-        return Ok(input.join("src/main.aic"));
+pub(crate) fn resolve_entry_path(input: &Path, sources: &Sources) -> anyhow::Result<PathBuf> {
+    if !input.is_dir() {
+        return Ok(input.to_path_buf());
     }
-    Ok(input.to_path_buf())
+    let exists = |file: &Path| is_there(file, sources);
+    let manifest = read_manifest(input)?;
+    Ok(input.join(match &manifest {
+        Some(manifest) => manifest.main_file(input, exists),
+        None => source_files::main_file(input, exists),
+    }))
 }
 
-/// Recursively collects `.aic` files under `root` for module indexing.
+/// Recursively collects the sources under `root` for module indexing.
 ///
 /// Hidden files and directories (`.git`, `.aic-cache`, ...), `target` and `node_modules`
 /// are skipped. Unreadable directories are skipped instead of failing the load,
 /// and symlinked directories are visited at most once so link cycles terminate.
-pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_sources(root: &Path, out: &mut Vec<PathBuf>) {
     let mut visited_dirs = BTreeSet::new();
-    collect_aic_files_inner(root, out, &mut visited_dirs);
+    collect_sources_inner(root, out, &mut visited_dirs);
 }
 
-fn collect_aic_files_inner(
+fn collect_sources_inner(
     root: &Path,
     out: &mut Vec<PathBuf>,
     visited_dirs: &mut BTreeSet<PathBuf>,
@@ -897,11 +963,11 @@ fn collect_aic_files_inner(
             if matches!(entry.file_name().to_str(), Some("target" | "node_modules")) {
                 continue;
             }
-            collect_aic_files_inner(&path, out, visited_dirs);
+            collect_sources_inner(&path, out, visited_dirs);
             continue;
         }
 
-        if path.extension().and_then(|e| e.to_str()) == Some("aic") {
+        if is_source(&path) {
             out.push(path);
         }
     }
@@ -929,7 +995,7 @@ fn package_names(
     let project_root = canonical_or_self(project_root.to_path_buf());
     let mut used: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut name_for = |root: &Path| -> String {
-        let name = crate::package_workflow::read_manifest(root)
+        let name = read_manifest(root)
             .ok()
             .flatten()
             .map(|manifest| manifest.package_name)
@@ -1220,6 +1286,7 @@ mod tests {
 
     use crate::package_workflow::generate_and_write_lockfile;
 
+    use super::{canonical_or_self, load_entry_with_sources};
     use super::{load_entry, load_entry_with_options, LoadOptions, COLLECTIONS, ITERATOR_MODULE};
 
     #[test]
@@ -1829,6 +1896,31 @@ main = "src/math.aic"
             diag.spans[0].file.ends_with("dup_b.aic"),
             "duplicate should point at the later declaration: {diag:#?}"
         );
+    }
+
+    #[test]
+    fn a_file_that_is_not_saved_counts_with_both_endings() {
+        let dir = tempdir().expect("tempdir");
+        let root = canonical_or_self(dir.path().to_path_buf());
+        fs::create_dir_all(root.join("src/app")).expect("make the folders");
+        let main = "module app.main;\nimport app.util;\nfn main() -> Int { util.one() }\n";
+        let util = "module app.util;\npub fn one() -> Int { 1 }\n";
+        fs::write(root.join("src/app/util.aic"), util).expect("write a module");
+        let load = |open: &[(&str, &str)]| {
+            let open = open.iter();
+            let open = open.map(|(name, text)| (root.join(name), text.to_string()));
+            load_entry_with_sources(&root, LoadOptions::default(), &open.collect()).expect("load")
+        };
+
+        let loaded = load(&[("src/main.liy", main)]);
+        assert_eq!(codes(&loaded), [""; 0], "{:#?}", loaded.diagnostics);
+        assert!(loaded.module_files["app.util"].ends_with("src/app/util.aic"));
+
+        let loaded = load(&[("src/main.liy", main), ("src/app/util.liy", util)]);
+        assert_eq!(codes(&loaded), ["E2105"], "{:#?}", loaded.diagnostics);
+        let error = &loaded.diagnostics[0];
+        assert!(error.message.contains("src/app/util.liy`"), "{error:#?}");
+        assert!(error.message.contains("src/app/util.aic`"), "{error:#?}");
     }
 
     #[test]

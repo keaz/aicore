@@ -137,7 +137,7 @@ A name that stands for more than one declaration of a file is a conflict, which 
 
 ### The file of an operation
 
-Each operation can have a `target_file`, relative to the project. Without it, the file is the one that has the named symbol (`after_symbol`, `symbol`, `target_function` or `target_struct`), also in `tests`. When more than one file has the symbol, the conflict lists them. An operation that names no symbol changes `src/main.aic`.
+Each operation can have a `target_file`, relative to the project. Without it, the file is the one that has the named symbol (`after_symbol`, `symbol`, `target_function` or `target_struct`), also in `tests`. When more than one file has the symbol, the conflict lists them. An operation that names no symbol changes the main file, `src/main.liy` or `src/main.aic`.
 
 An operation sees the changes of the operations before it: it can name a file, a function or an arm that an earlier operation of the document added.
 
@@ -171,7 +171,7 @@ An anchor can be an item that the same document added before. What goes after `f
 Required fields:
 
 - `kind: "create_file"`
-- `target_file`: a path in the project that ends in `.aic`. The file must not exist. Missing folders are created.
+- `target_file`: a path in the project that ends in `.liy`, or in `.aic`. The file must not exist. Missing folders are created.
 - `content`: the text of the file, which can be only the `module` line. The file gets [the layout of `liyana fmt`](#the-layout-of-the-new-text)
 
 Example:
@@ -399,7 +399,7 @@ Required fields:
 
 Optional fields:
 
-- `target_file`. An operation with `import` and without a file changes `src/main.aic`
+- `target_file`. An operation with `import` and without a file changes the main file, `src/main.liy` or `src/main.aic`
 
 Attributes and the `///` comment go with the item. An ordinary `//` comment above it stays, because it can be about more than one item. One empty line is left between the items around it.
 

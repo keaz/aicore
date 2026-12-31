@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics::Diagnostic;
 use crate::machine_paths::{canonical_machine_path, canonical_machine_path_buf};
-use crate::package_loader::{collect_aic_files, resolve_entry_path, source_text, Sources};
+use crate::package_loader::{collect_sources, is_there, resolve_entry_path, source_text, Sources};
 use crate::package_workflow::{read_manifest, workspace_build_plan};
 use crate::parser;
+use crate::source_files::MAIN_FILES;
 use crate::spec_files::is_spec_file;
 
 /// The folders of the packages that `liyana check` checks for the folder `root`: the members of a
@@ -50,13 +51,18 @@ pub fn check_package_entries(
         return check(root, true).map(drop);
     };
     let mut checked = BTreeSet::new();
-    let main = resolve_entry_path(root)?;
+    let main = resolve_entry_path(root, sources)?;
     let mut files = match manifest {
         Some(_) => files_of_package(root, sources),
         None => Vec::new(),
     };
-    let has_main = main.exists() || sources.contains_key(&canonical_machine_path_buf(&main));
-    let is_library = main == root.join("src/main.aic") && !has_main && !files.is_empty();
+    // A manifest can also name a default file that is not there. When the file is there with
+    // the other ending, the check of the folder says so.
+    let is_default = MAIN_FILES.iter().any(|name| main == root.join(name));
+    let has_main = MAIN_FILES
+        .iter()
+        .any(|name| is_there(&root.join(name), sources));
+    let is_library = is_default && !has_main && !files.is_empty();
     if !is_library {
         checked.insert(canonical_machine_path(&main));
         let last = files.iter().all(|file| file == &main);
@@ -77,7 +83,7 @@ pub fn check_package_entries(
 fn files_of_package(root: &Path, sources: &Sources) -> Vec<PathBuf> {
     let src = root.join("src");
     let mut files = Vec::new();
-    collect_aic_files(&src, &mut files);
+    collect_sources(&src, &mut files);
     let canonical = canonical_machine_path_buf(&src);
     let new = sources.keys().filter(|file| !file.exists());
     files.extend(new.filter_map(|file| Some(src.join(file.strip_prefix(&canonical).ok()?))));

@@ -86,6 +86,7 @@ use liyana::sarif::diagnostics_to_sarif;
 use liyana::scaffold;
 use liyana::semantic_diff;
 use liyana::session;
+use liyana::source_files::main_file_here;
 use liyana::std_policy::{
     collect_std_api_snapshot, compare_snapshots, default_std_root, StdApiSnapshot,
     CHANGES_SCHEMA_VERSION, MODES_SCHEMA_VERSION, VISIBILITY_SCHEMA_VERSION,
@@ -215,7 +216,7 @@ enum Command {
         max_errors: usize,
     },
     Ast {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(long, required = true)]
         json: bool,
@@ -224,7 +225,7 @@ enum Command {
     },
     Impact {
         function: String,
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(long)]
         offline: bool,
@@ -390,7 +391,7 @@ enum Command {
         timeout: u64,
     },
     Metrics {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(long)]
         check: bool,
@@ -425,7 +426,7 @@ enum Command {
         json: bool,
     },
     Fmt {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(long)]
         check: bool,
@@ -443,7 +444,7 @@ enum Command {
     #[command(hide = true)]
     Names(FormArgs),
     Ir {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(long, value_enum, default_value = "json")]
         emit: EmitKind,
@@ -476,7 +477,7 @@ enum Command {
         command: PkgCommand,
     },
     Build {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -516,7 +517,7 @@ enum Command {
         compiler_mode: Option<ReferenceCompiler>,
     },
     Doc {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value_os_t = main_file_here())]
         input: PathBuf,
         #[arg(short, long, default_value = "docs/api")]
         output: PathBuf,
@@ -723,7 +724,7 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct RunArgs {
-    #[arg(default_value = "src/main.aic")]
+    #[arg(default_value_os_t = main_file_here())]
     input: PathBuf,
     #[arg(long)]
     offline: bool,
@@ -786,7 +787,7 @@ impl LevelArgs {
 
 #[derive(Args)]
 struct FormArgs {
-    #[arg(default_value = "src/main.aic")]
+    #[arg(default_value_os_t = main_file_here())]
     input: PathBuf,
 }
 

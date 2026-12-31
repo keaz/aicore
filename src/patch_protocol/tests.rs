@@ -670,7 +670,7 @@ fn a_new_file_must_be_free_and_in_the_project() {
     let create = |file: &str| json!({ "kind": "create_file", "target_file": file, "content": "" });
     for (file, part) in [
         (MAIN, "exists already"),
-        ("src/notes.txt", "ends in `.aic`"),
+        ("src/notes.txt", "ends in `.liy`, or in `.aic`"),
         ("../other.aic", "not in the project"),
         ("src/new/../../../other.aic", "not in the project"),
         ("src/main.aic/x.aic", "is a file"),

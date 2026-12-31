@@ -21,7 +21,7 @@ use crate::driver::{
 };
 use crate::machine_paths;
 use crate::package_check::check_package_entries;
-use crate::package_loader::{LoadRequest, SyntaxCache, ON_DISK};
+use crate::package_loader::{resolve_entry_path, LoadRequest, SyntaxCache, ON_DISK};
 use crate::package_workflow::{
     find_workspace_root, lockfile_path, native_link_config, package_revision,
     resolve_with_checksums, workspace_manifest_path, NativeLinkConfig, PackageOptions,
@@ -29,6 +29,7 @@ use crate::package_workflow::{
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::session;
+use crate::source_files::is_source;
 use crate::unused_analysis::unused_variables;
 use crate::work_dir::WorkDir;
 
@@ -799,14 +800,14 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
     let project_root = canonical_or_self(find_project_root(input));
     // A caller may explicitly name a source that package discovery skips.
     // If even the entry is outside the checksum, a hit cannot be validated.
-    let Ok(entry) = crate::package_loader::resolve_entry_path(&canonical_input) else {
+    let Ok(entry) = resolve_entry_path(&canonical_input, &ON_DISK) else {
         return Ok(String::new());
     };
     let entry = canonical_or_self(entry);
     let Ok(relative) = entry.strip_prefix(&project_root) else {
         return Ok(String::new());
     };
-    if entry.extension().is_none_or(|ext| ext != "aic")
+    if !is_source(&entry)
         || relative
             .ancestors()
             .filter(|path| !path.as_os_str().is_empty())

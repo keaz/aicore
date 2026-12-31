@@ -94,6 +94,7 @@ pub mod scaffold;
 pub mod self_type;
 pub mod semantic_diff;
 pub mod session;
+pub mod source_files;
 pub mod span;
 pub mod spec_files;
 mod std_names;

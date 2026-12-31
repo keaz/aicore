@@ -35,7 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 import corpus as corpora
-from corpus import MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
+from corpus import ENDINGS, MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
 
 # The commands that can be compared, as they are in the lists. Each one gets an input of the
 # entry as its last argument, and must not write into the folder of the entry.
@@ -239,15 +239,16 @@ def inputs_of(files: Iterable[str], text: Any) -> list[str]:
     """What a compiler gets for an entry with these files, below its folder.
 
     That is its package, or each one when it has more. A package without a program and a folder
-    without `main.aic` have no file where a compiler starts, so each source is an input.
+    without `main.liy` have no file where a compiler starts, so each source is an input.
     `text` gives the text of a file.
     """
     files = sorted(files)
-    sources = [file for file in files if file.endswith(".aic")]
+    sources = [file for file in files if file.endswith(ENDINGS)]
     packages = {str(PurePosixPath(it).parent) for it in files if PurePosixPath(it).name == MANIFEST}
     found = ["."] if WORKSPACE in files else []
     if not packages:
-        main = [file for file in ("main.aic", "src/main.aic") if file in files]
+        names = [f"{stem}{ending}" for stem in ("main", "src/main") for ending in ENDINGS]
+        main = [file for file in names if file in files]
         return found + (main[:1] or sources)
     of_package: dict[str, list[str]] = {folder: [] for folder in packages}
     for source in sources:
@@ -257,18 +258,20 @@ def inputs_of(files: Iterable[str], text: Any) -> list[str]:
     for folder, own in sorted(of_package.items()):
         if folder not in found:
             found.append(folder)
-        if main_of(text(str(PurePosixPath(folder) / MANIFEST)), folder) not in own:
+        if not set(mains_of(text(str(PurePosixPath(folder) / MANIFEST)), folder)) & set(own):
             found += own
     return found
 
 
-def main_of(manifest: bytes, folder: str) -> str:
+def mains_of(manifest: bytes, folder: str) -> list[str]:
+    """The file that the manifest names, or both names that it can have without this line."""
     try:
-        main = tomllib.loads(manifest.decode()).get("package", {}).get("main", "src/main.aic")
-        return str(PurePosixPath(folder) / main)
+        main = tomllib.loads(manifest.decode()).get("package", {}).get("main")
+        names = [f"src/main{ending}" for ending in ENDINGS] if main is None else [main]
+        return [str(PurePosixPath(folder) / name) for name in names]
     except (ValueError, AttributeError, TypeError):
         # The compiler reports the error of the manifest.
-        return ""
+        return []
 
 
 class Inputs:
