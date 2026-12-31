@@ -18,6 +18,6 @@
     }
   ],
   "notes": [
-    "add `import std.testing;` to src/main.aic, so that `aic check` knows `assert`"
+    "add `import std.testing;` to src/main.aic, so that `liyana check` knows `assert`"
   ]
 }

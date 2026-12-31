@@ -506,7 +506,7 @@
           }
         }
       },
-      "description": "The changed functions that ran in both versions, as `aic diff --behavior` does it."
+      "description": "The changed functions that ran in both versions, as `liyana diff --behavior` does it."
     },
     "changes": {
       "type": "array",
@@ -542,7 +542,7 @@
         },
         "additionalProperties": false
       },
-      "description": "The changes that `aic diff --semantic` finds."
+      "description": "The changes that `liyana diff --semantic` finds."
     },
     "rules": {
       "type": "object",

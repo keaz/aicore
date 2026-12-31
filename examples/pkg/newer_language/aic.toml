@@ -1,4 +1,4 @@
-# `aic check examples/pkg/newer_language` says that this `aic` does not know the language
+# `liyana check examples/pkg/newer_language` says that this `liyana` does not know the language
 # (E2135). It is the only error, also when a newer language has other lines here.
 [package]
 name = "newer_language"

@@ -4,8 +4,8 @@ usage: python3 check_costs_of_patch.py <aic> <project> <patch.json>...
 
 The project itself does not change. After each patch the copy has to compile and its tests
 have to pass. Then two comparisons with the project as it is look for what a green build does
-not show: `aic diff --semantic` for a promise such as `#[no_alloc]` that is gone, and
-`aic diff --ownership` for a function that costs more. The script reads only the fields of
+not show: `liyana diff --semantic` for a promise such as `#[no_alloc]` that is gone, and
+`liyana diff --ownership` for a function that costs more. The script reads only the fields of
 the answers, never their texts.
 
 The exit code is 1 when the last patch leaves something of this.

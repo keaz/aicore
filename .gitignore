@@ -1,9 +1,9 @@
 /target
-# `aic build` of a workspace writes its libraries there.
+# `liyana build` of a workspace writes its libraries there.
 /examples/**/target/
 /compiler/aicc/**/target/
 
-# Artefacts written by `aic build`, `aic test`, `aic testgen` and the
+# Artefacts written by `liyana build`, `liyana test`, `liyana testgen` and the
 # example/self-host scripts. Compilers before issue 542 also wrote
 # `build.json`, `test_results.json` and `.aic-replay/`.
 build.json

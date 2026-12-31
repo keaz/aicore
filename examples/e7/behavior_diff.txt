@@ -9,4 +9,4 @@ behavior: 4 changed functions compared, 2 not compared, 1 unchanged
     contract: only the new version accepts 30 calls, the first for `total = 0` and `people = 0`
   examples/e7/behavior_diff_v2.aic:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
   examples/e7/behavior_diff_v2.aic:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
-note: a change of the contract does not count for `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`
+note: a change of the contract does not count for `--fail-on-difference`; use `liyana diff --semantic --fail-on-breaking`

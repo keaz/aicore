@@ -26,13 +26,13 @@
         {
           "step_id": "01.3",
           "action": "run_command",
-          "command": "aic check examples/e5/hello_int.aic",
+          "command": "liyana check examples/e5/hello_int.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "01.4",
           "action": "run_command",
-          "command": "aic run examples/e5/hello_int.aic",
+          "command": "liyana run examples/e5/hello_int.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -68,13 +68,13 @@
         {
           "step_id": "02.3",
           "action": "run_command",
-          "command": "aic check examples/core/mut_vec.aic",
+          "command": "liyana check examples/core/mut_vec.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "02.4",
           "action": "run_command",
-          "command": "aic run examples/core/mut_vec.aic",
+          "command": "liyana run examples/core/mut_vec.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "2"
@@ -110,13 +110,13 @@
         {
           "step_id": "03.3",
           "action": "run_command",
-          "command": "aic check examples/core/async_ping.aic",
+          "command": "liyana check examples/core/async_ping.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "03.4",
           "action": "run_command",
-          "command": "aic run examples/core/async_ping.aic",
+          "command": "liyana run examples/core/async_ping.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -152,13 +152,13 @@
         {
           "step_id": "04.3",
           "action": "run_command",
-          "command": "aic check examples/core/loop_control.aic",
+          "command": "liyana check examples/core/loop_control.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "04.4",
           "action": "run_command",
-          "command": "aic run examples/core/loop_control.aic",
+          "command": "liyana run examples/core/loop_control.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -194,13 +194,13 @@
         {
           "step_id": "05.3",
           "action": "run_command",
-          "command": "aic check examples/e5/enum_match.aic",
+          "command": "liyana check examples/e5/enum_match.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "05.4",
           "action": "run_command",
-          "command": "aic run examples/e5/enum_match.aic",
+          "command": "liyana run examples/e5/enum_match.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -236,13 +236,13 @@
         {
           "step_id": "06.3",
           "action": "run_command",
-          "command": "aic check examples/e5/generic_pair.aic",
+          "command": "liyana check examples/e5/generic_pair.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "06.4",
           "action": "run_command",
-          "command": "aic run examples/e5/generic_pair.aic",
+          "command": "liyana run examples/e5/generic_pair.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -278,13 +278,13 @@
         {
           "step_id": "07.3",
           "action": "run_command",
-          "command": "aic check examples/core/result_propagation.aic",
+          "command": "liyana check examples/core/result_propagation.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "07.4",
           "action": "run_command",
-          "command": "aic run examples/core/result_propagation.aic",
+          "command": "liyana run examples/core/result_propagation.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -321,13 +321,13 @@
         {
           "step_id": "08.3",
           "action": "run_command",
-          "command": "aic check examples/e4/verified_abs.aic",
+          "command": "liyana check examples/e4/verified_abs.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "08.4",
           "action": "run_command",
-          "command": "aic run examples/e4/verified_abs.aic",
+          "command": "liyana run examples/e4/verified_abs.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "7"
@@ -336,13 +336,13 @@
         {
           "step_id": "08.5",
           "action": "run_command",
-          "command": "aic check examples/e4/effect_decl.aic",
+          "command": "liyana check examples/e4/effect_decl.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "08.6",
           "action": "run_command",
-          "command": "aic run examples/e4/effect_decl.aic",
+          "command": "liyana run examples/e4/effect_decl.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "1"
@@ -381,13 +381,13 @@
         {
           "step_id": "09.3",
           "action": "run_command",
-          "command": "aic check examples/e2/multi_file_app/src/main.aic",
+          "command": "liyana check examples/e2/multi_file_app/src/main.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "09.4",
           "action": "run_command",
-          "command": "aic run examples/e2/multi_file_app/src/main.aic",
+          "command": "liyana run examples/e2/multi_file_app/src/main.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -396,13 +396,13 @@
         {
           "step_id": "09.5",
           "action": "run_command",
-          "command": "aic check examples/e2/explicit_imports.aic",
+          "command": "liyana check examples/e2/explicit_imports.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "09.6",
           "action": "run_command",
-          "command": "aic run examples/e2/explicit_imports.aic",
+          "command": "liyana run examples/e2/explicit_imports.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -411,13 +411,13 @@
         {
           "step_id": "09.7",
           "action": "run_command",
-          "command": "aic check examples/pkg/consume_http_client.aic",
+          "command": "liyana check examples/pkg/consume_http_client.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "09.8",
           "action": "run_command",
-          "command": "aic run examples/pkg/consume_http_client.aic",
+          "command": "liyana run examples/pkg/consume_http_client.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "GET /health 200 OK"
@@ -453,13 +453,13 @@
         {
           "step_id": "10.3",
           "action": "run_command",
-          "command": "aic check examples/io/stderr_logging.aic",
+          "command": "liyana check examples/io/stderr_logging.aic",
           "expect_exit_code": 0
         },
         {
           "step_id": "10.4",
           "action": "run_command",
-          "command": "aic run examples/io/stderr_logging.aic",
+          "command": "liyana run examples/io/stderr_logging.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "stdout",

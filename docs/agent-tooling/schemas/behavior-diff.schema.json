@@ -48,7 +48,7 @@
               "items": {
                 "type": "object"
               },
-              "description": "The errors, as `aic check --json` has them."
+              "description": "The errors, as `liyana check --json` has them."
             }
           }
         },

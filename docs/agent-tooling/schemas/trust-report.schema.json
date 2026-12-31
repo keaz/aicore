@@ -172,7 +172,7 @@
                   "certain",
                   "guess"
                 ],
-                "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
+                "description": "`certain`: `liyana diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
               }
             }
           }
@@ -214,7 +214,7 @@
         "tests_left_out": {
           "type": "integer",
           "minimum": 0,
-          "description": "The functions for `aic test`, which are not in the report."
+          "description": "The functions for `liyana test`, which are not in the report."
         },
         "packages": {
           "type": "array",

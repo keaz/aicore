@@ -1,4 +1,4 @@
-# `aic check examples/pkg/invalid_manifest` reports the line of `util` (E2128): a
+# `liyana check examples/pkg/invalid_manifest` reports the line of `util` (E2128): a
 # branch moves, so a package from git needs a `tag` or the full commit as `rev`.
 # Without that line, it warns that `[metric]` is no section (E2129).
 [package]

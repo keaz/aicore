@@ -23,7 +23,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `verify/must_end.aic` - a transaction that every path has to commit or roll back, `#[must_end(commit, rollback)]`; `verify/must_end_invalid.aic` shows each way to lose one, and `verify/must_end_list_invalid.aic` wrong attributes
-- `verify/std_clauses.aic` - functions of `std` that cannot use each argument, such as `string.repeat` with a count below 0, and how a program checks the number before; `verify/std_clauses_invalid.aic` shows the calls that `aic check` refuses
+- `verify/std_clauses.aic` - functions of `std` that cannot use each argument, such as `string.repeat` with a count below 0, and how a program checks the number before; `verify/std_clauses_invalid.aic` shows the calls that `liyana check` refuses
 - `verify/no_panic.aic` - functions marked `#[no_panic]`, whose calls never panic; `verify/no_panic_invalid.aic` shows the way from a function to the place that can panic
 - `verify/forged_handles_invalid.aic` - the ways to make a file, a socket or a longer vector by hand, and the error of each: only `std` makes a handle
 - `verify/conn_states.aic` - a connection with its state in the type, `Conn[Open]`, so `send` before `login` does not compile; `verify/conn_states_invalid.aic` calls in the wrong state, and `verify/conn_protocol_invalid.aic` uses a connection after its end or never closes it
@@ -31,21 +31,21 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/catch_panic.aic` - `panic.catch` runs a closure and returns the message of its panic, and `clear_panic` opens a lock that a panic marked; `core/catch_panic_invalid.aic` and `core/catch_panic_reference_invalid.aic` show the errors
 - `core/catch_many_panics.aic` - 10,000 panics in one program that leave no memory behind
 - `core/empty_place_after_panic.aic` - a panic between taking a value out of a locked place and giving it the new one; `clear_panic` and a new value make the lock usable again
-- `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`aic check --report-shares`)
-- `core/hidden_copies.aic` - a loop that copies the whole text in each turn, although `aic check --report-shares` finds nothing, and the same loop without the copies
+- `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`liyana check --report-shares`)
+- `core/hidden_copies.aic` - a loop that copies the whole text in each turn, although `liyana check --report-shares` finds nothing, and the same loop without the copies
 - `core/costs_of_calls/` - which functions ask for memory, counted together with the functions that they call: in another module, through a function value and in a recursion
-- `core/ownership_report.aic` - what each function can cost, as `aic check --report-ownership` says it: nothing, new memory, or a copy because of a second owner
-- `e7/ownership_diff_v1.aic` and `e7/ownership_diff_v2.aic` - two versions with the same result and other costs; `e7/ownership_diff.txt` has what `aic diff --ownership` says about them
+- `core/ownership_report.aic` - what each function can cost, as `liyana check --report-ownership` says it: nothing, new memory, or a copy because of a second owner
+- `e7/ownership_diff_v1.aic` and `e7/ownership_diff_v2.aic` - two versions with the same result and other costs; `e7/ownership_diff.txt` has what `liyana diff --ownership` says about them
 - `e7/ownership_diff_closures_v1.aic` and `e7/ownership_diff_closures_v2.aic` - two closures on one line whose bodies change places; `e7/ownership_diff_closures.txt` names the one that costs more
-- `e7/behavior_diff_v1.aic` and `e7/behavior_diff_v2.aic` - two versions, and one function of the second returns something else; `e7/behavior_diff.txt` has what `aic diff --behavior` says about them
-- `e7/review/` - a change with a new variant, a weaker contract and an assertion that is gone; `review.txt` has what `aic review` says about it, and `README.md` how to try it
-- `e7/bug_fix/` - a calculator without `*` and its repair with two tests, of which only one fails before the repair; `review.txt` has what `aic review --bug-fix` says
+- `e7/behavior_diff_v1.aic` and `e7/behavior_diff_v2.aic` - two versions, and one function of the second returns something else; `e7/behavior_diff.txt` has what `liyana diff --behavior` says about them
+- `e7/review/` - a change with a new variant, a weaker contract and an assertion that is gone; `review.txt` has what `liyana review` says about it, and `README.md` how to try it
+- `e7/bug_fix/` - a calculator without `*` and its repair with two tests, of which only one fails before the repair; `review.txt` has what `liyana review --bug-fix` says
 - `e7/ownership_patch/` and `agent/check_costs_of_patch.py` - an agent applies a patch that keeps the result and costs more, finds the place from the fields of the answers, and checks the repair; `costs.txt` has what the script prints
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
 - `core/batch_size.aic` - named arguments, exhaustive matching, a bounded result and a heap allocation restriction for a worker queue
-- [`verify/batch_size_progress.aic`](verify/batch_size_progress.aic) - a second `ensures` clause requires a worker to take at least one job when work is waiting. Run `aic run examples/verify/batch_size_progress.aic` from the repository root to see 16, 40, 0, 8 and 3.
-- [`verify/queue.aic`](verify/queue.aic) - a queue with a capacity invariant. The `take` method uses `requires` and `old(self.pending)` to specify the change. Run `aic run examples/verify/queue.aic` to see 24 jobs left after taking 16 from 40.
-- [`agent/check_queue_contracts.py`](agent/check_queue_contracts.py) - run `python3 examples/agent/check_queue_contracts.py` with `aic` on your path. It checks the outputs and reproduces the compiler and runtime failures in temporary copies.
+- [`verify/batch_size_progress.aic`](verify/batch_size_progress.aic) - a second `ensures` clause requires a worker to take at least one job when work is waiting. Run `liyana run examples/verify/batch_size_progress.aic` from the repository root to see 16, 40, 0, 8 and 3.
+- [`verify/queue.aic`](verify/queue.aic) - a queue with a capacity invariant. The `take` method uses `requires` and `old(self.pending)` to specify the change. Run `liyana run examples/verify/queue.aic` to see 24 jobs left after taking 16 from 40.
+- [`agent/check_queue_contracts.py`](agent/check_queue_contracts.py) - run `python3 examples/agent/check_queue_contracts.py` with `liyana` on your path. It checks the outputs and reproduces the compiler and runtime failures in temporary copies.
 - `core/parcel_quote.aic` - propagate a claim for review with `Result` and `?` before calculating a price
 - `core/no_alloc.aic` - functions marked `#[no_alloc]`, which never ask for heap memory, also not in the functions that they call; `core/no_alloc_invalid.aic` shows the errors, with the calls that lead to the memory
 - `core/cost_promises.aic` - functions marked `#[no_copy]` and `#[no_rc]`, alone and together with `#[no_alloc]`; `core/cost_promises_invalid.aic` shows the errors
@@ -108,8 +108,8 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `make examples-check` to type-check every example (files that fail on purpose are listed with their codes in `scripts/ci/example-check-failures.txt`) and the curated format and failure sets
 - `make examples-run` to execute the runnable example set
 - `make examples-leak-check` to run every example with leak detection; close the handles that an example opens
-- `aic check <file>` for a single example without execution
-- `aic run <file>` for a single runnable example
+- `liyana check <file>` for a single example without execution
+- `liyana run <file>` for a single runnable example
 
 ## Related docs
 

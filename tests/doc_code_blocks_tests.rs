@@ -7,9 +7,9 @@
 //!
 //! | Info string            | Meaning                                                        |
 //! |------------------------|----------------------------------------------------------------|
-//! | `aic`                  | A whole program or module: `aic check` reports no error and `aic build --artifact obj` succeeds. |
+//! | `aic`                  | A whole program or module: `liyana check` reports no error and `liyana build --artifact obj` succeeds. |
 //! | `aic fragment`         | Not a whole program (signature listings, statements, multi-file layouts): skipped on purpose. |
-//! | `aic error=E1202,E1230`| A deliberately wrong example: `aic check` fails and reports every listed code. |
+//! | `aic error=E1202,E1230`| A deliberately wrong example: `liyana check` fails and reports every listed code. |
 //!
 //! Any other word after `aic` fails the test, so a typo cannot skip a block
 //! silently. The rules are documented for authors in `docs/contributing.md`
@@ -306,7 +306,7 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
         BlockMode::Compile => {
             if !check_ok {
                 return Outcome::Fail(format!(
-                    "`aic check` failed:\n      {}",
+                    "`liyana check` failed:\n      {}",
                     tail(&check_out, 6)
                 ));
             }
@@ -328,7 +328,7 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
                 Outcome::Pass
             } else {
                 Outcome::Fail(format!(
-                    "`aic check` passed but `aic build --artifact obj` failed:\n      {}",
+                    "`liyana check` passed but `liyana build --artifact obj` failed:\n      {}",
                     tail(&build_out, 6)
                 ))
             }
@@ -336,7 +336,7 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
         BlockMode::Error(expected) => {
             if check_ok {
                 return Outcome::Fail(format!(
-                    "marked `error={}` but `aic check` passed",
+                    "marked `error={}` but `liyana check` passed",
                     expected.join(",")
                 ));
             }

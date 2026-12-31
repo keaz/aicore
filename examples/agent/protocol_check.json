@@ -56,9 +56,9 @@
         ],
         "next_actions": [
           "Apply the suggested semicolon fix.",
-          "Re-run `aic check --json` after the syntax repair to discard recovery noise.",
+          "Re-run `liyana check --json` after the syntax repair to discard recovery noise.",
           "fix the token sequence around the highlighted span",
-          "prefer building incrementally and re-running `aic check`"
+          "prefer building incrementally and re-running `liyana check`"
         ],
         "spec_refs": [
           "docs/reference/syntax.md"

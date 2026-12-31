@@ -872,7 +872,7 @@
         },
         "profile": {
           "const": "program",
-          "description": "The answers are for an executable, as those of `aic check`."
+          "description": "The answers are for an executable, as those of `liyana check`."
         },
         "digest": {
           "type": "string",

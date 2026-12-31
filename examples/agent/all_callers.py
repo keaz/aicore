@@ -1,4 +1,4 @@
-"""Prints all callers of a function, with the pages of `aic context`.
+"""Prints all callers of a function, with the pages of `liyana context`.
 
 usage: python3 all_callers.py <aic> <project> <function> <depth> <limit>
 

@@ -374,8 +374,8 @@ fn assert_step_shape(step: &TutorialStep, chapter_file: &str) {
                 .as_deref()
                 .unwrap_or_else(|| panic!("run_command missing command field"));
             assert!(
-                command.starts_with("aic "),
-                "run_command must invoke aic, got '{}'",
+                command.starts_with("liyana "),
+                "run_command must invoke liyana, got '{}'",
                 command
             );
             assert!(

@@ -104,6 +104,6 @@
     }
   ],
   "notes": [
-    "a change of the contract does not count for `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`"
+    "a change of the contract does not count for `--fail-on-difference`; use `liyana diff --semantic --fail-on-breaking`"
   ]
 }
