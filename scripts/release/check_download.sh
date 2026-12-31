@@ -23,9 +23,19 @@ FOLDER="$(cd "$1" && pwd)"
 EXAMPLE="$(cd "$(dirname "$0")/../.." && pwd)/examples/io/http_exchange.liy"
 VERSION="$2"
 TARGET="$3"
-NAME="aicore-$VERSION-$TARGET"
-ARCHIVE="$NAME.tar.gz"
+NAME="liyana-$VERSION-$TARGET"
 PROGRAMS=(liyana aic)
+ENDING=liy
+# The releases before 0.3.0 are from before the language was called Liyana, and their files
+# keep their names. `Cargo.toml` can have such a version until the release.
+if [[ "$VERSION" =~ ^v0\.[12]\. && ! -e "$FOLDER/$NAME.tar.gz" ]]; then
+  NAME="aicore-$VERSION-$TARGET"
+  PROGRAMS=(aic)
+  ENDING=aic
+  # The commands below are the same ones there, with the former name of the program.
+  liyana() { aic "$@"; }
+fi
+ARCHIVE="$NAME.tar.gz"
 if [[ "$TARGET" == windows-* ]]; then
   ARCHIVE="$NAME.zip"
   PROGRAMS=(liyana.exe aic.exe)
@@ -33,7 +43,13 @@ fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/liyana-download.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-cp "$FOLDER/$ARCHIVE" "$FOLDER/SHA256SUMS" "$WORK/"
+for file in "$ARCHIVE" SHA256SUMS; do
+  if [[ ! -f "$FOLDER/$file" ]]; then
+    echo "there is no $file in $FOLDER" >&2
+    exit 1
+  fi
+  cp "$FOLDER/$file" "$WORK/"
+done
 if [[ "$ATTESTATION" == 1 ]]; then
   cp "$FOLDER/attestations.jsonl" "$WORK/"
 fi
@@ -67,6 +83,10 @@ if [[ "$TARGET" == windows-* ]]; then
 else
   tar -xzf "$ARCHIVE"
 fi
+if [[ ! -d "$NAME" ]]; then
+  echo "$ARCHIVE has no folder $NAME, so it is the archive of another release or system" >&2
+  exit 1
+fi
 if [[ "$TARGET" == macos-* ]]; then
   xattr -dr com.apple.quarantine "$NAME"
 fi
@@ -84,7 +104,7 @@ done
 export PATH="$HOME/.local/bin:$PATH"
 
 FOUND="$(liyana --version)"
-if [[ "$VERSION" != vtest-* && "$FOUND" != "liyana ${VERSION#v}" ]]; then
+if [[ "$VERSION" != vtest-* && "$FOUND" != "${PROGRAMS[0]} ${VERSION#v}" ]]; then
   echo "the program says \`$FOUND\`, and the release is $VERSION" >&2
   exit 1
 fi
@@ -106,8 +126,9 @@ if [[ "$TARGET" != windows-* ]]; then
   liyana build hello -o hello-program
   ./hello-program
   # A server and a client in one program. It is no part of the archive.
-  cp "$EXAMPLE" http_exchange.liy
-  liyana build --release http_exchange.liy -o http-exchange
+  SOURCE="http_exchange.$ENDING"
+  cp "$EXAMPLE" "$SOURCE"
+  liyana build --release "$SOURCE" -o http-exchange
   ./http-exchange | tee http-exchange.txt
   grep -qx "/hello: HTTP/1.1 200 OK: hello from AICore" http-exchange.txt
   grep -qx "served 2" http-exchange.txt

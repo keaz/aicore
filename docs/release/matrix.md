@@ -21,7 +21,7 @@ A release has no file for Windows and does not wait for it, because Windows is [
 
 | File | Content |
 |---|---|
-| `aicore-<tag>-<system>.tar.gz` | One folder with `liyana`, the two licenses, `COPYRIGHT.md`, `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` |
+| `liyana-<tag>-<system>.tar.gz` | One folder with `liyana`, its former name `aic`, the two licenses, `COPYRIGHT.md`, `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` |
 | `repro-manifest-<system>.json` | The checksums of the source files |
 | `sbom-<system>.json` | The packages of `Cargo.lock` |
 | `SHA256SUMS` | The checksums of all files above, for all systems |
@@ -75,7 +75,7 @@ Only a maintainer who may publish does this. A tag starts the release, and a pub
 5. Make the tag on this commit, and push only the tag:
 
    ```bash
-   git tag -a v0.1.0 -m "AICore 0.1.0"
+   git tag -a v0.1.0 -m "Liyana 0.1.0"
    git push origin v0.1.0
    ```
 

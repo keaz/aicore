@@ -110,6 +110,7 @@ These names stay, because programs read them and people do not:
 | `https://aicore.dev/schemas/` | `$id` of the JSON schemas |
 | `aicore_memory_counts` | `kind` of a report about memory |
 | `aic-test-replay-v2` | `schema` of a replay file of `liyana test` |
+| `aicore-sbom-v1` | `format` of the list of packages in a release |
 | `aicore-pkg-v1` | First line of the text that the signature of a package in a registry is for |
 | `[aic][tls-policy][unsafe] AIC_TLS_POLICY_UNSAFE` | Line that a program writes when it does not check certificates. Tools that watch logs look for it |
 | `aic` as the name of the tool | SARIF, and the source of a diagnostic in an editor |

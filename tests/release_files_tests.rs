@@ -140,6 +140,10 @@ impl Release {
     }
 
     fn check(&self) -> Output {
+        self.check_version(&version())
+    }
+
+    fn check_version(&self, version: &str) -> Output {
         let path = format!(
             "{}:{}",
             self.dir.path().join("bin").display(),
@@ -147,7 +151,7 @@ impl Release {
         );
         Command::new(repo_root().join(CHECK))
             .arg(self.folder())
-            .args([version(), target()])
+            .args([version, &target()])
             .current_dir(self.dir.path())
             .env("PATH", path)
             .output()
@@ -209,6 +213,119 @@ fn a_download_that_is_not_in_the_list_of_checksums_fails() {
     let sums = release.folder().join("SHA256SUMS");
     fs::write(&sums, format!("{}  other.tar.gz\n", "0".repeat(64))).expect("write sums");
     release.check_fails("== checksum", "no file was verified");
+}
+
+/// Puts the files of the archive into an archive with another name, with new checksums
+/// and an attestation. `keep` has the files that stay.
+fn archive_with_names(release: &Release, folder: &str, archive: &str, keep: &[&str]) {
+    let work = tempdir().expect("tempdir");
+    let tar = |arguments: &[&str]| {
+        let output = Command::new("tar")
+            .args(arguments)
+            .current_dir(work.path())
+            .output()
+            .expect("run tar");
+        assert!(output.status.success(), "{}", text(&output));
+    };
+    let of_release = release.archive.to_str().expect("path");
+    tar(&["-xzf", of_release]);
+    let unpacked = work
+        .path()
+        .join(format!("liyana-{}-{}", version(), target()));
+    for entry in fs::read_dir(&unpacked).expect("read the files") {
+        let entry = entry.expect("entry");
+        let name = entry.file_name();
+        if !keep.iter().any(|it| name.to_str() == Some(it)) {
+            fs::remove_file(entry.path()).expect("remove");
+        }
+    }
+    let moved = work.path().join(folder);
+    if moved != unpacked {
+        fs::rename(&unpacked, &moved).expect("rename");
+    }
+    fs::remove_file(&release.archive).expect("remove the archive");
+    let new = release.folder().join(format!("{archive}.tar.gz"));
+    tar(&["-czf", new.to_str().expect("path"), folder]);
+    release.write_sums();
+    let sums = release.folder().join("SHA256SUMS");
+    fs::copy(sums, release.folder().join("attestations.jsonl")).expect("write attestations");
+}
+
+const LICENSES: [&str; 5] = [
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "COPYRIGHT.md",
+    "THIRD-PARTY-LICENSES.txt",
+    "RUST-LIBRARY-LICENSES.html",
+];
+
+/// The releases before 0.3.0 are from before the language got its name. Their archives have
+/// another name and only the program `aic`. The signature is from the same workflow.
+#[test]
+fn a_release_from_before_the_new_name_keeps_its_names_and_its_signer() {
+    let dir = tempdir().expect("tempdir");
+    let old = r#"#!/bin/sh
+echo "aic $*" >> "COMMANDS"
+case "$1" in
+  --version) echo "aic 0.1.0" ;;
+  build)
+    for output; do :; done
+    printf '#!/bin/sh\necho "/hello: HTTP/1.1 200 OK: hello from AICore"\necho "served 2"\n' > "$output"
+    chmod +x "$output" ;;
+esac
+"#;
+    let commands = dir.path().join("commands");
+    let old = old.replace("COMMANDS", commands.to_str().expect("path"));
+    let program = write_programs(dir.path(), "#!/bin/sh\nexit 9\n", &old);
+    let release = Release::new(&program);
+    let name = format!("aicore-v0.1.0-{}", target());
+    archive_with_names(&release, &name, &name, &[&LICENSES[..], &["aic"]].concat());
+
+    let output = release.check_version("v0.1.0");
+    assert!(output.status.success(), "{}", text(&output));
+    let called = fs::read_to_string(commands).expect("aic was called");
+    for command in [
+        "aic setup",
+        "aic init hello",
+        "aic run hello",
+        "http_exchange.aic",
+    ] {
+        assert!(called.contains(command), "missing `{command}` in {called}");
+    }
+    let signature = fs::read_to_string(release.calls()).expect("gh was called");
+    for part in [
+        &format!("verify {name}.tar.gz "),
+        "--signer-workflow keaz/aicore/.github/workflows/release.yml ",
+        "--source-ref refs/tags/v0.1.0 ",
+    ] {
+        assert!(signature.contains(part), "missing `{part}` in {signature}");
+    }
+
+    // A later release does not have the former name.
+    let later = format!("aicore-v0.9.0-{}", target());
+    fs::rename(
+        release.folder().join(format!("{name}.tar.gz")),
+        release.folder().join(format!("{later}.tar.gz")),
+    )
+    .expect("rename");
+    let output = text(&release.check_version("v0.9.0"));
+    let reason = format!("there is no liyana-v0.9.0-{}.tar.gz", target());
+    assert!(output.contains(&reason), "{output}");
+}
+
+/// The checksums and the signature are right, but the archive is not the one of its name.
+#[test]
+fn an_archive_of_another_release_fails() {
+    let release = Release::with_script();
+    let archive = format!("liyana-{}-{}", version(), target());
+    let keep = [&LICENSES[..], &["liyana", "aic"]].concat();
+    let other = format!("liyana-v9.9.9-{}", target());
+    archive_with_names(&release, &other, &archive, &keep);
+    let output = release.check();
+    let text = text(&output);
+    assert!(!output.status.success(), "{text}");
+    let reason = format!("{archive}.tar.gz has no folder {archive}");
+    assert!(text.contains(&reason), "{text}");
 }
 
 #[test]
@@ -284,7 +401,7 @@ fn the_archive_has_the_licenses_and_depends_only_on_its_input() {
         .arg(&first.archive)
         .output()
         .expect("run tar");
-    let folder = format!("aicore-{}-{}", version(), target());
+    let folder = format!("liyana-{}-{}", version(), target());
     let expected: Vec<String> = [
         "liyana",
         "aic",

@@ -77,7 +77,7 @@ def pack(program: Path, version: str, target: str, output: Path) -> Path:
     for file in programs:
         if not file.is_file():
             fail(f"there is no program at {file}")
-    folder = f"aicore-{version}-{target}"
+    folder = f"liyana-{version}-{target}"
     entries = [(file.name, file.read_bytes(), 0o755) for file in programs]
     entries += [(name, (ROOT / name).read_bytes(), 0o644) for name in TEXTS]
     entries.append(("THIRD-PARTY-LICENSES.txt", licenses_text(target).encode(), 0o644))

@@ -18,9 +18,9 @@ Only the second check protects you from an attacker. The attestation is signed b
 Choose the version and your system: `linux-x64` or `macos-arm64`. The [support policy](lts-policy.md#supported-systems) has the list of systems. The program for Linux needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12.
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0
 TARGET=macos-arm64
-NAME="aicore-$VERSION-$TARGET"
+NAME="liyana-$VERSION-$TARGET"
 ARCHIVE="$NAME.tar.gz"
 BASE="https://github.com/keaz/aicore/releases/download/$VERSION"
 curl -fLO "$BASE/$ARCHIVE"
@@ -29,6 +29,8 @@ curl -fLO "$BASE/attestations.jsonl"
 ```
 
 You can also use a browser. Put the three files into one folder.
+
+The releases before v0.3.0 are from before the language was called Liyana. For such a release, write `NAME="aicore-$VERSION-$TARGET"`. Its archive has only the program `aic`, so copy this one in section 4, and write `aic` for `liyana` in all commands. The checks in sections 2 and 3 are the same.
 
 ## 2. Check the checksum
 
@@ -75,15 +77,17 @@ xattr -dr com.apple.quarantine "$NAME"
 
 This changes only the folder of this download. Do not turn off Gatekeeper for the whole computer.
 
-Then put the program into a folder of your `PATH`, and write the standard library into your home folder:
+Then put the programs into a folder of your `PATH`, and write the standard library into your home folder:
 
 ```bash
 mkdir -p "$HOME/.local/bin"
-cp "$NAME/aic" "$HOME/.local/bin/"
+cp "$NAME/liyana" "$NAME/aic" "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
 liyana --version
 liyana setup
 ```
+
+`aic` is the former name of the command. It starts the `liyana` that is next to it, for scripts and editors that still use this name. You can leave it out.
 
 Add the line with `export` to the file of your shell, for example `~/.zshrc` or `~/.bashrc`.
 
