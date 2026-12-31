@@ -1,0 +1,13 @@
+case,side,program,arguments,allocations,bytes_allocated,reallocations,bytes_reallocated,copies,bytes_copied,detaches,uniqueness_checks
+short-store,a,packed_labels,ordinary short store 500000,500006,18471838,0,0,500004,2888914,0,500000
+short-store,b,packed_labels,packed short store 500000,501961,27478567,8,48960,1000004,8277802,0,1000984
+short-scan,a,packed_labels,ordinary short scan 500000,500006,18471837,0,0,500004,2888913,0,500000
+short-scan,b,packed_labels,packed short scan 500000,1001961,33367456,8,48960,1500004,13666691,0,1000984
+short-random,a,packed_labels,ordinary short random 500000,500006,18471839,0,0,500004,2888915,0,500000
+short-random,b,packed_labels,packed short random 500000,1001961,33366917,8,48960,1500004,13666152,0,1000984
+mixed-store,a,packed_labels,ordinary mixed store 500000,500007,27939474,0,0,1000004,14356166,0,500015
+mixed-store,b,packed_labels,packed mixed store 500000,501962,46413455,8,48960,1500004,29212306,0,1000999
+mixed-scan,a,packed_labels,ordinary mixed scan 500000,500007,27939473,0,0,1000004,14356165,0,500015
+mixed-scan,b,packed_labels,packed mixed scan 500000,1001962,61769596,8,48960,2000004,44068447,0,1000999
+mixed-random,a,packed_labels,ordinary mixed random 500000,500007,27939475,0,0,1000004,14356167,0,500015
+mixed-random,b,packed_labels,packed mixed random 500000,1001962,61767380,8,48960,2000004,44066231,0,1000999

@@ -1,0 +1,33 @@
+{
+  "aic_sha256": "d3a0f0d592f0272b4422aed37feb652ed7728f94c5e50844c69649d4edb7e181",
+  "base": "704b16d29fc75e7ec66efd9ce94ddd3b1cdb4bf7",
+  "count_flags": [
+    "-O",
+    "2",
+    "--count-memory"
+  ],
+  "flags": [
+    "--release"
+  ],
+  "harness_sha256": "9244248b873f58cbb6b437d98e191b15667e6a0ac2dc5931fd97295153e16e75",
+  "host": "Darwin",
+  "load_after": [
+    15.27685546875,
+    11.74072265625,
+    13.4169921875
+  ],
+  "load_before": [
+    12.88623046875,
+    11.10986328125,
+    13.24267578125
+  ],
+  "machine": "arm64",
+  "pairs": 24,
+  "python": "3.15.3",
+  "release": "27.3.0",
+  "sources": {
+    "original-json": "dcd43baf743bcad54e1539b08396d3b6d6f7db294586df34fd840e625d7ccecc",
+    "typed_roundtrip": "f09d647289c492b8459b36c6b5eeaeaff659b9ef286fdbadb0ef5652d9114ac9"
+  },
+  "storage": {}
+}

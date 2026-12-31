@@ -1,5 +1,7 @@
 # Application performance experiments
 
+[Read the results and recommendations](FINDINGS.md) for the three application experiments.
+
 These three opt-in studies use the existing language and public library. Each has its own workload and measurements. The [runner](measure.py) and [runner tests](test_measure.py) live here so all three use the same clock, memory counters and pairing rules. No experiment is built by default.
 
 | Issue | Workload | Question |
