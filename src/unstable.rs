@@ -18,7 +18,8 @@ use crate::lsp_names::{files_of_items, Names};
 use crate::package_loader::Sources;
 use crate::package_workflow::{read_manifest, Manifest};
 use crate::parser;
-use crate::project_root::{find_manifest_root, project_dir};
+use crate::project_root::find_manifest_root;
+use crate::source_files::names_of;
 use crate::span::Span;
 use crate::toolchain::default_std_root_for_tools;
 
@@ -282,10 +283,11 @@ fn is_unstable_in_std(name: &str) -> bool {
     };
     let segments: Vec<&str> = path.split('.').collect();
     (1..=segments.len()).any(|length| {
-        let file = root
-            .join(segments[..length].join("/"))
-            .with_extension("aic");
-        let Ok(text) = std::fs::read_to_string(project_dir(&file)) else {
+        let names = names_of(&segments[..length].join("/")).map(|name| root.join(name));
+        let Some(file) = names.into_iter().find(|file| file.is_file()) else {
+            return false;
+        };
+        let Ok(text) = std::fs::read_to_string(&file) else {
             return false;
         };
         let (program, _) = parser::parse(&text, &file.to_string_lossy());

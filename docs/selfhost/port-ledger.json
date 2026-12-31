@@ -329,6 +329,7 @@
 "src/source_files.rs": {"issue": 673, "package": "libs/packages", "state": "not-started"},
 "src/span.rs": {"issue": 668, "package": "libs/source", "state": "equal"},
 "src/spec_files.rs": {"issue": 670, "package": "libs/parser", "state": "equal"},
+"src/std_inventory.rs": {"issue": 685, "package": "libs/link", "state": "not-started"},
 "src/std_names.rs": {"issue": 673, "package": "libs/names", "state": "not-started"},
 "src/std_policy.rs": {"issue": 673, "package": "libs/names", "state": "not-started"},
 "src/suggest.rs": {"issue": 670, "package": "libs/parser", "state": "equal"},

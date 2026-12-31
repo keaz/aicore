@@ -2,12 +2,10 @@
 //!
 //! A source ends in `.liy`. The ending `.aic`, from before the language had the name Liyana,
 //! works until version 1.0: see `docs/compatibility-migration-policy.md`. Each search for
-//! sources asks here, so no command leaves out a file that another one uses.
+//! sources asks here, so no command leaves out a file that another one uses. `src/build.rs` has
+//! this file too, so it uses nothing else of the compiler.
 
 use std::path::{Path, PathBuf};
-
-use crate::diagnostics::Diagnostic;
-use crate::span::Span;
 
 /// The endings without the point, the present one first.
 pub const ENDINGS: [&str; 2] = ["liy", "aic"];
@@ -25,10 +23,27 @@ pub fn is_source(path: &Path) -> bool {
     ending.is_some_and(|ending| ENDINGS.iter().any(|known| ending == *known))
 }
 
+/// The name of a file without its ending: `io` for `io.liy`.
+pub fn without_ending(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(name, _)| name)
+}
+
 /// The names of the file `stem` with each ending: `app/math.liy` and `app/math.aic` for
 /// `app/math`.
 pub fn names_of(stem: &str) -> [String; 2] {
     ENDINGS.map(|ending| format!("{stem}.{ending}"))
+}
+
+/// The name of `file` that its module gives it, with the ending that it has: `std/map.liy`
+/// for `std.map`. It does not depend on the folder that the file is in.
+pub fn name_of_module(module: &str, file: &Path) -> String {
+    let ending = file.extension().filter(|_| is_source(file));
+    let ending = ending.and_then(|ending| ending.to_str());
+    format!(
+        "{}.{}",
+        module.replace('.', "/"),
+        ending.unwrap_or(ENDINGS[0])
+    )
 }
 
 /// The path of the same file with the other ending. `None` when `path` is no source.
@@ -39,7 +54,7 @@ pub fn with_other_ending(path: &Path) -> Option<PathBuf> {
 }
 
 /// The name in [`MAIN_FILES`] of the file that `folder` has. A folder with both gets the
-/// present one, and the load of the program reports [`error_of_two`].
+/// present one, and the load of the program reports an error.
 pub fn main_file(folder: &Path, exists: impl Fn(&Path) -> bool) -> &'static str {
     let found = MAIN_FILES
         .into_iter()
@@ -51,17 +66,6 @@ pub fn main_file(folder: &Path, exists: impl Fn(&Path) -> bool) -> &'static str 
 pub fn main_file_here() -> PathBuf {
     let found = MAIN_FILES.into_iter().find(|name| Path::new(name).exists());
     PathBuf::from(found.unwrap_or(MAIN_FILES[0]))
-}
-
-/// The error for a file that is there with both endings, at the start of the old one.
-pub(crate) fn error_of_two(new: &str, old: &str) -> Diagnostic {
-    let message = format!("`{new}` and `{old}` are one file with two endings");
-    let help = format!(
-        "delete the one that is out of date, or give one of them another name; `.{}` is the \
-         ending of new files",
-        ENDINGS[0]
-    );
-    Diagnostic::error("E2105", message, old, Span::new(0, 0)).with_help(help)
 }
 
 #[cfg(test)]
@@ -103,6 +107,11 @@ mod tests {
         assert_eq!(other("app/a.rs"), None);
         assert_eq!(other("app/.aic"), None);
         assert_eq!(names_of("app/a.b"), ["app/a.b.liy", "app/a.b.aic"]);
+        for ending in ENDINGS {
+            let file = format!("/home/x/std/map.{ending}");
+            let name = name_of_module("std.map", Path::new(&file));
+            assert_eq!(name, format!("std/map.{ending}"));
+        }
     }
 
     #[test]

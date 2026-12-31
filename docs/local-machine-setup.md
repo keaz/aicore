@@ -109,7 +109,9 @@ Optional overrides:
 
 An installed `liyana` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/liyana`) is not installed: it needs its source folder, and says so when the folder is gone.
 
-The files are read-only, so that nobody changes them by accident, for example in an editor that shows the source of a function. `liyana setup` replaces them, but it does not touch a folder that has other files.
+The files are read-only, so that nobody changes them by accident, for example in an editor that shows the source of a function. `liyana setup` replaces the whole folder, so no file of an older `std` stays, and you can run it as often as you want. It does not touch a folder that has other files.
+
+A `std` with files that end in `.aic`, as older versions wrote it, stays valid as long as the text of each file is the one of this `liyana`. After `liyana setup` the files have the names that this `liyana` was built with.
 
 Run `liyana setup` again after each update of `liyana`. No other command replaces a `std` that is there. When this folder has a `std` that does not belong to the compiler, a program that uses it gets the error `E2127`. The message has the folder and the versions of both. For a `std` that you name with `AIC_STD_ROOT`, it is a warning.
 

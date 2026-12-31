@@ -140,7 +140,7 @@ Cache fingerprints include:
 - canonical input path
 - project root checksum (`aic.toml` and package sources) and the workspace manifest when present
 - the lockfile and each resolved dependency, including the copy used for offline work
-- the compiler's standard library version, the ordered lookup roots and their `.aic` contents. A partial `AIC_STD_ROOT` can use files from the next root.
+- the compiler's standard library version, the ordered lookup roots and the sources in them. A partial `AIC_STD_ROOT` can use files from the next root.
 - `offline` mode
 - dependency-context diagnostics + lockfile usage markers
 - build parameters (`artifact`, `debug_info`, `output`) for build cache entries

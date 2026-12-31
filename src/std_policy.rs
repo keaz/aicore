@@ -12,6 +12,7 @@ use crate::package_workflow::is_hidden;
 use crate::parameter_modes::{changes_without_lending, has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::resolver::effective_visibility;
+use crate::source_files::is_source;
 use crate::unstable::is_unstable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -980,7 +981,7 @@ fn collect_std_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
             collect_std_files(&path, out)?;
             continue;
         }
-        if path.extension().and_then(|e| e.to_str()) == Some("aic") {
+        if is_source(&path) {
             out.push(path);
         }
     }

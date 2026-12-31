@@ -21,6 +21,8 @@ use std::sync::OnceLock;
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
+use crate::source_files::{is_source, names_of, without_ending};
+
 pub const ENV_AIC_HOME: &str = "AIC_HOME";
 pub const ENV_AIC_STD_ROOT: &str = "AIC_STD_ROOT";
 
@@ -75,12 +77,20 @@ impl Places {
         found
     }
 
-    fn file(&self, name: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
+    fn file(
+        &self,
+        module: &str,
+        exists: impl Fn(&Path) -> bool,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        let names = names_of(module);
         let find = || {
-            let mut files = self.roots().into_iter().map(|it| it.join(name));
+            let roots = self.roots();
+            let mut files = roots
+                .iter()
+                .flat_map(|root| names.iter().map(|it| root.join(it)));
             files.find(|file| exists(file))
         };
-        let is_known = STD_FILES.iter().any(|(known, _)| *known == name);
+        let is_known = own_text(module).is_some();
         if let (None, true, Some(lost)) = (find(), is_known, &self.lost) {
             anyhow::bail!(source_is_gone(lost));
         }
@@ -119,8 +129,9 @@ impl Places {
         let roots = self.roots();
         files.into_iter().find_map(|file| {
             let root = roots.iter().find(|root| file.starts_with(root))?;
-            let mut known = STD_FILES.iter();
-            let own = known.find(|(name, _)| root.join(name) == file);
+            // A file with the other ending and the same text is the same module.
+            let name = file.strip_prefix(root).ok().filter(|name| is_source(name));
+            let own = name.and_then(|name| own_text(name.with_extension("").to_str()?));
             let is_shared = is(&self.shared, root);
             let help = if is_shared {
                 RUN_SETUP
@@ -129,7 +140,7 @@ impl Places {
             } else {
                 "build the compiler again, because the `std/` in its source folder has changed"
             };
-            let is_own = own.is_some_and(|(_, text)| {
+            let is_own = own.is_some_and(|text| {
                 fs::read(file).is_ok_and(|found| found == text.as_bytes())
             });
             (!is_own).then(|| OtherStd {
@@ -170,12 +181,13 @@ fn source_is_gone(root: &Path) -> String {
     )
 }
 
-/// The version of a `std` is a short hash of its files. The number of the compiler does not
-/// tell two of them apart: it stays the same from one release to the next.
+/// The version of a `std` is a short hash of its modules. The number of the compiler does not
+/// tell two of them apart: it stays the same from one release to the next. The ending of the
+/// files does not count.
 fn version_of<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> String {
     let mut hash = Sha256::new();
     for (name, text) in files {
-        for part in [name.as_bytes(), text] {
+        for part in [without_ending(name).as_bytes(), text] {
             hash.update(part.len().to_le_bytes());
             hash.update(part);
         }
@@ -185,6 +197,13 @@ fn version_of<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> Strin
         .take(4)
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The text of a module of the own `std`, `io` for `std.io`.
+fn own_text(module: &str) -> Option<&'static str> {
+    let mut files = STD_FILES.iter();
+    let own = files.find(|(name, _)| without_ending(name) == module);
+    own.map(|(_, text)| *text)
 }
 
 fn own_version() -> String {
@@ -199,7 +218,8 @@ fn own_version() -> String {
 fn version_in(root: &Path) -> String {
     let entries = fs::read_dir(root).into_iter().flatten().flatten();
     let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
-    let mut names: Vec<_> = names.filter(|name| name.ends_with(".aic")).collect();
+    let is_module = |name: &String| !name.starts_with('.') && is_source(Path::new(name));
+    let mut names: Vec<_> = names.filter(is_module).collect();
     names.sort();
     let read = |name: &String| fs::read(root.join(name)).unwrap_or_default();
     let texts: Vec<_> = names.iter().map(read).collect();
@@ -313,12 +333,8 @@ pub(crate) fn std_fingerprint() -> io::Result<String> {
                 if kind.is_symlink() {
                     return Err(io::Error::other("link in the standard library"));
                 }
-                if !file
-                    .file_name()
-                    .as_encoded_bytes()
-                    .to_ascii_lowercase()
-                    .ends_with(b".aic")
-                {
+                let name = file.file_name().to_ascii_lowercase();
+                if !is_source(Path::new(&name)) {
                     continue;
                 }
                 if !kind.is_file() {
@@ -333,11 +349,11 @@ pub(crate) fn std_fingerprint() -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-/// The file `name` of `std`. An installed compiler writes the shared `std` when
-/// it is missing. `exists` says whether a file is there, also when only an editor
-/// has it.
-pub fn std_file(name: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
-    Places::of_this_compiler().file(name, exists)
+/// The file of a module of `std`, `io` for `std.io`. An installed compiler writes the
+/// shared `std` when it is missing. `exists` says whether a file is there, also when only an
+/// editor has it.
+pub fn std_file(module: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
+    Places::of_this_compiler().file(module, exists)
 }
 
 /// The std that programs use.
@@ -458,7 +474,7 @@ fn next_to(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// A file in `folder` that shows that the folder is not an installed std, which
-/// has only `.aic` files with modules of `std`.
+/// has only sources with modules of `std`.
 fn file_of_no_std(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
     let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.path());
@@ -468,7 +484,7 @@ fn file_of_no_std(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
         if name == ".DS_Store" || name.starts_with("._") {
             continue;
         }
-        let is_std_file = entry.path().extension().is_some_and(|it| it == "aic")
+        let is_std_file = is_source(&entry.path())
             && fs::read_to_string(entry.path())
                 .is_ok_and(|text| text.lines().any(|line| line.starts_with("module std.")));
         if !is_std_file {
@@ -495,9 +511,10 @@ fn non_empty_env(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        file_of_no_std, install_std, is_in_folder_of_cargo, own_version, version_in,
+        file_of_no_std, install_std, is_in_folder_of_cargo, own_text, own_version, version_in,
         write_missing_std, Places, STD_FILES,
     };
+    use crate::source_files::{names_of, with_other_ending};
     use std::fs;
     use std::path::{Path, PathBuf};
     use tempfile::{tempdir, TempDir};
@@ -508,11 +525,6 @@ mod tests {
         fs::create_dir_all(&root).expect("make std");
         fs::write(root.join("io.aic"), format!("module std.io;\n{text}")).expect("write io");
         root
-    }
-
-    fn own_text(name: &str) -> &'static str {
-        let mut files = STD_FILES.iter();
-        files.find(|(it, _)| *it == name).expect("a file of std").1
     }
 
     #[test]
@@ -526,12 +538,12 @@ mod tests {
             ..Places::default()
         };
         assert_eq!(places.roots(), [configured.clone(), shared.clone()]);
-        let file = places.file("io.aic", Path::exists).expect("file");
+        let file = places.file("io", Path::exists).expect("file");
         assert_eq!(file, Some(configured.join("io.aic")));
         assert_eq!(places.for_tools().expect("std"), configured);
 
         places.configured = None;
-        let file = places.file("io.aic", Path::exists).expect("file");
+        let file = places.file("io", Path::exists).expect("file");
         assert_eq!(file, Some(shared.join("io.aic")));
         // The tools take no `std` that is not the one of the compiler.
         let error = places.for_tools().expect_err("another std").to_string();
@@ -549,8 +561,18 @@ mod tests {
         assert_eq!(places.for_tools().expect("std"), source);
         // A file that only an editor has.
         let new = source.join("new.aic");
-        let file = places.file("new.aic", |file| file == new).expect("file");
+        let file = places.file("new", |file| file == new).expect("file");
         assert_eq!(file, Some(new));
+        // A file with the present ending comes before an old one, but not before a place.
+        fs::write(source.join("io.liy"), "module std.io;\n").expect("write io");
+        let file = places.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(source.join("io.liy")));
+        let named = Places {
+            configured: Some(configured.clone()),
+            ..places.clone()
+        };
+        let file = named.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(configured.join("io.aic")));
         // Two places can be one folder.
         places.configured = Some(source.clone());
         assert_eq!(places.roots(), [source]);
@@ -574,15 +596,15 @@ mod tests {
             ..Places::default()
         };
         // A module that no `std` has is no reason to write one.
-        let file = places.file("nothing.aic", Path::exists).expect("file");
+        let file = places.file("nothing", Path::exists).expect("file");
         assert_eq!(file, None);
         assert!(!shared.exists());
 
-        let file = places
-            .file("io.aic", Path::exists)
-            .expect("file")
-            .expect("io");
-        assert_eq!(fs::read_to_string(&file).expect("read"), own_text("io.aic"));
+        let file = places.file("io", Path::exists).expect("file").expect("io");
+        assert_eq!(
+            fs::read_to_string(&file).expect("read"),
+            own_text("io").expect("io")
+        );
         assert!(fs::metadata(&file).expect("file").permissions().readonly());
         let files = fs::read_dir(&shared).expect("std").count();
         assert_eq!(files, STD_FILES.len());
@@ -614,7 +636,7 @@ mod tests {
             ..Places::default()
         };
         // It has no `math.aic`.
-        let error = places.file("math.aic", Path::exists).expect_err("no file");
+        let error = places.file("math", Path::exists).expect_err("no file");
         let error = error.to_string();
         assert!(
             error.contains("does not belong to this compiler"),
@@ -630,7 +652,7 @@ mod tests {
         let shared = std_with(&folder, "shared", "");
         let source = folder.path().join("checkout/std");
         let places = Places::besides_configured(Some(source.clone()), Some(shared.clone()));
-        let of_import = places.file("io.aic", Path::exists).expect_err("no std");
+        let of_import = places.file("io", Path::exists).expect_err("no std");
         for error in [of_import, places.for_tools().expect_err("no std")] {
             let error = error.to_string();
             let folder = source.to_string_lossy();
@@ -644,21 +666,18 @@ mod tests {
             }
         }
         // A module that no `std` has, and a `std` that somebody named.
-        assert_eq!(
-            places.file("nothing.aic", Path::exists).expect("no file"),
-            None
-        );
+        assert_eq!(places.file("nothing", Path::exists).expect("no file"), None);
         let named = Places {
             configured: Some(shared.clone()),
             ..places
         };
-        let file = named.file("io.aic", Path::exists).expect("file");
+        let file = named.file("io", Path::exists).expect("file");
         assert_eq!(file, Some(shared.join("io.aic")));
         assert_eq!(named.for_tools().expect("std"), shared);
 
         // An installed compiler does not need the folder.
         let installed = Places::besides_configured(None, Some(shared.clone()));
-        let file = installed.file("io.aic", Path::exists).expect("file");
+        let file = installed.file("io", Path::exists).expect("file");
         assert_eq!(file, Some(shared.join("io.aic")));
     }
 
@@ -678,6 +697,12 @@ mod tests {
         let folder = tempdir().expect("tempdir");
         let root = folder.path().join("std");
         install_std(Some(&root)).expect("install std");
+        assert_eq!(version_in(&root), own_version());
+        // The ending does not count, because it changes no program.
+        let names = names_of("io").map(|name| root.join(name));
+        let there = names.iter().find(|file| file.exists()).expect("io");
+        let other = with_other_ending(there).expect("the other name");
+        fs::rename(there, other).expect("rename");
         assert_eq!(version_in(&root), own_version());
         // Another file, another name and another text each give another version.
         let mut versions = vec![own_version()];
@@ -700,7 +725,7 @@ mod tests {
             shared: Some(file.join("std")),
             ..Places::default()
         };
-        let error = places.file("io.aic", Path::exists).expect_err("no folder");
+        let error = places.file("io", Path::exists).expect_err("no folder");
         let error = format!("{error:#}");
         assert!(
             error.contains("cannot write the standard library"),
@@ -713,7 +738,7 @@ mod tests {
     fn each_std_of_another_compiler_gets_a_message() {
         let folder = tempdir().expect("tempdir");
         let [old, own] = ["old", "own"].map(|it| std_with(&folder, it, "// Old.\n"));
-        fs::write(own.join("io.aic"), own_text("io.aic")).expect("write io");
+        fs::write(own.join("io.aic"), own_text("io").expect("io")).expect("write io");
         let help = |places: Places, file: &Path| {
             let found = places.other_std([file]);
             found.map(|it| {
@@ -766,7 +791,10 @@ mod tests {
             fs::write(destination.join("._io.aic"), [0, 5, 22, 7]).expect("write ._io.aic");
             let installed = install_std(Some(&destination)).expect("install std");
             assert_eq!(installed, destination);
-            assert_eq!(fs::read_to_string(&io).expect("io"), own_text("io.aic"));
+            assert_eq!(
+                fs::read_to_string(&io).expect("io"),
+                own_text("io").expect("io")
+            );
             assert!(fs::metadata(&io).expect("io").permissions().readonly());
         }
         let around = fs::read_dir(destination.parent().expect("folder"));

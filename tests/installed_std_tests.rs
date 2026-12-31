@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use liyana::source_files::{names_of, with_other_ending};
 use liyana::std_policy::{Successor, REMOVED_FIELDS, REMOVED_ITEMS, REMOVED_MODULES};
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
@@ -97,11 +98,77 @@ fn an_installed_compiler_brings_its_std() {
 
     // The source folder of the compiler is a `std` only for somebody who says so.
     let of_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
-    let map = of_source.join("map.aic");
+    let map = file_of(&of_source, "map").expect("std.map");
     let map = map.to_string_lossy();
     let codes = installed.check(&map, None).into_iter().map(|it| it.0);
     assert_eq!(codes.collect::<Vec<_>>(), ["E1314"]);
     assert_eq!(installed.check(&map, Some(&of_source)), []);
+}
+
+/// The names of the files in `folder`.
+fn names_in(folder: &Path) -> BTreeSet<String> {
+    let files = fs::read_dir(folder).expect("folder");
+    let names = files.map(|file| file.expect("file").file_name());
+    let names = names.map(|name| name.to_string_lossy().into_owned());
+    // macOS writes these on a drive with exFAT.
+    names.filter(|name| !name.starts_with("._")).collect()
+}
+
+/// The source `name` in `folder`, with the ending that it has.
+fn file_of(folder: &Path, name: &str) -> Option<PathBuf> {
+    let mut files = names_of(name).into_iter().map(|name| folder.join(name));
+    files.find(|file| file.exists())
+}
+
+/// Gives each file of a `std` the ending `ending`.
+fn rename_all(std: &Path, ending: &str) {
+    for name in names_in(std) {
+        let file = std.join(name);
+        fs::rename(&file, file.with_extension(ending)).expect("rename");
+    }
+}
+
+/// The `std` of an update can have files with another ending than the one that is there. The
+/// text decides whose it is, and `liyana setup` leaves no file of before.
+#[test]
+fn a_std_works_with_each_ending() {
+    let installed = Installed::new();
+    let source = "module app.main;\nimport std.io;\nimport std.map;\nfn main() -> Int effects { io } capabilities { io } {\n    let names: Map[String, Int] = map.new_map();\n    println_int(map.size(names) + 42);\n    0\n}\n";
+    installed.write("main.liy", source);
+    let runs = |std_root: Option<&Path>| {
+        assert_eq!(installed.check("main.liy", std_root), []);
+        let run = installed.run_with(&["run", "main.liy"], std_root);
+        assert_eq!(run.status.code(), Some(0), "{run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
+    };
+    let setup = || {
+        let setup = installed.run(&["setup"]);
+        assert_eq!(setup.status.code(), Some(0), "{setup:?}");
+        names_in(&installed.std())
+    };
+    let own = setup();
+    for ending in ["liy", "aic"] {
+        rename_all(&installed.std(), ending);
+        runs(None);
+        let named = installed.folder.path().join(format!("named-{ending}"));
+        fs::rename(installed.std(), &named).expect("move std");
+        runs(Some(&named));
+        assert!(!installed.std().exists());
+
+        // One module with both endings has no rule that says which one is right.
+        let there = file_of(&named, "map").expect("std.map");
+        let other = with_other_ending(&there).expect("the other name");
+        fs::copy(&there, &other).expect("copy");
+        let found = installed.check("main.liy", Some(&named));
+        assert_eq!(found, [("E2105".to_string(), "error".to_string(), 1)]);
+
+        // `liyana setup` takes away the files with the other ending, each time.
+        fs::create_dir_all(installed.std().parent().expect("folder")).expect("make folder");
+        fs::rename(&named, installed.std()).expect("move std");
+        assert_eq!(setup(), own);
+        assert_eq!(setup(), own);
+        runs(None);
+    }
 }
 
 /// Nothing replaces a `std` of another compiler but `liyana setup`. No compiler takes one by
@@ -215,9 +282,11 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
         serde_json::from_slice(&output.stdout).expect("diagnostics")
     };
     for (module, successor) in REMOVED_MODULES {
-        let file = module.replace('.', "/") + ".aic";
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-        assert!(!source.exists(), "{module} is in `std`");
+        let source = file_of(
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+            &module.replace('.', "/"),
+        );
+        assert_eq!(source, None, "{module} is in `std`");
         let found = check(module);
         let [error] = &found[..] else {
             panic!("{module}: {found:#?}");

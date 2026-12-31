@@ -97,6 +97,8 @@ pub mod session;
 pub mod source_files;
 pub mod span;
 pub mod spec_files;
+#[cfg(test)]
+mod std_inventory;
 mod std_names;
 pub mod std_policy;
 pub mod suggest;

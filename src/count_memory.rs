@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::codegen::{code_fingerprint, ArtifactKind, CountedCode, CountedFile, OptimizationLevel};
 use crate::driver::FrontendOutput;
 use crate::project_root::{find_project_root, project_dir, shown_path};
+use crate::source_files::name_of_module;
 
 /// The variable that tells a program where its report goes.
 pub const OUTPUT_VARIABLE: &str = "AIC_COUNT_MEMORY_OUTPUT";
@@ -86,9 +87,9 @@ fn files_of(
     let files = modules.chain([(entry_module, &front.file)]);
     let files = files.map(|(module, file)| {
         let file = std::path::absolute(file)?;
-        let path = match module.strip_prefix("std.") {
-            Some(name) => format!("std/{}.aic", name.replace('.', "/")),
-            None => shown_path(&file, &project),
+        let path = match module.starts_with("std.") {
+            true => name_of_module(module, &file),
+            false => shown_path(&file, &project),
         };
         let module = module.to_string();
         Ok((file, CountedFile { module, path }))

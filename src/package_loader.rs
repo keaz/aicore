@@ -169,6 +169,17 @@ fn missing_program(input: &Path) -> DiagnosticError {
         .into()
 }
 
+/// The error for a file that is there with both endings, at the start of the old one.
+fn error_of_two(new: &str, old: &str) -> Diagnostic {
+    let message = format!("`{new}` and `{old}` are one file with two endings");
+    let help = format!(
+        "delete the one that is out of date, or give one of them another name; `.{}` is the \
+         ending of new files",
+        source_files::ENDINGS[0]
+    );
+    Diagnostic::error("E2105", message, old, Span::new(0, 0)).with_help(help)
+}
+
 #[derive(Debug, Clone)]
 struct ParsedModule {
     program: Option<ast::Program>,
@@ -421,8 +432,7 @@ impl<'a> Loader<'a> {
         };
         let new = machine_paths::normalize_separators_path(new);
         let old = machine_paths::normalize_separators_path(old);
-        self.diagnostics
-            .push(source_files::error_of_two(&new, &old));
+        self.diagnostics.push(error_of_two(&new, &old));
     }
 
     /// Loads the program. A `for` loop or a range needs `std.iterator`, but most programs
@@ -791,8 +801,8 @@ impl<'a> Loader<'a> {
         if let Some(file) = self.std_files.get(path) {
             return Ok(Some(file.clone()));
         }
-        let name = format!("{}.aic", path[1..].join("/"));
-        let file = toolchain::std_file(&name, |file| self.has_file(file))?;
+        let module = path[1..].join("/");
+        let file = toolchain::std_file(&module, |file| self.has_file(file))?;
         if let Some(file) = &file {
             self.std_files.insert(path.to_vec(), file.clone());
         }

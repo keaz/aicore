@@ -5905,6 +5905,7 @@
 "86a702d9f58d7e647a02": {"kind": "file", "used": {"tests/invariant_proof_tests.rs": {"no_proof_counts_on_a_struct_that_a_panic_can_break": [{"run": ["check", "{file}", "--show-checks=all", "--json"]}, {"run": ["run", "{file}"]}]}}},
 "86bdea2ff428b1750ac9": {"kind": "file", "used": {"src/parser.rs": {"parser::tests::an_arm_with_a_block_needs_no_comma_before_any_pattern": [{"call": "parser::parse"}]}}},
 "86be353c24cacfe99aa7": {"kind": "file", "used": {"tests/std_doc_examples_tests.rs": {"examples_run::tls": [{"run": ["run", "{file}"]}]}}},
+"86c91b54aea8fe39b8f6": {"kind": "file", "used": {"tests/installed_std_tests.rs": {"a_std_works_with_each_ending": [{"run": ["check", "{file}", "--json"]}, {"run": ["run", "{file}"]}]}}},
 "86cfb3d2f9fcdf730fd8": {"kind": "file", "used": {"tests/dir_tests.rs": {"nobody_makes_a_directory_from_nothing": [{"call": "driver::run_frontend"}]}}},
 "86d1dd69489aa3f71544": {"kind": "package", "used": {"tests/git_packages_tests.rs": {"a_project_builds_on_a_second_computer_and_offline": [{"in": ".", "run": ["build", ".", "--offline"]}, {"in": ".", "run": ["check", ".", "--offline"]}, {"in": ".", "run": ["check", "."]}, {"in": ".", "run": ["lock", "--offline"]}, {"in": ".", "run": ["lock"]}, {"in": ".", "run": ["run", ".", "--offline"]}, {"in": ".", "run": ["run", "."]}]}}},
 "86d23a88bf145dfb2f21": {"kind": "file", "used": {"src/typecheck.rs": {"typecheck::struct_enum_bound_tests::an_annotated_literal_is_reported_once": [{"call": "parser::parse"}]}}},

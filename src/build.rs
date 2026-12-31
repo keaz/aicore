@@ -18,6 +18,12 @@ mod model;
 #[allow(dead_code)]
 #[path = "cost/runtime.rs"]
 mod runtime;
+#[allow(dead_code)]
+#[path = "source_files.rs"]
+mod source_files;
+#[allow(dead_code)]
+#[path = "std_inventory.rs"]
+mod std_inventory;
 
 fn main() -> io::Result<()> {
     let folder = |name: &str| PathBuf::from(env::var(name).expect("set by cargo"));
@@ -26,16 +32,8 @@ fn main() -> io::Result<()> {
     // keep the compiler of the other checkout, which has the path of that one in it.
     println!("cargo:rerun-if-changed={}", root.display());
     let out = folder("OUT_DIR");
-    let mut names = Vec::new();
-    for entry in fs::read_dir(&root)? {
-        let name = entry?.file_name().into_string().expect("name in UTF-8");
-        // macOS writes files such as `._io.aic` on a drive with exFAT.
-        if name.ends_with(".aic") && !name.starts_with('.') {
-            names.push(name);
-        }
-    }
-    names.sort();
-    let files = names.iter();
+    let modules = std_inventory::modules_in(&root)?;
+    let files = modules.values();
     let files = files.map(|name| format!("    ({name:?}, include_str!({:?})),\n", root.join(name)));
     let files: String = files.collect();
     fs::write(out.join("std_files.rs"), format!("&[\n{files}]\n"))?;

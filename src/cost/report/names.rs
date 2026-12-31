@@ -17,6 +17,7 @@ use crate::machine_paths::{canonical_machine_path_buf, normalize_separators_path
 use crate::package_loader::{source_text, Sources};
 use crate::package_workflow::read_manifest;
 use crate::project_root::find_manifest_root;
+use crate::source_files::name_of_module;
 use crate::span::Span;
 use crate::totality::{for_each_child, Child};
 use crate::type_names::{shown, written};
@@ -359,7 +360,7 @@ impl Files {
         for (module, file) in &front.module_files {
             let is_std = module == "std" || module.starts_with("std.");
             let name = match is_std {
-                true => format!("{}.aic", module.replace('.', "/")),
+                true => name_of_module(module, Path::new(file)),
                 false => files.name_below(file),
             };
             files.names.insert(file.clone(), name);
