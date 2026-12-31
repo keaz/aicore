@@ -237,7 +237,7 @@ Backend resolution order:
 For VSCode, use `tools/vscode-aic` and run the command palette action:
 
 ```text
-AICore: Create launch.json
+Liyana: Create launch.json
 ```
 
-The extension launches `liyana debug dap` and auto-builds `.liy` entry files with `--debug-info`.
+The extension launches `liyana debug dap` and auto-builds `.liy` and `.aic` entry files with `--debug-info`.

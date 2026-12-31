@@ -55,7 +55,7 @@ fn vscode_extension_manifest_path() -> PathBuf {
 }
 
 fn vscode_snippets_path() -> PathBuf {
-    repo_root().join("tools/vscode-aic/snippets/aic.json")
+    repo_root().join("tools/vscode-aic/snippets/liyana.json")
 }
 
 fn vscode_extension_source_path() -> PathBuf {
@@ -63,7 +63,7 @@ fn vscode_extension_source_path() -> PathBuf {
 }
 
 fn vscode_syntax_grammar_path() -> PathBuf {
-    repo_root().join("tools/vscode-aic/syntaxes/aic.tmLanguage.json")
+    repo_root().join("tools/vscode-aic/syntaxes/liyana.tmLanguage.json")
 }
 
 fn vscode_extension_ci_workflow_path() -> PathBuf {
@@ -79,7 +79,7 @@ fn vscode_extension_test_suite_path() -> PathBuf {
 }
 
 fn vscode_extension_mock_lsp_path() -> PathBuf {
-    repo_root().join("tools/vscode-aic/src/test/fixtures/mockAicLsp.ts")
+    repo_root().join("tools/vscode-aic/src/test/fixtures/mockServer.ts")
 }
 
 fn vscode_extension_readme_path() -> PathBuf {
@@ -1023,14 +1023,17 @@ fn vscode_snippets_manifest_registers_expected_aic_prefixes() {
                 manifest_path.display()
             )
         });
-    assert!(
-        snippet_entries.iter().any(|entry| {
-            entry.get("language").and_then(Value::as_str) == Some("aic")
-                && entry.get("path").and_then(Value::as_str) == Some("./snippets/aic.json")
-        }),
-        "{} must register ./snippets/aic.json for language \"aic\"",
-        manifest_path.display()
-    );
+    // `aic` is the language of the files that have their former ending.
+    for language in ["liyana", "aic"] {
+        assert!(
+            snippet_entries.iter().any(|entry| {
+                entry.get("language").and_then(Value::as_str) == Some(language)
+                    && entry.get("path").and_then(Value::as_str) == Some("./snippets/liyana.json")
+            }),
+            "{} must register ./snippets/liyana.json for language \"{language}\"",
+            manifest_path.display()
+        );
+    }
 
     let snippets_path = vscode_snippets_path();
     let snippets_raw = fs::read_to_string(&snippets_path)
@@ -1138,13 +1141,13 @@ fn vscode_status_bar_wires_lifecycle_and_diagnostics_state() {
         "setStatusBarState('error'",
         "setStatusBarState('stopped'",
         "vscode.languages.onDidChangeDiagnostics",
-        "aic.showLanguageServerOutput",
-        "aic.restartLanguageServer",
+        "liyana.showLanguageServerOutput",
+        "liyana.restartLanguageServer",
         "spawnSync(command, ['--version']",
-        "$(loading~spin) AICore",
-        "$(check) AICore",
-        "$(error) AICore",
-        "$(warning) AICore:",
+        "$(loading~spin) Liyana",
+        "$(check) Liyana",
+        "$(error) Liyana",
+        "$(warning) Liyana:",
     ] {
         assert!(
             source.contains(marker),
@@ -1207,20 +1210,22 @@ fn vscode_error_lens_configuration_and_rendering_contract() {
             )
         });
 
-    let enabled = properties.get("aic.errorLens.enabled").unwrap_or_else(|| {
-        panic!(
-            "missing aic.errorLens.enabled in {}",
-            manifest_path.display()
-        )
-    });
+    let enabled = properties
+        .get("liyana.errorLens.enabled")
+        .unwrap_or_else(|| {
+            panic!(
+                "missing liyana.errorLens.enabled in {}",
+                manifest_path.display()
+            )
+        });
     assert_eq!(enabled.get("type").and_then(Value::as_str), Some("boolean"));
     assert_eq!(enabled.get("default").and_then(Value::as_bool), Some(true));
 
     let first_per_line = properties
-        .get("aic.errorLens.showOnlyFirstPerLine")
+        .get("liyana.errorLens.showOnlyFirstPerLine")
         .unwrap_or_else(|| {
             panic!(
-                "missing aic.errorLens.showOnlyFirstPerLine in {}",
+                "missing liyana.errorLens.showOnlyFirstPerLine in {}",
                 manifest_path.display()
             )
         });
@@ -1239,8 +1244,8 @@ fn vscode_error_lens_configuration_and_rendering_contract() {
     for marker in [
         "renderErrorLensForEditor",
         "renderErrorLensForActiveEditor",
-        "aic.errorLens.enabled",
-        "aic.errorLens.showOnlyFirstPerLine",
+        "'errorLens.enabled'",
+        "'errorLens.showOnlyFirstPerLine'",
         "showOnlyFirstPerLine",
         "createTextEditorDecorationType",
         "truncateErrorLensMessage",
@@ -1333,29 +1338,31 @@ fn vscode_semantic_highlighting_manifest_registers_scopes_and_modifier() {
                 manifest_path.display()
             )
         });
-    let aic_scopes = semantic_scopes
-        .iter()
-        .find(|entry| entry.get("language").and_then(Value::as_str) == Some("aic"))
-        .unwrap_or_else(|| panic!("missing semanticTokenScopes entry for language `aic`"));
+    for language in ["liyana", "aic"] {
+        let entry = semantic_scopes
+            .iter()
+            .find(|entry| entry.get("language").and_then(Value::as_str) == Some(language))
+            .unwrap_or_else(|| panic!("missing semanticTokenScopes entry for `{language}`"));
 
-    let scopes = aic_scopes
-        .get("scopes")
-        .and_then(Value::as_object)
-        .unwrap_or_else(|| panic!("semanticTokenScopes entry for `aic` is missing scopes object"));
-    for selector in [
-        "variable.mutable",
-        "variable.readonly",
-        "function.effectful",
-        "function.deprecated",
-        "typeParameter",
-        "enumMember",
-        "property",
-    ] {
-        assert!(
-            scopes.contains_key(selector),
-            "semantic token scopes must include selector `{}`",
-            selector
-        );
+        let scopes = entry
+            .get("scopes")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("semanticTokenScopes entry for `{language}` has no scopes"));
+        for selector in [
+            "variable.mutable",
+            "variable.readonly",
+            "function.effectful",
+            "function.deprecated",
+            "typeParameter",
+            "enumMember",
+            "property",
+        ] {
+            assert!(
+                scopes.contains_key(selector),
+                "semantic token scopes must include selector `{}`",
+                selector
+            );
+        }
     }
 
     let syntax_path = vscode_syntax_grammar_path();
@@ -1365,8 +1372,8 @@ fn vscode_semantic_highlighting_manifest_registers_scopes_and_modifier() {
         .unwrap_or_else(|err| panic!("failed to parse {} as JSON: {err}", syntax_path.display()));
     assert_eq!(
         syntax_json.get("scopeName").and_then(Value::as_str),
-        Some("source.aic"),
-        "{} must declare scopeName source.aic",
+        Some("source.liyana"),
+        "{} must declare scopeName source.liyana",
         syntax_path.display()
     );
 }
@@ -1490,9 +1497,9 @@ fn vscode_extension_test_suite_wires_manifest_ci_and_e2e_contracts() {
     let suite_source = fs::read_to_string(&suite_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", suite_path.display()));
     for marker in [
-        "AICore VSCode Extension Integration",
+        "Liyana VSCode Extension Integration",
         "vscode.executeCompletionItemProvider",
-        "aic.restartLanguageServer",
+        "liyana.restartLanguageServer",
         "diagnostics appear for invalid code",
         "TextMate grammar keeps keyword rules",
     ] {
@@ -1567,7 +1574,7 @@ fn vscode_marketplace_metadata_docs_and_publish_workflow_are_wired() {
         .iter()
         .filter_map(Value::as_str)
         .collect::<BTreeSet<_>>();
-    for keyword in ["aicore", "ai", "programming-language", "lsp"] {
+    for keyword in ["liyana", "aicore", "ai", "programming-language", "lsp"] {
         assert!(
             keywords.contains(keyword),
             "{} must include keyword `{}`",

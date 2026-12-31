@@ -56,11 +56,69 @@ type ProcessRunResult = {
   cancelled: boolean;
 };
 
+/**
+ * The name of the language, of its settings, its commands and its debugger. The second one is
+ * from before the language was called Liyana. It works until version 1.0 of the language.
+ */
+const NAMES = ['liyana', 'aic'] as const;
+const ENDINGS = ['.liy', '.aic'];
+
+function isSource(file: string): boolean {
+  return ENDINGS.some((ending) => file.endsWith(ending));
+}
+
+/** The value that the user gave to a setting, with its present name before the former one. */
+function setting<T>(key: string, fallback: T): T {
+  for (const name of NAMES) {
+    const config = vscode.workspace.getConfiguration(name);
+    const found = config.inspect<T>(key);
+    const values = [found?.globalValue, found?.workspaceValue, found?.workspaceFolderValue];
+    if (values.some((value) => value !== undefined)) {
+      return config.get<T>(key, fallback);
+    }
+  }
+  return fallback;
+}
+
+function affectsSetting(event: vscode.ConfigurationChangeEvent, key: string): boolean {
+  return NAMES.some((name) => event.affectsConfiguration(`${name}.${key}`));
+}
+
+/** The settings that the language server reads. An older one knows only the former name. */
+function settingsOfServer(): object {
+  const settings = {
+    inlayHints: {
+      typeAnnotations: setting('inlayHints.typeAnnotations', true),
+      effectAnnotations: setting('inlayHints.effectAnnotations', true),
+      contractAnnotations: setting('inlayHints.contractAnnotations', false),
+    },
+    hover: { ownership: setting('hover.ownership', false) },
+  };
+  return Object.fromEntries(NAMES.map((name) => [name, settings]));
+}
+
+/**
+ * The compiler, and the name or path that it was found with. Without a setting, or with one of
+ * the two usual names, the other name counts too: an older compiler has only `aic`.
+ */
+function findCompiler(): { configured: string; command: string | undefined } {
+  const configured = setting<string>('server.path', NAMES[0]);
+  const isUsual = NAMES.some((name) => name === configured);
+  const candidates = isUsual ? [configured, ...NAMES.filter((name) => name !== configured)] : [configured];
+  for (const candidate of candidates) {
+    const command = resolveServerCommand(candidate);
+    if (command) {
+      return { configured: candidate, command };
+    }
+  }
+  return { configured, command: undefined };
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   getOutputChannel(context);
   getStatusBarItem(context);
   getErrorLensDecorations(context);
-  logLine(`Activating AICore extension v${String(context.extension.packageJSON.version ?? 'unknown')}`);
+  logLine(`Activating Liyana extension v${String(context.extension.packageJSON.version ?? 'unknown')}`);
   setStatusBarState('starting', 'Activating extension');
   refreshErrorLensConfig();
 
@@ -75,15 +133,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (
-        event.affectsConfiguration('aic.server.path') ||
-        event.affectsConfiguration('aic.server.args') ||
-        event.affectsConfiguration('aic.trace.server')
+        affectsSetting(event, 'server.path') ||
+        affectsSetting(event, 'server.args') ||
+        affectsSetting(event, 'trace.server')
       ) {
-        queueClientRestart(context, 'AICore server settings changed');
+        queueClientRestart(context, 'Liyana server settings changed');
       }
       if (
-        event.affectsConfiguration('aic.errorLens.enabled') ||
-        event.affectsConfiguration('aic.errorLens.showOnlyFirstPerLine')
+        affectsSetting(event, 'errorLens.enabled') ||
+        affectsSetting(event, 'errorLens.showOnlyFirstPerLine')
       ) {
         refreshErrorLensConfig();
         renderErrorLensForActiveEditor();
@@ -93,39 +151,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   renderErrorLensForActiveEditor();
   await startClient(context);
 
-  const showOutput = vscode.commands.registerCommand('aic.showLanguageServerOutput', () => {
-    getOutputChannel(context).show(true);
-  });
-
-  const restart = vscode.commands.registerCommand('aic.restartLanguageServer', async () => {
-    logLine('Restart command received.');
-    await stopClient();
-    await startClient(context);
-    void vscode.window.showInformationMessage('AICore language server restarted.');
-  });
-
-  const createLaunchJson = vscode.commands.registerCommand('aic.debug.createLaunchJson', async () => {
-    await createLaunchJsonTemplate();
-  });
-
-  const debugConfigProvider = new AicDebugConfigurationProvider();
-  const debugAdapterFactory = new AicDebugAdapterDescriptorFactory();
-  const debugConfigRegistration = vscode.debug.registerDebugConfigurationProvider(
-    'aic',
-    debugConfigProvider
-  );
-  const debugAdapterRegistration = vscode.debug.registerDebugAdapterDescriptorFactory(
-    'aic',
-    debugAdapterFactory
-  );
-
-  context.subscriptions.push(
-    showOutput,
-    restart,
-    createLaunchJson,
-    debugConfigRegistration,
-    debugAdapterRegistration
-  );
+  const commands: Record<string, () => Promise<void> | void> = {
+    showLanguageServerOutput: () => {
+      getOutputChannel(context).show(true);
+    },
+    restartLanguageServer: async () => {
+      logLine('Restart command received.');
+      await stopClient();
+      await startClient(context);
+      void vscode.window.showInformationMessage('Liyana language server restarted.');
+    },
+    'debug.createLaunchJson': createLaunchJsonTemplate,
+  };
+  const debugConfigProvider = new LiyanaDebugConfigurationProvider();
+  const debugAdapterFactory = new LiyanaDebugAdapterDescriptorFactory();
+  // The commands with the former name are not in the palette. A key binding can have them.
+  for (const name of NAMES) {
+    for (const [command, run] of Object.entries(commands)) {
+      context.subscriptions.push(vscode.commands.registerCommand(`${name}.${command}`, run));
+    }
+    context.subscriptions.push(
+      vscode.debug.registerDebugConfigurationProvider(name, debugConfigProvider),
+      vscode.debug.registerDebugAdapterDescriptorFactory(name, debugAdapterFactory)
+    );
+  }
 }
 
 export async function deactivate(): Promise<void> {
@@ -156,11 +205,9 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
     return;
   }
 
-  const cfg = vscode.workspace.getConfiguration('aic');
-  const configuredCommand = cfg.get<string>('server.path', 'aic');
-  const args = cfg.get<string[]>('server.args', ['lsp']);
-  const trace = cfg.get<string>('trace.server', 'off');
-  const command = resolveServerCommand(configuredCommand);
+  const { configured: configuredCommand, command } = findCompiler();
+  const args = setting<string[]>('server.args', ['lsp']);
+  const trace = setting<string>('trace.server', 'off');
 
   logLine(
     `Starting language server with configured path "${configuredCommand}" and args ${JSON.stringify(args)}.`
@@ -168,8 +215,8 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
 
   if (!command) {
     const message =
-      `AICore language server executable was not found for "aic.server.path": "${configuredCommand}". ` +
-      'Set "aic.server.path" to an absolute path to the aic binary.';
+      `The Liyana language server was not found for "liyana.server.path": "${configuredCommand}". ` +
+      'Set "liyana.server.path" to the absolute path of the program `liyana`.';
     logLine(message);
     setStatusBarState('error', 'Language server executable was not found');
     void vscode.window.showErrorMessage(message);
@@ -189,15 +236,29 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
   };
 
   const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: 'file', language: 'aic' }],
+    documentSelector: NAMES.map((language) => ({ scheme: 'file', language })),
     synchronize: {
-      configurationSection: 'aic',
-      fileEvents: vscode.workspace.createFileSystemWatcher('**/*.aic'),
+      configurationSection: [...NAMES],
+      fileEvents: vscode.workspace.createFileSystemWatcher('**/*.{liy,aic}'),
+    },
+    middleware: {
+      workspace: {
+        didChangeConfiguration: async () => {
+          await client?.sendNotification('workspace/didChangeConfiguration', {
+            settings: settingsOfServer(),
+          });
+        },
+      },
     },
     outputChannel: getOutputChannel(context),
   };
 
-  client = new lsp.LanguageClient('aic-language-server', 'AICore Language Server', serverOptions, clientOptions);
+  client = new lsp.LanguageClient(
+    'liyana-language-server',
+    'Liyana Language Server',
+    serverOptions,
+    clientOptions
+  );
   client.onDidChangeState((event) => {
     if (event.newState === lsp.State.Running) {
       setStatusBarState('running', 'Language server ready');
@@ -228,7 +289,7 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
   try {
     logLine(`Launching: ${command} ${args.join(' ')}`.trim());
     await client.start();
-    logLine('AICore language server started.');
+    logLine('Liyana language server started.');
     setStatusBarState('running', 'Language server running');
   } catch (error) {
     client = undefined;
@@ -236,7 +297,7 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
     logLine(`Failed to start language server: ${detail}`);
     setStatusBarState('error', `Failed to start language server: ${detail}`);
     void vscode.window.showErrorMessage(
-      `Failed to start AICore language server (${command} ${args.join(' ')}): ${detail}`
+      `Failed to start Liyana language server (${command} ${args.join(' ')}): ${detail}`
     );
   }
 }
@@ -252,7 +313,7 @@ async function stopClient(): Promise<void> {
   stoppingClient = true;
   try {
     await current.stop();
-    logLine('AICore language server stopped.');
+    logLine('Liyana language server stopped.');
   } finally {
     stoppingClient = false;
     setStatusBarState('stopped', 'Language server stopped');
@@ -298,7 +359,7 @@ async function loadLspModule(): Promise<typeof import('vscode-languageclient/nod
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     const message =
-      'AICore extension failed to load vscode-languageclient. Repackage without "--no-dependencies" so runtime modules are included.';
+      'Liyana extension failed to load vscode-languageclient. Repackage without "--no-dependencies" so runtime modules are included.';
     logLine(`${message} (${detail})`);
     void vscode.window.showErrorMessage(`${message} (${detail})`);
     return undefined;
@@ -396,7 +457,7 @@ function findOnUserShellPath(command: string): string | undefined {
     [
       '-lc',
       'cmd="$1"; IFS=":"; for dir in $PATH; do [ -z "$dir" ] && continue; candidate="$dir/$cmd"; if [ -f "$candidate" ] && [ -x "$candidate" ]; then printf "%s\\n" "$candidate"; exit 0; fi; done; exit 1',
-      'aic-resolve',
+      'liyana-resolve',
       command,
     ],
     {
@@ -441,7 +502,7 @@ function isExecutable(p: string): boolean {
 
 function getOutputChannel(context?: vscode.ExtensionContext): vscode.OutputChannel {
   if (!outputChannel) {
-    outputChannel = vscode.window.createOutputChannel('AICore Language Server');
+    outputChannel = vscode.window.createOutputChannel('Liyana Language Server');
     if (context) {
       context.subscriptions.push(outputChannel);
     }
@@ -475,7 +536,7 @@ function collectDiagnosticsSummary(): DiagnosticSummary {
   let errors = 0;
   let warnings = 0;
   for (const [uri, diagnostics] of vscode.languages.getDiagnostics()) {
-    if (!uri.path.endsWith('.aic') && !uri.fsPath.endsWith('.aic')) {
+    if (!isSource(uri.path)) {
       continue;
     }
     for (const diagnostic of diagnostics) {
@@ -494,31 +555,31 @@ function renderStatusBar(): void {
   const hasProblems = diagnosticsSummary.errors > 0 || diagnosticsSummary.warnings > 0;
 
   if (statusBarState === 'starting') {
-    item.text = '$(loading~spin) AICore';
+    item.text = '$(loading~spin) Liyana';
     item.color = new vscode.ThemeColor('terminal.ansiYellow');
-    item.command = 'aic.showLanguageServerOutput';
+    item.command = 'liyana.showLanguageServerOutput';
   } else if (statusBarState === 'error') {
-    item.text = '$(error) AICore';
+    item.text = '$(error) Liyana';
     item.color = new vscode.ThemeColor('terminal.ansiRed');
-    item.command = 'aic.restartLanguageServer';
+    item.command = 'liyana.restartLanguageServer';
   } else if (statusBarState === 'stopped') {
-    item.text = '$(circle-slash) AICore';
+    item.text = '$(circle-slash) Liyana';
     item.color = new vscode.ThemeColor('statusBarItem.warningForeground');
-    item.command = 'aic.restartLanguageServer';
+    item.command = 'liyana.restartLanguageServer';
   } else if (hasProblems) {
     const count = diagnosticsSummary.errors > 0 ? diagnosticsSummary.errors : diagnosticsSummary.warnings;
     const label = diagnosticsSummary.errors > 0 ? 'errors' : 'warnings';
-    item.text = `$(warning) AICore: ${count} ${label}`;
+    item.text = `$(warning) Liyana: ${count} ${label}`;
     item.color = new vscode.ThemeColor('statusBarItem.warningForeground');
-    item.command = 'aic.showLanguageServerOutput';
+    item.command = 'liyana.showLanguageServerOutput';
   } else {
-    item.text = '$(check) AICore';
+    item.text = '$(check) Liyana';
     item.color = new vscode.ThemeColor('terminal.ansiGreen');
-    item.command = 'aic.showLanguageServerOutput';
+    item.command = 'liyana.showLanguageServerOutput';
   }
 
   const tooltipLines = [
-    `AICore language server: ${statusBarState}`,
+    `Liyana language server: ${statusBarState}`,
     `Version: ${serverVersion}`,
     `Diagnostics: ${diagnosticsSummary.errors} errors, ${diagnosticsSummary.warnings} warnings`,
   ];
@@ -530,10 +591,9 @@ function renderStatusBar(): void {
 }
 
 function refreshErrorLensConfig(): void {
-  const config = vscode.workspace.getConfiguration('aic');
   errorLensConfig = {
-    enabled: config.get<boolean>('errorLens.enabled', true),
-    showOnlyFirstPerLine: config.get<boolean>('errorLens.showOnlyFirstPerLine', true),
+    enabled: setting('errorLens.enabled', true),
+    showOnlyFirstPerLine: setting('errorLens.showOnlyFirstPerLine', true),
     maxMessageLength: 140,
   };
 }
@@ -580,7 +640,7 @@ function getErrorLensDecorations(context?: vscode.ExtensionContext): ErrorLensDe
 
 function renderErrorLensForActiveEditor(): void {
   const editor = vscode.window.activeTextEditor;
-  if (!editor || editor.document.languageId !== 'aic') {
+  if (!editor || !NAMES.some((name) => name === editor.document.languageId)) {
     if (editor) {
       clearErrorLensForEditor(editor);
     }
@@ -700,34 +760,34 @@ function truncateErrorLensMessage(message: string, maxLength: number): string {
   return `${normalized.slice(0, maxLength - 3)}...`;
 }
 
-class AicDebugConfigurationProvider implements vscode.DebugConfigurationProvider {
+class LiyanaDebugConfigurationProvider implements vscode.DebugConfigurationProvider {
   provideDebugConfigurations(folder: vscode.WorkspaceFolder | undefined): vscode.DebugConfiguration[] {
-    return [defaultAicLaunchConfiguration(folder)];
+    return [defaultLaunchConfiguration(folder)];
   }
 
   async resolveDebugConfiguration(
     folder: vscode.WorkspaceFolder | undefined,
     config: vscode.DebugConfiguration
   ): Promise<vscode.DebugConfiguration | undefined> {
-    const normalized = normalizeAicLaunchConfiguration(folder, config);
-    const aicCommand = resolveAicExecutableForDebug();
-    if (!aicCommand) {
+    const normalized = normalizeLaunchConfiguration(folder, config);
+    const compiler = findCompiler().command;
+    if (!compiler) {
       void vscode.window.showErrorMessage(
-        'AICore debugger requires a valid "aic.server.path" executable. Set it to your aic binary.'
+        'The Liyana debugger needs the compiler. Set "liyana.server.path" to the program `liyana`.'
       );
       return undefined;
     }
 
     if (typeof normalized.program !== 'string' || normalized.program.trim().length === 0) {
       void vscode.window.showErrorMessage(
-        'AICore debug configuration is missing "program". Use "AICore: Create launch.json".'
+        'The Liyana debug configuration has no "program". Use "Liyana: Create launch.json".'
       );
       return undefined;
     }
 
     const programPath = resolvePathVariables(normalized.program, folder);
-    if (programPath.endsWith('.aic')) {
-      const builtProgram = await buildAicDebugTarget(aicCommand, programPath, normalized.cwd, folder);
+    if (isSource(programPath)) {
+      const builtProgram = await buildDebugTarget(compiler, programPath, normalized.cwd, folder);
       if (!builtProgram) {
         return undefined;
       }
@@ -754,35 +814,37 @@ class AicDebugConfigurationProvider implements vscode.DebugConfigurationProvider
   }
 }
 
-class AicDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFactory {
+class LiyanaDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFactory {
   createDebugAdapterDescriptor(
     _session: vscode.DebugSession,
     _executable: vscode.DebugAdapterExecutable | undefined
   ): vscode.DebugAdapterDescriptor | undefined {
-    const aicCommand = resolveAicExecutableForDebug();
-    if (!aicCommand) {
+    const compiler = findCompiler().command;
+    if (!compiler) {
       void vscode.window.showErrorMessage(
-        'AICore debugger could not resolve the aic executable. Update "aic.server.path".'
+        'The Liyana debugger did not find the compiler. Correct "liyana.server.path".'
       );
       return undefined;
     }
 
-    const config = vscode.workspace.getConfiguration('aic');
-    const adapterPath = config.get<string>('debug.adapterPath', '').trim();
+    const adapterPath = setting<string>('debug.adapterPath', '').trim();
     const args = ['debug', 'dap'];
     if (adapterPath.length > 0) {
       args.push('--adapter', resolvePathVariables(adapterPath, vscode.workspace.workspaceFolders?.[0]));
     }
-    return new vscode.DebugAdapterExecutable(aicCommand, args, { env: processEnvStrings() });
+    return new vscode.DebugAdapterExecutable(compiler, args, { env: processEnvStrings() });
   }
 }
 
-function defaultAicLaunchConfiguration(folder: vscode.WorkspaceFolder | undefined): vscode.DebugConfiguration {
-  const workspaceProgram = folder ? '${workspaceFolder}/src/main.aic' : 'src/main.aic';
+function defaultLaunchConfiguration(folder: vscode.WorkspaceFolder | undefined): vscode.DebugConfiguration {
+  const mains = ENDINGS.map((ending) => `src/main${ending}`);
+  const isThere = (main: string) => folder && fs.existsSync(path.join(folder.uri.fsPath, main));
+  const main = mains.find(isThere) ?? mains[0];
+  const workspaceProgram = folder ? `\${workspaceFolder}/${main}` : main;
   return {
-    type: 'aic',
+    type: NAMES[0],
     request: 'launch',
-    name: 'Debug AICore',
+    name: 'Debug Liyana',
     program: workspaceProgram,
     args: [],
     cwd: folder ? '${workspaceFolder}' : '${workspaceFolder}',
@@ -791,26 +853,19 @@ function defaultAicLaunchConfiguration(folder: vscode.WorkspaceFolder | undefine
   };
 }
 
-function normalizeAicLaunchConfiguration(
+function normalizeLaunchConfiguration(
   folder: vscode.WorkspaceFolder | undefined,
   config: vscode.DebugConfiguration
 ): vscode.DebugConfiguration {
   const normalized = {
-    ...defaultAicLaunchConfiguration(folder),
+    ...defaultLaunchConfiguration(folder),
     ...config,
   } as vscode.DebugConfiguration;
-  normalized.type = 'aic';
   normalized.request = 'launch';
   if (!Array.isArray(normalized.args)) {
     normalized.args = [];
   }
   return normalized;
-}
-
-function resolveAicExecutableForDebug(): string | undefined {
-  const config = vscode.workspace.getConfiguration('aic');
-  const configured = config.get<string>('server.path', 'aic');
-  return resolveServerCommand(configured);
 }
 
 function resolvePathVariables(input: string, folder: vscode.WorkspaceFolder | undefined): string {
@@ -835,8 +890,8 @@ function processEnvStrings(): { [key: string]: string } {
   return out;
 }
 
-async function buildAicDebugTarget(
-  aicCommand: string,
+async function buildDebugTarget(
+  compiler: string,
   sourceProgram: string,
   cwd: unknown,
   folder: vscode.WorkspaceFolder | undefined
@@ -845,26 +900,26 @@ async function buildAicDebugTarget(
     typeof cwd === 'string' && cwd.trim().length > 0
       ? resolvePathVariables(cwd, folder)
       : folder?.uri.fsPath ?? path.dirname(sourceProgram);
-  const outDir = path.join(cwdValue, '.aic-cache', 'debug');
+  const outDir = path.join(cwdValue, '.liyana-cache', 'debug');
   fs.mkdirSync(outDir, { recursive: true });
   const outputName = `${path.parse(sourceProgram).name}${process.platform === 'win32' ? '.exe' : ''}`;
   const outputPath = path.join(outDir, outputName);
 
   const args = ['build', sourceProgram, '--debug-info', '-o', outputPath];
-  logLine(`Starting debug pre-launch build: ${aicCommand} ${args.join(' ')}`);
+  logLine(`Starting debug pre-launch build: ${compiler} ${args.join(' ')}`);
 
   const result = await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: `AICore: building ${path.basename(sourceProgram)} for debug`,
+      title: `Liyana: building ${path.basename(sourceProgram)} for debug`,
       cancellable: true,
     },
-    async (_progress, token) => runProcess(aicCommand, args, cwdValue, token)
+    async (_progress, token) => runProcess(compiler, args, cwdValue, token)
   );
 
   if (result.cancelled) {
     logLine('Debug pre-launch build cancelled by user.');
-    void vscode.window.showWarningMessage('AICore debug build was cancelled.');
+    void vscode.window.showWarningMessage('Liyana debug build was cancelled.');
     return undefined;
   }
 
@@ -873,10 +928,10 @@ async function buildAicDebugTarget(
       .filter((value) => typeof value === 'string' && value.length > 0)
       .join('\n');
     logLine(
-      `Debug pre-launch build failed (${aicCommand} ${args.join(' ')}): ${details || 'unknown error'}`
+      `Debug pre-launch build failed (${compiler} ${args.join(' ')}): ${details || 'unknown error'}`
     );
     void vscode.window.showErrorMessage(
-      `AICore debug build failed. ${details || 'See AICore language server output for details.'}`
+      `Liyana debug build failed. ${details || 'See Liyana language server output for details.'}`
     );
     return undefined;
   }
@@ -958,7 +1013,7 @@ async function createLaunchJsonTemplate(): Promise<void> {
   const launchPath = path.join(folder.uri.fsPath, '.vscode', 'launch.json');
   fs.mkdirSync(path.dirname(launchPath), { recursive: true });
 
-  const template = defaultAicLaunchConfiguration(folder);
+  const template = defaultLaunchConfiguration(folder);
   let launchJson: { version: string; configurations: vscode.DebugConfiguration[] } = {
     version: '0.2.0',
     configurations: [],
@@ -982,7 +1037,7 @@ async function createLaunchJsonTemplate(): Promise<void> {
   }
 
   const exists = launchJson.configurations.some(
-    (entry) => entry.type === 'aic' && entry.name === 'Debug AICore'
+    (entry) => NAMES.some((name) => name === entry.type) && /^Debug (Liyana|AICore)$/.test(entry.name)
   );
   if (!exists) {
     launchJson.configurations.push(template);
@@ -991,7 +1046,7 @@ async function createLaunchJsonTemplate(): Promise<void> {
   fs.writeFileSync(launchPath, `${JSON.stringify(launchJson, null, 2)}${os.EOL}`, 'utf8');
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(launchPath));
   await vscode.window.showTextDocument(doc);
-  void vscode.window.showInformationMessage('Created AICore debug launch configuration.');
+  void vscode.window.showInformationMessage('Created Liyana debug launch configuration.');
 }
 
 function readServerVersion(command: string): string {

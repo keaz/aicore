@@ -53,7 +53,7 @@ Minimal client launch config (stdio):
 
 ```json
 {
-  "command": "aic",
+  "command": "liyana",
   "args": ["lsp"],
   "transport": "stdio"
 }
@@ -114,16 +114,18 @@ Rename:
 
 Supports configuration updates via `workspace/didChangeConfiguration`:
 
-- `settings.aic.inlayHints.typeAnnotations` (bool)
-- `settings.aic.inlayHints.effectAnnotations` (bool)
-- `settings.aic.inlayHints.contractAnnotations` (bool)
+- `settings.liyana.inlayHints.typeAnnotations` (bool)
+- `settings.liyana.inlayHints.effectAnnotations` (bool)
+- `settings.liyana.inlayHints.contractAnnotations` (bool)
+
+The server also reads these and the next setting under their former name, `settings.aic`. When both are there, the one under `liyana` counts.
 
 ## Costs in the hover text
 
-`aic.hover.ownership` (bool, off by default) adds what a call of the function costs, and whether its promises such as `#[no_alloc]` hold: the facts of [`liyana context --ownership`](../../cli-contract.md#costs-in-liyana-context-and-liyana-query).
+`liyana.hover.ownership` (bool, off by default) adds what a call of the function costs, and whether its promises such as `#[no_alloc]` hold: the facts of [`liyana context --ownership`](../../cli-contract.md#costs-in-liyana-context-and-liyana-query).
 
-- Send it in `initialize` as `initializationOptions.aic.hover.ownership`, or later as `settings.aic.hover.ownership` in `workspace/didChangeConfiguration`.
-- A server that knows the option answers `initialize` with `capabilities.experimental.aic.hover.ownership`. A client that does not send it gets the answers as before.
+- Send it in `initialize` as `initializationOptions.liyana.hover.ownership`, or later as `settings.liyana.hover.ownership` in `workspace/didChangeConfiguration`.
+- A server that knows the option answers `initialize` with `capabilities.experimental.liyana.hover.ownership`, and with the same under `aic`. A client that does not send it gets the answers as before.
 - The server needs the code of the whole program for this, so such a hover takes longer.
 
 ## Troubleshooting

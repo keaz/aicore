@@ -1,5 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
@@ -22,6 +23,16 @@ async function waitFor<T>(
   throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
 }
 
+/** The settings that the mock server got last, or `none`. */
+async function settingsOfServer(uri: vscode.Uri): Promise<string | undefined> {
+  const result = await vscode.commands.executeCommand<vscode.CompletionList>(
+    'vscode.executeCompletionItemProvider',
+    uri,
+    new vscode.Position(0, 0)
+  );
+  return result?.items.find((item) => item.label === 'mockSettings')?.detail;
+}
+
 async function fetchCompletionLabels(uri: vscode.Uri): Promise<string[]> {
   const result = await vscode.commands.executeCommand<vscode.CompletionList>(
     'vscode.executeCompletionItemProvider',
@@ -31,7 +42,7 @@ async function fetchCompletionLabels(uri: vscode.Uri): Promise<string[]> {
   return (result?.items ?? []).map((item) => String(item.label));
 }
 
-suite('AICore VSCode Extension Integration', () => {
+suite('Liyana VSCode Extension Integration', () => {
   let extension: vscode.Extension<unknown>;
   let workspaceRoot: string;
   let mainUri: vscode.Uri;
@@ -51,17 +62,17 @@ suite('AICore VSCode Extension Integration', () => {
       'dist',
       'test',
       'fixtures',
-      'mockAicLsp.js'
+      'mockServer.js'
     );
     assert.ok(fs.existsSync(mockServerPath), `mock LSP server missing: ${mockServerPath}`);
 
-    const config = vscode.workspace.getConfiguration('aic');
+    const config = vscode.workspace.getConfiguration('liyana');
     await config.update('server.path', 'node', vscode.ConfigurationTarget.Global);
     await config.update('server.args', [mockServerPath], vscode.ConfigurationTarget.Global);
     await config.update('trace.server', 'off', vscode.ConfigurationTarget.Global);
 
-    mainUri = vscode.Uri.file(path.join(workspaceRoot, 'main.aic'));
-    invalidUri = vscode.Uri.file(path.join(workspaceRoot, 'invalid.aic'));
+    mainUri = vscode.Uri.file(path.join(workspaceRoot, 'main.liy'));
+    invalidUri = vscode.Uri.file(path.join(workspaceRoot, 'invalid.liy'));
 
     const mainDocument = await vscode.workspace.openTextDocument(mainUri);
     await vscode.window.showTextDocument(mainDocument);
@@ -69,16 +80,16 @@ suite('AICore VSCode Extension Integration', () => {
   });
 
   suiteTeardown(async () => {
-    const config = vscode.workspace.getConfiguration('aic');
+    const config = vscode.workspace.getConfiguration('liyana');
     await config.update('server.path', undefined, vscode.ConfigurationTarget.Global);
     await config.update('server.args', undefined, vscode.ConfigurationTarget.Global);
     await config.update('trace.server', undefined, vscode.ConfigurationTarget.Global);
   });
 
-  test('extension activates on .aic file open', async () => {
+  test('extension activates on .liy file open', async () => {
     const doc = await vscode.workspace.openTextDocument(mainUri);
     await vscode.window.showTextDocument(doc);
-    assert.equal(doc.languageId, 'aic');
+    assert.equal(doc.languageId, 'liyana');
     assert.equal(extension.isActive, true);
   });
 
@@ -106,7 +117,7 @@ suite('AICore VSCode Extension Integration', () => {
     );
   });
 
-  test('hover provider returns markdown docs with aic code fences', async () => {
+  test('hover provider returns markdown docs with liyana code fences', async () => {
     const hovers = await waitFor(
       'hover response',
       async () => {
@@ -137,7 +148,7 @@ suite('AICore VSCode Extension Integration', () => {
       })
       .join('\n');
     assert.ok(hoverText.includes('mockComplete'));
-    assert.ok(hoverText.includes('```aic'));
+    assert.ok(hoverText.includes('```liyana'));
   });
 
   test('diagnostics appear for invalid code', async () => {
@@ -163,7 +174,7 @@ suite('AICore VSCode Extension Integration', () => {
   });
 
   test('Restart Language Server command restarts successfully', async () => {
-    await vscode.commands.executeCommand('aic.restartLanguageServer');
+    await vscode.commands.executeCommand('liyana.restartLanguageServer');
 
     const completionList = await waitFor(
       'completion after restart',
@@ -189,9 +200,9 @@ suite('AICore VSCode Extension Integration', () => {
   });
 
   test('changing server settings triggers automatic language server restart', async () => {
-    const config = vscode.workspace.getConfiguration('aic');
+    const config = vscode.workspace.getConfiguration('liyana');
 
-    await config.update('server.path', '/definitely/missing/aic-binary', vscode.ConfigurationTarget.Global);
+    await config.update('server.path', '/definitely/missing/liyana', vscode.ConfigurationTarget.Global);
     await waitFor(
       'completion to stop exposing mock LSP entries after invalid server.path',
       async () => {
@@ -212,6 +223,94 @@ suite('AICore VSCode Extension Integration', () => {
     );
   });
 
+  test('a file with the ending .aic has its former language and the same server', async () => {
+    const formerUri = vscode.Uri.file(path.join(workspaceRoot, 'former.aic'));
+    const document = await vscode.workspace.openTextDocument(formerUri);
+    assert.equal(document.languageId, 'aic');
+    await waitFor('completion in a .aic file', async () => {
+      const labels = await fetchCompletionLabels(formerUri);
+      return labels.includes('mockComplete') ? labels : undefined;
+    });
+  });
+
+  test('a setting with the former name counts until the new one is there', async () => {
+    const expectOwnership = (isOn: boolean) =>
+      waitFor(`hover.ownership ${isOn} in the server`, async () => {
+        const settings = JSON.parse((await settingsOfServer(mainUri)) ?? '{}');
+        // An older server reads the former name.
+        const values = ['liyana', 'aic'].map((name) => settings[name]?.hover?.ownership);
+        return values.every((value) => value === isOn) ? true : undefined;
+      });
+    const former = vscode.workspace.getConfiguration('aic');
+    const present = vscode.workspace.getConfiguration('liyana');
+    const everywhere = vscode.ConfigurationTarget.Global;
+    await expectOwnership(false);
+    try {
+      await former.update('hover.ownership', true, everywhere);
+      await expectOwnership(true);
+      await present.update('hover.ownership', false, everywhere);
+      await expectOwnership(false);
+    } finally {
+      await former.update('hover.ownership', undefined, everywhere);
+      await present.update('hover.ownership', undefined, everywhere);
+    }
+  });
+
+  test('the server is found with its former name when there is no other one', async function () {
+    if (process.platform === 'win32') {
+      this.skip();
+    }
+    const config = vscode.workspace.getConfiguration('liyana');
+    const everywhere = vscode.ConfigurationTarget.Global;
+    const server = config.get<string[]>('server.args', [])[0];
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'liyana-extension-'));
+    const program = `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '${process.execPath}' '${server}'\n`;
+    fs.writeFileSync(path.join(folder, 'aic'), program, { mode: 0o755 });
+    const { PATH, SHELL } = process.env;
+    try {
+      process.env.PATH = folder;
+      process.env.SHELL = '/missing';
+      await config.update('server.path', undefined, everywhere);
+      await vscode.commands.executeCommand('liyana.restartLanguageServer');
+      const labels = await fetchCompletionLabels(mainUri);
+      assert.ok(labels.includes('mockComplete'), labels.join(', '));
+    } finally {
+      process.env.PATH = PATH;
+      process.env.SHELL = SHELL;
+      await config.update('server.path', 'node', everywhere);
+      fs.rmSync(folder, { recursive: true });
+    }
+    await vscode.commands.executeCommand('liyana.restartLanguageServer');
+  });
+
+  test('each former setting, command and language has a new one', async () => {
+    const { contributes } = extension.packageJSON as {
+      contributes: {
+        configuration: { properties: Record<string, { markdownDeprecationMessage?: string }> };
+        commands: Array<{ command: string }>;
+        breakpoints: Array<{ language: string }>;
+      };
+    };
+    const { properties } = contributes.configuration;
+    const names = (prefix: string) =>
+      Object.keys(properties)
+        .filter((name) => name.startsWith(prefix))
+        .map((name) => name.slice(prefix.length));
+    assert.deepEqual(names('aic.'), names('liyana.'));
+    for (const [name, property] of Object.entries(properties)) {
+      const message = property.markdownDeprecationMessage;
+      const expected = name.startsWith('aic.') ? `#${name.replace('aic.', 'liyana.')}#` : undefined;
+      assert.equal(message?.match(/#[^#`]+#/)?.[0], expected, name);
+    }
+    const registered = await vscode.commands.getCommands(true);
+    for (const { command } of contributes.commands) {
+      assert.ok(command.startsWith('liyana.'), command);
+      assert.ok(registered.includes(command), command);
+      assert.ok(registered.includes(command.replace('liyana.', 'aic.')), command);
+    }
+    assert.deepEqual(contributes.breakpoints.map((it) => it.language), ['liyana', 'aic']);
+  });
+
   test('debugger contribution and launch command are registered', async () => {
     const packageJson = extension.packageJSON as {
       contributes?: {
@@ -221,18 +320,18 @@ suite('AICore VSCode Extension Integration', () => {
     };
     const debuggerTypes = (packageJson.contributes?.debuggers ?? []).map((entry) => entry.type);
     assert.ok(
-      debuggerTypes.includes('aic'),
-      `expected contributes.debuggers to include aic, got [${debuggerTypes.join(', ')}]`
+      debuggerTypes.includes('liyana') && debuggerTypes.includes('aic'),
+      `expected contributes.debuggers to include liyana and aic, got [${debuggerTypes.join(', ')}]`
     );
 
     const commandIds = (packageJson.contributes?.commands ?? []).map((entry) => entry.command);
     assert.ok(
-      commandIds.includes('aic.debug.createLaunchJson'),
-      'expected aic.debug.createLaunchJson command contribution to be present'
+      commandIds.includes('liyana.debug.createLaunchJson'),
+      'expected liyana.debug.createLaunchJson command contribution to be present'
     );
   });
 
-  test('language contribution defines packaged file icons for .aic', async () => {
+  test('language contribution defines packaged file icons for .liy', async () => {
     const packageJson = extension.packageJSON as {
       contributes?: {
         languages?: Array<{
@@ -245,18 +344,18 @@ suite('AICore VSCode Extension Integration', () => {
       };
     };
 
-    const language = (packageJson.contributes?.languages ?? []).find((entry) => entry.id === 'aic');
-    assert.ok(language, 'expected contributes.languages to include aic');
+    const language = (packageJson.contributes?.languages ?? []).find((entry) => entry.id === 'liyana');
+    assert.ok(language, 'expected contributes.languages to include liyana');
 
     const lightIcon = language?.icon?.light;
     const darkIcon = language?.icon?.dark;
     assert.ok(
       typeof lightIcon === 'string' && lightIcon.length > 0,
-      'expected aic language contribution to define icon.light'
+      'expected liyana language contribution to define icon.light'
     );
     assert.ok(
       typeof darkIcon === 'string' && darkIcon.length > 0,
-      'expected aic language contribution to define icon.dark'
+      'expected liyana language contribution to define icon.dark'
     );
 
     const lightIconPath = path.join(extension.extensionPath, String(lightIcon));
@@ -265,7 +364,7 @@ suite('AICore VSCode Extension Integration', () => {
     assert.ok(fs.existsSync(darkIconPath), `expected dark icon asset to exist: ${darkIconPath}`);
   });
 
-  test('Create launch.json command writes default AICore debug config', async () => {
+  test('Create launch.json command writes default Liyana debug config', async () => {
     const launchDir = path.join(workspaceRoot, '.vscode');
     const launchPath = path.join(launchDir, 'launch.json');
     if (fs.existsSync(launchPath)) {
@@ -275,7 +374,7 @@ suite('AICore VSCode Extension Integration', () => {
       fs.rmdirSync(launchDir);
     }
 
-    await vscode.commands.executeCommand('aic.debug.createLaunchJson');
+    await vscode.commands.executeCommand('liyana.debug.createLaunchJson');
 
     const launchJson = await waitFor(
       'launch.json generation',
@@ -299,17 +398,40 @@ suite('AICore VSCode Extension Integration', () => {
     assert.equal(launchJson.version, '0.2.0');
     const config = (launchJson.configurations ?? []).find(
       (entry) =>
-        entry.type === 'aic' &&
+        entry.type === 'liyana' &&
         entry.request === 'launch' &&
-        entry.name === 'Debug AICore'
+        entry.name === 'Debug Liyana'
     );
-    assert.ok(config, 'expected launch.json to include Debug AICore configuration');
-    assert.equal(config?.program, '${workspaceFolder}/src/main.aic');
+    assert.ok(config, 'expected launch.json to include Debug Liyana configuration');
+    assert.equal(config?.program, '${workspaceFolder}/src/main.liy');
     assert.deepEqual(config?.args, []);
+
+    // A configuration from before stays, and it gets no second one next to it.
+    const former = { type: 'aic', request: 'launch', name: 'Debug AICore', program: 'main.aic' };
+    const text = JSON.stringify({ version: '0.2.0', configurations: [former] });
+    fs.writeFileSync(launchPath, text);
+    await vscode.commands.executeCommand('aic.debug.createLaunchJson');
+    const kept = JSON.parse(fs.readFileSync(launchPath, 'utf8'));
+    assert.deepEqual(kept.configurations, [former]);
   });
 
-  test('TextMate grammar keeps keyword rules for AICore syntax highlighting', async () => {
-    const grammarPath = path.join(extension.extensionPath, 'syntaxes', 'aic.tmLanguage.json');
+  test('a new launch.json has the main file that is there', async () => {
+    const launchPath = path.join(workspaceRoot, '.vscode', 'launch.json');
+    const sources = path.join(workspaceRoot, 'src');
+    fs.rmSync(launchPath, { force: true });
+    fs.mkdirSync(sources);
+    try {
+      fs.writeFileSync(path.join(sources, 'main.aic'), 'fn main() -> Int { 0 }\n');
+      await vscode.commands.executeCommand('liyana.debug.createLaunchJson');
+      const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8'));
+      assert.equal(launch.configurations[0].program, '${workspaceFolder}/src/main.aic');
+    } finally {
+      fs.rmSync(sources, { recursive: true });
+    }
+  });
+
+  test('TextMate grammar keeps keyword rules for Liyana syntax highlighting', async () => {
+    const grammarPath = path.join(extension.extensionPath, 'syntaxes', 'liyana.tmLanguage.json');
     assert.ok(fs.existsSync(grammarPath), `missing grammar file: ${grammarPath}`);
 
     const grammarRaw = fs.readFileSync(grammarPath, 'utf8');
@@ -325,40 +447,40 @@ suite('AICore VSCode Extension Integration', () => {
       };
     };
 
-    assert.equal(grammar.scopeName, 'source.aic');
+    assert.equal(grammar.scopeName, 'source.liyana');
 
     const keywordPatterns = grammar.repository?.keywords?.patterns ?? [];
-    const controlKeywords = keywordPatterns.find((entry) => entry.name === 'keyword.control.aic');
-    const storageKeywords = keywordPatterns.find((entry) => entry.name === 'storage.type.aic');
+    const controlKeywords = keywordPatterns.find((entry) => entry.name === 'keyword.control.liyana');
+    const storageKeywords = keywordPatterns.find((entry) => entry.name === 'storage.type.liyana');
 
     assert.ok(
       controlKeywords?.match?.includes('if'),
-      'keyword.control.aic pattern must include control-flow keyword coverage'
+      'keyword.control.liyana pattern must include control-flow keyword coverage'
     );
     assert.ok(
       storageKeywords?.match?.includes('fn'),
-      'storage.type.aic pattern must include fn keyword coverage'
+      'storage.type.liyana pattern must include fn keyword coverage'
     );
     assert.ok(
       storageKeywords?.match?.includes('struct'),
-      'storage.type.aic pattern must include struct keyword coverage'
+      'storage.type.liyana pattern must include struct keyword coverage'
     );
     assert.ok(
       controlKeywords?.match?.includes('capabilities'),
-      'keyword.control.aic pattern must include capabilities keyword coverage'
+      'keyword.control.liyana pattern must include capabilities keyword coverage'
     );
     assert.ok(
       controlKeywords?.match?.includes('pub'),
-      'keyword.control.aic pattern must include visibility keyword coverage'
+      'keyword.control.liyana pattern must include visibility keyword coverage'
     );
     assert.ok(
       storageKeywords?.match?.includes('intrinsic'),
-      'storage.type.aic pattern must include intrinsic keyword coverage'
+      'storage.type.liyana pattern must include intrinsic keyword coverage'
     );
-    assert.equal(grammar.repository?.attribute?.name, 'meta.annotation.aic');
+    assert.equal(grammar.repository?.attribute?.name, 'meta.annotation.liyana');
     assert.equal(grammar.repository?.attribute?.begin, '#\\[');
     assert.equal(grammar.repository?.attribute?.end, '\\]');
-    assert.equal(grammar.repository?.char?.name, 'constant.character.aic');
-    assert.equal(grammar.repository?.['template-string']?.name, 'string.interpolated.aic');
+    assert.equal(grammar.repository?.char?.name, 'constant.character.liyana');
+    assert.equal(grammar.repository?.['template-string']?.name, 'string.interpolated.liyana');
   });
 });

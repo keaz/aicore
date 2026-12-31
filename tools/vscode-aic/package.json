@@ -1,8 +1,8 @@
 {
   "name": "aic-language-tools",
-  "displayName": "AICore Language Tools",
-  "description": "VS Code integration for AICore via aic lsp",
-  "version": "0.1.3",
+  "displayName": "Liyana Language Tools",
+  "description": "VS Code integration for the Liyana language via liyana lsp",
+  "version": "0.2.0",
   "publisher": "keaz",
   "license": "MIT OR Apache-2.0",
   "icon": "assets/icon.png",
@@ -21,6 +21,7 @@
     "Programming Languages"
   ],
   "keywords": [
+    "liyana",
     "aicore",
     "ai",
     "programming-language",
@@ -31,19 +32,40 @@
     "theme": "dark"
   },
   "activationEvents": [
+    "onLanguage:liyana",
     "onLanguage:aic",
+    "onCommand:liyana.showLanguageServerOutput",
+    "onCommand:liyana.restartLanguageServer",
+    "onCommand:liyana.debug.createLaunchJson",
     "onCommand:aic.showLanguageServerOutput",
     "onCommand:aic.restartLanguageServer",
     "onCommand:aic.debug.createLaunchJson",
     "onDebugInitialConfigurations",
+    "onDebugResolve:liyana",
     "onDebugResolve:aic"
   ],
   "main": "./dist/extension.js",
   "contributes": {
     "languages": [
       {
+        "id": "liyana",
+        "aliases": [
+          "Liyana",
+          "liyana"
+        ],
+        "extensions": [
+          ".liy"
+        ],
+        "icon": {
+          "light": "./assets/liyana-file-light.svg",
+          "dark": "./assets/liyana-file-dark.svg"
+        },
+        "configuration": "./language-configuration.json"
+      },
+      {
         "id": "aic",
         "aliases": [
+          "Liyana (.aic)",
           "AICore",
           "aic"
         ],
@@ -51,81 +73,120 @@
           ".aic"
         ],
         "icon": {
-          "light": "./assets/aic-file-light.svg",
-          "dark": "./assets/aic-file-dark.svg"
+          "light": "./assets/liyana-file-light.svg",
+          "dark": "./assets/liyana-file-dark.svg"
         },
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
+        "language": "liyana",
+        "scopeName": "source.liyana",
+        "path": "./syntaxes/liyana.tmLanguage.json"
+      },
+      {
         "language": "aic",
-        "scopeName": "source.aic",
-        "path": "./syntaxes/aic.tmLanguage.json"
+        "scopeName": "source.liyana",
+        "path": "./syntaxes/liyana.tmLanguage.json"
       }
     ],
     "semanticTokenModifiers": [
       {
         "id": "effectful",
-        "description": "Marks effectful functions and calls in AICore"
+        "description": "Marks effectful functions and calls in Liyana"
       }
     ],
     "semanticTokenScopes": [
       {
+        "language": "liyana",
+        "scopes": {
+          "variable.mutable": [
+            "variable.other.mutable.liyana"
+          ],
+          "variable.readonly": [
+            "variable.other.constant.liyana"
+          ],
+          "function.effectful": [
+            "entity.name.function.effectful.liyana"
+          ],
+          "function.deprecated": [
+            "entity.name.function.deprecated.liyana"
+          ],
+          "typeParameter": [
+            "entity.name.type.parameter.liyana"
+          ],
+          "enumMember": [
+            "variable.other.enummember.liyana"
+          ],
+          "property": [
+            "variable.other.property.liyana"
+          ],
+          "decorator": [
+            "entity.name.function.decorator.liyana"
+          ]
+        }
+      },
+      {
         "language": "aic",
         "scopes": {
           "variable.mutable": [
-            "variable.other.mutable.aic"
+            "variable.other.mutable.liyana"
           ],
           "variable.readonly": [
-            "variable.other.constant.aic"
+            "variable.other.constant.liyana"
           ],
           "function.effectful": [
-            "entity.name.function.effectful.aic"
+            "entity.name.function.effectful.liyana"
           ],
           "function.deprecated": [
-            "entity.name.function.deprecated.aic"
+            "entity.name.function.deprecated.liyana"
           ],
           "typeParameter": [
-            "entity.name.type.parameter.aic"
+            "entity.name.type.parameter.liyana"
           ],
           "enumMember": [
-            "variable.other.enummember.aic"
+            "variable.other.enummember.liyana"
           ],
           "property": [
-            "variable.other.property.aic"
+            "variable.other.property.liyana"
           ],
           "decorator": [
-            "entity.name.function.decorator.aic"
+            "entity.name.function.decorator.liyana"
           ]
         }
       }
     ],
     "snippets": [
       {
+        "language": "liyana",
+        "path": "./snippets/liyana.json"
+      },
+      {
         "language": "aic",
-        "path": "./snippets/aic.json"
+        "path": "./snippets/liyana.json"
       }
     ],
     "commands": [
       {
-        "command": "aic.showLanguageServerOutput",
-        "title": "AICore: Show Language Server Output"
+        "command": "liyana.showLanguageServerOutput",
+        "title": "Liyana: Show Language Server Output"
       },
       {
-        "command": "aic.restartLanguageServer",
-        "title": "AICore: Restart Language Server"
+        "command": "liyana.restartLanguageServer",
+        "title": "Liyana: Restart Language Server"
       },
       {
-        "command": "aic.debug.createLaunchJson",
-        "title": "AICore: Create launch.json"
+        "command": "liyana.debug.createLaunchJson",
+        "title": "Liyana: Create launch.json"
       }
     ],
     "debuggers": [
       {
-        "type": "aic",
-        "label": "AICore",
+        "type": "liyana",
+        "label": "Liyana",
         "languages": [
+          "liyana",
           "aic"
         ],
         "configurationAttributes": {
@@ -136,7 +197,7 @@
             "properties": {
               "program": {
                 "type": "string",
-                "description": "Path to an AICore source (.aic) or already-built debug executable."
+                "description": "Path to a Liyana source (.liy) or already-built debug executable."
               },
               "args": {
                 "type": "array",
@@ -159,42 +220,145 @@
               "breakOnContractViolation": {
                 "type": "boolean",
                 "default": false,
-                "description": "Insert an initial breakpoint at AICore runtime panic handler."
+                "description": "Insert an initial breakpoint at Liyana runtime panic handler."
               }
             }
           }
         },
         "initialConfigurations": [
           {
-            "type": "aic",
+            "type": "liyana",
             "request": "launch",
-            "name": "Debug AICore",
-            "program": "${workspaceFolder}/src/main.aic",
+            "name": "Debug Liyana",
+            "program": "${workspaceFolder}/src/main.liy",
             "args": [],
             "cwd": "${workspaceFolder}",
             "stopOnEntry": false,
             "breakOnContractViolation": false
           }
         ]
+      },
+      {
+        "type": "aic",
+        "label": "Liyana (former type)",
+        "deprecated": "Use the type `liyana`. The type `aic` works until version 1.0 of Liyana.",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to a Liyana source (.liy) or already-built debug executable."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Arguments passed to the debug target."
+              },
+              "cwd": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "description": "Working directory for the debug session."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "Stop immediately at program entry."
+              },
+              "breakOnContractViolation": {
+                "type": "boolean",
+                "default": false,
+                "description": "Insert an initial breakpoint at Liyana runtime panic handler."
+              }
+            }
+          }
+        }
       }
     ],
     "configuration": {
-      "title": "AICore",
+      "title": "Liyana",
       "properties": {
+        "liyana.server.path": {
+          "type": "string",
+          "default": "liyana",
+          "description": "Path of the program `liyana`. For a name without a folder, the extension prefers the program in the PATH of your shell. Without this setting, it also finds an older compiler, `aic`."
+        },
+        "liyana.server.args": {
+          "type": "array",
+          "default": [
+            "lsp"
+          ],
+          "description": "Arguments passed to Liyana language server executable",
+          "items": {
+            "type": "string"
+          }
+        },
+        "liyana.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Trace level for Liyana language server"
+        },
+        "liyana.debug.adapterPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a DAP backend binary (lldb-dap/lldb-vscode) used by `liyana debug dap`."
+        },
+        "liyana.errorLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline diagnostic messages at end of line"
+        },
+        "liyana.errorLens.showOnlyFirstPerLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show only the first diagnostic message per line in inline error lens"
+        },
+        "liyana.inlayHints.typeAnnotations": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inlay type hints for inferred let bindings"
+        },
+        "liyana.inlayHints.effectAnnotations": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inlay effect hints at effectful call sites"
+        },
+        "liyana.inlayHints.contractAnnotations": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show inlay hints for static contract diagnostics"
+        },
+        "liyana.hover.ownership": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show in the hover of a function what a call can cost. The language server analyzes the whole program for each hover"
+        },
         "aic.server.path": {
           "type": "string",
-          "default": "aic",
-          "description": "Path to AICore executable. For bare command names (for example `aic`), the extension prefers the executable resolved from your user shell PATH."
+          "default": "liyana",
+          "description": "Path of the program `liyana`. For a name without a folder, the extension prefers the program in the PATH of your shell. Without this setting, it also finds an older compiler, `aic`.",
+          "markdownDeprecationMessage": "Use `#liyana.server.path#`. The former name works until version 1.0 of Liyana."
         },
         "aic.server.args": {
           "type": "array",
           "default": [
             "lsp"
           ],
-          "description": "Arguments passed to AICore language server executable",
+          "description": "Arguments passed to Liyana language server executable",
           "items": {
             "type": "string"
-          }
+          },
+          "markdownDeprecationMessage": "Use `#liyana.server.args#`. The former name works until version 1.0 of Liyana."
         },
         "aic.trace.server": {
           "type": "string",
@@ -204,46 +368,64 @@
             "verbose"
           ],
           "default": "off",
-          "description": "Trace level for AICore language server"
+          "description": "Trace level for Liyana language server",
+          "markdownDeprecationMessage": "Use `#liyana.trace.server#`. The former name works until version 1.0 of Liyana."
         },
         "aic.debug.adapterPath": {
           "type": "string",
           "default": "",
-          "description": "Optional path to a DAP backend binary (lldb-dap/lldb-vscode) used by `aic debug dap`."
+          "description": "Optional path to a DAP backend binary (lldb-dap/lldb-vscode) used by `liyana debug dap`.",
+          "markdownDeprecationMessage": "Use `#liyana.debug.adapterPath#`. The former name works until version 1.0 of Liyana."
         },
         "aic.errorLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show inline diagnostic messages at end of line"
+          "description": "Show inline diagnostic messages at end of line",
+          "markdownDeprecationMessage": "Use `#liyana.errorLens.enabled#`. The former name works until version 1.0 of Liyana."
         },
         "aic.errorLens.showOnlyFirstPerLine": {
           "type": "boolean",
           "default": true,
-          "description": "Show only the first diagnostic message per line in inline error lens"
+          "description": "Show only the first diagnostic message per line in inline error lens",
+          "markdownDeprecationMessage": "Use `#liyana.errorLens.showOnlyFirstPerLine#`. The former name works until version 1.0 of Liyana."
         },
         "aic.inlayHints.typeAnnotations": {
           "type": "boolean",
           "default": true,
-          "description": "Show inlay type hints for inferred let bindings"
+          "description": "Show inlay type hints for inferred let bindings",
+          "markdownDeprecationMessage": "Use `#liyana.inlayHints.typeAnnotations#`. The former name works until version 1.0 of Liyana."
         },
         "aic.inlayHints.effectAnnotations": {
           "type": "boolean",
           "default": true,
-          "description": "Show inlay effect hints at effectful call sites"
+          "description": "Show inlay effect hints at effectful call sites",
+          "markdownDeprecationMessage": "Use `#liyana.inlayHints.effectAnnotations#`. The former name works until version 1.0 of Liyana."
         },
         "aic.inlayHints.contractAnnotations": {
           "type": "boolean",
           "default": false,
-          "description": "Show inlay hints for static contract diagnostics"
+          "description": "Show inlay hints for static contract diagnostics",
+          "markdownDeprecationMessage": "Use `#liyana.inlayHints.contractAnnotations#`. The former name works until version 1.0 of Liyana."
         },
         "aic.hover.ownership": {
           "type": "boolean",
           "default": false,
-          "description": "Show in the hover of a function what a call can cost. The language server analyzes the whole program for each hover"
+          "description": "Show in the hover of a function what a call can cost. The language server analyzes the whole program for each hover",
+          "markdownDeprecationMessage": "Use `#liyana.hover.ownership#`. The former name works until version 1.0 of Liyana."
         }
       }
     },
     "configurationDefaults": {
+      "[liyana]": {
+        "editor.quickSuggestions": {
+          "other": true,
+          "comments": false,
+          "strings": true
+        },
+        "editor.suggestOnTriggerCharacters": true,
+        "editor.semanticHighlighting.enabled": true,
+        "editor.inlayHints.enabled": "on"
+      },
       "[aic]": {
         "editor.quickSuggestions": {
           "other": true,
@@ -254,7 +436,15 @@
         "editor.semanticHighlighting.enabled": true,
         "editor.inlayHints.enabled": "on"
       }
-    }
+    },
+    "breakpoints": [
+      {
+        "language": "liyana"
+      },
+      {
+        "language": "aic"
+      }
+    ]
   },
   "scripts": {
     "build": "tsc -p .",

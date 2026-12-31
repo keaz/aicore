@@ -24,7 +24,7 @@ For deterministic tooling artifacts:
 Implemented LSP capabilities:
 
 - diagnostics (`textDocument/publishDiagnostics`) for the text in the editor, also when it is not saved, and for `liyana.toml` and `liyana.lock` of the project, which do not have to be open
-- hover (`textDocument/hover`, including `///` markdown docs with fenced `aic` examples; with the setting `aic.hover.ownership` also [what a call costs](agent-tooling/commands/aic-lsp.md#costs-in-the-hover-text))
+- hover (`textDocument/hover`, including `///` markdown docs with fenced `liyana` examples; with the setting `liyana.hover.ownership` also [what a call costs](agent-tooling/commands/aic-lsp.md#costs-in-the-hover-text))
 - go-to-definition (`textDocument/definition`), see [Go to definition](#go-to-definition)
 - find all references (`textDocument/references`), see [Find all references](#find-all-references)
 - help for arguments (`textDocument/signatureHelp`), see [Help for arguments](#help-for-arguments)
@@ -116,23 +116,25 @@ Prototype extension source is included in-repo:
 
 - `tools/vscode-aic/`
 
+Its [README](../tools/vscode-aic/README.md) has the settings and says what happens to the ones from before the new name. The identifier is still `keaz.aic-language-tools`, so an installed extension updates to the new version.
+
 ### Option A: `coc.nvim`/`coc`-style language server config
 
 Use any client that accepts a stdio server command:
 
 - command: `liyana`
 - args: `lsp`
-- language id: `aic`
-- file extension: `.aic`
+- language id: `liyana`
+- file extension: `.liy`, and `.aic` for files from before the new name
 
 ### Option B: `package.json` contribution (custom extension)
 
 `contributes.languages` entry:
 
 - id: `liyana`
-- extensions: [`.aic`]
+- extensions: [`.liy`]
 
-`contributes.configuration` should point format-on-save to the AIC language server.
+`contributes.configuration` should point format-on-save to the Liyana language server.
 
 Build extension prototype:
 
@@ -145,30 +147,32 @@ npm run build
 Create debugger launch template (command palette):
 
 ```text
-AICore: Create launch.json
+Liyana: Create launch.json
 ```
 
 Debugger runtime path:
 
 - VSCode extension starts DAP with `liyana debug dap`.
 - `liyana debug dap` resolves `lldb-dap`/`lldb-vscode` (or `--adapter <path>`).
-- For `.aic` launch targets, extension performs `liyana build --debug-info` before launching.
+- For `.liy` and `.aic` launch targets, the extension performs `liyana build --debug-info` before launching.
 
 ## Neovim setup (`nvim-lspconfig`)
 
 ```lua
-require('lspconfig').aic = {
+vim.filetype.add({ extension = { liy = 'liyana', aic = 'liyana' } })
+
+require('lspconfig.configs').liyana = {
   default_config = {
-    cmd = { 'aic', 'lsp' },
-    filetypes = { 'aic' },
+    cmd = { 'liyana', 'lsp' },
+    filetypes = { 'liyana' },
     root_dir = function(fname)
-      return require('lspconfig.util').root_pattern('liyana.toml', '.git')(fname)
+      return require('lspconfig.util').root_pattern('liyana.toml', 'aic.toml', '.git')(fname)
     end,
     single_file_support = true,
   },
 }
 
-require('lspconfig').aic.setup({})
+require('lspconfig').liyana.setup({})
 ```
 
 ## Sample workspace

@@ -8,7 +8,8 @@ export function run(): Promise<void> {
     timeout: 60_000,
   });
 
-  mocha.addFile(path.resolve(__dirname, './extension.test'));
+  // `runTest.ts` starts VS Code once for each file, because each one has its own workspace.
+  mocha.addFile(path.resolve(__dirname, process.env.LIYANA_TEST_FILE ?? 'extension.test'));
 
   return new Promise((resolve, reject) => {
     mocha.run((failures) => {

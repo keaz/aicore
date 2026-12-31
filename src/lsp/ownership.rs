@@ -1,14 +1,13 @@
 //! What a call of a function costs, in its hover. This needs the code of the whole program,
-//! so only a client that asks for it gets it: with `aic.hover.ownership` in
+//! so only a client that asks for it gets it: with `liyana.hover.ownership` in
 //! `initializationOptions` or in the settings.
 
 use super::*;
 use crate::cost::evidence::{lines, Detail, EvidenceIndex};
 
-/// The answer to `aic.hover.ownership` in `settings`, or `None` when it is not there.
+/// The answer to `liyana.hover.ownership` in `settings`, or `None` when it is not there.
 pub(super) fn is_asked_for(settings: Option<&Value>) -> Option<bool> {
-    let hover = settings?.get("aic")?.get("hover")?;
-    hover.get("ownership")?.as_bool()
+    switch(settings, "hover", "ownership")
 }
 
 /// The facts about the function `decl` in the project of the file `active`, with the text

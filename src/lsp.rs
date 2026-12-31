@@ -347,15 +347,16 @@ impl LspServer {
                                 "selectionRangeProvider": true
                             },
                             "serverInfo": {
-                                "name": "aic-lsp",
+                                "name": "liyana-lsp",
                                 "version": env!("CARGO_PKG_VERSION")
                             }
                         }
                     });
                     // Only a client that knows the option gets another answer than before.
                     if let Some(is_on) = hover_ownership {
+                        let options = json!({ "hover": { "ownership": is_on } });
                         response["result"]["capabilities"]["experimental"] =
-                            json!({ "aic": { "hover": { "ownership": is_on } } });
+                            json!({ "liyana": options, "aic": options });
                     }
                     outbound.push(response);
                 }
@@ -680,7 +681,7 @@ impl LspServer {
         let [first] = &found[..] else {
             return Ok(Value::Null);
         };
-        let mut markdown = format!("```aic\n{}\n```", first.signature);
+        let mut markdown = format!("```liyana\n{}\n```", first.signature);
         let has_parameters = first
             .signature
             .split_once('(')
@@ -1057,21 +1058,15 @@ impl LspServer {
     fn update_inlay_hint_settings(&mut self, message: &Value) {
         let settings = message
             .get("params")
-            .and_then(|params| params.get("settings"))
-            .and_then(|settings| settings.get("aic"))
-            .and_then(|aic| aic.get("inlayHints"));
-        let Some(settings) = settings else {
-            return;
-        };
-
-        if let Some(value) = settings.get("typeAnnotations").and_then(Value::as_bool) {
-            self.inlay_type_hints = value;
-        }
-        if let Some(value) = settings.get("effectAnnotations").and_then(Value::as_bool) {
-            self.inlay_effect_hints = value;
-        }
-        if let Some(value) = settings.get("contractAnnotations").and_then(Value::as_bool) {
-            self.inlay_contract_hints = value;
+            .and_then(|params| params.get("settings"));
+        for (name, is_on) in [
+            ("typeAnnotations", &mut self.inlay_type_hints),
+            ("effectAnnotations", &mut self.inlay_effect_hints),
+            ("contractAnnotations", &mut self.inlay_contract_hints),
+        ] {
+            if let Some(value) = switch(settings, "inlayHints", name) {
+                *is_on = value;
+            }
         }
     }
 
@@ -5007,6 +5002,12 @@ fn extract_doc_comment_lines_above(source: &str, decl_offset: usize) -> Option<V
     Some(docs_rev)
 }
 
+/// The setting `liyana.<group>.<name>` of a client. An older client has it under `aic`.
+fn switch(settings: Option<&Value>, group: &str, name: &str) -> Option<bool> {
+    let value = |language| settings?.get(language)?.get(group)?.get(name)?.as_bool();
+    value("liyana").or_else(|| value("aic"))
+}
+
 fn doc_summary_from_lines(lines: &[String]) -> Option<String> {
     let mut in_code = false;
     for line in lines {
@@ -5039,7 +5040,7 @@ fn doc_markdown_from_lines(lines: &[String]) -> Option<String> {
             if !in_code {
                 let lang = trimmed.trim_start_matches('`').trim();
                 if lang.is_empty() {
-                    rendered.push("```aic".to_string());
+                    rendered.push("```liyana".to_string());
                 } else {
                     rendered.push(trimmed.to_string());
                 }
@@ -5410,7 +5411,7 @@ fn attribute_name_at_position(source: &str, line: usize, character: usize) -> Op
 fn attribute_hover_markdown(name: &str) -> String {
     if name == unstable::UNSTABLE {
         return format!(
-            "```aic\n#[{name}]\n```\n\nMarks a part of `std`. {}",
+            "```liyana\n#[{name}]\n```\n\nMarks a part of `std`. {}",
             unstable::MEANING
         );
     }
@@ -5419,13 +5420,13 @@ fn attribute_hover_markdown(name: &str) -> String {
         .find(|completion| completion.name == name)
     {
         return format!(
-            "```aic\n#[{}]\n```\n\n{}",
+            "```liyana\n#[{}]\n```\n\n{}",
             completion.name, completion.documentation
         );
     }
 
     format!(
-        "```aic\n#[{}]\n```\n\nThe compiler does not know this attribute (`E1376`).",
+        "```liyana\n#[{}]\n```\n\nThe compiler does not know this attribute (`E1376`).",
         name
     )
 }
@@ -5699,8 +5700,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system time")
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("aic-lsp-{prefix}-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "liyana-lsp-{prefix}-{}-{nanos}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).expect("create temp workspace");
         dir
     }
@@ -6108,7 +6111,7 @@ fn main() -> Int {
             .as_str()
             .expect("hover markdown value");
         assert!(
-            hover_fn_value.contains("```aic\nfn tcp_connect"),
+            hover_fn_value.contains("```liyana\nfn tcp_connect"),
             "hover should include fenced signature block"
         );
         assert!(
@@ -6117,8 +6120,8 @@ fn main() -> Int {
         );
         assert!(
             hover_fn_value
-                .contains("```aic\nlet socket = tcp_connect(\"localhost:5432\", 250);\n```"),
-            "hover should rewrite doc examples as fenced aic code blocks"
+                .contains("```liyana\nlet socket = tcp_connect(\"localhost:5432\", 250);\n```"),
+            "hover should rewrite doc examples as fenced liyana code blocks"
         );
 
         let hover_variant_response = server
@@ -6916,7 +6919,7 @@ fn main() -> Int effects { io } {
                 "method": "workspace/didChangeConfiguration",
                 "params": {
                     "settings": {
-                        "aic": {
+                        "liyana": {
                             "inlayHints": {
                                 "contractAnnotations": true
                             }

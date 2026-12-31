@@ -1249,7 +1249,7 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     };
     let place = json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 4}});
     let root = file_uri(dir.path());
-    let setting = |is_on: bool| json!({"aic": {"hover": {"ownership": is_on}}});
+    let setting = |name: &str, is_on: bool| json!({name: {"hover": {"ownership": is_on}}});
 
     let params = json!({"rootUri": root, "capabilities": {}});
     let init = send("initialize", params.clone());
@@ -1264,10 +1264,13 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     assert!(!text(&without).contains("Costs of a call"), "{without:#}");
 
     let mut asking = params;
-    asking["initializationOptions"] = setting(true);
+    asking["initializationOptions"] = setting("liyana", true);
     let init = send("initialize", asking);
     let experimental = &init["capabilities"]["experimental"];
-    assert_eq!(*experimental, setting(true));
+    // An editor from before the new name looks for its own one.
+    for name in ["liyana", "aic"] {
+        assert_eq!(experimental[name], setting(name, true)[name]);
+    }
     let hover = text(&send("textDocument/hover", place.clone()));
     for line in ["app.main::size: none\n", "#[no_alloc]: kept\n"] {
         assert!(hover.contains(line), "{hover}");
@@ -1276,16 +1279,31 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
 
     // The text in the editor counts, not the one on the disk.
     let edited = main.replace("name.len()", "f\"{name}!\".len()");
-    let open = json!({"uri": uri, "languageId": "aic", "version": 1, "text": edited});
+    let open = json!({"uri": uri, "languageId": "liyana", "version": 1, "text": edited});
     send("textDocument/didOpen", json!({"textDocument": open}));
     let hover = text(&send("textDocument/hover", place.clone()));
     assert!(hover.contains("#[no_alloc]: broken\n"), "{hover}");
     assert!(hover.contains("\n  4:32 "), "{hover}");
 
-    let settings = json!({"settings": setting(false)});
-    send("workspace/didChangeConfiguration", settings);
-    let hover = send("textDocument/hover", place);
-    assert_eq!(hover, without);
+    // The former name of a setting works, and the present one counts when both are there.
+    let both =
+        json!({"liyana": setting("liyana", true)["liyana"], "aic": setting("aic", false)["aic"]});
+    for (settings, is_on) in [
+        (setting("aic", false), false),
+        (both, true),
+        (setting("liyana", false), false),
+        (setting("aic", true), true),
+        (json!({"liyana": {"trace": {"server": "off"}}}), true),
+        (
+            json!({"liyana": {}, "aic": {"hover": {"ownership": false}}}),
+            false,
+        ),
+    ] {
+        let change = json!({ "settings": settings });
+        send("workspace/didChangeConfiguration", change.clone());
+        let hover = send("textDocument/hover", place.clone());
+        assert_eq!(hover == without, !is_on, "{change}: {hover:#}");
+    }
 
     send("shutdown", Value::Null);
     drop(stdin);

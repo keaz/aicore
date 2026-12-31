@@ -78,7 +78,7 @@ pub(super) fn variable_markdown(text: &str, file: &Path, at: Span) -> Option<Str
         false => format!(" of {}", params.join(" and ")),
     };
     Some(format!(
-        "```aic\neffect {name}\n```\n\nThe effects{of} in a call of `{}`. Each call has its own.",
+        "```liyana\neffect {name}\n```\n\nThe effects{of} in a call of `{}`. Each call has its own.",
         func.name
     ))
 }
@@ -185,7 +185,7 @@ mod tests {
         let about = variable_markdown(text, Path::new("a.liy"), Span::new(start, start + 1));
         assert_eq!(
             about.as_deref(),
-            Some("```aic\neffect E\n```\n\nThe effects of `f` in a call of `apply`. Each call has its own.")
+            Some("```liyana\neffect E\n```\n\nThe effects of `f` in a call of `apply`. Each call has its own.")
         );
         assert_eq!(
             variable_markdown(text, Path::new("a.liy"), Span::new(0, 1)),

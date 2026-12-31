@@ -74,6 +74,8 @@ function parseContentLength(header: string): number {
   return value;
 }
 
+let settings: unknown;
+
 function handleMessage(message: LspMessage): void {
   switch (message.method) {
     case 'initialize': {
@@ -90,6 +92,9 @@ function handleMessage(message: LspMessage): void {
       return;
     }
     case 'initialized':
+      return;
+    case 'workspace/didChangeConfiguration':
+      settings = message.params?.settings;
       return;
     case 'textDocument/didOpen': {
       const textDocument = message.params?.textDocument as
@@ -131,7 +136,7 @@ function handleMessage(message: LspMessage): void {
             value: [
               'Mock completion docs.',
               '',
-              '```aic',
+              '```liyana',
               'fn mockComplete() -> Int {',
               '    42',
               '}',
@@ -139,6 +144,8 @@ function handleMessage(message: LspMessage): void {
             ].join('\n'),
           },
         },
+        // The tests read here what the extension sent.
+        { label: 'mockSettings', kind: 1, detail: JSON.stringify(settings) ?? 'none' },
       ];
       sendResponse(message.id, {
         isIncomplete: false,
@@ -151,14 +158,14 @@ function handleMessage(message: LspMessage): void {
         contents: {
           kind: 'markdown',
           value: [
-            '```aic',
+            '```liyana',
             'fn mockComplete() -> Int',
             '```',
             '',
             'Mock hover docs from fixture server.',
             '',
             '**Example:**',
-            '```aic',
+            '```liyana',
             'let value = mockComplete();',
             '```',
           ].join('\n'),
@@ -188,7 +195,7 @@ function publishDiagnostics(uri: string, source: string): void {
             end: { line: 0, character: 11 },
           },
           severity: 1,
-          source: 'aic-mock',
+          source: 'liyana-mock',
           message: 'mock parse error',
         },
       ]
