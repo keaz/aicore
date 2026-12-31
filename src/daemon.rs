@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -37,8 +37,8 @@ pub const DAEMON_PROTOCOL_VERSION: &str = "1.0";
 const MAX_FRONTENDS: usize = 4;
 const MAX_ARTIFACTS: usize = 32;
 
-/// Complete diagnostics for just the last validated check, including the
-/// warnings and ordering of the whole package.
+/// One complete answer per recently checked input. Never retain an older
+/// revision of the same input. The path is for eviction, never validation.
 struct Checked {
     response: Value,
     entries: u64,
@@ -46,7 +46,7 @@ struct Checked {
 
 #[derive(Default)]
 struct DaemonState {
-    latest: Option<Checked>,
+    recent: VecDeque<Checked>,
     syntax: SyntaxCache,
     frontend_cache: BTreeMap<String, FrontendCacheEntry>,
     build_cache: BTreeMap<String, BuildCacheEntry>,
@@ -347,10 +347,17 @@ impl DaemonState {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let fingerprint = compute_input_fingerprint(&input, offline)?;
-        if let Some(latest) = &self.latest {
-            if !fingerprint.is_empty() && latest.response["fingerprint"] == fingerprint {
-                self.stats.frontend_cache_hits += latest.entries;
-                let mut response = latest.response.clone();
+        if !fingerprint.is_empty() {
+            if let Some(index) = self
+                .recent
+                .iter()
+                .position(|entry| entry.response["fingerprint"] == fingerprint)
+            {
+                // Move the hit to the front without keeping any extra frontend alive.
+                self.recent.make_contiguous()[..=index].rotate_right(1);
+                let hit = &self.recent[0];
+                self.stats.frontend_cache_hits += hit.entries;
+                let mut response = hit.response.clone();
                 response["cache_hit"] = Value::Bool(true);
                 response["duration_ms"] = json!(started.elapsed().as_millis());
                 return Ok(response);
@@ -398,8 +405,11 @@ impl DaemonState {
             "diagnostics": diagnostics,
             "duration_ms": started.elapsed().as_millis(),
         });
+        self.recent
+            .retain(|entry| entry.response["input"] != response["input"]);
         if !fingerprint.is_empty() {
-            self.latest = Some(Checked {
+            self.recent.truncate(MAX_FRONTENDS - 1);
+            self.recent.push_front(Checked {
                 response: response.clone(),
                 entries,
             });
@@ -1112,6 +1122,50 @@ mod tests {
         assert_eq!(broken["diagnostics"], cold["diagnostics"]);
         assert!(daemon.syntax.hits > 0);
         assert_eq!(daemon.frontend_cache.len(), super::MAX_FRONTENDS);
+    }
+
+    #[test]
+    fn alternating_packages_keep_complete_answers_but_only_for_the_current_contents() {
+        use serde_json::json;
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut daemon = super::DaemonState::default();
+        let mut inputs = Vec::new();
+        for n in 0..=super::MAX_FRONTENDS {
+            let dir = tmp.path().join(n.to_string());
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(
+                dir.join("aic.toml"),
+                "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+            )
+            .unwrap();
+            fs::write(
+                dir.join("src/main.aic"),
+                "module app.main; fn main() -> Int { 0 }",
+            )
+            .unwrap();
+            inputs.push(json!({"input": dir}));
+        }
+        for input in &inputs[..super::MAX_FRONTENDS] {
+            assert_eq!(daemon.handle_check(input).unwrap()["ok"], true);
+        }
+        assert_eq!(daemon.handle_check(&inputs[0]).unwrap()["cache_hit"], true);
+        daemon.handle_check(inputs.last().unwrap()).unwrap();
+        assert_eq!(daemon.recent.len(), super::MAX_FRONTENDS);
+        assert_eq!(daemon.handle_check(&inputs[0]).unwrap()["cache_hit"], true);
+        let file = tmp.path().join("0/src/main.aic");
+        fs::write(&file, "module app.main; fn main() -> Int { z }").unwrap();
+        let broken = daemon.handle_check(&inputs[0]).unwrap();
+        assert_eq!(broken["cache_hit"], false);
+        assert_eq!(broken["ok"], false);
+        assert_eq!(
+            daemon.handle_check(&inputs[0]).unwrap()["diagnostics"],
+            broken["diagnostics"]
+        );
+        fs::write(file, "module app.main; fn main() -> Int { 0 }").unwrap();
+        let repaired = daemon.handle_check(&inputs[0]).unwrap();
+        assert_eq!(repaired["cache_hit"], false);
+        assert_eq!(repaired["ok"], true);
     }
 
     #[test]

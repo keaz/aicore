@@ -1920,6 +1920,9 @@ fn a_sort_asks_for_half_of_a_list_and_copies_only_a_list_in_use() {
     // The room for the half is the only new block. A list with another owner is copied too.
     assert_eq!(sorted(1000, "1000 - i", ""), (2, 12_000, 4_000));
     assert_eq!(sorted(1000, "1000 - i", kept), (3, 20_000, 12_000));
+    // Two differing bytes, two halves. Each pass needs exactly 256 counters,
+    // with no growth and only the initial half-list copy.
+    assert_eq!(sorted(4096, "4096 - i", ""), (6, 57_344, 16_384));
     // A long list in order comes back as it is.
     assert_eq!(sorted(1000, "i", ""), (1, 8_000, 0));
     assert_eq!(sorted(1000, "i", kept), (1, 8_000, 0));

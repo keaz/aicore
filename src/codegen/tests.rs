@@ -5673,3 +5673,33 @@ fn main() -> Int { 0 }
         assert_eq!(result, Some(&*format!("  ret i64 {len}")), "{body}");
     }
 }
+
+#[test]
+fn only_a_direct_integer_comparison_selects_the_byte_sort() {
+    let code = emit_checked(
+        r#"
+import std.vec;
+fn ascending(xs: Vec[Int]) -> Vec[Int] {
+    vec.sort(xs, |a: Int, b: Int| -> Bool { a < b })
+}
+fn descending(xs: Vec[Int]) -> Vec[Int] {
+    vec.sort(xs, |a: Int, b: Int| -> Bool { b < a })
+}
+fn checked(xs: Vec[Int]) -> Vec[Int] {
+    vec.sort(xs, |a: Int, b: Int| -> Bool { let delta = a - b; a < b })
+}
+fn narrow(xs: Vec[Int32]) -> Vec[Int32] {
+    vec.sort(xs, |a: Int32, b: Int32| -> Bool { a < b })
+}
+fn main() -> Int { 0 }
+"#,
+    );
+    for name in ["ascending", "descending", "checked", "narrow"] {
+        let body = find_define_block(&code, &format!("@aic_{name}("));
+        assert_eq!(
+            body.contains("sort_ascending_int"),
+            name == "ascending",
+            "{body}"
+        );
+    }
+}

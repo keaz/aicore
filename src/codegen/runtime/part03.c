@@ -475,6 +475,21 @@ typedef struct {
     size_t first[64];
 } AicRtPlaces;
 
+/* Single-byte separators need no substring setup. The cursor can equal
+ * the length on the last empty field. Avoid even pointer arithmetic then. */
+static AIC_RT_INLINE int64_t aic_rt_split_find(
+    const char* text, size_t len, const char* delimiter, size_t width, size_t cursor
+) {
+    if (width != 1) {
+        return aic_rt_string_find_first_raw(text, len, delimiter, width, cursor);
+    }
+    if (cursor >= len) {
+        return -1;
+    }
+    const char* hit = memchr(text + cursor, (unsigned char)*delimiter, len - cursor);
+    return hit == NULL ? -1 : (int64_t)(hit - text);
+}
+
 /* Finds all places of `needle`, which is not empty, in one walk. */
 static void aic_rt_string_find_places(
     const char* text,
@@ -488,7 +503,7 @@ static void aic_rt_string_find_places(
     places->count = 0;
     size_t cursor = 0;
     for (;;) {
-        int64_t found = aic_rt_string_find_first_raw(text, text_len, needle, needle_len, cursor);
+        int64_t found = aic_rt_split_find(text, text_len, needle, needle_len, cursor);
         if (found < 0) {
             return;
         }
@@ -591,7 +606,7 @@ int64_t aic_rt_string_next_part(
     size_t end = (size_t)s_len;
     int64_t found = -1;
     if (delimiter_len > 0) {
-        found = aic_rt_string_find_first_raw(s_ptr, end, delimiter_ptr, (size_t)delimiter_len, start);
+        found = aic_rt_split_find(s_ptr, end, delimiter_ptr, (size_t)delimiter_len, start);
     }
     if (found >= 0) {
         end = (size_t)found;

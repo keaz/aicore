@@ -531,8 +531,16 @@ fn range(start: Int, end: Int) -> Vec[Int] {
 /// assert(lengths == [3, 4]);
 /// ```
 fn map_vec[T, U, effect E](v: Vec[T], mapper: Fn(T) -> U effects { E }) -> Vec[U] effects { E } {
+    // The first callback must run before the first allocation, even on failure.
+    // Reserve with the same growth rule as repeated pushes to preserve capacity.
     let mut out: Vec[U] = new_vec();
-    let mut i = 0;
+    let Some(value) = aic_vec_get_intrinsic(v, 0) else {
+        return out;
+    };
+    let first = mapper(value);
+    out = aic_vec_reserve_intrinsic(out, v.len);
+    out = aic_vec_push_intrinsic(out, first);
+    let mut i = 1;
     while i < v.len {
         out = match aic_vec_get_intrinsic(v, i) {
             Some(value) => aic_vec_push_intrinsic(out, mapper(value)),
@@ -678,6 +686,99 @@ pub(crate) fn sort_long[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects {
             width = width * 2;
         };
     };
+    sort_finish(items, room, less)
+}
+
+/// For a direct comparison of two Int parameters the compiler can use the bytes of the
+/// numbers. Other comparisons always run in sort. Keep the fallback for short and nearly
+/// ordered inputs, where setting up the tables costs more than merging.
+pub(crate) fn sort_ascending_int(v: Vec[Int], less: Fn(Int, Int) -> Bool) -> Vec[Int] {
+    let n = v.len;
+    if n < 4096 {
+        return sort(v, less);
+    };
+    let first = v[0];
+    let mut different = 0;
+    let mut descents = 0;
+    for i in 1..n {
+        different |= v[i] ^ first;
+        if v[i] < v[i - 1] {
+            descents += 1;
+        };
+    };
+    if descents == 0 {
+        return v;
+    };
+    if descents < 32 {
+        return sort(v, less);
+    };
+    // An even number of passes ends in the vector it started in. The first half
+    // must finish in items and the second in room, as in sort_long.
+    let mut odd = false;
+    for pass in 0..8 {
+        if ((different >> (pass * 8)) & 255) != 0 {
+            odd = !odd;
+        };
+    };
+    let half = (n + 1) / 2;
+    let mut items = v;
+    let mut room = aic_vec_slice_intrinsic(items, 0, half);
+    for part in 0..2 {
+        let base = part * half;
+        let size = if part == 0 { half } else { n - half };
+        let mut in_room = if part == 0 { odd } else { !odd };
+        if in_room && part == 1 {
+            for i in 0..size {
+                room[i] = items[base + i];
+            };
+        };
+        for pass in 0..8 {
+            let shift = pass * 8;
+            if ((different >> shift) & 255) != 0 {
+                if in_room {
+                    items = sort_byte(room, 0, items, base, size, shift);
+                } else {
+                    room = sort_byte(items, base, room, 0, size, shift);
+                };
+                in_room = !in_room;
+            };
+        };
+    };
+    sort_finish(items, room, less)
+}
+
+/// Put equal bytes in input order. Flip the sign bit only in the most significant byte.
+pub(crate) fn sort_byte(from: Vec[Int], start: Int, to: Vec[Int], base: Int, size: Int, shift: Int) -> Vec[Int] {
+    let sign = if shift == 56 { 128 } else { 0 };
+    let mut offsets: Vec[Int] = new_vec_with_capacity(256);
+    for _ in 0..256 {
+        offsets = aic_vec_push_intrinsic(offsets, 0);
+    };
+    for i in 0..size {
+        let key = ((from[start + i] >> shift) & 255) ^ sign;
+        offsets[key] += 1;
+    };
+    let mut cursor = base;
+    for key in 0..256 {
+        let count = offsets[key];
+        offsets[key] = cursor;
+        cursor += count;
+    };
+    let mut result = to;
+    for i in 0..size {
+        let value = from[start + i];
+        let key = ((value >> shift) & 255) ^ sign;
+        result[offsets[key]] = value;
+        offsets[key] += 1;
+    };
+    result
+}
+
+/// Merge two sorted halves backwards so a write never destroys an unread element.
+pub(crate) fn sort_finish[T, effect E](v: Vec[T], room: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
+    let half = room.len;
+    let n = v.len;
+    let mut items = v;
     // `k` is `i + j`, so this writes no place of the first half that is not read yet.
     let mut i = half;
     let mut j = n - half;

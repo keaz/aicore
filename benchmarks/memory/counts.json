@@ -6,12 +6,12 @@
       "output": "93000\n",
       "counts": {
         "blocks.count": 305,
-        "blocks.bytes": 9856,
-        "reallocate.count": 1505,
-        "reallocate.bytes": 597184,
+        "blocks.bytes": 208256,
+        "reallocate.count": 505,
+        "reallocate.bytes": 200384,
         "retain.local": 200,
         "release.local": 505,
-        "check_unique.count": 31308,
+        "check_unique.count": 30508,
         "static_data.retain": 20003,
         "static_data.release": 20006,
         "bookkeeping.count": 1
@@ -33,7 +33,9 @@
         {"file": "callbacks.aic", "function": "rules", "code": "|n: Int| -> Bool { len(names[2]) + n > 0 } },", "counts": {"blocks.count": 1, "blocks.bytes": 24}},
         {"file": "callbacks.aic", "function": "rules", "code": "|n: Int| -> Bool { n < limit } },", "counts": {"blocks.count": 1, "blocks.bytes": 8}},
         {"file": "std/vec.aic", "function": "filter_vec", "code": "aic_vec_push_intrinsic(out, value) } else { out },", "counts": {"blocks.count": 100, "blocks.bytes": 3200, "reallocate.count": 500, "reallocate.bytes": 198400, "check_unique.count": 10400}},
-        {"file": "std/vec.aic", "function": "map_vec", "code": "aic_vec_push_intrinsic(out, mapper(value)),", "counts": {"blocks.count": 200, "blocks.bytes": 6400, "reallocate.count": 1000, "reallocate.bytes": 396800, "check_unique.count": 20800}}
+        {"file": "std/vec.aic", "function": "map_vec", "code": "aic_vec_push_intrinsic(out, first);", "counts": {"check_unique.count": 200}},
+        {"file": "std/vec.aic", "function": "map_vec", "code": "aic_vec_push_intrinsic(out, mapper(value)),", "counts": {"check_unique.count": 19800}},
+        {"file": "std/vec.aic", "function": "map_vec", "code": "aic_vec_reserve_intrinsic(out, v.len);", "counts": {"blocks.count": 200, "blocks.bytes": 204800}}
       ]
     },
     "benchmarks/memory/counts/closures.aic": {

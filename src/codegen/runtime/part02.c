@@ -442,11 +442,17 @@ static int64_t aic_rt_fs_read_line_from(
     int64_t* out_len,
     int64_t* out_has_line
 ) {
-    size_t cap = 128;
-    char* line = (char*)malloc(cap + 1);
+    /* Short lines fit one small block, including the terminator. Read the first
+     * byte before allocating so the final EOF needs no block. */
+    size_t cap = 32;
     size_t len = 0;
-    int ch = EOF;
-    while ((ch = aic_rt_file_next(file)) != EOF) {
+    int ch = aic_rt_file_next(file);
+    if (ch == EOF) {
+        int err = errno;
+        return ferror(file) ? aic_rt_fs_map_errno(err) : 0;
+    }
+    char* line = (char*)malloc(cap);
+    for (; ch != EOF; ch = aic_rt_file_next(file)) {
         if (ch == '\n') {
             break;
         }
@@ -458,12 +464,12 @@ static int64_t aic_rt_fs_read_line_from(
             break;
         }
         if (len + 1 >= cap) {
-            size_t next_cap = cap * 2;
+            size_t next_cap = cap < 128 ? 128 : cap * 2;
             if (next_cap <= cap || next_cap > SIZE_MAX - 1) {
                 free(line);
                 return 5;
             }
-            char* grown = (char*)realloc(line, next_cap + 1);
+            char* grown = (char*)realloc(line, next_cap);
             line = grown;
             cap = next_cap;
         }
@@ -474,10 +480,6 @@ static int64_t aic_rt_fs_read_line_from(
         int err = errno;
         free(line);
         return aic_rt_fs_map_errno(err);
-    }
-    if (ch == EOF && len == 0) {
-        free(line);
-        return 0;
     }
 
     line[len] = '\0';
@@ -3389,7 +3391,7 @@ static AIC_RT_INLINE int aic_rt_map_keys_are_equal(
     if (type->key_kind == AIC_RT_MAP_KEY_TEXT) {
         const AicString* a = (const AicString*)left;
         const AicString* b = (const AicString*)right;
-        return a->len == b->len && (a->len <= 0 || memcmp(a->ptr, b->ptr, (size_t)a->len) == 0);
+        return a->len == b->len && (a->len <= 0 || aic_rt_is_same_text(a->ptr, b->ptr, (size_t)a->len));
     }
     return type->eq(left, right) != 0;
 }
@@ -3644,6 +3646,7 @@ int64_t aic_rt_map_new(const AicRtMapType* type, int64_t* out_handle) {
     }
     /* A free slot has no entries: `aic_rt_map_close` took them out. */
     slot->type = type;
+    slot->last_read = SIZE_MAX;
     atomic_store_explicit(&slot->shared, 0, memory_order_relaxed);
     *out_handle = aic_rt_slot_open(slot);
     return 0;
@@ -3849,6 +3852,7 @@ static int64_t aic_rt_map_new_fork(AicMapSlot* slot, AicMapSlot** out) {
     }
     const AicRtMapType* type = slot->type;
     fork->type = type;
+    fork->last_read = SIZE_MAX;
     atomic_store_explicit(&fork->shared, 0, memory_order_relaxed);
     *out = NULL;
     if (slot->entries == NULL) {
@@ -3969,7 +3973,15 @@ static int aic_rt_map_put(
     if (slot == NULL || !aic_rt_map_has_type(slot, type)) {
         return 0;
     }
-    int64_t found = aic_rt_map_find(slot, hash, key);
+    /* A get followed by an insert often replaces the same value. Only remember
+     * an index, never a pointer or the value. A removal, resize or intervening
+     * write can leave any other key there. Check it under the ordinary lock.
+     * The marked hash excludes deleted and temporarily taken entries. */
+    size_t last = slot->last_read;
+    int64_t found = type->key_kind == AIC_RT_MAP_KEY_TEXT && last < slot->used &&
+            slot->hashes[last] == hash &&
+            aic_rt_map_keys_are_equal(type, aic_rt_map_key_at(slot, last), key)
+        ? (int64_t)last : aic_rt_map_find(slot, hash, key);
     if (found >= 0) {
         aic_rt_map_own_storage(slot);
         unsigned char* place = aic_rt_map_value_at(slot, (size_t)found);
@@ -4030,6 +4042,9 @@ int64_t aic_rt_map_get(
     int64_t found = -1;
     if (slot != NULL && aic_rt_map_has_type(slot, type)) {
         found = aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key);
+        if (type->key_kind == AIC_RT_MAP_KEY_TEXT) {
+            slot->last_read = (size_t)found;
+        }
     }
     if (found < 0) {
         aic_rt_map_no_value(type, out_value);
@@ -4058,6 +4073,9 @@ int64_t aic_rt_map_peek(
     int64_t found = -1;
     if (slot != NULL && aic_rt_map_has_type(slot, type)) {
         found = aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key);
+        if (type->key_kind == AIC_RT_MAP_KEY_TEXT) {
+            slot->last_read = (size_t)found;
+        }
     }
     if (found < 0) {
         aic_rt_map_no_value(type, out_value);

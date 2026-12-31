@@ -25424,3 +25424,108 @@ fn exec_too_many_digits_panic() {
         assert!(stderr.contains(&want), "{call}: {stderr}");
     }
 }
+
+#[test]
+fn exec_vec_sort_signed_bytes_and_custom_comparators_keep_snapshots() {
+    let src = r#"
+import std.io;
+import std.vec;
+
+fn less(a: Int, b: Int) -> Bool { a < b }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut x = 12345;
+    for n in [0, 1, 4095, 4096, 4097, 8193] {
+        for mode in 0..5 {
+            let mut items: Vec[Int] = [];
+            for i in 0..n {
+                x = (x * 1103515245 + 12345) % 2147483648;
+                let value = match mode {
+                    0 => x % 17,
+                    1 => (x % 65536) << 16,
+                    2 => if i % 17 == 0 { -9223372036854775807 - 1 } else {
+                        if i % 13 == 0 { 9223372036854775807 } else { (x - 1073741824) * 8589934591 }
+                    },
+                    3 => if i == 2000 { -1 } else { i },
+                    _ => n - i,
+                };
+                items = vec.push(items, value);
+            };
+            let snapshot = vec.slice(items, 0, n);
+            let want = vec.sort(items, less);
+            let got = vec.sort(items, |a: Int, b: Int| -> Bool { a < b });
+            if got != want || items != snapshot { return 1; };
+            if vec.sort(got, |a: Int, b: Int| -> Bool { a < b }) != want { return 2; };
+            let reverse = vec.sort(items, |a: Int, b: Int| -> Bool { b < a });
+            if reverse != vec.reverse(want) { return 3; };
+            let mapped = vec.map_vec(items, |a: Int| -> Int { a });
+            if mapped != items || vec.vec_cap(mapped) != vec.vec_cap(items) { return 4; };
+        };
+    };
+    println_int(30);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "30\n");
+}
+
+#[test]
+fn exec_map_replacement_rechecks_the_last_slot_after_mutations() {
+    let src = r#"
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+fn main() -> Int effects { io } capabilities { io } {
+    let m: Map[String, Int] = map.new_map();
+    for i in 0..500 { map.insert(m, f"k{i}", i); };
+    let old = map.get(m, "k23").unwrap_or(-1);
+    for i in 0..400 { map.remove(m, f"k{i}"); };
+    for i in 500..2000 { map.insert(m, f"k{i}", i); };
+    map.insert(m, "k23", old + 1);
+    if map.get(m, "k23") != Some(24) { return 1; };
+    map.insert(m, "k24", 99);
+    if map.get(m, "k23") != Some(24) || map.get(m, "k24") != Some(99) { return 2; };
+    for i in 400..2000 {
+        if map.get(m, f"k{i}") != Some(i) { return 3; };
+    };
+    let fields = string.split("é,,a,", ",");
+    if fields != ["é", "", "a", ""] { return 4; };
+    let mut seen: Vec[String] = [];
+    for part in string.split("a💡b💡", "💡") { seen = vec.push(seen, part); };
+    if seen != ["a", "b", ""] { return 5; };
+    println_int(map.size(m));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "1602\n");
+}
+
+#[test]
+fn exec_read_line_preserves_bytes_at_buffer_boundaries() {
+    let src = r#"
+import std.io;
+fn main() -> Int effects { io } capabilities { io } {
+    while let Ok(line) = io.read_line() { println_str(line); };
+    0
+}
+"#;
+    let mut input = String::from("\r\na\0b\ré\n");
+    let mut expected = String::from("\na\0b\né\n");
+    for len in [30, 31, 32, 33, 126, 127, 128, 129, 255, 256, 1025] {
+        let line = "x".repeat(len);
+        input.push_str(&line);
+        if len < 1025 {
+            input.push_str("\r\n");
+        }
+        expected.push_str(&line);
+        expected.push('\n');
+    }
+    let (code, stdout, stderr) = compile_and_run_with_input(src, &input);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, expected);
+}

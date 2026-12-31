@@ -2183,6 +2183,7 @@ typedef struct {
     size_t len;  /* entries without the removed ones */
     size_t used; /* entries with the removed ones */
     size_t cap;
+    size_t last_read; /* candidate for a text-key replacement, always revalidated */
     uint64_t changes; /* grows when an entry comes, moves or goes, see AicMapPlace */
     /* How many maps use the storage, or NULL for one, see "Maps with one storage". */
     atomic_size_t* users;

@@ -399,19 +399,112 @@ impl FrontendOutput {
         let _lower = telemetry::work::phase("lowering");
         let with_code = self.package_functions();
         let exported = self.exported(artifact, link);
-        let (shares, modes, plan) = self.with_report_inputs(|inputs| {
-            telemetry::timed("lowering", "call_plan", || {
-                inputs.call_plan(&exported, &with_code)
-            })
-        });
-        let lowered = telemetry::timed("lowering", "contracts", || {
+        let mut lowered = telemetry::timed("lowering", "contracts", || {
             lower_with_proofs(&self.ir, None)
         });
+        let roots = self.sort_roots(&mut lowered, &with_code);
+        let needs_data = !self.has_data_analysis;
+        let (shares, modes, plan) = self.with_report_inputs(|inputs| {
+            telemetry::timed("lowering", "call_plan", || {
+                inputs.call_plan(&exported, &roots)
+            })
+        });
+        // The lowering above cloned the IR before a first report populated its data.
+        if needs_data {
+            lowered.ownership.data.clone_from(&self.ir.ownership.data);
+        }
         (
             shares,
             modes,
             self.apply_plan(lowered, exported, with_code, false, plan),
         )
+    }
+
+    /// Only in the executable IR. Keep the source call for queries, diagnostics and
+    /// contract checking. The helper takes the same two arguments, in the same order.
+    /// Include it as a root of the ownership solve, including for cost reports.
+    fn sort_roots<'a>(
+        &self,
+        lowered: &mut ir::Program,
+        with_code: &'a BTreeSet<ir::SymbolId>,
+    ) -> Cow<'a, BTreeSet<ir::SymbolId>> {
+        let mut roots = Cow::Borrowed(with_code);
+        let mut sort = None;
+        let mut ascending = None;
+        if !self.module_files.contains_key("std.vec")
+            || self.diagnostics.iter().any(|d| d.code == "E2127")
+        {
+            return roots;
+        }
+        for (item, module) in self.ir.items.iter().zip(&self.item_modules) {
+            let ir::Item::Function(f) = item else {
+                continue;
+            };
+            if !module.as_ref().is_some_and(|m| m == &["std", "vec"]) {
+                continue;
+            }
+            match f.name.as_str() {
+                "sort" => sort = Some(f.symbol),
+                "sort_ascending_int" => ascending = Some(f.symbol),
+                _ => {}
+            }
+        }
+        let (Some(sort), Some(ascending)) = (sort, ascending) else {
+            return roots;
+        };
+        let eligible = |args: &ir::CallTypeArgs| args.callee == sort && args.types == ["Int"];
+        if !self.ir.call_type_args.values().any(eligible) {
+            return roots;
+        }
+        let mut replaced = Vec::new();
+        ir::visit_exprs_mut(lowered, &mut |expr| {
+            let ir::ExprKind::Call {
+                callee,
+                args,
+                symbol: Some(target),
+                type_args,
+                ..
+            } = &mut expr.kind
+            else {
+                return;
+            };
+            if *target != sort || !self.ir.call_type_args.get(&expr.node).is_some_and(eligible) {
+                return;
+            }
+            let [_, less] = args.as_slice() else { return };
+            let ir::ExprKind::Closure { params, body, .. } = &less.kind else {
+                return;
+            };
+            let [left, right] = params.as_slice() else {
+                return;
+            };
+            let Some(ir::ExprKind::Binary {
+                op: ast::BinOp::Lt,
+                lhs,
+                rhs,
+            }) = body.tail.as_ref().map(|e| &e.kind)
+            else {
+                return;
+            };
+            if !body.stmts.is_empty()
+                || left.name == right.name
+                || !matches!(&lhs.kind, ir::ExprKind::Var(n) if n == &left.name)
+                || !matches!(&rhs.kind, ir::ExprKind::Var(n) if n == &right.name)
+            {
+                return;
+            }
+            *target = ascending;
+            callee.kind = ir::ExprKind::Var("sort_ascending_int".into());
+            type_args.clear();
+            replaced.push(expr.node);
+        });
+        if !replaced.is_empty() {
+            roots.to_mut().insert(ascending);
+            for node in replaced {
+                lowered.call_type_args.remove(&node);
+            }
+        }
+        roots
     }
 
     fn lowered_with(
@@ -424,13 +517,14 @@ impl FrontendOutput {
         let _lower = telemetry::work::phase("lowering");
         let exported = self.exported(artifact, link);
         let leaves_out = matches!(checks, Checks::WithoutProved(_));
-        let lowered = telemetry::timed("lowering", "contracts", || match checks {
+        let mut lowered = telemetry::timed("lowering", "contracts", || match checks {
             Checks::WithoutProved(Some(verified)) => contracts::lower_verified(&self.ir, verified),
             Checks::Marked(proofs) => lower_with_proofs(&self.ir, Some(proofs)),
             Checks::WithoutProved(None) | Checks::All => lower_with_proofs(&self.ir, None),
         });
+        let roots = self.sort_roots(&mut lowered, &with_code);
         let plan = telemetry::timed("lowering", "call_plan", || {
-            ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code)
+            ownership::call_plan(&self.ir, &self.typecheck, &exported, &roots)
         });
         self.apply_plan(lowered, exported, with_code, leaves_out, plan)
     }
