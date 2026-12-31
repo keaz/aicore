@@ -195,7 +195,7 @@ Session lock symbol `file` and lock-key path segments remain project-relative by
 Reference command:
 
 ```bash
-liyana diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
+liyana diag apply-fixes examples/agent/fixable_imports.liy --dry-run --json
 ```
 
 Behavior:

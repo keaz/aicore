@@ -1,15 +1,15 @@
 [reference]
 edits = [
-    { file = "src/summary.aic", find = "    pub done: Vec[Int],\n", replace = "    pub done: Vec[Int],\n    pub left: Int,\n" },
-    { file = "src/summary.aic", find = '" ")}]"', replace = '" ")}], left {summary.left}"' },
-    { file = "src/pool.aic", find = "    jobs: Sender[Int],\n", replace = "    jobs: Sender[Int],\n    is_cancelled: AtomicBool,\n" },
-    { file = "src/pool.aic", find = "    let started = concurrent.try_spawn(", replace = '''
+    { file = "src/summary.liy", find = "    pub done: Vec[Int],\n", replace = "    pub done: Vec[Int],\n    pub left: Int,\n" },
+    { file = "src/summary.liy", find = '" ")}]"', replace = '" ")}], left {summary.left}"' },
+    { file = "src/pool.liy", find = "    jobs: Sender[Int],\n", replace = "    jobs: Sender[Int],\n    is_cancelled: AtomicBool,\n" },
+    { file = "src/pool.liy", find = "    let started = concurrent.try_spawn(", replace = '''
     let Ok(is_cancelled) = concurrent.try_atomic_bool(false) else {
         return None;
     };
     let started = concurrent.try_spawn(''' },
-    { file = "src/pool.aic", find = "        let mut done: Vec[Int] = [];\n", replace = "        let mut done: Vec[Int] = [];\n        let mut left = 0;\n" },
-    { file = "src/pool.aic", find = '''
+    { file = "src/pool.liy", find = "        let mut done: Vec[Int] = [];\n", replace = "        let mut done: Vec[Int] = [];\n        let mut left = 0;\n" },
+    { file = "src/pool.liy", find = '''
             work(id);
             done = vec.push(done, id);
 ''', replace = '''
@@ -20,9 +20,9 @@ edits = [
                 done = vec.push(done, id);
             };
 ''' },
-    { file = "src/pool.aic", find = "Summary {done: done}", replace = "Summary {done: done, left: left}" },
-    { file = "src/pool.aic", find = "Worker {jobs: jobs, task: task}", replace = "Worker {jobs: jobs, is_cancelled: is_cancelled, task: task}" },
-    { file = "src/pool.aic", find = '''
+    { file = "src/pool.liy", find = "Summary {done: done}", replace = "Summary {done: done, left: left}" },
+    { file = "src/pool.liy", find = "Worker {jobs: jobs, task: task}", replace = "Worker {jobs: jobs, is_cancelled: is_cancelled, task: task}" },
+    { file = "src/pool.liy", find = '''
 /// Stops the worker early.
 pub fn cancel(worker: Worker) -> () effects { concurrency } {
 ''', replace = '''
@@ -30,19 +30,19 @@ pub fn cancel(worker: Worker) -> () effects { concurrency } {
 pub fn cancel(worker: Worker) -> () effects { concurrency } {
     concurrent.atomic_store_bool(worker.is_cancelled, true);
 ''' },
-    { file = "src/pool.aic", find = "Summary {done: []}", replace = "Summary {done: [], left: 0}" },
+    { file = "src/pool.liy", find = "Summary {done: []}", replace = "Summary {done: [], left: 0}" },
 ]
 
 [defects.worker-goes-on]
 reason = "wrong-output"
 edits = [
-    { file = "src/pool.aic", find = "    concurrent.atomic_store_bool(worker.is_cancelled, true);\n", replace = "" },
+    { file = "src/pool.liy", find = "    concurrent.atomic_store_bool(worker.is_cancelled, true);\n", replace = "" },
 ]
 
 [defects.running-job-is-lost]
 reason = "wrong-output"
 edits = [
-    { file = "src/pool.aic", find = '''
+    { file = "src/pool.liy", find = '''
                 work(id);
                 done = vec.push(done, id);
 ''', replace = '''
@@ -58,7 +58,7 @@ edits = [
 [defects.end-is-called-twice]
 reason = "wrong-output"
 edits = [
-    { file = "src/pool.aic", find = "        at_end();\n", replace = '''
+    { file = "src/pool.liy", find = "        at_end();\n", replace = '''
         if concurrent.atomic_load_bool(is_cancelled) {
             at_end();
         };

@@ -2,7 +2,7 @@
 
 [Issue #741](https://github.com/keaz/aicore/issues/741) asks whether a second
 instantiation can change the work done on an ordinary String. In
-[predicate.aic](predicate.aic), the same generic predicate handles text and
+[predicate.liy](predicate.liy), the same generic predicate handles text and
 a packet that owns a channel sender. The application can observe exactly when
 the last sender closes. All the calls infer their type arguments.
 
@@ -47,7 +47,7 @@ String into a vector and consumes its final read in the predicate.
 
 The driver checks six concrete generic bodies in Alone and twelve in Mixed,
 Split and Candidate before inlining. The eight generic bodies in
-[fallback.aic](fallback.aic) cover a captured callback, a foreign call,
+[fallback.liy](fallback.liy) cover a captured callback, a foreign call,
 an async function and an observable destructor. Each program must print its
 expected results. The two destructors must print 7 twice before 42. The
 sender must be live at the final read and closed on return, including after
@@ -174,13 +174,13 @@ model that also protects unrelated code in the same executable.
 
 ### Reproduce the helper guard
 
-The separate [nested_get.aic](nested_get.aic) control calls a local
+The separate [nested_get.liy](nested_get.liy) control calls a local
 `get` immediately before and after a read. That function looks harmless
 at the call site but reaches a foreign operation through an unsafe block.
 With the same `study` variable and compiler as above, run
 
 ```sh
-target/release/liyana build "$study/nested_get.aic" -O 2 --count-memory \
+target/release/liyana build "$study/nested_get.liy" -O 2 --count-memory \
   -o target/nested-get
 LIYANA_COUNT_MEMORY_OUTPUT="$PWD/target/nested-counts.json" target/nested-get
 ```

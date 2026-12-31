@@ -346,7 +346,7 @@ pub fn removed_items() -> Vec[RemovedItems] {
                 "tcp_stream_recv_framed",
                 "FrameLengthU32",
             ],
-            help: "read the length with `tcp_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+            help: "read the length with `tcp_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
         },
         RemovedItems {
             module_name: "std.tls",
@@ -361,7 +361,7 @@ pub fn removed_items() -> Vec[RemovedItems] {
                 "tls_recv_framed_u32",
                 "TlsFrameLengthU32",
             ],
-            help: "read the length with `tls_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+            help: "read the length with `tls_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
         },
         RemovedItems {
             module_name: "std.tls",
@@ -371,7 +371,7 @@ pub fn removed_items() -> Vec[RemovedItems] {
                 "byte_stream_recv_framed",
                 "byte_stream_recv_framed_u32",
             ],
-            help: "read the length with `byte_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+            help: "read the length with `byte_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
         },
     ]
 }

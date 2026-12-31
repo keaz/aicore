@@ -204,7 +204,7 @@ A program can no longer make a handle out of a number, and it can no longer read
 
 The rule holds for `FileHandle`, the sockets, `TlsServer`, `TlsStream`, `AsyncReadySet`, `ProcHandle`, `ByteBuffer`, `Secret`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, and the async operations. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
 
-`liyana diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
+`liyana diag apply-fixes main.liy` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
 
 | Before | Now |
 |---|---|
@@ -291,7 +291,7 @@ Behavior that is different: the server gives each connection a task, it answers 
 | Before | Now |
 |---|---|
 | `url.parse(text)` and `url.net_addr(..)` before a request | `client.get(text, client.default_config())` of the package `http` |
-| `url.parse(text)` for another address, such as `db://localhost:5432/notes` | `string.split_first(text, "://")`, and `net.net_parse_host_port(place)` for the host and the port: [`examples/data/address_parts.aic`](../examples/data/address_parts.aic) |
+| `url.parse(text)` for another address, such as `db://localhost:5432/notes` | `string.split_first(text, "://")`, and `net.net_parse_host_port(place)` for the host and the port: [`examples/data/address_parts.liy`](../examples/data/address_parts.liy) |
 | `url.net_addr(..)` for a listener, such as `tcp://127.0.0.1:0` | the address itself: `net.tcp_listen("127.0.0.1:0")`. `net.net_format_host_port(host, port)` joins the two |
 | `url.normalize(..)` | nothing. A program that compares addresses decides which ones are the same |
 
@@ -308,7 +308,7 @@ Behavior that is different: the server gives each connection a task, it answers 
 | a function with `acquire` | the same with `time` in `effects`, and `capabilities { concurrency, time }`, because `acquire` measures its limit with a clock |
 | `close_pool` destroys the connections in use too | each of them works until `release` or `discard`, which destroys it then |
 | a function with `with_timeout` | the same with `capabilities { time }` |
-| `secure_errors.tls_error_info(err).code` and the like | a `match` on the `TlsError`, `CryptoError` or `BufferError`. A program that needs one type for all of them has it as `FlowError` in `examples/io/postgres_tls_scram_reference.aic`. The file `secure-networking-error-contract.v1.json` is gone too. |
+| `secure_errors.tls_error_info(err).code` and the like | a `match` on the `TlsError`, `CryptoError` or `BufferError`. A program that needs one type for all of them has it as `FlowError` in `examples/io/postgres_tls_scram_reference.liy`. The file `secure-networking-error-contract.v1.json` is gone too. |
 
 The names and the types of the two packages are those of the modules. The file `CHANGELOG.md` of each package lists all differences in the rules.
 
@@ -367,11 +367,11 @@ Migration action:
 
 Use these maintained examples as migration anchors:
 
-- `examples/io/interactive_greeter.aic`
-- `examples/io/file_processor.aic`
-- `examples/io/log_tee.aic`
-- `examples/io/env_config.aic`
-- `examples/io/subprocess_pipeline.aic`
+- `examples/io/interactive_greeter.liy`
+- `examples/io/file_processor.liy`
+- `examples/io/log_tee.liy`
+- `examples/io/env_config.liy`
+- `examples/io/subprocess_pipeline.liy`
 
 ## Migration Checklist
 

@@ -1,4 +1,4 @@
-//! `Box[T]`: one value on the heap (`std/box.aic`).
+//! `Box[T]`: one value on the heap (`std/box.liy`).
 //!
 //! A box is a pointer to a *cell*: a counted block with a value of type `T`,
 //! like the environment of a closure. In LLVM it is a struct with one integer,

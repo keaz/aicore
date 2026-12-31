@@ -20,7 +20,7 @@ if [[ $# -ne 3 ]]; then
   exit 2
 fi
 FOLDER="$(cd "$1" && pwd)"
-EXAMPLE="$(cd "$(dirname "$0")/../.." && pwd)/examples/io/http_exchange.aic"
+EXAMPLE="$(cd "$(dirname "$0")/../.." && pwd)/examples/io/http_exchange.liy"
 VERSION="$2"
 TARGET="$3"
 NAME="aicore-$VERSION-$TARGET"
@@ -106,8 +106,8 @@ if [[ "$TARGET" != windows-* ]]; then
   liyana build hello -o hello-program
   ./hello-program
   # A server and a client in one program. It is no part of the archive.
-  cp "$EXAMPLE" http_exchange.aic
-  liyana build --release http_exchange.aic -o http-exchange
+  cp "$EXAMPLE" http_exchange.liy
+  liyana build --release http_exchange.liy -o http-exchange
   ./http-exchange | tee http-exchange.txt
   grep -qx "/hello: HTTP/1.1 200 OK: hello from AICore" http-exchange.txt
   grep -qx "served 2" http-exchange.txt

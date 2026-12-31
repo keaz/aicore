@@ -187,7 +187,7 @@ fn describe_errors(diagnostics: &[Diagnostic]) -> Vec<String> {
 /// they report.
 fn run_program(source: &str, mode: &str) -> Report {
     let dir = tempfile::tempdir().expect("create temp dir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write program");
     let mut front = match run_frontend(&path) {
         Ok(front) => front,

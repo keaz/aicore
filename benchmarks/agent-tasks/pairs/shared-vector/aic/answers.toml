@@ -1,6 +1,6 @@
 [reference]
 edits = [
-    { file = "src/cards.aic", find = "/// The cards in one line.", replace = '''
+    { file = "src/cards.liy", find = "/// The cards in one line.", replace = '''
 /// Adds `step` to the points of each card that is not done.
 pub fn raise_open(board: RefMut[Board], step: Int) -> () {
     for i in 0..vec.vec_len(board.cards) {
@@ -11,7 +11,7 @@ pub fn raise_open(board: RefMut[Board], step: Int) -> () {
 }
 
 /// The cards in one line.''' },
-    { file = "src/sprint.aic", find = "/// One line for each sprint", replace = '''
+    { file = "src/sprint.liy", find = "/// One line for each sprint", replace = '''
 /// Saves the cards as they are, and raises the open ones for the next sprint.
 pub fn close(board: RefMut[Board], history: RefMut[History]) -> () {
     history.sprints = vec.push(history.sprints, board.cards);
@@ -19,8 +19,8 @@ pub fn close(board: RefMut[Board], history: RefMut[History]) -> () {
 }
 
 /// One line for each sprint''' },
-    { file = "src/main.aic", find = "let board =", replace = "let mut board =" },
-    { file = "src/main.aic", find = "    let history = sprint.no_history();\n", replace = '''
+    { file = "src/main.liy", find = "let board =", replace = "let mut board =" },
+    { file = "src/main.liy", find = "    let history = sprint.no_history();\n", replace = '''
     let mut history = sprint.no_history();
     sprint.close(&mut board, &mut history);
     sprint.close(&mut board, &mut history);
@@ -30,7 +30,7 @@ pub fn close(board: RefMut[Board], history: RefMut[History]) -> () {
 [defects.only-a-copy-changes]
 reason = "wrong-output"
 edits = [
-    { file = "src/cards.aic", find = '''
+    { file = "src/cards.liy", find = '''
     for i in 0..vec.vec_len(board.cards) {
         if !board.cards[i].is_done {
             board.cards[i].points += step;
@@ -49,7 +49,7 @@ edits = [
 [defects.saved-list-has-new-points]
 reason = "wrong-output"
 edits = [
-    { file = "src/sprint.aic", find = '''
+    { file = "src/sprint.liy", find = '''
     history.sprints = vec.push(history.sprints, board.cards);
     cards.raise_open(board, 1);
 ''', replace = '''
@@ -61,5 +61,5 @@ edits = [
 [defects.last-card-is-left-out]
 reason = "wrong-output"
 edits = [
-    { file = "src/cards.aic", find = "0..vec.vec_len(board.cards) {", replace = "0..vec.vec_len(board.cards) - 1 {" },
+    { file = "src/cards.liy", find = "0..vec.vec_len(board.cards) {", replace = "0..vec.vec_len(board.cards) - 1 {" },
 ]

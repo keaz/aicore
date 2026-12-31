@@ -180,9 +180,9 @@ fn folder() -> &'static Path {
                 certificate(path, "client", NAME, "issuer", late);
                 certificate(path, "unknown", "/CN=unknown", "stranger", late);
                 certificate(path, "expired", "/CN=old", "issuer", "20200201000000Z");
-                std::fs::write(path.join("main.aic"), SERVER).expect("write the server");
+                std::fs::write(path.join("main.liy"), SERVER).expect("write the server");
                 let built = Command::new(support::liyana())
-                    .args(["build", "main.aic", "-o", "server"])
+                    .args(["build", "main.liy", "-o", "server"])
                     .current_dir(path)
                     .output()
                     .expect("run aic");

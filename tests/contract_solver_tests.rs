@@ -57,7 +57,7 @@ fn findings(function: &str) -> Vec<String> {
 /// the code. The other functions of the program have the text above.
 fn findings_on_this_stack(function: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("solver.aic");
+    let file = dir.path().join("solver.liy");
     let source = format!("{FUNCTIONS}{function}\nfn main() -> Int {{ 0 }}\n");
     std::fs::write(&file, &source).expect("write source");
     let mut front = run_frontend(&file).expect("frontend");
@@ -629,7 +629,7 @@ impl Program {
     fn set_clause(&self, clause: &str) {
         let source =
             format!("fn f(x: Int) -> Int ensures {clause} {{ x / 3 }}\nfn main() -> Int {{ 0 }}\n");
-        std::fs::write(self.dir.path().join("main.aic"), source).expect("write source");
+        std::fs::write(self.dir.path().join("main.liy"), source).expect("write source");
     }
 
     /// Runs `liyana check --solver` with a `PATH` that has only `z3` with this text, or
@@ -647,7 +647,7 @@ impl Program {
             }
         }
         let output = Command::new(support::liyana())
-            .args(["check", "--solver", "main.aic"])
+            .args(["check", "--solver", "main.liy"])
             .current_dir(self.dir.path())
             .env("PATH", &path)
             .output()
@@ -724,8 +724,8 @@ fn a_project_keeps_the_answers() {
     check(proof, 1);
     check(proof, 2);
     assert!(!program.dir.path().join(".liyana-cache").exists());
-    let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
-    std::fs::write(program.dir.path().join("aic.toml"), manifest).expect("write manifest");
+    let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.liy\"\n";
+    std::fs::write(program.dir.path().join("liyana.toml"), manifest).expect("write manifest");
     check(proof, 3);
     check(proof, 3);
     damage_answers();
@@ -758,14 +758,14 @@ fn the_examples_show_a_proof_and_a_counterexample() {
             2,
         ),
     ] {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/verify/{name}.aic"));
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/verify/{name}.liy"));
         let project = tempdir().expect("tempdir");
-        std::fs::copy(example, project.path().join("main.aic")).expect("copy example");
-        let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
-        std::fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
+        std::fs::copy(example, project.path().join("main.liy")).expect("copy example");
+        let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.liy\"\n";
+        std::fs::write(project.path().join("liyana.toml"), manifest).expect("write manifest");
         let check = || {
             let output = Command::new(support::liyana())
-                .args(["check", "--solver", "main.aic"])
+                .args(["check", "--solver", "main.liy"])
                 .current_dir(project.path())
                 .output()
                 .expect("run aic");

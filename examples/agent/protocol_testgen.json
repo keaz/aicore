@@ -12,12 +12,12 @@
     {
       "kind": "module-tests",
       "name": "User_invariant",
-      "path_hint": "src/main.aic",
+      "path_hint": "src/main.liy",
       "content": "// The edge of `age >= 0`: -1 and 0.\n#[test]\n#[should_panic]\nfn test_user_invariant_rejects_1() -> () {\n    let value: User = User {age: -1, name: \"name-74\"};\n}\n\n// The edge of `age >= 0`: -1 and 0.\n#[test]\n#[should_panic]\nfn test_user_invariant_rejects_write_1() -> () {\n    let mut value: User = User {age: 1, name: \"name-74\"};\n    value.age = -1;\n}\n\n// The edge of `age >= 0`: 0 and 0.\n#[test]\nfn test_user_invariant_accepts_1() -> () effects { panic } {\n    let value: User = User {age: 0, name: \"name-74\"};\n    let age = value.age;\n    assert(age >= 0);\n}\n\n// Numbers that differ from each other and from 0.\n#[test]\nfn test_user_invariant_accepts_2() -> () effects { panic } {\n    let value: User = User {age: 1, name: \"name-74\"};\n    let age = value.age;\n    assert(age >= 0);\n}\n",
-      "reason": "test functions to add to src/main.aic, because E2102: type 'demo.spec_first.User' is private and not accessible from this module"
+      "reason": "test functions to add to src/main.liy, because E2102: type 'demo.spec_first.User' is private and not accessible from this module"
     }
   ],
   "notes": [
-    "add `import std.testing;` to src/main.aic, so that `liyana check` knows `assert`"
+    "add `import std.testing;` to src/main.liy, so that `liyana check` knows `assert`"
   ]
 }

@@ -3,7 +3,7 @@
 *For users of AICore.*
 
 This file is the agent-facing reference for the current IO runtime surface.
-Source of truth is the current repository state in `std/*.aic` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
+Source of truth is the current repository state in `std/*.liy` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
 It includes the direct IO primitives. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing).
 
 The signatures show both clauses. A function with `capabilities { .. }` asks its caller for the same capability. A function that works on a value, such as `file_read_line(file)`, has only the effect ([Capabilities](reference/effects.md#capabilities)).
@@ -644,7 +644,7 @@ Notes:
 - A receive with a limit of 0 bytes returns no bytes at once, and says nothing about the connection.
 - `net_format_host_port` writes an IPv6 address with brackets, `[::1]:80`. `net_parse_host_port` and the `*_endpoint` functions return its host without them.
 - `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is satisfied or the deadline expires.
-- It takes everything or nothing. A call that fails leaves the bytes that came in the stream, so the same call can come again after a `Timeout`, and `tcp_recv` can read the part. `examples/io/exact_reads.aic` reads messages that start with their length.
+- It takes everything or nothing. A call that fails leaves the bytes that came in the stream, so the same call can come again after a `Timeout`, and `tcp_recv` can read the part. `examples/io/exact_reads.liy` reads messages that start with their length.
 - `tcp_set_nodelay` and `tcp_set_keepalive` toggle runtime socket flags and can be read back with `tcp_get_*`.
 - `tcp_set/get_keepalive_idle_secs`, `tcp_set/get_keepalive_interval_secs`, and `tcp_set/get_keepalive_count` tune keepalive probe behavior where supported.
 - Fixed-width wrappers (`*_u32`) are available for keepalive tunables and preserve deterministic `Int <-> UInt32` boundary checks.
@@ -675,11 +675,11 @@ Notes:
   - `net_int_to_u16` accepts only `0..=65535`; out-of-range values deterministically return `NetError::InvalidInput`.
   - `net_parse_host_port` parses exactly one `host:port` boundary and rejects missing/extra separators with `NetError::InvalidInput`.
   - `net_format_host_port` is canonical formatter behavior: decimal port, no hidden runtime-side widening/narrowing, no ABI field-layout changes.
-- Runnable lifecycle example: `examples/io/async_lifecycle_controls.aic`.
-- Runnable worker-pool example: `examples/io/async_net_worker_pool.aic`.
-- Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.aic`.
-- Adaptive pressure-gating example: `examples/io/async_runtime_pressure_gating.aic`.
-- Typed endpoint migration example: `examples/data/net_typed_endpoint_u16.aic`.
+- Runnable lifecycle example: `examples/io/async_lifecycle_controls.liy`.
+- Runnable worker-pool example: `examples/io/async_net_worker_pool.liy`.
+- Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.liy`.
+- Adaptive pressure-gating example: `examples/io/async_runtime_pressure_gating.liy`.
+- Typed endpoint migration example: `examples/data/net_typed_endpoint_u16.liy`.
 - Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/maintainer/numeric-api-adoption-wave5.md` and `docs/maintainer/numeric-api-adoption-wave5.json`.
 
@@ -871,16 +871,16 @@ Notes:
 - `tls_async_cancel_*` marks pending ops as cancelled and surfaces `TlsError::Cancelled` from subsequent waits.
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
 - The last copy of a TLS async op ends it, as for `std.net`. Data that a receive got already goes back into the stream.
-- Runnable async TLS submit/wait example: `examples/io/tls_async_submit_wait.aic`.
+- Runnable async TLS submit/wait example: `examples/io/tls_async_submit_wait.liy`.
 - `tls_peer_certificate` gives the certificate of the other side as DER bytes, and `tls_peer_name` the parts of its name with type and value. Both return `Ok(None)` when the other side showed none.
 - `tls_export` gives bytes that only the two sides of this connection can compute, for a channel binding (RFC 5705, RFC 9266).
 - TLS peer metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) expose generic inputs for external pinning/compliance policies.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent while unsupported metadata paths map to `TlsError::ProtocolError`.
-- Generic TLS metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.aic`.
+- Generic TLS metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.liy`.
 - `tls_recv_exact*` and `byte_stream_recv_exact*` are deadline-based exact byte readers.
 - `tls_version_code` reports bounded negotiated protocol codes (`12` or `13`) and `tls_version` remains the compatibility enum wrapper (`Tls12` or `Tls13`).
 - `tls_peer_cn` gives the last common name (CN) in the subject of the certificate. It is `ProtocolError` when there is none. It does not check the other side: `tls_connect` compares the name of the host with the certificate.
-- Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
+- Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.liy`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
 - A program that opens TLS connections needs OpenSSL when `liyana` compiles it, and without it `liyana build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
 - Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
@@ -1097,8 +1097,8 @@ Notes:
 - `hex_decode`, `base64_decode`, and `pbkdf2_sha256` return typed `CryptoError` variants instead of panicking.
 - `pbkdf2_sha256` is slow by design. 600,000 iterations take about 0.1 seconds with `-O2` on an Apple processor, whose instructions for SHA-256 it uses. Other processors take about 4 times as long, and a build with `-O0` 2 to 4 times as long as one with `-O2`.
 - `hmac_sha256_raw_secret` and `pbkdf2_sha256_secret` take the key or the password as a `Secret` and make no other copy of it.
-- Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.aic`.
-- End-to-end secure replay template: `examples/io/postgres_tls_scram_reference.aic`.
+- Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.liy`.
+- End-to-end secure replay template: `examples/io/postgres_tls_scram_reference.liy`.
 
 ## `std.secret`
 
@@ -1125,14 +1125,14 @@ Notes:
 
 ```bash
 cargo run --quiet --bin liyana -- std-compat
-cargo run --quiet --bin liyana -- check examples/io/interactive_greeter.aic
-cargo run --quiet --bin liyana -- check examples/io/tls_connect.aic
-cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.aic
-cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.aic
+cargo run --quiet --bin liyana -- check examples/io/interactive_greeter.liy
+cargo run --quiet --bin liyana -- check examples/io/tls_connect.liy
+cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.liy
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy
+cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.liy
 cargo test --locked --test unit_tests unit_wave5d_docs_examples_and_command_policy_markers_are_present
 cargo test --locked --test agent_recipe_tests wave5d_numeric_docs_examples_and_ci_policy_are_consistent
 cargo run --quiet --bin liyana -- explain E2001

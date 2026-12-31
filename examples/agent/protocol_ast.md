@@ -3,7 +3,7 @@
 Command:
 
 ```bash
-liyana ast --json examples/e7/cli_smoke.aic
+liyana ast --json examples/e7/cli_smoke.liy
 ```
 
 Schema:

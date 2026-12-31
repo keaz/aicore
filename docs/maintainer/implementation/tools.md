@@ -79,7 +79,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - `unreachable(msg)` builtin: `typecheck::UNREACHABLE_BUILTIN`, signature `(String) -> !` with `effects { panic }` and no import; codegen lowers it like `panic` (`generator_core::gen_call`).
   - names (#552): `src/typecheck/unknown_names.rs` reports each unknown name. It asks `src/std_names.rs` first, which reads the functions of the built-in `std` (`functions_of`) and has the tables of other languages (`NAMES`, `BY_TYPE`, `TYPES`, `MODULES`, `METHODS`). A test checks that each target exists and is not deprecated, so a renamed function of `std` needs its row changed. The tables have names of languages and their standard libraries only, never of another library or a product. `closest_name` in `src/suggest.rs` (edit distance, limit 1/2/3 by name length, ties broken by name) comes last. A fix is `Confidence::Certain` only when the table says that the function does the same and a trial of the call (`errors_of`) has no error; a similar name is always `Confidence::Guess`.
   - a `let` whose initializer has the bare type `<?>` after an earlier error no longer adds `E1204`; the original error is the only report.
-- Parse recovery for mistakes carried over from other languages (`src/parser.rs`): `name!(..)` macro calls (`E1322`, `src/parser/macros.rs`: the function or f-string with the same meaning), `Option<Int>` type arguments (`E1323`, `>>`/`>>>` split through `Parser::pending_angle_closes`), `impl Trait for Type` (`E1324`, parsed as `impl Trait[Type]`), `var`/`elif`/`x++` (`E1325`, tokens rewritten so parsing continues), `for (x in xs)` (`E1326`), `P -> body` match arms (`E1044`) and `fn f(): Int` (`E1006`). Each carries a fix that `liyana diag apply-fixes` applies; `tests/golden/diagnostics/*.aic` pins message, position and fix and checks that the fixed source parses.
+- Parse recovery for mistakes carried over from other languages (`src/parser.rs`): `name!(..)` macro calls (`E1322`, `src/parser/macros.rs`: the function or f-string with the same meaning), `Option<Int>` type arguments (`E1323`, `>>`/`>>>` split through `Parser::pending_angle_closes`), `impl Trait for Type` (`E1324`, parsed as `impl Trait[Type]`), `var`/`elif`/`x++` (`E1325`, tokens rewritten so parsing continues), `for (x in xs)` (`E1326`), `P -> body` match arms (`E1044`) and `fn f(): Int` (`E1006`). Each carries a fix that `liyana diag apply-fixes` applies; `tests/golden/diagnostics/*.liy` pins message, position and fix and checks that the fixed source parses.
   - other forms (#552, `src/parser/foreign_forms.rs`): `parse` runs the parser, looks at the first syntax error with the functions in `FORMS`, writes the tokens of AICore in place of the form and parses again, up to `MOST_FORMS` times. A form is a function `fn(&View, usize, &str) -> Option<Found>` with the place and the code of the error. `Found::new` gives the parts for the parser and a certain fix, `guess_if` and `without_fix` weaken it. Correct files take no extra time: nothing runs without an error. `'text'` and backticks are read in `src/lexer/foreign_text.rs`; `a ** b`, `x?.name` and `0 < a < 3` parse in another way and get their help in `src/typecheck/foreign_operators.rs`.
   - `tests/other_languages_tests.rs` has a row for each name and form: the text in the program after `apply-fixes`, which then has to pass the check, or the text of the help. Add a row with each new form.
 - A file with lexer, parser or package errors is not type checked: `driver::run_frontend` reports only the loading diagnostics, so cascades of a syntax error (`E1202` for a body cut short, `E1208` for `format` in `format!`) never appear. Missing-`;` errors (`E1033`, `E1062`) point at the end of the statement, where the `;` belongs.
@@ -201,7 +201,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - Sample workspace:
   - `examples/e7/lsp_project/`
   - `examples/agent/lsp_workspace/`
-  - `examples/vscode/doc_hover_completion_showcase.aic`
+  - `examples/vscode/doc_hover_completion_showcase.liy`
 
 ### Debug adapter bridge (VSCODE-T9)
 
@@ -214,7 +214,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - launch resolution auto-builds `.aic` targets with `liyana build --debug-info`
   - optional `breakOnContractViolation` injects startup breakpoint at `aic_rt_panic`
 - Example:
-  - `examples/vscode/debugger_launch_demo.aic`
+  - `examples/vscode/debugger_launch_demo.liy`
 
 ### One program for the tests of a file (PG-T3, #541)
 
@@ -223,7 +223,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - An error in a test must not reach the other tests. An error at a test function, or at its case in `main`, belongs to this test, and `Builder::build` tries the program again without the function. Its lines stay, so the other lines keep their numbers. A test that calls a function that is left out gets an error too, and shows that of the called test. An error at another place is the result of each test. For this, the compiler has to report the misuse of a generic function at the call and not in its body; it does (`E1291`, `E1361`).
 - `test_suite::run_files` gives the programs and their runs to `test_jobs::run_all`. The runs of a program come before the next program, so that its folder goes away soon. `--jobs` (`RunSettings::jobs`) is the limit for both kinds of jobs, and for the fixtures.
 - `liyana coverage` uses the same programs. Some runs of a program can write the list of called functions at the same time, so `TestProgram::output` reads only whole lines.
-- Tests: `src/test_suite.rs`, `src/test_jobs.rs`, `tests/test_programs_tests.rs`. Example: `examples/test/one_process_for_each_test.aic`.
+- Tests: `src/test_suite.rs`, `src/test_jobs.rs`, `tests/test_programs_tests.rs`. Example: `examples/test/one_process_for_each_test.liy`.
 
 ### Built-in fixture harness (E7-T5)
 
@@ -264,12 +264,12 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - `examples/e7/harness/`
   - `examples/e7/test_framework/`
   - `examples/e7/property_framework/`
-  - `examples/test/mock_io.aic`
-  - `examples/test/replay_failure.aic`
-  - `examples/test/mock_isolation_violation.aic`
-  - `examples/test/derived_generators.aic`
-  - `examples/test/edge_values.aic`
-  - `examples/test/condition_values.aic`
+  - `examples/test/mock_io.liy`
+  - `examples/test/replay_failure.liy`
+  - `examples/test/mock_isolation_violation.liy`
+  - `examples/test/derived_generators.liy`
+  - `examples/test/edge_values.liy`
+  - `examples/test/condition_values.liy`
 
 ### Deterministic incremental daemon (AG-T4)
 
@@ -375,7 +375,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - A test that another function names stays as it is in all commands. `free_paths` (`src/contracts/names.rs`) finds the names with their scopes, so a local variable with the name of a test is no use of it.
 - `liyana test` looks at the modules that a file imports from the project before it adds an assertion (`TestFile::of_file`, `imported_assertions`). Before, its own `assert` hid the one of the project, and a call with other arguments was an error in `liyana test` only.
 - A file with `E1376` has the failed case `<file>::<attributes>` (`attribute_errors`). `--filter` keeps it when the text of the file has the filter in it.
-- Tests: `attributes_that_do_nothing_are_errors` (`src/parser.rs`), `a_test_runs_wherever_its_line_breaks_are` and `a_file_with_an_unknown_attribute_has_a_failed_case` (`src/attr_test_runner.rs`). Example: `examples/core/unknown_attributes_invalid.aic`. For tests in a program: `tests/programs_with_tests_tests.rs` and `examples/test/program_with_tests.aic`.
+- Tests: `attributes_that_do_nothing_are_errors` (`src/parser.rs`), `a_test_runs_wherever_its_line_breaks_are` and `a_file_with_an_unknown_attribute_has_a_failed_case` (`src/attr_test_runner.rs`). Example: `examples/core/unknown_attributes_invalid.liy`. For tests in a program: `tests/programs_with_tests_tests.rs` and `examples/test/program_with_tests.liy`.
 
 ## Patch Operations (#531)
 

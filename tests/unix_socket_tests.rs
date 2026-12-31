@@ -140,7 +140,7 @@ fn program() -> &'static Path {
     let (_, path) = BUILT.get_or_init(|| {
         support::corpus::for_all_tests("program", || {
             let folder = tempdir().expect("make a folder");
-            let source = folder.path().join("main.aic");
+            let source = folder.path().join("main.liy");
             fs::write(&source, PROGRAM).expect("write the program");
             let binary = folder.path().join("sockets");
             let output = Command::new(support::liyana())

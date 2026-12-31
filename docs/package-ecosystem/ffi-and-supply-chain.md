@@ -34,7 +34,7 @@ search_paths = ["native"]
 objects = ["native/add.o"]
 ```
 
-Reference sources: `examples/pkg/ffi_zlib.aic`, `examples/io/ffi_string_view_demo/`.
+Reference sources: `examples/pkg/ffi_zlib.liy`, `examples/io/ffi_string_view_demo/`.
 
 ## Provenance and trust policy
 
@@ -70,4 +70,4 @@ Practical implications:
 - IO/runtime paths (for example `print_str`) are imported as host symbols such as `aic_rt_print_str`
 - the wasm module exports `main` and `aic_main` for host invocation
 
-Reference example: `examples/interop/wasm_hello_world.aic`.
+Reference example: `examples/interop/wasm_hello_world.liy`.

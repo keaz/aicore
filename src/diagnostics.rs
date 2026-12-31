@@ -93,7 +93,7 @@ fn with_short_folders(text: &str, folders: &[(PathBuf, &str)]) -> String {
             let after = &rest[at + folder.len()..];
             shown.push_str(&rest[..at]);
             match after.chars().next() {
-                // `.../app/src/main.aic`
+                // `.../app/src/main.liy`
                 Some('/') => {
                     shown.push_str(name);
                     rest = if name.is_empty() { &after[1..] } else { after };
@@ -503,16 +503,16 @@ mod tests {
         let folders = [("/work/app/std".into(), "std"), ("/work/app".into(), "")];
         for (text, expected) in [
             (
-                "'/work/app/src/main.aic' is wrong",
-                "'src/main.aic' is wrong",
+                "'/work/app/src/main.liy' is wrong",
+                "'src/main.liy' is wrong",
             ),
-            ("/work/app/std/io.aic, /work/app/a.aic", "std/io.aic, a.aic"),
+            ("/work/app/std/io.liy, /work/app/a.liy", "std/io.liy, a.liy"),
             ("/work/app/../http", "../http"),
             ("in /work/app", "in ."),
             ("'/work/app' and '/work/app/std'", "'.' and 'std'"),
             (
-                "/work/app2/a.aic /work/app-b",
-                "/work/app2/a.aic /work/app-b",
+                "/work/app2/a.liy /work/app-b",
+                "/work/app2/a.liy /work/app-b",
             ),
             ("nothing", "nothing"),
         ] {
@@ -550,10 +550,10 @@ mod tests {
     #[test]
     fn attach_with_source_fills_matching_file_only() {
         let mut diags = vec![
-            Diagnostic::error("E1001", "x", "a.aic", Span::new(4, 9)),
-            Diagnostic::error("E1001", "y", "b.aic", Span::new(0, 1)),
+            Diagnostic::error("E1001", "x", "a.liy", Span::new(4, 9)),
+            Diagnostic::error("E1001", "y", "b.liy", Span::new(0, 1)),
         ];
-        attach_line_columns_with_source(&mut diags, "a.aic", "one\ntwo three\n");
+        attach_line_columns_with_source(&mut diags, "a.liy", "one\ntwo three\n");
         let span = &diags[0].spans[0];
         assert_eq!(
             (
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn attach_reads_files_and_skips_unreadable_paths() {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         fs::write(&file, "fn main() -> Int {\n  missing\n}\n").expect("write");
         let file = file.to_string_lossy().to_string();
         let mut diags = vec![
@@ -578,7 +578,7 @@ mod tests {
             Diagnostic::error(
                 "E1208",
                 "gone",
-                "/definitely/missing/file.aic",
+                "/definitely/missing/file.liy",
                 Span::new(3, 4),
             ),
         ];
@@ -604,23 +604,23 @@ mod tests {
         assert!(json[1]["spans"][0].get("start_line").is_none());
 
         // Attaching again keeps existing positions, even if the file changed.
-        fs::write(dir.path().join("main.aic"), "").expect("truncate");
+        fs::write(dir.path().join("main.liy"), "").expect("truncate");
         attach_line_columns(&mut diags);
         assert_eq!(diags[0].spans[0].start_line, Some(2));
     }
 
     #[test]
     fn spans_without_positions_still_deserialize() {
-        let raw = r#"{"file":"a.aic","start":1,"end":2,"label":null}"#;
+        let raw = r#"{"file":"a.liy","start":1,"end":2,"label":null}"#;
         let span: DiagnosticSpan = serde_json::from_str(raw).expect("span");
         assert_eq!(span.start_line, None);
     }
 
     #[test]
     fn dedup_keeps_first_occurrence_in_order() {
-        let a = Diagnostic::error("E1001", "a", "x.aic", Span::new(1, 2));
-        let b = Diagnostic::error("E1002", "b", "x.aic", Span::new(0, 1));
-        let a_other_span = Diagnostic::error("E1001", "a", "x.aic", Span::new(5, 6));
+        let a = Diagnostic::error("E1001", "a", "x.liy", Span::new(1, 2));
+        let b = Diagnostic::error("E1002", "b", "x.liy", Span::new(0, 1));
+        let a_other_span = Diagnostic::error("E1001", "a", "x.liy", Span::new(5, 6));
         let mut diags = vec![
             a.clone(),
             b.clone(),

@@ -12,7 +12,7 @@ This is the detailed guide. [CONTRIBUTING.md](../CONTRIBUTING.md) is the short w
 
 ```bash
 cargo build
-cargo run -- run examples/core/core_language_tour.aic
+cargo run -- run examples/core/core_language_tour.liy
 ```
 
 ### Time, Memory And Disk Space
@@ -51,7 +51,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 
 ### Standard library
 
-- The functions are in `std/*.aic`, and the parts that need the runtime in `src/codegen/`.
+- The functions are in `std/*.liy`, and the parts that need the runtime in `src/codegen/`.
 - Write an example into the comment of a new function, as a `liyana` block under `## Example`. In the finished modules it runs as a test: `cargo test --locked --test std_doc_examples_tests`. This is the easiest test for a function of `std`. In other modules, add a test file or an example. [Comments in std](std-api/index.md#comments-in-std) has the rules, and `make std-doc-check` finds a function without a comment.
 - Do not run `liyana fmt` on a file of `std/`. 26 of the 32 files do not have its format, so a small change would become a large difference. Format only the lines that you change, by hand.
 - `liyana std-compat --check` finds a change that breaks older programs.
@@ -75,7 +75,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 ### Examples
 
 - `make examples-check` checks each source file under `examples/`, with the ending `.liy` or `.aic`. An example that fails on purpose needs a line in `scripts/ci/example-check-failures.txt`, with its codes and the reason.
-- An example that runs gets a line with its output in `scripts/ci/example-results.txt`, such as `examples/core/associated_types.aic prints 42`, at its place in alphabetical order. The head of that file has the other kinds of lines. The example must not write a file, or listen on a port, that another example uses. `make examples-run` runs all of them.
+- An example that runs gets a line with its output in `scripts/ci/example-results.txt`, such as `examples/core/associated_types.liy prints 42`, at its place in alphabetical order. The head of that file has the other kinds of lines. The example must not write a file, or listen on a port, that another example uses. `make examples-run` runs all of them.
 - It must close the handles that it opens: `liyana run <file> --check-leaks`.
 
 ## Run The Checks
@@ -143,8 +143,8 @@ A release is stricter. `release.yml` publishes only when each of its jobs passed
 
 Wave 5D examples:
 
-- `examples/data/wave5_numeric_end_to_end.aic`
-- `examples/data/wave5_migration_buffer_u32.aic`
+- `examples/data/wave5_numeric_end_to_end.liy`
+- `examples/data/wave5_migration_buffer_u32.liy`
 
 ### Unit and golden
 
@@ -188,7 +188,7 @@ Wave 5D examples:
 
 ### Fixture harness
 
-Run categorized `.aic` fixtures (`run-pass`, `compile-fail`, `golden`):
+Run categorized `.liy` fixtures (`run-pass`, `compile-fail`, `golden`):
 
 ```bash
 cargo run --quiet --bin liyana -- test examples/e7/harness --mode all
@@ -217,7 +217,7 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 
 Before a release or a change of the compiler goes to `main`: `make ci` passes, the tests of the changed part pass, the pages are up to date, and no unfinished note is left in the changed files.
 
-`make examples-check` runs `liyana check` on every `*.aic` file under `examples/`
+`make examples-check` runs `liyana check` on every `*.liy` file under `examples/`
 (`scripts/ci/examples-check-all.py`). A file must pass, or be listed with the
 exact codes it reports in `scripts/ci/example-check-failures.txt` (diagnostic
 demonstrations, `liyana test` files, tool inputs). A new example that fails on

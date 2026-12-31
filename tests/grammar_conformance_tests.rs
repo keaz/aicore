@@ -492,7 +492,7 @@ fn variant_name(kind: &TokenKind) -> String {
 
 /// Lexes `text` as exactly one token.
 fn single_token(text: &str) -> Option<TokenKind> {
-    let (tokens, diagnostics) = lex(text, "terminal.aic");
+    let (tokens, diagnostics) = lex(text, "terminal.liy");
     match tokens.as_slice() {
         [token, eof] if diagnostics.is_empty() && eof.kind == TokenKind::Eof => {
             Some(token.kind.clone())
@@ -903,7 +903,7 @@ fn recognize_source(
     source: &str,
     used: &mut BTreeSet<String>,
 ) -> Result<(), String> {
-    let (tokens, diagnostics) = lex(source, "corpus.aic");
+    let (tokens, diagnostics) = lex(source, "corpus.liy");
     if !diagnostics.is_empty() {
         return Err(format!("lexer diagnostics: {diagnostics:?}"));
     }
@@ -932,7 +932,7 @@ fn recognize_source(
         };
         for hole in template_expressions(raw) {
             let hole = &raw[hole];
-            let (hole_tokens, _) = lex_template_expression(hole, "hole.aic");
+            let (hole_tokens, _) = lex_template_expression(hole, "hole.liy");
             let kinds: Vec<TokenKind> = hole_tokens
                 .into_iter()
                 .map(|t| t.kind)
@@ -1487,7 +1487,7 @@ fn generated_programs_parse_without_errors() {
         hits.extend(generator.hits.iter().copied());
         let source = render(&tokens);
         // The corpus of the port has no random programs, so this is not `parse`.
-        let (_, diagnostics, _) = parse_with_stats(&source, "generated.aic");
+        let (_, diagnostics, _) = parse_with_stats(&source, "generated.liy");
         let errors: Vec<String> = diagnostics
             .iter()
             // The generated names are no names of attributes (rule L4), and
@@ -1636,7 +1636,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",
         "fn f(x: Int) -> Int { match x { 1 => { 1 } -5..=-2 => { 2 } ..=0 if x < 0 => { x } (2) => { x }(1), _ => { 0 } - 1 } }",
     ] {
-        let (_, diagnostics) = parse(source, "accepted.aic");
+        let (_, diagnostics) = parse(source, "accepted.liy");
         assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
         assert_eq!(recognize_source(&recognizer, source, &mut BTreeSet::new()), Ok(()), "{source}");
     }
@@ -1662,7 +1662,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "extern \"C\" fn puts(s: String) -> Int;",
         "trait T { total fn f(self) -> Int; }",
     ] {
-        let (_, diagnostics) = parse(source, "rejected.aic");
+        let (_, diagnostics) = parse(source, "rejected.liy");
         assert!(
             diagnostics
                 .iter()

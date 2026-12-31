@@ -16,7 +16,7 @@ use support::library::formatter::format_source;
 
 fn aic(args: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     Command::new(support::liyana())
         .args(args)
@@ -85,7 +85,7 @@ fn assert_panics(items: &str, cases: &[(&str, &str, &str)]) {
 /// that they are about.
 fn diagnostics(source: &str, severities: &[Severity]) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     let source = match source.contains("fn main()") {
         true => source.to_string(),
         false => format!("{source}\nfn main() -> Int {{ 0 }}\n"),
@@ -124,7 +124,7 @@ fn assert_outcomes(items: &str, cases: &[(&str, &str)]) {
 /// The help texts of the errors with the code `code`.
 fn help_of(source: &str, code: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{source}\nfn main() -> Int {{ 0 }}\n")).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let found = front.diagnostics.iter().filter(|it| it.code == code);
@@ -1249,11 +1249,11 @@ fn main() -> Int { count(3) + head(4) + decreases(1) - 9 }
 fn count(n: Int) -> Int requires n >= 0 ensures result == old(n) decreases n {
     if n == 0 {
 ";
-    let formatted = format_source(source, "main.aic").expect("format");
+    let formatted = format_source(source, "main.liy").expect("format");
     assert!(formatted.starts_with(expected), "{formatted}");
     let head = "    } invariant forall k in 0..i { k < n } decreases n - i {\n        // first\n";
     assert!(formatted.contains(head), "{formatted}");
-    let again = format_source(&formatted, "main.aic").expect("format again");
+    let again = format_source(&formatted, "main.liy").expect("format again");
     assert_eq!(again, formatted);
     for comment in source.lines().filter_map(|line| line.split_once("// ")) {
         assert!(formatted.contains(comment.1), "{}: {formatted}", comment.1);
@@ -1311,19 +1311,19 @@ fn main() -> Int effects { io } capabilities { io } {
     0
 }
 ";
-    let manifest = "[package]\nname = \"tank\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+    let manifest = "[package]\nname = \"tank\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
     std::fs::create_dir(dir.path().join("src")).expect("src");
     let files = [
-        ("aic.toml", manifest),
-        ("src/shape.aic", shape),
-        ("src/main.aic", main),
+        ("liyana.toml", manifest),
+        ("src/shape.liy", shape),
+        ("src/main.liy", main),
     ];
     for (name, text) in files {
         std::fs::write(dir.path().join(name), text).expect("write file");
     }
     let output = Command::new(support::liyana())
         .arg("run")
-        .arg(dir.path().join("src/main.aic"))
+        .arg(dir.path().join("src/main.liy"))
         .output()
         .expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);

@@ -5,7 +5,7 @@ Use `liyana impact` to inspect who depends on a function and how risky a change 
 ## Run from a file path
 
 ```bash
-cargo run --quiet --bin liyana -- impact normalize examples/e7/impact_demo.aic
+cargo run --quiet --bin liyana -- impact normalize examples/e7/impact_demo.liy
 ```
 
 ## Run from a package root
@@ -20,7 +20,7 @@ cargo run --quiet --bin liyana -- impact normalize
 - `direct_callers`: functions that call `function` directly
 - `transitive_callers`: indirect callers reachable through call chains
 - `affected_tests`: impacted tests (`#[test]`, `#[property]`, `test_*`/`*_test` or test modules), with
-  the file for a test file without a `module` line (`tests/users_test.aic::eighteen_is_adult`)
+  the file for a test file without a `module` line (`tests/users_test.liy::eighteen_is_adult`)
 - `affected_contracts`: impacted functions with `requires`/`ensures`, and struct invariants
   (`app.shapes.Money::invariant`)
 - `callers_complete`: whether the lists hold every caller

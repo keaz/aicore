@@ -11,27 +11,27 @@
   "cases": [
     {
       "id": "worker_pool",
-      "path": "examples/io/worker_pool.aic",
+      "path": "examples/io/worker_pool.liy",
       "expected_stdout": "42"
     },
     {
       "id": "structured_concurrency",
-      "path": "examples/io/structured_concurrency.aic",
+      "path": "examples/io/structured_concurrency.liy",
       "expected_stdout": "42"
     },
     {
       "id": "generic_channel_types",
-      "path": "examples/io/generic_channel_types.aic",
+      "path": "examples/io/generic_channel_types.liy",
       "expected_stdout": "42"
     },
     {
       "id": "select_many_receivers",
-      "path": "examples/io/select_many_receivers.aic",
+      "path": "examples/io/select_many_receivers.liy",
       "expected_stdout": "1024"
     },
     {
       "id": "many_senders_and_receivers",
-      "path": "examples/io/many_senders_and_receivers.aic",
+      "path": "examples/io/many_senders_and_receivers.liy",
       "expected_stdout": "4000 sent, 4000 received, sum 7998000"
     }
   ]

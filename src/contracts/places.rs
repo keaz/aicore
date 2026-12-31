@@ -1114,7 +1114,7 @@ mod tests {
     /// work.
     fn steps_and_work(source: &str, walks: &[&[(usize, usize)]]) -> Vec<(usize, usize)> {
         let dir = tempfile::tempdir().expect("tempdir");
-        let file = dir.path().join("test.aic");
+        let file = dir.path().join("test.liy");
         std::fs::write(&file, source).expect("write source");
         let front = run_frontend(&file).expect("frontend");
         let errors = front.diagnostics.iter().filter(|it| it.is_error());

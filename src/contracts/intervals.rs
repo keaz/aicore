@@ -1235,10 +1235,10 @@ mod tests {
 
     /// The code of the verdict about the only clause of `source`.
     fn verdict(source: &str) -> String {
-        let (program, diagnostics) = parse(source, "test.aic");
+        let (program, diagnostics) = parse(source, "test.liy");
         assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
         let program = build(&program.expect("program"));
-        let mut verdicts = verify_static(&program, "test.aic");
+        let mut verdicts = verify_static(&program, "test.liy");
         assert_eq!(verdicts.len(), 1, "{source}\n{verdicts:#?}");
         verdicts.remove(0).code
     }
@@ -1305,10 +1305,10 @@ mod tests {
     fn a_body_runs_only_when_its_requirements_hold() {
         let verdict_of_ensures = |requires: &str| {
             let source = format!("fn f(x: Int, y: Int) -> Int requires {requires} ensures result > 0 {{ if x > y {{ x }} else {{ y }} }}");
-            let (program, diagnostics) = parse(&source, "test.aic");
+            let (program, diagnostics) = parse(&source, "test.liy");
             assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
             let program = build(&program.expect("program"));
-            let verdicts = verify_static(&program, "test.aic");
+            let verdicts = verify_static(&program, "test.liy");
             let ensures = verdicts.last().expect("a verdict");
             assert!(ensures.message.contains("ensures"), "{ensures:#?}");
             ensures.code.clone()
@@ -1342,8 +1342,8 @@ mod tests {
             ],
         );
         let last_verdict = |source: &str| {
-            let (program, _) = parse(source, "test.aic");
-            let mut verdicts = verify_static(&build(&program.expect("program")), "test.aic");
+            let (program, _) = parse(source, "test.liy");
+            let mut verdicts = verify_static(&build(&program.expect("program")), "test.liy");
             verdicts.pop().expect("a verdict").code
         };
         for (clauses, code) in [
@@ -1518,10 +1518,10 @@ mod tests {
     fn requirements_that_exclude_each_other_are_an_error() {
         let verdicts = |clauses: &str| {
             let source = format!("fn f(x: Int, y: Int) -> Int {clauses} {{ 1 }}");
-            let (program, diagnostics) = parse(&source, "test.aic");
+            let (program, diagnostics) = parse(&source, "test.liy");
             assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
             let program = build(&program.expect("program"));
-            let verdicts = verify_static(&program, "test.aic");
+            let verdicts = verify_static(&program, "test.liy");
             verdicts
                 .into_iter()
                 .map(|verdict| {

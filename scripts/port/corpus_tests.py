@@ -33,9 +33,9 @@ class Case(unittest.TestCase):
         self.root = self.folder / "repository"
         self.records = self.folder / "records"
         (self.records / "records").mkdir(parents=True)
-        self.write("lib/aic.toml", '[package]\nname = "lib"\n')
-        self.write("lib/src/words.aic", TRACKED)
-        self.write("one.aic", "fn main() -> Int { 0 }\n")
+        self.write("lib/liyana.toml", '[package]\nname = "lib"\n')
+        self.write("lib/src/words.liy", TRACKED)
+        self.write("one.liy", "fn main() -> Int { 0 }\n")
         self.write("tests/a_tests.rs", "fn first() {}\nfn second() {}\nfn of_linux() {}\n")
         self.write("src/parser.rs", "mod tests { fn parses() {} }\n")
         for command in (["init", "-q"], ["add", "."]):
@@ -70,7 +70,7 @@ class Case(unittest.TestCase):
         return path
 
     def text(self, text: object, **options: str) -> Path:
-        return self.record(("call", "parser::parse"), ("of", "test.aic"), ("text", text), **options)
+        return self.record(("call", "parser::parse"), ("of", "test.liy"), ("text", text), **options)
 
     def repository(self) -> tool.Repository:
         return tool.Repository(self.root)
@@ -117,15 +117,15 @@ class Records(Case):
             other = self.folder / "temporary" / f"{name}-other"
             source = f'fn main() -> Int {{ f("{root}/x", "{other}/y", "{self.root}/lib") }}'
             self.record(
-                ("root", root), ("in", root), ("argument", "check"), ("argument", root / "m.aic"),
-                ("argument", "-o"), ("argument", other / "out"), ("name", "m.aic"), ("text", source),
+                ("root", root), ("in", root), ("argument", "check"), ("argument", root / "m.liy"),
+                ("argument", "-o"), ("argument", other / "out"), ("name", "m.liy"), ("text", source),
             )
         entries = self.of_tests(self.updated())
         self.assertEqual(len(entries), 1)
         [entry] = entries.values()
         self.assertEqual(
             entry.files,
-            {"main.aic": b'fn main() -> Int { f("/entry/x", "/temporary/1/y", "/repository/lib") }'},
+            {"main.liy": b'fn main() -> Int { f("/entry/x", "/temporary/1/y", "/repository/lib") }'},
         )
         [commands] = entry.used.values()
         self.assertEqual(
@@ -146,31 +146,31 @@ class Records(Case):
             path = self.record(("temporary", temporary), ("temporary", tests), ("root", root))
             places = tool.Places(tool.Record(path))
             for text, expected in (
-                (f"{repository}/std/new.aic", "/repository/std/new.aic"),
+                (f"{repository}/std/new.liy", "/repository/std/new.liy"),
                 (repository, "/repository"),
-                (f'"{temporary}/.tmpAbc123/m.aic"', '"/entry/m.aic"'),
-                (f"{temporary}/.tmpDef456/m.aic", "/temporary/1/m.aic"),
-                (f"{tests}/.tmpGhi789/m.aic", "/temporary/2/m.aic"),
+                (f'"{temporary}/.tmpAbc123/m.liy"', '"/entry/m.liy"'),
+                (f"{temporary}/.tmpDef456/m.liy", "/temporary/1/m.liy"),
+                (f"{tests}/.tmpGhi789/m.liy", "/temporary/2/m.liy"),
                 (f"a={temporary}:{tests}", "a=/temporary:/temporary"),
             ):
                 with self.subTest(repository=repository, text=text):
                     self.assertEqual(places.without(text.encode()), expected.encode())
-            self.assertTrue(places.is_below_repository(f"{repository}/std/new.aic"))
-            self.assertFalse(places.is_below_repository(f"{tests}/a/new.aic"))
+            self.assertTrue(places.is_below_repository(f"{repository}/std/new.liy"))
+            self.assertFalse(places.is_below_repository(f"{tests}/a/new.liy"))
 
     def test_the_commits_of_a_test_are_replaced(self) -> None:
         for digit in "ab":
             self.record(
                 ("root", self.folder / "temporary/a"), ("in", self.folder), ("argument", "check"),
-                ("name", "aic.lock"),
+                ("name", "liyana.lock"),
                 ("text", '{"package": ".tmpAbc12%s", "git": {"commit": "%s"},\n "checksum": "sha256:%s"}'
                  % (digit, digit * 40, digit * 64)),
-                ("name", "aic.toml"), ("text", f'http = {{ rev = "{digit * 40}" }}'),
+                ("name", "liyana.toml"), ("text", f'http = {{ rev = "{digit * 40}" }}'),
             )
             self.record(
                 ("root", self.folder / "temporary/a"), ("in", self.folder), ("argument", "check"),
-                ("name", "aic.lock"), ("text", f'{{"checksum": "sha256:{digit * 64}"}}'),
-                ("name", "aic.toml"), ("text", ""),
+                ("name", "liyana.lock"), ("text", f'{{"checksum": "sha256:{digit * 64}"}}'),
+                ("name", "liyana.toml"), ("text", ""),
             )
         # A checksum of a package in the entry stays: the compiler compares it.
         self.assertEqual(len(self.of_tests(self.updated())), 3)
@@ -179,17 +179,17 @@ class Records(Case):
         source = f"const ONE: UInt128 = 0x{'a' * 32};\nconst TEXT: String = \"{'b' * 40}\";"
         self.text(source)
         (entry,) = self.of_tests(self.updated()).values()
-        self.assertEqual(entry.files, {"main.aic": source.encode()})
+        self.assertEqual(entry.files, {"main.liy": source.encode()})
 
     def test_a_new_file_of_the_repository_names_its_place(self) -> None:
         self.record(
-            ("call", "driver::f"), ("of", self.root / "std/new.aic"), ("text", "module std.new;")
+            ("call", "driver::f"), ("of", self.root / "std/new.liy"), ("text", "module std.new;")
         )
-        self.record(("tracked", "std/a.aic"), ("call", "driver::f"), ("of", self.root / "std/a.aic"))
+        self.record(("tracked", "std/a.liy"), ("call", "driver::f"), ("of", self.root / "std/a.liy"))
         entries = self.updated().entries
         commands = [list(uses.values()) for it in entries.values() for uses in it.used.values()]
         self.assertCountEqual(
-            commands, [[{"call": "driver::f", "of": "std/new.aic"}], [{"call": "driver::f"}]]
+            commands, [[{"call": "driver::f", "of": "std/new.liy"}], [{"call": "driver::f"}]]
         )
 
     def test_a_value_from_an_answer_is_replaced_only_in_a_command(self) -> None:
@@ -197,16 +197,16 @@ class Records(Case):
             self.record(
                 ("in", self.folder), ("argument", "context"),
                 ("argument", f"callers.1.{digit * 16}.{digit * 16}"),
-                ("name", "a.aic"), ("text", "// 0123456789abcdef\nfn main() -> Int { 0 }"),
+                ("name", "a.liy"), ("text", "// 0123456789abcdef\nfn main() -> Int { 0 }"),
             )
         (entry,) = self.of_tests(self.updated()).values()
-        self.assertEqual(entry.files, {"main.aic": b"// 0123456789abcdef\nfn main() -> Int { 0 }"})
+        self.assertEqual(entry.files, {"main.liy": b"// 0123456789abcdef\nfn main() -> Int { 0 }"})
         ((command,),) = [commands.values() for commands in entry.used.values()]
         self.assertIn(f"callers.1.{'0' * 16}.{'0' * 16}", command["run"])
 
     def test_a_text_with_the_temporary_folder_of_linux_is_equal_on_each_system(self) -> None:
         with_path = TRACKED + '// "/tmp"\n'
-        self.write("lib/src/path.aic", with_path)
+        self.write("lib/src/path.liy", with_path)
         subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
         source = 'fn main() -> Int { f("/tmp", "/tmp/x", "/var/tmp/x", "%s/y", "a%%20%s/z") }'
         for folder in (self.folder / "temporary", Path("/tmp")):
@@ -215,14 +215,14 @@ class Records(Case):
             for text in (source % ((folder / ".tmpDef456",) * 2), with_path):
                 self.record(
                     ("temporary", folder), ("root", root), ("in", root), ("argument", "check"),
-                    ("argument", root / "m.aic"), ("name", "m.aic"), ("text", text),
+                    ("argument", root / "m.liy"), ("name", "m.liy"), ("text", text),
                 )
         corpus = self.updated()
         [entry] = self.of_tests(corpus).values()
         shown = 'f("/temporary", "/temporary/1", "/var/tmp/x", "/temporary/2/y", "a%20/temporary/2/z")'
-        self.assertEqual(entry.files, {"main.aic": f"fn main() -> Int {{ {shown} }}".encode()})
+        self.assertEqual(entry.files, {"main.liy": f"fn main() -> Int {{ {shown} }}".encode()})
         # The copy of a file is found by the text that the file has.
-        [commands] = corpus.entries["lib/src/path.aic"].used.values()
+        [commands] = corpus.entries["lib/src/path.liy"].used.values()
         self.assertEqual(list(commands.values()), [{"run": ["check", "{file}"]}])
 
     def test_the_target_of_the_computer_has_one_name(self) -> None:
@@ -237,7 +237,7 @@ class Records(Case):
             for target in (host, other, "wasm32"):
                 self.record(
                     ("root", root), ("in", root), ("argument", "build"), ("argument", "--target"),
-                    ("argument", target), ("name", "m.aic"), ("text", "fn main() -> Int { 0 }"),
+                    ("argument", target), ("name", "m.liy"), ("text", "fn main() -> Int { 0 }"),
                 )
             [entry] = self.of_tests(self.updated()).values()
             [commands] = entry.used.values()
@@ -250,28 +250,28 @@ class Records(Case):
         root = self.folder / "temporary/a"
         self.record(
             ("root", root), ("in", root), ("argument", "check"),
-            ("name", "aic.toml"), ("text", '[package]\nname = "x"\n'),
-            ("name", "src/words.aic"), ("text", TRACKED),
+            ("name", "liyana.toml"), ("text", '[package]\nname = "x"\n'),
+            ("name", "src/words.liy"), ("text", TRACKED),
         )
         self.text(TRACKED)
         corpus = self.updated()
         [entry] = self.of_tests(corpus).values()
-        self.assertEqual((entry.kind, entry.files["src/words.aic"]), ("package", "lib/src/words.aic"))
+        self.assertEqual((entry.kind, entry.files["src/words.liy"]), ("package", "lib/src/words.liy"))
         # The same after a change of the file, because a test copies the new text.
-        self.assertIn(tool.Origin("tests/a_tests.rs", "first"), corpus.entries["lib/src/words.aic"].used)
-        self.write("lib/src/words.aic", TRACKED + "// changed\n")
+        self.assertIn(tool.Origin("tests/a_tests.rs", "first"), corpus.entries["lib/src/words.liy"].used)
+        self.write("lib/src/words.liy", TRACKED + "// changed\n")
         before = set(corpus.entries)
         self.record(
             ("root", root), ("in", root), ("argument", "check"),
-            ("name", "aic.toml"), ("text", '[package]\nname = "x"\n'),
-            ("name", "src/words.aic"), ("text", TRACKED + "// changed\n"),
+            ("name", "liyana.toml"), ("text", '[package]\nname = "x"\n'),
+            ("name", "src/words.liy"), ("text", TRACKED + "// changed\n"),
         )
         self.assertLessEqual(before, set(self.updated().entries))
 
     def test_a_source_that_is_no_text_stays_the_same(self) -> None:
         self.text(b"fn \xff\xfe")
         [entry] = self.of_tests(self.updated()).values()
-        self.assertEqual(entry.files, {"main.aic": b"fn \xff\xfe"})
+        self.assertEqual(entry.files, {"main.liy": b"fn \xff\xfe"})
 
     def test_a_unit_test_has_the_file_of_its_module(self) -> None:
         self.text("fn a()", file="", test="parser::tests::parses")
@@ -288,12 +288,12 @@ class Files(Case):
     def test_each_file_of_the_repository_is_an_entry_with_its_package(self) -> None:
         entries = self.updated().entries
         self.assertEqual({name: it.package for name, it in entries.items()},
-                         {"lib/src/words.aic": "lib", "one.aic": None})
-        self.write("new.aic", "fn main() -> Int { 0 }\n")
+                         {"lib/src/words.liy": "lib", "one.liy": None})
+        self.write("new.liy", "fn main() -> Int { 0 }\n")
         subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
         code, output = self.check(tool.Corpus.read(self.folder / "corpus"))
         self.assertEqual(code, 1)
-        self.assertIn("new.aic: this file has no entry", output)
+        self.assertIn("new.liy: this file has no entry", output)
         self.assertIn("    make port-corpus TEST=none\n", output)
 
     def test_the_index_is_json_and_its_lines_end_the_same(self) -> None:
@@ -402,7 +402,7 @@ class Checks(Case):
         corpus = self.corpus_with_the_text()
         self.commit()
         self.record_at(2_000_000)
-        os.utime(self.root / "one.aic", (3_000_000, 3_000_000))
+        os.utime(self.root / "one.liy", (3_000_000, 3_000_000))
         code, output = self.check(corpus)
         self.assertEqual(code, 0, output)
         self.assertIn("ok (1 inputs of tests, ", output)
@@ -412,11 +412,11 @@ class Checks(Case):
         corpus = self.corpus_with_the_text()
         self.commit()
         self.record_at(2_000_000)
-        self.write("one.aic", "fn main() -> Int { 1 }\n")
-        os.utime(self.root / "one.aic", (3_000_000, 3_000_000))
+        self.write("one.liy", "fn main() -> Int { 1 }\n")
+        os.utime(self.root / "one.liy", (3_000_000, 3_000_000))
         code, output = self.check(corpus)
         self.assertEqual(code, 1)
-        self.assertIn("old records: 1. Each one is older than its test program, or than one.aic.", output)
+        self.assertIn("old records: 1. Each one is older than its test program, or than one.liy.", output)
         # The same file in a commit: `HEAD` moved after the record.
         self.commit()
         os.utime(self.records / "records" / "0002.record", (1_400_000, 1_400_000))

@@ -69,7 +69,7 @@ fn update(doc: JsonValue) -> Result[JsonValue, JsonError] {
 - For matching bytes, use values without spaces around their JSON tokens. A map writes the raw value as supplied. A later `object_set` reads the previous value back without those outer spaces.
 - A map stores the decoded keys and the values for later lookups. If you only need to visit every value once in the order of the text, use `object_values`.
 
-[Count events whose names come from the input](../../examples/data/json_dynamic_fields.aic) shows repeated lookups and changes in one map.
+[Count events whose names come from the input](../../examples/data/json_dynamic_fields.liy) shows repeated lookups and changes in one map.
 
 ## The forms
 
@@ -206,4 +206,4 @@ fn main() -> Int effects { io } capabilities { io } {
 | `E1351` | The trait is derived and has an `impl`. |
 | `E1228`, `E1218`, `E1258` | `to_json`, `from_json` or a bound with a type that has no such trait. The help shows the derive and the `impl`. |
 
-Examples: [`json_derive.aic`](../../examples/data/json_derive.aic), [`json_derive_invalid.aic`](../../examples/data/json_derive_invalid.aic), [`json_checked_decoding.aic`](../../examples/data/json_checked_decoding.aic), [`json_field_names.aic`](../../examples/data/json_field_names.aic), [`json_field_names_invalid.aic`](../../examples/data/json_field_names_invalid.aic).
+Examples: [`json_derive.liy`](../../examples/data/json_derive.liy), [`json_derive_invalid.liy`](../../examples/data/json_derive_invalid.liy), [`json_checked_decoding.liy`](../../examples/data/json_checked_decoding.liy), [`json_field_names.liy`](../../examples/data/json_field_names.liy), [`json_field_names_invalid.liy`](../../examples/data/json_field_names_invalid.liy).

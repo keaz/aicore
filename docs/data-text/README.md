@@ -10,12 +10,12 @@ Use this guide when building log parsers, config loaders, API validators, and ti
 
 | Module | Determinism contract | Positive example (CI) | Negative example (CI) |
 |---|---|---|---|
-| `std.regex` | Stable flag bitmask, stable first-match and capture-group behavior | `examples/data/regex_capture_groups.aic` | `examples/data/data_stack_negative_cases.aic` |
-| `std.json` | Stable parse/decode error mapping, deterministic stringify/object ordering | `examples/data/config_json.aic` | `examples/data/data_stack_negative_cases.aic` |
-| `std.json` serde (`encode/decode_with/schema`) | Deterministic struct/enum wire format and schema text | `examples/data/serde_models.aic` | `examples/data/serde_negative_cases.aic` |
-| `std.time` datetime | Cross-platform stable parse/format output contract | `examples/data/audit_timestamps.aic` | `examples/data/data_stack_negative_cases.aic` |
-| `std.bytes` | Stable byte-carrier behavior and UTF-8 conversion semantics | `examples/data/bytes_api_roundtrip.aic` | `examples/data/data_stack_negative_cases.aic` |
-| End-to-end ingest-transform-emit | Stable composition across modules | `examples/data/ingest_transform_emit.aic` | `examples/data/data_stack_negative_cases.aic` |
+| `std.regex` | Stable flag bitmask, stable first-match and capture-group behavior | `examples/data/regex_capture_groups.liy` | `examples/data/data_stack_negative_cases.liy` |
+| `std.json` | Stable parse/decode error mapping, deterministic stringify/object ordering | `examples/data/config_json.liy` | `examples/data/data_stack_negative_cases.liy` |
+| `std.json` serde (`encode/decode_with/schema`) | Deterministic struct/enum wire format and schema text | `examples/data/serde_models.liy` | `examples/data/serde_negative_cases.liy` |
+| `std.time` datetime | Cross-platform stable parse/format output contract | `examples/data/audit_timestamps.liy` | `examples/data/data_stack_negative_cases.liy` |
+| `std.bytes` | Stable byte-carrier behavior and UTF-8 conversion semantics | `examples/data/bytes_api_roundtrip.liy` | `examples/data/data_stack_negative_cases.liy` |
+| End-to-end ingest-transform-emit | Stable composition across modules | `examples/data/ingest_transform_emit.liy` | `examples/data/data_stack_negative_cases.liy` |
 
 ## Strict Contracts
 
@@ -161,17 +161,17 @@ See `docs/data-text/cookbook.md` for ingest-transform-emit patterns, including t
 ## CI Validation Commands
 
 ```bash
-cargo run --quiet --bin liyana -- run examples/data/log_parse_regex.aic
-cargo run --quiet --bin liyana -- run examples/data/regex_capture_groups.aic
-cargo run --quiet --bin liyana -- run examples/data/config_json.aic
-cargo run --quiet --bin liyana -- run examples/data/serde_models.aic
-cargo run --quiet --bin liyana -- run examples/data/serde_negative_cases.aic
-cargo run --quiet --bin liyana -- run examples/data/address_parts.aic
-cargo run --quiet --bin liyana -- run examples/data/audit_timestamps.aic
-cargo run --quiet --bin liyana -- run examples/data/time_utils.aic
-cargo run --quiet --bin liyana -- run examples/data/bytes_api_roundtrip.aic
-cargo run --quiet --bin liyana -- run examples/data/ingest_transform_emit.aic
-cargo run --quiet --bin liyana -- run examples/data/data_stack_negative_cases.aic
+cargo run --quiet --bin liyana -- run examples/data/log_parse_regex.liy
+cargo run --quiet --bin liyana -- run examples/data/regex_capture_groups.liy
+cargo run --quiet --bin liyana -- run examples/data/config_json.liy
+cargo run --quiet --bin liyana -- run examples/data/serde_models.liy
+cargo run --quiet --bin liyana -- run examples/data/serde_negative_cases.liy
+cargo run --quiet --bin liyana -- run examples/data/address_parts.liy
+cargo run --quiet --bin liyana -- run examples/data/audit_timestamps.liy
+cargo run --quiet --bin liyana -- run examples/data/time_utils.liy
+cargo run --quiet --bin liyana -- run examples/data/bytes_api_roundtrip.liy
+cargo run --quiet --bin liyana -- run examples/data/ingest_transform_emit.liy
+cargo run --quiet --bin liyana -- run examples/data/data_stack_negative_cases.liy
 ```
 
 Each command above is expected to print `42` on the last line.

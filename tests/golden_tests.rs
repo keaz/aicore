@@ -33,190 +33,190 @@ fn run_golden_case(file_name: &str) {
 
 #[test]
 fn golden_case01_simple_fn() {
-    run_golden_case("case01_simple_fn.aic");
+    run_golden_case("case01_simple_fn.liy");
 }
 
 #[test]
 fn golden_case02_if_expr() {
-    run_golden_case("case02_if_expr.aic");
+    run_golden_case("case02_if_expr.liy");
 }
 
 #[test]
 fn golden_case03_option_match() {
-    run_golden_case("case03_option_match.aic");
+    run_golden_case("case03_option_match.liy");
 }
 
 #[test]
 fn golden_case04_effects() {
-    run_golden_case("case04_effects.aic");
+    run_golden_case("case04_effects.liy");
 }
 
 #[test]
 fn golden_case05_contracts() {
-    run_golden_case("case05_contracts.aic");
+    run_golden_case("case05_contracts.liy");
 }
 
 #[test]
 fn golden_case06_struct_invariant() {
-    run_golden_case("case06_struct_invariant.aic");
+    run_golden_case("case06_struct_invariant.liy");
 }
 
 #[test]
 fn golden_case07_enum() {
-    run_golden_case("case07_enum.aic");
+    run_golden_case("case07_enum.liy");
 }
 
 #[test]
 fn golden_case08_generics() {
-    run_golden_case("case08_generics.aic");
+    run_golden_case("case08_generics.liy");
 }
 
 #[test]
 fn golden_case09_module_import() {
-    run_golden_case("case09_module_import.aic");
+    run_golden_case("case09_module_import.liy");
 }
 
 #[test]
 fn golden_case10_match_bool() {
-    run_golden_case("case10_match_bool.aic");
+    run_golden_case("case10_match_bool.liy");
 }
 
 #[test]
 fn golden_case11_result_match() {
-    run_golden_case("case11_result_match.aic");
+    run_golden_case("case11_result_match.liy");
 }
 
 #[test]
 fn golden_case12_async_await() {
-    run_golden_case("case12_async_await.aic");
+    run_golden_case("case12_async_await.liy");
 }
 
 #[test]
 fn golden_case13_trait_impl() {
-    run_golden_case("case13_trait_impl.aic");
+    run_golden_case("case13_trait_impl.liy");
 }
 
 #[test]
 fn golden_case14_result_propagation() {
-    run_golden_case("case14_result_propagation.aic");
+    run_golden_case("case14_result_propagation.liy");
 }
 
 #[test]
 fn golden_case15_mutability_borrow() {
-    run_golden_case("case15_mutability_borrow.aic");
+    run_golden_case("case15_mutability_borrow.liy");
 }
 
 #[test]
 fn golden_case16_match_or_guard() {
-    run_golden_case("case16_match_or_guard.aic");
+    run_golden_case("case16_match_or_guard.liy");
 }
 
 #[test]
 fn golden_case17_loop_control() {
-    run_golden_case("case17_loop_control.aic");
+    run_golden_case("case17_loop_control.liy");
 }
 
 #[test]
 fn golden_case18_type_alias_const() {
-    run_golden_case("case18_type_alias_const.aic");
+    run_golden_case("case18_type_alias_const.liy");
 }
 
 #[test]
 fn golden_case19_for_in_loop() {
-    run_golden_case("case19_for_in_loop.aic");
+    run_golden_case("case19_for_in_loop.liy");
 }
 
 #[test]
 fn golden_case20_where_bounds() {
-    run_golden_case("case20_where_bounds.aic");
+    run_golden_case("case20_where_bounds.liy");
 }
 
 #[test]
 fn golden_case21_tuple_types() {
-    run_golden_case("case21_tuple_types.aic");
+    run_golden_case("case21_tuple_types.liy");
 }
 
 #[test]
 fn golden_case22_struct_methods() {
-    run_golden_case("case22_struct_methods.aic");
+    run_golden_case("case22_struct_methods.liy");
 }
 
 #[test]
 fn golden_case23_trait_methods() {
-    run_golden_case("case23_trait_methods.aic");
+    run_golden_case("case23_trait_methods.liy");
 }
 
 #[test]
 fn golden_case24_borrow_checker_completeness() {
-    run_golden_case("case24_borrow_checker_completeness.aic");
+    run_golden_case("case24_borrow_checker_completeness.liy");
 }
 
 #[test]
 fn golden_case25_place_assignment() {
-    run_golden_case("case25_place_assignment.aic");
+    run_golden_case("case25_place_assignment.liy");
 }
 
 #[test]
 fn golden_case26_block_expressions() {
-    run_golden_case("case26_block_expressions.aic");
+    run_golden_case("case26_block_expressions.liy");
 }
 
 #[test]
 fn golden_case27_unit_variants() {
-    run_golden_case("case27_unit_variants.aic");
+    run_golden_case("case27_unit_variants.liy");
 }
 
 #[test]
 fn golden_case28_pattern_lets() {
-    run_golden_case("case28_pattern_lets.aic");
+    run_golden_case("case28_pattern_lets.liy");
 }
 
 #[test]
 fn golden_case29_variant_fields() {
-    run_golden_case("case29_variant_fields.aic");
+    run_golden_case("case29_variant_fields.liy");
 }
 
 #[test]
 fn golden_case30_indexing() {
-    run_golden_case("case30_indexing.aic");
+    run_golden_case("case30_indexing.liy");
 }
 
 #[test]
 fn golden_case31_numeric_casts() {
-    run_golden_case("case31_numeric_casts.aic");
+    run_golden_case("case31_numeric_casts.liy");
 }
 
 #[test]
 fn golden_case32_loop_labels() {
-    run_golden_case("case32_loop_labels.aic");
+    run_golden_case("case32_loop_labels.liy");
 }
 
 #[test]
 fn golden_case33_ranges_and_patterns() {
-    run_golden_case("case33_ranges_and_patterns.aic");
+    run_golden_case("case33_ranges_and_patterns.liy");
 }
 
 #[test]
 fn golden_case34_closures() {
-    run_golden_case("case34_closures.aic");
+    run_golden_case("case34_closures.liy");
 }
 
 #[test]
 fn golden_case35_type_arguments() {
-    run_golden_case("case35_type_arguments.aic");
+    run_golden_case("case35_type_arguments.liy");
 }
 
 #[test]
 fn golden_case36_tuple_structs() {
-    run_golden_case("case36_tuple_structs.aic");
+    run_golden_case("case36_tuple_structs.liy");
 }
 
 #[test]
 fn golden_case37_strings() {
-    run_golden_case("case37_strings.aic");
+    run_golden_case("case37_strings.liy");
 }
 
-/// Parse diagnostics for common mistakes (`tests/golden/diagnostics/*.aic`).
+/// Parse diagnostics for common mistakes (`tests/golden/diagnostics/*.liy`).
 /// Each case has a `.expected` file with the code, position, message, help
 /// and fixes of every diagnostic. Applying the fixes must give a program
 /// that parses without diagnostics. Set `LIYANA_BLESS=1` to rewrite the

@@ -30,7 +30,7 @@ A failed `std.testing` assertion prints a structured report, and
 `liyana test --json` copies its fields into the case's `assertion` object:
 
 ```text
-Liyana panic at share_test.aic:9:5: assertion failed: assert_eq
+Liyana panic at share_test.liy:9:5: assertion failed: assert_eq
   left: 1
   right: 2
 ```
@@ -39,7 +39,7 @@ See `docs/std-api/testing.md`. The tests of a file that does not import
 `std.testing` get a plain `assert` / `assert_eq` / `assert_ne` (no values in the
 report). No other function has them: `liyana check` and `liyana test` report `E1218`
 for a helper that calls `assert` without the import, and `liyana diag apply-fixes`
-adds it (`examples/agent/fixable_test_helper.aic`). Both commands report the same
+adds it (`examples/agent/fixable_test_helper.liy`). Both commands report the same
 errors for a file, at the same places.
 
 `liyana testgen` writes such tests for a function, a struct or an enum: see
@@ -49,12 +49,12 @@ errors for a file, at the same places.
 A file with a `main` can have tests too: `liyana test` puts a `main` of its own in
 the place of it, and a test can call the other one as `main()`. `liyana check`
 checks the tests, and `liyana build` and `liyana run` leave them out, so a test with
-an error does not stop a build. `examples/test/program_with_tests.aic` is such a
+an error does not stop a build. `examples/test/program_with_tests.liy` is such a
 program:
 
 ```bash
-cargo run --quiet --bin liyana -- run examples/test/program_with_tests.aic
-cargo run --quiet --bin liyana -- test examples/test/program_with_tests.aic
+cargo run --quiet --bin liyana -- run examples/test/program_with_tests.liy
+cargo run --quiet --bin liyana -- test examples/test/program_with_tests.liy
 ```
 
 `liyana test` runs each function of a file that has `#[test]`. The function is not
@@ -71,10 +71,10 @@ fails. See [Tests that check nothing](../std-api/testing.md#tests-that-check-not
 A test may run for 60 seconds. Then `liyana test` stops it, and it fails with
 `the test did not end within 60s and was stopped`. `--timeout <SECONDS>` sets
 another limit, and `--timeout 0` none. A test that writes more than 64 MiB is
-stopped too. `examples/test/endless_loop.aic` shows the first case:
+stopped too. `examples/test/endless_loop.liy` shows the first case:
 
 ```bash
-! cargo run --quiet --bin liyana -- test examples/test/endless_loop.aic --timeout 2
+! cargo run --quiet --bin liyana -- test examples/test/endless_loop.liy --timeout 2
 ```
 
 `#[allocation_limit(80)]` next to `#[test]` fails the test when it requests more
@@ -83,8 +83,8 @@ than 80 bytes of heap memory, and names the places with the most bytes. See
 limit:
 
 ```bash
-cargo run --quiet --bin liyana -- test examples/test/allocation_limit.aic
-! cargo run --quiet --bin liyana -- test examples/test/allocation_limit_exceeded.aic
+cargo run --quiet --bin liyana -- test examples/test/allocation_limit.liy
+! cargo run --quiet --bin liyana -- test examples/test/allocation_limit_exceeded.liy
 ```
 
 The tests of a file are one program, which `liyana test` compiles one time. Each test
@@ -92,17 +92,17 @@ is a process of its own: a test that panics, runs too long or calls `exit` does
 not stop the others, and none of them sees a variable that another one has set.
 A test with a type error fails alone. `--jobs <N>` limits how many programs
 `liyana test` compiles or runs at the same time; without it, that is the number of
-cores. `examples/test/one_process_for_each_test.aic` has such tests:
+cores. `examples/test/one_process_for_each_test.liy` has such tests:
 
 ```bash
-cargo run --quiet --bin liyana -- test examples/test/one_process_for_each_test.aic --jobs 2
+cargo run --quiet --bin liyana -- test examples/test/one_process_for_each_test.liy --jobs 2
 ```
 
 Test programs are [debug builds](../llvm-backend.md#optimization-levels-perf-t1). `--release`, or `-O1` to `-O3`,
 runs the tests with the code that a release has. The report names the level:
 
 ```bash
-cargo run --quiet --bin liyana -- test examples/test/edge_values.aic --release
+cargo run --quiet --bin liyana -- test examples/test/edge_values.liy --release
 ```
 
 The tests with an `#[allocation_limit(N)]` are a second program, which counts.
@@ -181,7 +181,7 @@ cargo run --quiet --bin liyana -- test examples/test --filter mock --seed 123 --
 `liyana test --json` now emits a `replay` object when failures occur.
 
 ```bash
-! cargo run --quiet --bin liyana -- test examples/test/replay_failure.aic --seed 777 --json > /tmp/aic-replay-report.json
+! cargo run --quiet --bin liyana -- test examples/test/replay_failure.liy --seed 777 --json > /tmp/aic-replay-report.json
 python3 - <<'PY'
 import json
 report = json.load(open("/tmp/aic-replay-report.json"))
@@ -198,15 +198,15 @@ report = json.load(open("/tmp/aic-replay-report.json"))
 print(report["replay"]["replay_id"])
 PY
 )"
-! cargo run --quiet --bin liyana -- test examples/test/replay_failure.aic --replay "$REPLAY_ID" --json
+! cargo run --quiet --bin liyana -- test examples/test/replay_failure.liy --replay "$REPLAY_ID" --json
 ```
 
 ## Mock isolation violation example
 
-`examples/test/mock_isolation_violation.aic` intentionally attempts real `net`/`proc` operations in test mode. The run must fail with structured `sandbox_policy_violation` diagnostics.
+`examples/test/mock_isolation_violation.liy` intentionally attempts real `net`/`proc` operations in test mode. The run must fail with structured `sandbox_policy_violation` diagnostics.
 
 ```bash
-! cargo run --quiet --bin liyana -- test examples/test/mock_isolation_violation.aic --json
+! cargo run --quiet --bin liyana -- test examples/test/mock_isolation_violation.liy --json
 ```
 
 ## CI contract

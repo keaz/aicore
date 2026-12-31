@@ -7,7 +7,7 @@ This example demonstrates the canonical machine-path policy for machine-facing J
 Request:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"src/main.aic"}}
+{"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"src/main.liy"}}
 ```
 
 Response excerpt:
@@ -16,12 +16,12 @@ Response excerpt:
 {
   "protocol_version": "1.0",
   "phase": "check",
-  "input": "/abs/project/src/main.aic",
+  "input": "/abs/project/src/main.liy",
   "diagnostics": [
     {
       "spans": [
         {
-          "file": "/abs/project/src/main.aic"
+          "file": "/abs/project/src/main.liy"
         }
       ]
     }
@@ -37,10 +37,10 @@ Response excerpt:
 {
   "phase": "patch",
   "mode": "preview",
-  "files_changed": ["/abs/project/src/main.aic"],
+  "files_changed": ["/abs/project/src/main.liy"],
   "applied_edits": [
     {
-      "file": "/abs/project/src/main.aic",
+      "file": "/abs/project/src/main.liy",
       "start": 120,
       "end": 160
     }
@@ -58,7 +58,7 @@ Response excerpt:
   "symbols": [
     {
       "location": {
-        "file": "/abs/project/src/main.aic"
+        "file": "/abs/project/src/main.liy"
       }
     }
   ]

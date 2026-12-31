@@ -64,7 +64,7 @@ fn build_compiler_mode_fallback_uses_rust_reference_path() {
     let result = run_aic_with_env(
         &[
             "build",
-            "examples/e5/hello_int.aic",
+            "examples/e5/hello_int.liy",
             "-o",
             &output_arg,
             "--manifest",
@@ -93,7 +93,7 @@ fn a_removed_compiler_mode_gives_an_error_that_names_the_record() {
     let dir = tempdir().expect("tempdir");
     let output = dir.path().join("hello");
     let output_arg = output.to_string_lossy().to_string();
-    let hello = ["build", "examples/e5/hello_int.aic", "-o", &output_arg];
+    let hello = ["build", "examples/e5/hello_int.liy", "-o", &output_arg];
     let with_option = |mode: &str| run_aic(&[&hello[..], &["--compiler-mode", mode]].concat());
     let with_variable = |mode: &str| run_aic_with_env(&hello, "LIYANA_COMPILER_MODE", mode);
 
@@ -483,22 +483,22 @@ fn run_custom_sandbox_policy_blocks_multiple_domains_with_machine_readable_error
 
     for (example, expected_domain, expected_operation) in [
         (
-            "examples/ops/sandbox_profiles/fs_blocked_demo.aic",
+            "examples/ops/sandbox_profiles/fs_blocked_demo.liy",
             "fs",
             "read_text",
         ),
         (
-            "examples/ops/sandbox_profiles/net_blocked_demo.aic",
+            "examples/ops/sandbox_profiles/net_blocked_demo.liy",
             "net",
             "dns_lookup",
         ),
         (
-            "examples/ops/sandbox_profiles/proc_blocked_demo.aic",
+            "examples/ops/sandbox_profiles/proc_blocked_demo.liy",
             "proc",
             "run",
         ),
         (
-            "examples/ops/sandbox_profiles/time_blocked_demo.aic",
+            "examples/ops/sandbox_profiles/time_blocked_demo.liy",
             "time",
             "parse_rfc3339",
         ),
@@ -526,34 +526,34 @@ fn a_policy_that_denies_something_refuses_c_code() {
     let unlink = "extern \"C\" fn unlink(path: String) -> Int32 effects { };\n";
     let deletes = "unsafe { unlink(\"kept.txt\") } as Int";
     write(
-        "own.aic",
+        "own.liy",
         &format!("{unlink}fn main() -> Int {{ {deletes} }}\n"),
     );
     write("kept.txt", "");
     // The function is in a package that the program uses.
     write(
-        "tool/aic.toml",
-        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "tool/liyana.toml",
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
     write(
-        "tool/src/main.aic",
+        "tool/src/main.liy",
         &format!("module tool.main;\n{unlink}pub fn clean() -> Int {{ {deletes} }}\n"),
     );
     write(
-        "app/aic.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[dependencies]\ntool = { path = \"../tool\" }\n",
+        "app/liyana.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[dependencies]\ntool = { path = \"../tool\" }\n",
     );
     write(
-        "app/src/main.aic",
+        "app/src/main.liy",
         "module app.main;\nimport tool.main;\nfn main() -> Int { main.clean() }\n",
     );
     // An object file and a library can run code before `main` without a declaration.
     write(
-        "linked/aic.toml",
-        "[package]\nname = \"linked\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\nlibs = [\"c\"]\n",
+        "linked/liyana.toml",
+        "[package]\nname = \"linked\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[native]\nlibs = [\"c\"]\n",
     );
     write(
-        "linked/src/main.aic",
+        "linked/src/main.liy",
         "module linked.main;\nfn main() -> Int { 0 }\n",
     );
     let policy = |fs: bool, time: bool| {
@@ -576,11 +576,11 @@ fn a_policy_that_denies_something_refuses_c_code() {
 
     let function = "the C function `unlink`";
     let cases = [
-        ("own.aic", "own.aic:1:1", function),
-        ("app/src/main.aic", "tool/src/main.aic:2:1", function),
+        ("own.liy", "own.liy:1:1", function),
+        ("app/src/main.liy", "tool/src/main.liy:2:1", function),
         (
-            "linked/src/main.aic",
-            "linked/aic.toml:1:1",
+            "linked/src/main.liy",
+            "linked/liyana.toml:1:1",
             "the C code that `[native]` links",
         ),
     ];
@@ -607,15 +607,15 @@ fn a_policy_that_denies_something_refuses_c_code() {
 
     // A policy that denies nothing, and no policy, let the program run.
     for args in [
-        &["own.aic"][..],
-        &["own.aic", "--sandbox-config", "open.json"],
+        &["own.liy"][..],
+        &["own.liy", "--sandbox-config", "open.json"],
     ] {
         write("kept.txt", "");
         let output = run(args);
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
         assert!(!dir.path().join("kept.txt").exists(), "{args:?}");
     }
-    let output = run(&["linked/src/main.aic", "--sandbox-config", "open.json"]);
+    let output = run(&["linked/src/main.liy", "--sandbox-config", "open.json"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 
@@ -663,7 +663,7 @@ fn telemetry_trace_id_correlates_runtime_violation_and_event_log() {
     let out = run_aic_with_envs(
         &[
             "run",
-            "examples/ops/sandbox_profiles/fs_blocked_demo.aic",
+            "examples/ops/sandbox_profiles/fs_blocked_demo.liy",
             "--sandbox-config",
             &policy_arg,
         ],
@@ -688,7 +688,7 @@ fn telemetry_trace_id_correlates_runtime_violation_and_event_log() {
 #[cfg(target_os = "linux")]
 #[test]
 fn run_supports_ci_sandbox_profile() {
-    let out = run_aic(&["run", "examples/option_match.aic", "--sandbox", "ci"]);
+    let out = run_aic(&["run", "examples/option_match.liy", "--sandbox", "ci"]);
     assert_eq!(out.status.code(), Some(0));
 }
 
@@ -697,7 +697,7 @@ fn run_supports_ci_sandbox_profile() {
 fn strict_profile_selection_blocks_fs_while_none_allows_it() {
     let strict = run_aic(&[
         "run",
-        "examples/ops/sandbox_profiles/fs_blocked_demo.aic",
+        "examples/ops/sandbox_profiles/fs_blocked_demo.liy",
         "--sandbox",
         "strict",
     ]);
@@ -708,7 +708,7 @@ fn strict_profile_selection_blocks_fs_while_none_allows_it() {
 
     let none = run_aic(&[
         "run",
-        "examples/ops/sandbox_profiles/fs_blocked_demo.aic",
+        "examples/ops/sandbox_profiles/fs_blocked_demo.liy",
         "--sandbox",
         "none",
     ]);
@@ -789,7 +789,7 @@ fn the_source_manifest_has_the_files_that_git_tracks() {
         assert!(out.status.success(), "{out:?}");
     };
     fs::write(root.join("README.md"), "hello\n").expect("write");
-    fs::write(root.join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write");
+    fs::write(root.join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write");
     git(&["init", "-q"]);
     git(&["add", "."]);
     fs::write(root.join("app.o"), "a file of a build").expect("write");
@@ -816,7 +816,7 @@ fn the_source_manifest_has_the_files_that_git_tracks() {
     assert_eq!(manifest["file_count"], 2);
     assert_eq!(manifest["total_bytes"], 29);
     assert_eq!(manifest["files"][0]["path"], "README.md");
-    assert_eq!(manifest["files"][1]["path"], "src/main.aic");
+    assert_eq!(manifest["files"][1]["path"], "src/main.liy");
 
     let verify = ["verify-manifest", "--root", root_arg, "--manifest", first];
     assert_eq!(

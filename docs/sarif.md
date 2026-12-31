@@ -23,7 +23,7 @@ liyana diag <input> --sarif > diagnostics.sarif
 GitHub Actions example:
 
 ```bash
-cargo run --quiet --bin liyana -- check examples/e7/diag_errors.aic --sarif > diagnostics.sarif
+cargo run --quiet --bin liyana -- check examples/e7/diag_errors.liy --sarif > diagnostics.sarif
 ```
 
 Upload `diagnostics.sarif` using standard SARIF upload actions.

@@ -26,7 +26,7 @@ Diagnose and resolve parser/type diagnostics with deterministic autofix planning
 ## Docs Test
 
 <!-- docs-test:start -->
-! liyana check examples/agent/fixable_imports.aic --json
-liyana diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
+! liyana check examples/agent/fixable_imports.liy --json
+liyana diag apply-fixes examples/agent/fixable_imports.liy --dry-run --json
 liyana explain E1033 --json
 <!-- docs-test:end -->

@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "text.aic",
+      "input": "text.liy",
       "digest": "a1221acb751259bcbef96d33af7a33c70573417e661d896c90bb6aff6b4fef72",
       "functions": [
         {
           "key": "line",
-          "file": "text.aic",
+          "file": "text.liy",
           "line": 7,
           "possible": ["allocate", "reallocate", "copy", "detach", "release", "free", "check_unique"],
           "unknown": [],
@@ -30,7 +30,7 @@
                 {
                   "function": "line",
                   "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "at": {"file": "text.liy", "line": 10, "column": 23},
                   "in_loop": true
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "line",
                   "site": "operator:add#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 16},
+                  "at": {"file": "text.liy", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -50,7 +50,7 @@
                 {
                   "function": "line",
                   "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "at": {"file": "text.liy", "line": 10, "column": 23},
                   "in_loop": true
                 }
               ]
@@ -60,7 +60,7 @@
                 {
                   "function": "line",
                   "site": "operator:add#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 16},
+                  "at": {"file": "text.liy", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -70,7 +70,7 @@
                 {
                   "function": "line",
                   "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "at": {"file": "text.liy", "line": 10, "column": 23},
                   "in_loop": true
                 }
               ]
@@ -80,7 +80,7 @@
                 {
                   "function": "line",
                   "site": "operator:add#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 16},
+                  "at": {"file": "text.liy", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -90,7 +90,7 @@
                 {
                   "function": "line",
                   "site": "operator:add#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 16},
+                  "at": {"file": "text.liy", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -136,7 +136,7 @@
         },
         {
           "key": "main",
-          "file": "text.aic",
+          "file": "text.liy",
           "line": 15,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
           "unknown": ["library"],
@@ -147,7 +147,7 @@
                 {
                   "function": "main",
                   "site": "call:split#1",
-                  "at": {"file": "text.aic", "line": 18, "column": 21},
+                  "at": {"file": "text.liy", "line": 18, "column": 21},
                   "in_loop": true
                 }
               ]
@@ -157,7 +157,7 @@
                 {
                   "function": "main",
                   "site": "call:split#1",
-                  "at": {"file": "text.aic", "line": 18, "column": 21},
+                  "at": {"file": "text.liy", "line": 18, "column": 21},
                   "in_loop": true
                 }
               ]
@@ -167,7 +167,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "text.aic", "line": 22, "column": 24},
+                  "at": {"file": "text.liy", "line": 22, "column": 24},
                   "in_loop": true
                 }
               ]
@@ -177,7 +177,7 @@
                 {
                   "function": "main",
                   "site": "call:split#1",
-                  "at": {"file": "text.aic", "line": 18, "column": 21},
+                  "at": {"file": "text.liy", "line": 18, "column": 21},
                   "in_loop": true
                 }
               ]
@@ -187,7 +187,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "text.aic", "line": 22, "column": 24},
+                  "at": {"file": "text.liy", "line": 22, "column": 24},
                   "in_loop": true
                 }
               ]
@@ -197,7 +197,7 @@
                 {
                   "function": "main",
                   "site": "call:split#1",
-                  "at": {"file": "text.aic", "line": 18, "column": 21},
+                  "at": {"file": "text.liy", "line": 18, "column": 21},
                   "in_loop": true
                 }
               ]
@@ -207,7 +207,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "text.aic", "line": 22, "column": 24},
+                  "at": {"file": "text.liy", "line": 22, "column": 24},
                   "in_loop": true
                 }
               ]
@@ -217,7 +217,7 @@
                 {
                   "function": "main",
                   "site": "let:parts#1",
-                  "at": {"file": "text.aic", "line": 18, "column": 9},
+                  "at": {"file": "text.liy", "line": 18, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -227,7 +227,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "text.aic", "line": 22, "column": 24},
+                  "at": {"file": "text.liy", "line": 22, "column": 24},
                   "in_loop": true
                 }
               ]
@@ -242,7 +242,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "text.aic", "line": 28, "column": 5},
+                    "at": {"file": "text.liy", "line": 28, "column": 5},
                     "in_loop": false
                   }
                 ]

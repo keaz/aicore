@@ -1118,7 +1118,7 @@ mod tests {
             module: module.map(str::to_string),
             signature: format!("fn {name}() -> ()"),
             location: SymbolLocation {
-                file: "src/main.aic".to_string(),
+                file: "src/main.liy".to_string(),
                 line: 1,
                 column: 1,
                 span_start: 0,

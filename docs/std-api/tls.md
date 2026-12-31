@@ -431,7 +431,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_recv_secret` is the exact read for a password, a key or a token. Its result is a `Secret`, and no other copy of the bytes stays in the program: see [ADR 0006](../adr/0006-secrets.md).
 - A stream that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is for a wrong argument or configuration.
 - The time limit of `tls_connect_addr` covers the connection and the handshake together. `tls_accept_timeout` waits that long for a client, and then gives the client the same time for the handshake. `tls_connect_timeout` has a limit for the handshake on an open connection; `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
-- `tls_accept` and `tls_accept_timeout` serve one client at a time: while one makes its handshake, or sends nothing, the others wait. A server for more than one client calls `tcp_accept`, and `tls_server_accept` in a task of the connection. The server example below does that, and so does `examples/io/tls_server.aic`.
+- `tls_accept` and `tls_accept_timeout` serve one client at a time: while one makes its handshake, or sends nothing, the others wait. A server for more than one client calls `tcp_accept`, and `tls_server_accept` in a task of the connection. The server example below does that, and so does `examples/io/tls_server.liy`.
 - `tls_close` takes the `TlsStream` over. Using it afterwards is `E1277`.
 - `TlsStream` also participates in runtime handle cleanup on scope drop (RAII close path).
 - `ByteStream` provides protocol-agnostic byte I/O by adapting `TcpStream` and `TlsStream`.
@@ -449,12 +449,12 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_async_cancel_*` causes subsequent waits on the cancelled op to resolve as `TlsError::Cancelled`.
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
 - The last copy of an operation ends it. Data that a receive got already goes back into the stream: [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves).
-- Runnable async submit/wait usage example: `examples/io/tls_async_submit_wait.aic`.
+- Runnable async submit/wait usage example: `examples/io/tls_async_submit_wait.liy`.
 - `tls_peer_subject`, `tls_peer_issuer` and the other functions for one text return `TlsError::ConnectionClosed` when the other side showed no certificate. `tls_peer_certificate` and `tls_peer_name` return `Ok(None)`.
 - Certificate metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) provide generic primitives for external pinning/policy libraries.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent; unsupported runtime metadata paths map to `TlsError::ProtocolError`.
-- Generic metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.aic`.
+- Generic metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.liy`.
 - Exact read APIs (`*_recv_exact*`) keep reading until `expected_bytes` is satisfied or the deadline budget is exhausted.
-- `examples/io/exact_reads.aic` uses an exact read for messages that start with their length.
+- `examples/io/exact_reads.liy` uses an exact read for messages that start with their length.
 - `tls_version_code` exposes bounded negotiated protocol codes (`12` or `13`), and `tls_version` remains the compatibility enum wrapper.
 - Scalar taxonomy artifact for this wave: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.

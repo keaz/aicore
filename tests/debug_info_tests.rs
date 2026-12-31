@@ -168,12 +168,12 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     let root = folder.path();
     fs::create_dir_all(root.join("src/app")).expect("create folders");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
-    fs::write(root.join("src/app/shapes.aic"), SHAPES).expect("write module");
-    fs::write(root.join("src/main.aic"), MAIN).expect("write main");
+    fs::write(root.join("src/app/shapes.liy"), SHAPES).expect("write module");
+    fs::write(root.join("src/main.liy"), MAIN).expect("write main");
     let build = |name: &str, options: &[&str]| {
         let program = root.join(name).to_str().expect("path").to_string();
         let mut args = vec!["build", root.to_str().expect("path"), "--debug-info", "-o"];
@@ -185,11 +185,11 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
 
     let program = build("plain", &[]);
     let found = rows(&program);
-    let mut expected = marked("main.aic", MAIN, "// row");
-    expected.extend(marked("shapes.aic", SHAPES, "// row"));
+    let mut expected = marked("main.liy", MAIN, "// row");
+    expected.extend(marked("shapes.liy", SHAPES, "// row"));
     let missing: Vec<_> = expected.difference(&found).collect();
     assert!(missing.is_empty(), "no code for {missing:?}");
-    for (file, source) in [("main.aic", MAIN), ("shapes.aic", SHAPES)] {
+    for (file, source) in [("main.liy", MAIN), ("shapes.liy", SHAPES)] {
         let last = source.lines().count();
         let wrong = found
             .iter()
@@ -198,7 +198,7 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     }
     // A function of `std` has the lines of its own file.
     assert!(
-        found.iter().any(|(name, _)| name == "time.aic"),
+        found.iter().any(|(name, _)| name == "time.liy"),
         "{found:?}"
     );
 
@@ -216,8 +216,8 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
 
     // Optimized code keeps the information.
     let optimized = rows(&build("optimized", &["--release"]));
-    assert!(optimized.iter().any(|(name, _)| name == "main.aic"));
-    assert!(optimized.iter().any(|(name, _)| name == "shapes.aic"));
+    assert!(optimized.iter().any(|(name, _)| name == "main.liy"));
+    assert!(optimized.iter().any(|(name, _)| name == "shapes.liy"));
 
     // Debuggers compare the identity of the program and of its symbols.
     if cfg!(target_os = "macos") {
@@ -232,10 +232,10 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     // folder.
     let output = Command::new(&program).output().expect("run the program");
     let message = String::from_utf8_lossy(&output.stderr);
-    let (_, line) = marked("main.aic", MAIN, "panic")
+    let (_, line) = marked("main.liy", MAIN, "panic")
         .pop_first()
         .expect("panic");
-    let place = format!("Liyana panic at src/main.aic:{line}:17: index_out_of_bounds");
+    let place = format!("Liyana panic at src/main.liy:{line}:17: index_out_of_bounds");
     assert!(message.contains(&place), "{message}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
@@ -253,9 +253,9 @@ fn old_symbols_do_not_belong_to_a_new_program() {
     let program = dir.path().join("program");
     let program = program.to_str().expect("path");
     let build = |source: &str, options: &[&str]| {
-        fs::write(dir.path().join("main.aic"), source).expect("write source");
+        fs::write(dir.path().join("main.liy"), source).expect("write source");
         let output = Command::new(support::liyana())
-            .args(["build", "main.aic", "-o", program])
+            .args(["build", "main.liy", "-o", program])
             .args(options)
             .current_dir(dir.path())
             .output()

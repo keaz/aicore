@@ -1086,7 +1086,7 @@ fn half(n: Int) -> Int requires n >= 0 ensures 0 <= result && result <= n {{
 #[test]
 fn each_limit_of_a_result_is_right() {
     let folder = program(&all_operators());
-    let out = aic(&folder, &["run", "main.aic"], Some("1"));
+    let out = aic(&folder, &["run", "main.liy"], Some("1"));
     let errors = String::from_utf8_lossy(&out.stderr);
     let errors = errors.lines().rev().take(20).collect::<Vec<_>>();
     assert!(out.status.success(), "{errors:#?}\n{}", stdout(&out));

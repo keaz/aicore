@@ -17,12 +17,12 @@ This workflow demonstrates using `std.regex.captures` and `std.regex.find_all` t
 
 ## Runnable Example
 
-- `examples/data/regex_capture_groups.aic`
+- `examples/data/regex_capture_groups.liy`
 
 Run:
 
 ```bash
-cargo run --quiet --bin liyana -- run examples/data/regex_capture_groups.aic
+cargo run --quiet --bin liyana -- run examples/data/regex_capture_groups.liy
 ```
 
 Expected final line: `42`.

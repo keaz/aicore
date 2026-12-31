@@ -5,7 +5,7 @@ Use `liyana suggest-effects` to inspect inferred transitive effects/capabilities
 ## 1) Inspect suggestions
 
 ```bash
-liyana suggest-effects examples/e7/suggest_effects_demo.aic
+liyana suggest-effects examples/e7/suggest_effects_demo.liy
 ```
 
 Each suggestion includes:
@@ -23,7 +23,7 @@ Each suggestion includes:
 ## 2) Preview missing-authority fixes
 
 ```bash
-liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
+liyana diag apply-fixes examples/e7/suggest_effects_demo.liy --dry-run --json
 ```
 
 This emits deterministic edit plans for missing declared effects/capabilities diagnostics (`E2001`, `E2005`, `E2009`).
@@ -31,7 +31,7 @@ This emits deterministic edit plans for missing declared effects/capabilities di
 ## 3) Apply fixes
 
 ```bash
-liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --json
+liyana diag apply-fixes examples/e7/suggest_effects_demo.liy --json
 ```
 
 `required_capabilities` names what the function uses without a value for it. A function on an open file has `fs` in `required_effects` only.

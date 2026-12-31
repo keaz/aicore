@@ -70,7 +70,7 @@ fn shown(t: Tree) -> String {
 /// The output of `main` with this body, with both checks of the memory.
 fn assert_prints(body: &str, expected: &str) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     let source = format!(
         "{PRELUDE}fn main() -> Int effects {{ io, concurrency }} \
          capabilities {{ io, concurrency }} {{\n{body}\n0\n}}\n"
@@ -93,7 +93,7 @@ fn assert_prints(body: &str, expected: &str) {
 /// The errors of a program, each with its code, its message and its help.
 fn errors(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(
         &path,
         format!("{PRELUDE}{source}\nfn main() -> Int {{ 0 }}\n"),

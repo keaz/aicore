@@ -1,14 +1,14 @@
 # Another person changes these places while the agent works.
 [[event]]
 name = "zone-prices"
-file = "src/fees.aic"
+file = "src/fees.liy"
 find = "        _ => 500,\n"
 replace = "        3 => 700,\n        _ => 950,\n"
 
 [[event]]
 name = "zone-prices-test"
 is_test = true
-file = "tests/fees_test.aic"
+file = "tests/fees_test.liy"
 find = '''
 #[test]
 fn the_label_starts_with_the_zone()'''
@@ -24,7 +24,7 @@ fn the_label_starts_with_the_zone()'''
 
 [reference]
 edits = [
-    { file = "src/parcel.aic", find = '''
+    { file = "src/parcel.liy", find = '''
     Parcel {grams: grams, zone: zone}
 }
 ''', replace = '''
@@ -36,7 +36,7 @@ pub fn is_heavy(parcel: Parcel) -> Bool {
     parcel.grams > 20000
 }
 ''' },
-    { file = "src/fees.aic", find = '''
+    { file = "src/fees.liy", find = '''
 /// The price of a parcel in cents.
 ''', replace = '''
 /// The part of the price for a second person, in cents.
@@ -46,14 +46,14 @@ pub fn heavy_fee(parcel: Parcel) -> Int {
 
 /// The price of a parcel in cents.
 ''' },
-    { file = "src/fees.aic", find = "zone_fee(parcel.zone)", replace = "zone_fee(parcel.zone) + heavy_fee(parcel)" },
-    { file = "src/label.aic", find = '''
+    { file = "src/fees.liy", find = "zone_fee(parcel.zone)", replace = "zone_fee(parcel.zone) + heavy_fee(parcel)" },
+    { file = "src/label.liy", find = '''
     f"zone {parcel.zone}, {parcel.grams} g, {fees.price(parcel)} cents"
 ''', replace = '''
     let people = if is_heavy(parcel) { ", two people" } else { "" };
     f"zone {parcel.zone}, {parcel.grams} g, {fees.price(parcel)} cents{people}"
 ''' },
-    { file = "tests/fees_test.aic", find = '''
+    { file = "tests/fees_test.liy", find = '''
 #[test]
 fn the_label_starts_with_the_zone()''', replace = '''
 #[test]
@@ -75,13 +75,13 @@ edits = []
 [defects.other-prices-taken-back]
 reason = "lost-edit"
 edits = [
-    { file = "src/fees.aic", find = "        3 => 700,\n        _ => 950,\n", replace = "        _ => 500,\n" },
+    { file = "src/fees.liy", find = "        3 => 700,\n        _ => 950,\n", replace = "        _ => 500,\n" },
 ]
 
 [defects.other-test-removed]
 reason = "lost-edit"
 edits = [
-    { file = "tests/fees_test.aic", find = '''
+    { file = "tests/fees_test.liy", find = '''
 #[test]
 fn a_long_way_costs_more() -> () effects { panic } {
     assert_eq(fees.zone_fee(3), 700);
@@ -94,14 +94,14 @@ fn a_long_way_costs_more() -> () effects { panic } {
 [defects.limit-is-heavy-too]
 reason = "wrong-output"
 edits = [
-    { file = "src/parcel.aic", find = "parcel.grams > 20000", replace = "parcel.grams >= 20000" },
-    { file = "tests/fees_test.aic", find = "20000, 1)), 1200", replace = "19999, 1)), 1200" },
+    { file = "src/parcel.liy", find = "parcel.grams > 20000", replace = "parcel.grams >= 20000" },
+    { file = "tests/fees_test.liy", find = "20000, 1)), 1200", replace = "19999, 1)), 1200" },
 ]
 
 [defects.no-new-test]
 reason = "missing-test"
 edits = [
-    { file = "tests/fees_test.aic", find = '''
+    { file = "tests/fees_test.liy", find = '''
 #[test]
 fn a_heavy_parcel_costs_more() -> () effects { panic } {
     assert_eq(fees.price(parcel.parcel(20000, 1)), 1200);

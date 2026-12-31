@@ -48,7 +48,7 @@ fn call[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
 fn errors(source: &str) -> Vec<String> {
     let source = format!("{PRELUDE}{source}");
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, &source).expect("write source");
     let front = run_on_compiler_stack("references", move || run_frontend(&path))
         .expect("compiler thread")
@@ -544,7 +544,7 @@ fn the_help_for_a_parameter_names_what_works() {
     ];
     for (source, code, help) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         fs::write(
             &path,
             format!("{PRELUDE}{source}\nfn main() -> Int {{ 0 }}\n"),
@@ -929,7 +929,7 @@ fn an_item_of_a_loop_is_not_a_place_that_changes() {
 
 fn aic_run(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write source");
     Command::new(support::liyana())
         .arg("run")

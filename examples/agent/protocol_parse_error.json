@@ -1,7 +1,7 @@
 {
   "protocol_version": "1.0",
   "phase": "parse",
-  "input": "examples/agent/fixable_imports.aic",
+  "input": "examples/agent/fixable_imports.liy",
   "ok": false,
   "ast_items": 0,
   "diagnostics": [
@@ -11,7 +11,7 @@
       "message": "expected ';' after let binding",
       "spans": [
         {
-          "file": "examples/agent/fixable_imports.aic",
+          "file": "examples/agent/fixable_imports.liy",
           "start": 38,
           "end": 39,
           "label": null

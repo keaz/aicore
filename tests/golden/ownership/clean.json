@@ -14,7 +14,7 @@
       "digest": "<hash>",
       "functions": [
         {
-          "file": "src/main.aic",
+          "file": "src/main.liy",
           "key": "shop.main::double",
           "line": 3,
           "possible": [],
@@ -22,7 +22,7 @@
           "unknown": []
         },
         {
-          "file": "src/main.aic",
+          "file": "src/main.liy",
           "key": "shop.main::main",
           "line": 5,
           "possible": [],
@@ -30,7 +30,7 @@
           "unknown": []
         }
       ],
-      "input": "src/main.aic",
+      "input": "src/main.liy",
       "package": "shop"
     }
   ],

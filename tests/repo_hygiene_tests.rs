@@ -76,7 +76,7 @@ const ARTEFACT_PATHS: &[&str] = &[
     "examples/e7/property_framework/test_results.json",
     "examples/io/ffi_string_view_demo/native/ffi_string_view.o",
     "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
-    "tests/generated/case_1.aic",
+    "tests/generated/case_1.liy",
     ".ci-local-bin/python3",
     "scripts/port/__pycache__/equal.cpython-312.pyc",
     "tools/vscode-aic/.vscode-test/vscode-darwin-arm64/README.md",
@@ -93,9 +93,9 @@ const ARTEFACT_PATHS: &[&str] = &[
 /// ignored artefacts.
 const SOURCE_PATHS: &[&str] = &[
     "src/main.rs",
-    "std/io.aic",
-    "examples/e6/std_smoke.aic",
-    "examples/e6/pkg_app/aic.lock",
+    "std/io.liy",
+    "examples/e6/std_smoke.liy",
+    "examples/e6/pkg_app/liyana.lock",
     "examples/agent/protocol_build.json",
     "tests/golden_tests.rs",
     "tests/port/corpus.json",
@@ -205,9 +205,9 @@ fn artefact_classifier_matches_expected_paths() {
         "examples/io/out.txt.md",
         "docs/out.txt",
         "src/codegen/runtime/io.c",
-        "std/io.aic",
-        "examples/e6/pkg_app/aic.lock",
-        "tests/golden/aic_cache.aic",
+        "std/io.liy",
+        "examples/e6/pkg_app/liyana.lock",
+        "tests/golden/aic_cache.liy",
     ] {
         assert!(!is_tracked_artefact(path), "{path} should be source");
     }

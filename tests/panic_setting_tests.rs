@@ -1,4 +1,4 @@
-//! `[checks] panic = "deny"` and `"warn"` in `aic.toml`, and `#[may_panic(..)]`.
+//! `[checks] panic = "deny"` and `"warn"` in `liyana.toml`, and `#[may_panic(..)]`.
 
 use std::fs;
 use std::path::Path;
@@ -9,11 +9,11 @@ use tempfile::{tempdir, TempDir};
 
 mod support;
 
-const NO_SETTING: &str = "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n";
+const NO_SETTING: &str = "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n";
 const DENY: &str =
-    "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n\n[checks]\npanic = \"deny\"\n";
+    "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n\n[checks]\npanic = \"deny\"\n";
 const WARN: &str =
-    "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n\n[checks]\npanic = \"warn\"\n";
+    "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n\n[checks]\npanic = \"warn\"\n";
 
 /// The kind of the place, the function with it, and the condition that is missing. The
 /// function has no other open place.
@@ -46,12 +46,12 @@ fn write(root: &Path, file: &str, text: &str) {
 /// A package with `code`, a function `half` with a clause, and a type `Port` with a condition.
 fn package(manifest: &str, code: &str) -> TempDir {
     let folder = tempdir().expect("a folder");
-    write(folder.path(), "aic.toml", manifest);
+    write(folder.path(), "liyana.toml", manifest);
     let text = format!(
         "import std.io;\nimport std.vec;\n\ntype Port = Int where self > 0;\n\n\
          unsafe fn half(n: Int) -> Int requires n >= 0 {{ n / 2 }}\n\n{code}\n"
     );
-    write(folder.path(), "src/main.aic", &text);
+    write(folder.path(), "src/main.liy", &text);
     folder
 }
 
@@ -115,7 +115,7 @@ fn each_kind_of_open_place_is_an_error() {
         assert!(!help.contains("wrapping_"), "{help}");
 
         // The same source has no message without the key.
-        write(folder.path(), "aic.toml", NO_SETTING);
+        write(folder.path(), "liyana.toml", NO_SETTING);
         let (found, passes) = self::found(folder.path());
         assert!(passes && found.is_empty(), "{kind}: {found:#?}");
     }
@@ -184,7 +184,7 @@ fn warn_gives_the_places_and_their_number() {
     assert!(found.iter().all(|it| it["severity"] == "warning"));
     assert_eq!(
         found[0]["message"],
-        "`src/main.aic` and its modules have 2 places that can stop the program: 1 overflow, \
+        "`src/main.liy` and its modules have 2 places that can stop the program: 1 overflow, \
          1 index"
     );
 }
@@ -199,16 +199,16 @@ fn a_panic_a_counter_and_a_test_are_allowed() {
                 fn both(a: Int) -> () effects { panic } { small(a); f(a); }\n\n\
                 fn main() -> Int { 0 }";
     let folder = package(DENY, code);
-    let file = folder.path().join("src/main.aic");
+    let file = folder.path().join("src/main.liy");
     let text = fs::read_to_string(&file).expect("read the program");
     fs::write(&file, format!("import std.testing;\n{text}")).expect("write the program");
     // A helper function in a test file can stop, as each test can.
     let test = "import std.testing;\n\nfn add(a: Int, b: Int) -> Int { a + b }\n\n#[test]\n\
                 fn t() { assert_eq(add(1, 2), 3); }\n";
-    write(folder.path(), "tests/add_test.aic", test);
+    write(folder.path(), "tests/add_test.liy", test);
     let (found, passes) = found(folder.path());
     assert!(passes && found.is_empty(), "{found:#?}");
-    let out = aic(folder.path(), &["check", "tests/add_test.aic"]);
+    let out = aic(folder.path(), &["check", "tests/add_test.liy"]);
     assert!(out.status.success(), "{}", stdout(&out));
     let (report, _) = show_checks(folder.path());
     // `assert` has the effect `panic`. The place of a function of the package is in it.
@@ -244,9 +244,9 @@ fn a_proof_with_an_invariant_is_only_for_a_program() {
     let line =
         "a proof with an invariant is only for this program, and not for others that use shop";
     assert!(stdout(&out).contains(line), "{}", stdout(&out));
-    let built = aic(folder.path(), &["build", "src/main.aic", "-o", "shop"]);
+    let built = aic(folder.path(), &["build", "src/main.liy", "-o", "shop"]);
     assert!(built.status.success(), "{}", stdout(&built));
-    let args = ["build", "src/main.aic", "--artifact", "lib", "-o", "shop.a"];
+    let args = ["build", "src/main.liy", "--artifact", "lib", "-o", "shop.a"];
     let built = aic(folder.path(), &args);
     assert!(!built.status.success());
     assert!(
@@ -268,21 +268,21 @@ fn a_dependency_keeps_its_own_setting() {
             panic => format!("[checks]\npanic = \"{panic}\"\n"),
         };
         let app = format!(
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\n\
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\n\
              prices = {{ path = \"../prices\" }}\n\n{}",
             checks(own)
         );
-        write(root, "app/aic.toml", &app);
+        write(root, "app/liyana.toml", &app);
         let main = "module app.main;\nimport prices.main;\n\nfn main() -> Int { main.half(4) }\n";
-        write(root, "app/src/main.aic", main);
+        write(root, "app/src/main.liy", main);
         let prices = format!(
-            "[package]\nname = \"prices\"\nmain = \"src/main.aic\"\n\n{}",
+            "[package]\nname = \"prices\"\nmain = \"src/main.liy\"\n\n{}",
             checks(other.unwrap_or(""))
         );
-        write(root, "prices/aic.toml", &prices);
+        write(root, "prices/liyana.toml", &prices);
         write(
             root,
-            "prices/src/main.aic",
+            "prices/src/main.liy",
             &format!("module prices.main;\n\npub {open}\n"),
         );
 
@@ -328,8 +328,8 @@ fn the_list_has_the_refused_places() {
 fn a_build_and_a_run_refuse_an_open_place() {
     let folder = package(DENY, &with_main("fn f(a: Int) -> Int { a + 1 }"));
     for args in [
-        &["build", "src/main.aic", "-o", "shop"][..],
-        &["run", "src/main.aic"],
+        &["build", "src/main.liy", "-o", "shop"][..],
+        &["run", "src/main.liy"],
     ] {
         let out = aic(folder.path(), args);
         assert!(!out.status.success(), "{args:?}");
@@ -373,13 +373,13 @@ fn the_semantic_diff_shows_a_new_accepted_place() {
     let folder = tempdir().expect("a folder");
     let function = "fn f(a: Int) -> Int { a + 1 }\n";
     let accepted = format!("#[may_panic(overflow, reason = \"a page is small\")]\n{function}");
-    write(folder.path(), "old.aic", function);
-    write(folder.path(), "new.aic", &accepted);
+    write(folder.path(), "old.liy", function);
+    write(folder.path(), "new.liy", &accepted);
     let args = [
         "diff",
         "--semantic",
-        "old.aic",
-        "new.aic",
+        "old.liy",
+        "new.liy",
         "--fail-on-breaking",
     ];
     let out = aic(folder.path(), &args);
@@ -400,20 +400,20 @@ fn the_semantic_diff_shows_a_new_accepted_place() {
 fn a_program_that_breaks_an_invariant_loses_the_proofs_of_a_dependency() {
     let folder = tempdir().expect("a folder");
     let root = folder.path();
-    let strict = "main = \"src/main.aic\"\n\n[checks]\npanic = \"deny\"\n";
+    let strict = "main = \"src/main.liy\"\n\n[checks]\npanic = \"deny\"\n";
     let cursors = format!("[package]\nname = \"cursors\"\n{strict}");
-    write(root, "cursors/aic.toml", &cursors);
+    write(root, "cursors/liyana.toml", &cursors);
     let cursor = CURSOR.replace("{ items:", "{ pub items:");
     let cursor = cursor.replace(", at:", ", pub at:");
     write(
         root,
-        "cursors/src/cursor.aic",
+        "cursors/src/cursor.liy",
         &format!("module cursors.cursor;\nimport std.vec;\n\npub {cursor}\n"),
     );
     let main =
         "module cursors.main;\nimport cursors.cursor;\nimport std.vec;\n\nfn main() -> Int {\n    \
                 cursor.current(cursor.Cursor { items: [7], at: 0 })\n}\n";
-    write(root, "cursors/src/main.aic", main);
+    write(root, "cursors/src/main.liy", main);
     let (own, passes) = found(&root.join("cursors"));
     assert!(passes && own.is_empty(), "{own:#?}");
 
@@ -421,7 +421,7 @@ fn a_program_that_breaks_an_invariant_loses_the_proofs_of_a_dependency() {
         "[package]\nname = \"app\"\n{strict}\n[dependencies]\n\
          cursors = {{ path = \"../cursors\" }}\n"
     );
-    write(root, "app/aic.toml", &app);
+    write(root, "app/liyana.toml", &app);
     let call = "fn first() -> Int { cursor.current(cursor.Cursor { items: [7], at: 0 }) }\n";
     let drops = "trait Drop[T] { fn drop(self: T) -> (); }\n\
                  struct Reader { cursor: cursor.Cursor }\n\
@@ -437,7 +437,7 @@ fn a_program_that_breaks_an_invariant_loses_the_proofs_of_a_dependency() {
         (format!("pub {call}"), true),
     ] {
         let text = format!("module app.main;\nimport cursors.cursor;\nimport std.concurrent;\nimport std.vec;\n{code}");
-        write(root, "app/src/main.aic", &text);
+        write(root, "app/src/main.liy", &text);
         let (found, passes) = found(&root.join("app"));
         assert!(passes, "{code}: {found:#?}");
         let (report, ok) = show_checks(&root.join("app"));

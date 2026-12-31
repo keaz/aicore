@@ -154,7 +154,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - An alias has the lowest rank of all names for a value. A variable, a function, a constant or a variant with the same name goes first.
 - An alias of a type that has no name for its values makes none: `type Count = Int;` has no `Count(1)`, and neither has an alias of a tuple or of a function type.
 
-[`type_aliases.aic`](../../examples/core/type_aliases.aic) is a complete program.
+[`type_aliases.liy`](../../examples/core/type_aliases.liy) is a complete program.
 
 ## Newtypes
 
@@ -182,7 +182,7 @@ fn main() -> Int {
 
 A newtype is a struct with one field without a name. Everything that this reference says about `struct UserId(Int);` holds for it, except the JSON form. `type UserId = Int;` is no new type but another name for `Int`. `newtype Percent = Int where ..;` adds a condition, see [Refinement types](#refinement-types).
 
-[`newtypes.aic`](../../examples/verify/newtypes.aic) is a complete program, and [`newtypes_invalid.aic`](../../examples/verify/newtypes_invalid.aic) shows what the check finds.
+[`newtypes.liy`](../../examples/verify/newtypes.liy) is a complete program, and [`newtypes_invalid.liy`](../../examples/verify/newtypes_invalid.liy) shows what the check finds.
 
 ## Refinement types
 
@@ -260,7 +260,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `type Count = Int;` without a condition is no new type but another name for `Int`.
 
-[`refinement_types.aic`](../../examples/verify/refinement_types.aic) is a complete program, and [`refinement_facts.aic`](../../examples/verify/refinement_facts.aic) has total functions with such values. [`refinement_types_invalid.aic`](../../examples/verify/refinement_types_invalid.aic) and [`refinement_values_invalid.aic`](../../examples/verify/refinement_values_invalid.aic) show what the check finds.
+[`refinement_types.liy`](../../examples/verify/refinement_types.liy) is a complete program, and [`refinement_facts.liy`](../../examples/verify/refinement_facts.liy) has total functions with such values. [`refinement_types_invalid.liy`](../../examples/verify/refinement_types_invalid.liy) and [`refinement_values_invalid.liy`](../../examples/verify/refinement_values_invalid.liy) show what the check finds.
 
 ## Number types
 
@@ -449,4 +449,4 @@ fn main() -> Int {
 - `a == b` compares the contents, and so do the other [core traits](./core-traits.md): `Box[T]` has `Eq`, `Ord`, `Hash`, `Debug` and `Clone` when `T` has. It has no `Display`; show the contents with `f"{*b}"`.
 - A `Box` is no `Map` key or value (`E1292`) and no argument of an `extern "C"` function (`E2123`).
 
-[`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic) and [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) are complete programs.
+[`box_list.liy`](../../examples/core/box_list.liy), [`box_tree.liy`](../../examples/core/box_tree.liy) and [`box_expression_ast.liy`](../../examples/core/box_expression_ast.liy) are complete programs.

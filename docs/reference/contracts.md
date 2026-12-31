@@ -255,7 +255,7 @@ error[E4013]: the measure `n - i` does not get smaller in this loop
 
 A `total` function can have `while` loops and recursion when the compiler proves their measures. See [Total functions](./effects.md#total-functions).
 
-Examples: `examples/verify/loops_and_recursion.aic` and `examples/verify/old_and_quantifiers.aic`; `examples/verify/loops_and_recursion_invalid.aic` and `examples/verify/old_and_quantifiers_invalid.aic` show the errors. `examples/verify/quantifier_violation.aic` panics and names the value.
+Examples: `examples/verify/loops_and_recursion.liy` and `examples/verify/old_and_quantifiers.liy`; `examples/verify/loops_and_recursion_invalid.liy` and `examples/verify/old_and_quantifiers_invalid.liy` show the errors. `examples/verify/quantifier_violation.liy` panics and names the value.
 
 ## Tools and the contract language
 
@@ -294,7 +294,7 @@ error[E4006]: 'average' requires `count > 0`, but `count` is at most `0`, for ex
 
 The functions of `std` that cannot use each argument have such clauses, too: `string.repeat("a", 0 - 1)` and `time.floor_div(n, 0)` are `E4006`. Every other function of `std` has a result, an `Option` or a `Result` for a wrong number. Two things are no clause: memory that is not there for a result (`string.repeat("ab", n)` with a very large `n`), and a `ThreadLocal` that could not be made.
 
-Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls_invalid.aic`; for `std`, `examples/verify/std_clauses.aic` and `examples/verify/std_clauses_invalid.aic`.
+Examples: `examples/verify/checked_calls.liy` and `examples/verify/checked_calls_invalid.liy`; for `std`, `examples/verify/std_clauses.liy` and `examples/verify/std_clauses_invalid.liy`.
 
 ## Contracts of trait methods
 
@@ -369,7 +369,7 @@ error[E4015]: 'Small::drain' requires `liters > 0`, but the trait method 'Tank::
 
 **Older programs.** Before, only the `impl` could have a contract. A `requires` clause there is `E4015` now when the trait method has none. Move the clause to the trait method, and every caller sees it; or test the value in the body, when only this type has the limit. An `ensures` clause in an `impl` needs no change. A `requires` clause on `drop` is `E4017`: test the condition in the body, or make it the `invariant` of the struct.
 
-Examples: `examples/verify/trait_contracts.aic` and `examples/verify/trait_contracts_invalid.aic`.
+Examples: `examples/verify/trait_contracts.liy` and `examples/verify/trait_contracts_invalid.liy`.
 
 ## Contracts of C functions
 
@@ -393,7 +393,7 @@ fn main() -> Int { share(12, -3) }
 - The message names the clause and the C function, and the place is the call. When `labs` gives back a negative number, it is:
 
 ```text
-Liyana panic at main.aic:6:23: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function: `result >= 0` is false
+Liyana panic at main.liy:6:23: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function: `result >= 0` is false
 ```
 
 - `liyana check` reads the clauses like those of other functions: a call that always breaks one is `E4006`, two that are never true together are `E4001`, and one that says nothing is `E4018`. Each clause that stays a check has the note `E4003`. `liyana check --solver` proves calls, and uses `ensures` as a fact.
@@ -409,7 +409,7 @@ Liyana panic at main.aic:6:23: contract_violation{kind:ensures,owner:labs}: ensu
 - A clause that is wrong after the C code has written outside of its memory does not help: the damage is done.
 - For a call through a function value (`let f = unsafe { labs };`), the checks run too, and the message names the clause and the C function, but not the place of the call.
 
-Examples: `examples/verify/extern_contracts.aic`, and `examples/verify/extern_contract_violation.aic` for a wrong claim.
+Examples: `examples/verify/extern_contracts.liy`, and `examples/verify/extern_contract_violation.liy` for a wrong claim.
 
 ## The solver
 
@@ -471,7 +471,7 @@ In a project (a folder with `liyana.toml`), `z3` answers each question once. The
 
 The answers do not depend on the computer or on time: the questions have fixed seeds and a fixed number of steps, and only one version of `z3` is right (`E4009`).
 
-Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `liyana check`; with `--solver`, the first one has only proofs, and the second one has two errors.
+Examples: `examples/verify/solver_proofs.liy` and `examples/verify/solver_counterexamples.liy`. Both pass `liyana check`; with `--solver`, the first one has only proofs, and the second one has two errors.
 
 ### Input that breaks an operation
 
@@ -513,7 +513,7 @@ An open place without a note is one where `z3` gave no answer, where no run conf
 
 About a list, `z3` knows only the length. What a function of `std` does with it is in [the `ensures` clauses of `std`](#what-the-list-knows-about-lengths). The run gets lists with this length and with simple elements, so input that needs one certain element is not found, and neither is input that needs more than 64 elements. There is no proposal for a clause of a loop or a `requires` clause: whether a caller has to fulfill a condition is your decision.
 
-Example: `examples/verify/solver_operations.aic`.
+Example: `examples/verify/solver_operations.liy`.
 
 ## Functions that fail when they run
 
@@ -552,7 +552,7 @@ A function that stops only for some arguments is no error, because it can have a
 
 This is no proof. A function that stops in no tried call can still stop for another argument: `liyana check --solver` proves contracts, and `#[property]` tests try many more values. The tried calls are always the same, and the limits are numbers of steps, so each computer reports the same errors. `liyana build` and the editor do not run the functions.
 
-Examples: `examples/verify/tried_calls_invalid.aic` has one function for each of the three errors, and `examples/verify/tried_calls.aic` has the right versions.
+Examples: `examples/verify/tried_calls_invalid.liy` has one function for each of the three errors, and `examples/verify/tried_calls.liy` has the right versions.
 
 ## What is proved, and what stays a check
 
@@ -583,8 +583,8 @@ So a clause of a `total` function needs a proof without the solver: a check that
 A program stops when an operation overflows, an index is out of its list, a clause is broken or the code calls `panic`. `liyana check --show-checks` lists the places in the functions of a package where this can happen, and what the compiler does not know there:
 
 ```text
-$ liyana check examples/verify/show_checks.aic --show-checks
-show_checks.aic:17:5: index (element): `values[index]` in verify.show_checks::pick
+$ liyana check examples/verify/show_checks.liy --show-checks
+show_checks.liy:17:5: index (element): `values[index]` in verify.show_checks::pick
     not proved: index >= 0
            and: index < values.len()
     known: index is any Int (a parameter); values.len() is from 0 to 72057594037927936
@@ -655,7 +655,7 @@ An overflow that needs more than 100 years has no proof, so its check stays too.
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
-Example: `examples/verify/show_checks.aic`.
+Example: `examples/verify/show_checks.liy`.
 
 ### What the list knows about lengths
 
@@ -712,7 +712,7 @@ Use `string.char_count(s)` as the end of the loop. Then `s[i]` and `string.char_
 
 A normal `liyana check` does not follow the lengths, because this needs more time. `liyana build` follows them only for [steps of integers](#overflow-checks-that-a-build-leaves-out).
 
-Example: `examples/verify/known_lengths.aic`.
+Example: `examples/verify/known_lengths.liy`.
 
 ### What the list knows about loops and results
 
@@ -752,7 +752,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 The work for one function has a limit here too. It counts steps and is 15 times as high as in a normal check, so a normal check does not need more time.
 
-Example: `examples/verify/known_limits.aic`.
+Example: `examples/verify/known_limits.liy`.
 
 ### An invariant of a value from other code
 
@@ -774,7 +774,7 @@ fn main() -> Int { current(Cursor { items: [7], at: 0 }) }
 ```
 
 ```text
-main.aic:9:5: index (element) proved, with the invariant of `Cursor`: `cursor.items[cursor.at]` in current
+main.liy:9:5: index (element) proved, with the invariant of `Cursor`: `cursor.items[cursor.at]` in current
 ```
 
 The program checks an invariant after each change, and a panic stops the code when it is false. So other code does not see a broken struct, with two exceptions. The list does not count on the invariant there, and the place is open:
@@ -800,7 +800,7 @@ Then an open place in the package is the error `E4021` of `liyana check`, `liyan
 
 ```text
 error[E4021]: `a + b` can overflow, and this stops the program
-  --> src/main.aic:4:39
+  --> src/main.liy:4:39
       = not proved: a + b >= -9223372036854775808; a + b <= 9223372036854775807
       help: the compiler knows: a is any Int (a parameter); b is any Int (a parameter)
 ```
@@ -894,11 +894,11 @@ The comparison with 0 proves the clause of `mean`. Without it, the promise is br
 
 ```text
 error[E1390]: `report` is marked `#[no_panic]`, and it can panic
-  --> main.aic:20:5
+  --> main.liy:20:5
       = this can run `mean_of`
-  --> main.aic:14:5
+  --> main.liy:14:5
       = the call `mean(sum, values.len())` can break a `requires` clause, and this stops the program
-  --> main.aic:18:1
+  --> main.liy:18:1
       = this is the promise
       help: not proved: count > 0
       help: the compiler knows: count is from 0 to 72057594037927936
@@ -932,45 +932,45 @@ Each program checks the promise of a dependency again, with all of its code. Whe
 
 The compiler makes the code of the whole program with all checks for this answer, and only when a function has the attribute. Then a check of a large program takes a few seconds longer. `liyana diff --semantic` reports a promise that is gone as a breaking change. On anything else than a function with a body, with arguments or twice, the attribute is `E1386`.
 
-Examples: [`no_panic.aic`](../../examples/verify/no_panic.aic) and [`no_panic_invalid.aic`](../../examples/verify/no_panic_invalid.aic).
+Examples: [`no_panic.liy`](../../examples/verify/no_panic.liy) and [`no_panic_invalid.liy`](../../examples/verify/no_panic_invalid.liy).
 
 ## What a program believes without a proof
 
 `liyana check --trust` is for a person or an agent that reviews a program. It names the parts that the compiler only believes:
 
 ```text
-$ liyana check examples/verify/trust_report.aic --trust
-trust: trust_report.aic
+$ liyana check examples/verify/trust_report.liy --trust
+trust: trust_report.liy
 C functions: 2
-  trust_report.aic:14: extern "C" fn labs(value: Int) -> Int
+  trust_report.liy:14: extern "C" fn labs(value: Int) -> Int
     requires value > -9_223_372_036_854_775_808
     ensures result >= 0
-    call at trust_report.aic:28:9: `labs(from - to)` in verify.trust_report::distance
-    value at trust_report.aic:46:9: `labs` in verify.trust_report::main
-  trust_report.aic:19: extern "C" fn toupper(letter: Int32) -> Int32
+    call at trust_report.liy:28:9: `labs(from - to)` in verify.trust_report::distance
+    value at trust_report.liy:46:9: `labs` in verify.trust_report::main
+  trust_report.liy:19: extern "C" fn toupper(letter: Int32) -> Int32
     no clause: nothing checks its calls
-    call at trust_report.aic:23:5: `toupper(letter)` in verify.trust_report::upper
+    call at trust_report.liy:23:5: `toupper(letter)` in verify.trust_report::upper
 unsafe functions: 1
-  trust_report.aic:22: unsafe fn upper(letter: Int32) -> Int32
-    call at trust_report.aic:53:9: `upper(97)` in verify.trust_report::main
+  trust_report.liy:22: unsafe fn upper(letter: Int32) -> Int32
+    call at trust_report.liy:53:9: `upper(97)` in verify.trust_report::main
 unsafe blocks: 3
-  trust_report.aic:27:5: in verify.trust_report::distance, uses labs
-  trust_report.aic:45:16: in verify.trust_report::main, uses labs
-  trust_report.aic:52:17: in verify.trust_report::main, uses upper
+  trust_report.liy:27:5: in verify.trust_report::distance, uses labs
+  trust_report.liy:45:16: in verify.trust_report::main, uses labs
+  trust_report.liy:52:17: in verify.trust_report::main, uses upper
 accepted places: 1
-  trust_report.aic:35:5: overflow: `points + more` in verify.trust_report::add_points
+  trust_report.liy:35:5: overflow: `points + more` in verify.trust_report::add_points
     reason: the points of one game are small
     not proved: points + more >= -9223372036854775808
     not proved: points + more <= 9223372036854775807
 checks at run time without a proof: 4
-  trust_report.aic:16:13: ensures: `result >= 0` in verify.trust_report::labs
+  trust_report.liy:16:13: ensures: `result >= 0` in verify.trust_report::labs
     not proved: result >= 0
-  trust_report.aic:28:9: requires: `labs(from - to)` in verify.trust_report::distance
+  trust_report.liy:28:9: requires: `labs(from - to)` in verify.trust_report::distance
     not proved: value > -9223372036854775808
-  trust_report.aic:40:5: index (element): `values[index]` in verify.trust_report::pick
+  trust_report.liy:40:5: index (element): `values[index]` in verify.trust_report::pick
     not proved: index >= 0
     not proved: index < values.len()
-  trust_report.aic:46:9: requires (function value): `labs` in verify.trust_report::main
+  trust_report.liy:46:9: requires (function value): `labs` in verify.trust_report::main
     not proved: value > -9223372036854775808
   std: 302 places, 205 proved (90 without a check), 97 open
     overflow  166 places, 117 proved (90 without a check), 49 open
@@ -1003,7 +1003,7 @@ what no report can show: docs/reference/contracts.md#what-the-trust-report-canno
 
 An entry is no error, and the exit code is 0. To refuse open places, use [`panic = "deny"`](#a-package-that-cannot-stop-by-mistake). The report is the same on each computer and has no path of it.
 
-Example: `examples/verify/trust_report.aic`. For tools: [the schema](../agent-tooling/schemas/trust-report.schema.json).
+Example: `examples/verify/trust_report.liy`. For tools: [the schema](../agent-tooling/schemas/trust-report.schema.json).
 
 ### What the trust report cannot show
 
@@ -1037,7 +1037,7 @@ warning[E4018]: ensures contract for 'half' is true for each result, so it says 
 - The clause of a trait gets the warning at the trait. An `impl` where such a clause happens to be always true has none.
 - The program does not change: such a clause has no check at run time, as before.
 
-[Tests](../std-api/testing.md#tests-that-check-nothing) that check nothing have warnings too (`E4019`, `E4020`). Example: `examples/verify/says_nothing.aic`.
+[Tests](../std-api/testing.md#tests-that-check-nothing) that check nothing have warnings too (`E4019`, `E4020`). Example: `examples/verify/says_nothing.liy`.
 
 ## Diagnostic mapping
 

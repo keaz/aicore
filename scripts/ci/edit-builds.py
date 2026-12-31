@@ -8,7 +8,7 @@
     edit-builds.py --json times.json        writes all runs to a file
     edit-builds.py --compiler-work         record exclusive phases and work counts
 
-The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is
+The small program is `benchmarks/speed/orders.liy`. The large one is the compiler that is
 written in Liyana. The script changes copies of them. Each run has another edit, so an
 object of the run before it does not help:
 
@@ -62,8 +62,8 @@ class Input:
 INPUTS = {
     "small": Input(
         "benchmarks/speed",
-        "orders.aic",
-        "orders.aic",
+        "orders.liy",
+        "orders.liy",
         {
             "body": [('city: "Colombo"', 'city: "Colombo {n}"')],
             "line": [

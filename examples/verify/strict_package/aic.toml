@@ -1,6 +1,0 @@
-[package]
-name = "strict_package"
-main = "src/main.aic"
-
-[checks]
-panic = "deny"

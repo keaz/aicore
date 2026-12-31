@@ -11,7 +11,7 @@
 Without `--run`, it measures `liyana check` and the two ownership reports. `context`, `query` and
 `review` are the requests of an agent, and the first two ask for `--ownership`.
 
-The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is
+The small program is `benchmarks/speed/orders.liy`. The large one is the compiler that is
 written in Liyana. The script changes copies of them. Each program is there with and without
 a promise (`#[no_alloc]`), and `edited` changes a text in the body of a function before each
 run, as an agent does it.
@@ -77,7 +77,7 @@ class Input:
 
 INPUTS = {
     "small": Input(
-        "benchmarks/speed", "orders.aic", "orders.aic", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
+        "benchmarks/speed", "orders.liy", "orders.liy", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
     ),
     "large": Input(
         "compiler/liyanac",
@@ -172,7 +172,7 @@ def measure(compilers: list[Compiler], name: str, options: argparse.Namespace) -
             copy.mkdir()
             shutil.copy(examples.ROOT / source.folder / source.file, copy)
             manifest = f'[package]\nname = "{name}"\nmain = "{source.file}"\n'
-            (copy / "aic.toml").write_text(manifest, encoding="utf-8")
+            (copy / "liyana.toml").write_text(manifest, encoding="utf-8")
             target = str(copy)
         else:
             shutil.copytree(examples.ROOT / source.folder, copy)

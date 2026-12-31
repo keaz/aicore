@@ -42,7 +42,7 @@ fn assert_file_lines(entry: &Path, expected: &[&str]) {
 
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     assert_file_lines(&file, expected);
 }
@@ -50,7 +50,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
 /// The errors of a program as `CODE message (help)`.
 fn errors(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, format!("{source}\nfn main() -> Int {{ 0 }}\n")).expect("write source");
     let front = run_on_compiler_stack("derive", move || run_frontend(&path))
         .expect("compiler thread")
@@ -402,11 +402,11 @@ fn types_with_one_name_in_two_modules_stay_apart() {
     let dir = tempdir().expect("tempdir");
     let files = [
         (
-            "aic.toml",
-            "[package]\nname = \"derive_names\"\nmain = \"src/main.aic\"\n",
+            "liyana.toml",
+            "[package]\nname = \"derive_names\"\nmain = \"src/main.liy\"\n",
         ),
         (
-            "src/a.aic",
+            "src/a.liy",
             "module derive_names.a;\nimport std.traits;\n\
              #[derive(Ord, Debug)]\npub struct Id { n: Int }\n\
              #[derive(Debug)]\npub enum Step { Go { by: Int } }\n\
@@ -414,7 +414,7 @@ fn types_with_one_name_in_two_modules_stay_apart() {
              pub fn text() -> String { (make(1), Step::Go { by: 2 }).debug() }\n",
         ),
         (
-            "src/b.aic",
+            "src/b.liy",
             "module derive_names.b;\nimport std.traits;\n\
              pub struct Id { s: String }\n\
              impl Debug[Id] { fn debug(self: Id) -> String { f\"own {self.s}\" } }\n\
@@ -423,7 +423,7 @@ fn types_with_one_name_in_two_modules_stay_apart() {
              impl Step { fn clone_text(self) -> String { self.debug() } }\n",
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             "module derive_names.main;\nimport derive_names.a;\nimport derive_names.b;\nimport std.io;\n\
              fn main() -> Int effects { io } capabilities { io } {\n\
                  println_str(a.text());\n    println_str(b.text());\n\
@@ -436,7 +436,7 @@ fn types_with_one_name_in_two_modules_stay_apart() {
         std::fs::write(dir.path().join(name), source).expect("write source");
     }
     assert_file_lines(
-        &dir.path().join("src/main.aic"),
+        &dir.path().join("src/main.liy"),
         &["(Id { n: 1 }, Go { by: 2 })", "Go(own x)", "true"],
     );
 }

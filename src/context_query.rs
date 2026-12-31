@@ -1488,12 +1488,12 @@ mod tests {
     fn write_context_fixture(root: &std::path::Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"context_fixture\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"context_fixture\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            root.join("src/models.aic"),
+            root.join("src/models.liy"),
             concat!(
                 "module demo.context.models;\n",
                 "pub struct User {\n",
@@ -1503,7 +1503,7 @@ mod tests {
         )
         .expect("write models");
         fs::write(
-            root.join("src/validators.aic"),
+            root.join("src/validators.liy"),
             concat!(
                 "module demo.context.validators;\n",
                 "import demo.context.models;\n",
@@ -1519,7 +1519,7 @@ mod tests {
         )
         .expect("write validators");
         fs::write(
-            root.join("src/workflow.aic"),
+            root.join("src/workflow.liy"),
             concat!(
                 "module demo.context.workflow;\n",
                 "import demo.context.models;\n",
@@ -1540,7 +1540,7 @@ mod tests {
         )
         .expect("write workflow");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             concat!(
                 "module demo.context.app;\n",
                 "import demo.context.models;\n",
@@ -1560,7 +1560,7 @@ mod tests {
         )
         .expect("write main");
         fs::write(
-            root.join("src/tests_support.aic"),
+            root.join("src/tests_support.liy"),
             concat!(
                 "module demo.context.tests;\n",
                 "import demo.context.models;\n",
@@ -1652,7 +1652,7 @@ mod tests {
             project.path(),
             &[
                 (
-                    "src/a.aic",
+                    "src/a.liy",
                     "module demo.a;\n\
                      pub struct Room { pub n: Int }\n\
                      impl Room { pub fn size(self) -> Int { only_a() } }\n\
@@ -1660,7 +1660,7 @@ mod tests {
                      pub fn get() -> Int { only_a() }\n",
                 ),
                 (
-                    "src/b.aic",
+                    "src/b.liy",
                     "module demo.b;\n\
                      pub struct Hall { pub n: Int }\n\
                      impl Hall { pub fn size(self) -> Int { only_b() } }\n\
@@ -1668,7 +1668,7 @@ mod tests {
                      pub fn get() -> Int { only_b() }\n",
                 ),
                 (
-                    "src/main.aic",
+                    "src/main.liy",
                     "module demo.main;\nimport demo.a;\nimport demo.b;\n\
                      fn first() -> Int { a.get() }\n\
                      fn second() -> Int { b.get() + Hall { n: 1 }.size() }\n\
@@ -1676,7 +1676,7 @@ mod tests {
                 ),
                 // The program does not load this file.
                 (
-                    "src/more.aic",
+                    "src/more.liy",
                     "module demo.more;\nimport demo.b;\n\
                      fn third() -> Int { b.get() }\n\
                      fn fourth(hall: Hall) -> Int { let get = |n: Int| n; hall.size() + get(1) }\n",
@@ -1743,29 +1743,29 @@ mod tests {
         write_files(
             folder.path(),
             &[(
-                "task.aic",
+                "task.liy",
                 "fn helper(n: Int) -> Int { n }\nfn main() -> Int { helper(1) }\n",
             )],
         );
         let expected = (vec!["helper".to_string()], Vec::new());
         assert_eq!(calls(folder.path(), "main"), expected);
-        assert_eq!(calls(&folder.path().join("task.aic"), "main"), expected);
-        let missing = folder.path().join("other.aic");
+        assert_eq!(calls(&folder.path().join("task.liy"), "main"), expected);
+        let missing = folder.path().join("other.liy");
         let error = build_context_report(&missing, &["main".to_string()], 1, None);
         let error = error.expect_err("no file").to_string();
-        assert!(error.contains("other.aic`"), "{error}");
+        assert!(error.contains("other.liy`"), "{error}");
 
         // A project has to name a file that exists.
         write_files(
             folder.path(),
             &[(
-                "aic.toml",
-                "[package]\nname = \"p\"\nmain = \"src/app.aic\"\n",
+                "liyana.toml",
+                "[package]\nname = \"p\"\nmain = \"src/app.liy\"\n",
             )],
         );
         let error = build_context_report(folder.path(), &["main".to_string()], 1, None);
         let error = error.expect_err("no main file").to_string();
-        assert!(error.contains("src/app.aic`"), "{error}");
+        assert!(error.contains("src/app.liy`"), "{error}");
     }
 
     #[test]
@@ -1773,7 +1773,7 @@ mod tests {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src")).expect("mkdir src");
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             concat!(
                 "module demo.main;\n",
                 "fn duplicate() -> Int {\n",
@@ -1783,7 +1783,7 @@ mod tests {
         )
         .expect("write source");
         fs::write(
-            project.path().join("src/other.aic"),
+            project.path().join("src/other.liy"),
             concat!(
                 "module demo.other;\n",
                 "fn duplicate() -> Int {\n",
@@ -1809,7 +1809,7 @@ mod tests {
                       trait Show[T] { fn show(self: T) -> Int; }\n\
                       impl Show[AA] { fn show(self: AA) -> Int { 2 } }\n\
                       fn main() -> Int { 0 }\n";
-        write_files(project.path(), &[("src/main.aic", source)]);
+        write_files(project.path(), &[("src/main.liy", source)]);
         let report = |name: &str| {
             let report = build_context_report(project.path(), &[name.to_string()], 1, None);
             report.map(|it| it.target.signature)
@@ -1961,7 +1961,7 @@ mod tests {
     fn pages_keep_equal_names_of_different_modules_apart() {
         let project = tempdir().expect("tempdir");
         let mut files = vec![(
-            "src/base.aic".to_string(),
+            "src/base.liy".to_string(),
             "module demo.base;\npub fn get() -> Int { 1 }\n".to_string(),
         )];
         let mut main = "module demo.main;\n".to_string();
@@ -1969,11 +1969,11 @@ mod tests {
             let text = format!(
                 "module demo.{name};\nimport demo.base;\npub fn run() -> Int {{ base.get() }}\n"
             );
-            files.push((format!("src/{name}.aic"), text));
+            files.push((format!("src/{name}.liy"), text));
             main += &format!("import demo.{name};\n");
         }
         main += "fn main() -> Int { a.run() + b.run() + c.run() + d.run() }\n";
-        files.push(("src/main.aic".to_string(), main));
+        files.push(("src/main.liy".to_string(), main));
         let files: Vec<_> = files
             .iter()
             .map(|(path, text)| (path.as_str(), text.as_str()))
@@ -2035,9 +2035,9 @@ mod tests {
         fs::write(root.join("README.md"), "text").expect("a file");
         next_page(root, "process_user", 2, Some(1), &cursor).expect("the next page");
         let more = "module demo.context.more;\nfn other() -> Int { 1 }\n";
-        fs::write(root.join("src/more.aic"), more).expect("a file");
+        fs::write(root.join("src/more.liy"), more).expect("a file");
         assert!(error("process_user", 2, &cursor).contains("is out of date"));
-        fs::remove_file(root.join("src/more.aic")).expect("no file");
+        fs::remove_file(root.join("src/more.liy")).expect("no file");
         next_page(root, "process_user", 2, Some(1), &cursor).expect("the next page");
     }
 
@@ -2048,14 +2048,14 @@ mod tests {
             project.path(),
             &[
                 (
-                    "src/main.aic",
+                    "src/main.liy",
                     "module demo.main;\nimport std.string;\n\
                      fn size(text: String) -> Int { string.len(text) }\n\
                      fn twice(text: String) -> Int { size(text) * 2 }\n\
                      fn main() -> Int { twice(\"ab\") }\n",
                 ),
                 (
-                    "src/broken.aic",
+                    "src/broken.liy",
                     "module demo.broken;\nfn wrong( -> Int { size(\"\") }\n",
                 ),
             ],
@@ -2075,12 +2075,12 @@ mod tests {
         assert!(!page_of(&near, Section::RelatedTests).reach.beyond_depth);
         let skipped = &near.pages.as_ref().expect("pages").skipped_files;
         assert_eq!(skipped.len(), 1);
-        assert!(skipped[0].file.ends_with("src/broken.aic"));
+        assert!(skipped[0].file.ends_with("src/broken.liy"));
         let text = super::format_context_report_text(&near);
         for part in [
             "not listed: functions of std.string",
             "a greater --depth gives more",
-            "broken.aic",
+            "broken.liy",
         ] {
             assert!(text.contains(part), "{part} is not in:\n{text}");
         }

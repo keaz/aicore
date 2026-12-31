@@ -1,6 +1,6 @@
 # Iterators
 
-AICore supports iterator-driven `for-in` loops and lazy adapter pipelines through `std.iterator`. The protocol is defined in `std/iterator.aic`. The compiler lowers `for` loops in `src/parser.rs` (`desugar_for_iter`, `desugar_for_range`) and checks them in `src/typecheck.rs`.
+AICore supports iterator-driven `for-in` loops and lazy adapter pipelines through `std.iterator`. The protocol is defined in `std/iterator.liy`. The compiler lowers `for` loops in `src/parser.rs` (`desugar_for_iter`, `desugar_for_range`) and checks them in `src/typecheck.rs`.
 
 ## Import
 
@@ -184,7 +184,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - With both bounds, `for` starts with `iter`, as for a type that has both. When another bound has a method `next` or `iter` too, the loop takes the one of `std.iterator`.
 - A loop over a type parameter without one of the bounds is `E1228`, and the help says which bound to add.
 - `let step = items.next();` steps by hand: `step.item` is the item and `step.iter` the iterator for the rest.
-- An iterator can hold another one: `struct Peeked[I: Iterator] { rest: I, next: Option[I::Item] }`. `examples/core/generic_iterators.aic` has a complete one.
+- An iterator can hold another one: `struct Peeked[I: Iterator] { rest: I, next: Option[I::Item] }`. `examples/core/generic_iterators.liy` has a complete one.
 - `Range[Int]` is the only range with `Iterator`. A loop can step other ranges, such as `0u8..=255u8`, but a generic function cannot take them.
 
 ## Custom Iterator Example

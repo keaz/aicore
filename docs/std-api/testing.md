@@ -27,13 +27,13 @@ The panic message is a block of lines. The first names the assertion; each
 further line is `  <field>: <value>`:
 
 ```text
-Liyana panic at src/main.aic:12:5: assertion failed: assert_eq
+Liyana panic at src/main.liy:12:5: assertion failed: assert_eq
   left: 3
   right: 4
   message: totals differ
 ```
 
-- `src/main.aic:12:5` is the place of the call of the assertion. An assertion that the
+- `src/main.liy:12:5` is the place of the call of the assertion. An assertion that the
   program calls as a function value has no place.
 - The first line is `assertion failed: <assertion>`, where `<assertion>` is
   `assert`, `assert_eq`, `assert_ne` or `fail` (the `_msg` forms use the name
@@ -91,7 +91,7 @@ A failed `assert` that the test calls through a function value
 
 ## A limit for memory
 
-`#[allocation_limit(80)]` next to `#[test]` makes the test fail when it requests more than 80 bytes of heap memory. The limit says something only about the arguments of this test. [Memory](../reference/memory.md#allocation_limit) has the rules, and `examples/test/allocation_limit.aic` shows them.
+`#[allocation_limit(80)]` next to `#[test]` makes the test fail when it requests more than 80 bytes of heap memory. The limit says something only about the arguments of this test. [Memory](../reference/memory.md#allocation_limit) has the rules, and `examples/test/allocation_limit.liy` shows them.
 
 ## Tests that check nothing
 
@@ -126,7 +126,7 @@ warning[E4019]: test 'test_empty' checks nothing, so it does not see a wrong res
 - There is none either in one arm of a `match` or one branch of an `if` when another arm or branch of it can fail. `match mode { Fast => assert(true), _ => fail("wrong mode") }` checks the mode.
 - `liyana test --json` has them in `warnings`, with the same fields as `liyana check --json`. They do not change the exit code. `--filter` leaves out those in tests that do not run.
 
-Example: `examples/verify/says_nothing.aic`.
+Example: `examples/verify/says_nothing.liy`.
 
 ## A test that returns a `Result`
 
@@ -214,7 +214,7 @@ fn prop_order(a: Int, b: Int) -> () effects { panic } {
 ```
 
 ```text
-shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="Liyana panic at sums_test.aic:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
+shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="Liyana panic at sums_test.liy:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
 ```
 
 The code has this fault for real callers too. When they never use such numbers, say so in the property: take a smaller type (`a: Int32`, and `a as Int` in the sum), or a type of your own whose generator calls `gen.int_in(-1000, 1000)`.
@@ -273,11 +273,11 @@ A generator that panics fails the property too, and the report has no values the
 
 The derive and the parameters of a property need no import. An `impl Arbitrary` needs `import std.testing;`.
 
-A complete example is `examples/test/derived_generators.aic`. `examples/test/edge_values.aic` has functions whose former mistakes only the edges show. `examples/test/condition_values.aic` has values of types with a condition. `examples/test/derived_generators_invalid.aic` shows the errors.
+A complete example is `examples/test/derived_generators.liy`. `examples/test/edge_values.liy` has functions whose former mistakes only the edges show. `examples/test/condition_values.liy` has values of types with a condition. `examples/test/derived_generators_invalid.liy` shows the errors.
 
 ## Example
 
-`examples/test/std_testing_asserts.aic`:
+`examples/test/std_testing_asserts.liy`:
 
 ```bash
 liyana test examples/test --filter std_testing --json

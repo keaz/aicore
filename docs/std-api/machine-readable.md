@@ -19,7 +19,7 @@ The command prints JSON matching `src/std_policy.rs` data structures.
 Example generation command:
 
 ```bash
-liyana doc std/fs.aic --output target/docs-contract/std-fs-docs
+liyana doc std/fs.liy --output target/docs-contract/std-fs-docs
 ```
 
 ## Snapshot schema
@@ -73,7 +73,7 @@ A method of a trait, or of an `impl` without a trait, is a symbol of the kind `f
 
 Snapshot generation is deterministic for a given std tree:
 
-- `.aic` files under `std/` are collected recursively and sorted by path.
+- `.liy` files under `std/` are collected recursively and sorted by path.
 - symbols are rendered from parsed AST items.
 - rendered symbol list is globally sorted and deduplicated.
 

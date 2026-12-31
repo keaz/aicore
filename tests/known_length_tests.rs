@@ -899,7 +899,7 @@ fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{
 #[test]
 fn each_rule_is_right_for_all_small_arguments() {
     let folder = program(&all_rules());
-    let out = aic(&folder, &["run", "main.aic"], Some("1"));
+    let out = aic(&folder, &["run", "main.liy"], Some("1"));
     let errors = String::from_utf8_lossy(&out.stderr);
     let errors = errors.lines().rev().take(20).collect::<Vec<_>>();
     assert!(out.status.success(), "{errors:#?}\n{}", stdout(&out));

@@ -275,7 +275,7 @@ class Harness(unittest.TestCase):
         inside.unlink()
         self.call("score", code=3)
 
-        with (self.folder / "compiler/std/io.aic").open("a") as file:
+        with (self.folder / "compiler/std/io.liy").open("a") as file:
             file.write("// changed\n")
         self.call("score", f"--manifest={copy}", code=3)
         self.assertEqual(self.results()["problem"], "changed-compiler")

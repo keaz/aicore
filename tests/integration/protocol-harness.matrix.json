@@ -8,7 +8,7 @@
       "version": "reference",
       "auth": "scram-sha-256",
       "security": "tls-contract",
-      "command": "cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.aic"
+      "command": "cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy"
     }
   ],
   "live_cases": [

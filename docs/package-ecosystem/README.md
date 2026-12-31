@@ -24,10 +24,10 @@ Use this when an agent must:
 
 ## Canonical examples
 
-- Consumer import flow: `examples/pkg/consume_http_client.aic`
+- Consumer import flow: `examples/pkg/consume_http_client.liy`
 - Trust policy flow: `examples/pkg/policy_enforced_project/`
 - Workspace flow: `examples/pkg/workspace_demo/`
-- FFI declaration pattern: `examples/pkg/ffi_zlib.aic`
+- FFI declaration pattern: `examples/pkg/ffi_zlib.liy`
 
 The consumer import flow makes and checks the values of a request with the types of the package. It does not use the network.
 

@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "ownership_report.aic",
+      "input": "ownership_report.liy",
       "digest": "4e4e819c60a07fa0096b1599923fb7a08a1b546ad397e5281ae355fff13bb28b",
       "functions": [
         {
           "key": "core.ownership_report::with_total",
-          "file": "ownership_report.aic",
+          "file": "ownership_report.liy",
           "line": 36,
           "parameters": [
             {"name":"names","mode":"takes","value":"data"}
@@ -37,14 +37,14 @@
           "unknown": [],
           "share_count": 1,
           "witnesses": {
-            "allocate": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.aic","line":37,"column":44},"in_loop":false}]},
-            "check_unique": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
-            "copy": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.aic","line":37,"column":44},"in_loop":false}]},
-            "detach": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
-            "free": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.aic","line":37,"column":44},"in_loop":false}]},
-            "reallocate": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
-            "release": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
-            "retain": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]}
+            "allocate": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.liy","line":37,"column":44},"in_loop":false}]},
+            "check_unique": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.liy","line":37,"column":18},"in_loop":false}]},
+            "copy": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.liy","line":37,"column":44},"in_loop":false}]},
+            "detach": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.liy","line":37,"column":18},"in_loop":false}]},
+            "free": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.liy","line":37,"column":44},"in_loop":false}]},
+            "reallocate": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.liy","line":37,"column":18},"in_loop":false}]},
+            "release": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.liy","line":37,"column":18},"in_loop":false}]},
+            "retain": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.liy","line":37,"column":18},"in_loop":false}]}
           },
           "reasons": [],
           "sites": [

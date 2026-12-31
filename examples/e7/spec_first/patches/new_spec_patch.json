@@ -2,7 +2,7 @@
   "operations": [
     {
       "kind": "create_file",
-      "target_file": "specs/older.aic",
+      "target_file": "specs/older.liy",
       "content": "spec fn older(user: User, years: Years) -> User {\n    requires years > 0\n    ensures result.age == user.age + years\n}\n"
     },
     {

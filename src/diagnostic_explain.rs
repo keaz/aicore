@@ -62,7 +62,7 @@ pub fn explain(code: &str) -> DiagnosticExplanation {
                 "check the compiler version and diagnostic registry".to_string(),
                 "run `liyana diag --json <file>` to inspect emitted codes".to_string(),
             ],
-            vec!["liyana diag --json examples/e7/explain_trigger.aic".to_string()],
+            vec!["liyana diag --json examples/e7/explain_trigger.liy".to_string()],
         );
     }
     let Some(row) = catalog_row(&normalized) else {

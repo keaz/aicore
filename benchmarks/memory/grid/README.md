@@ -1,6 +1,6 @@
 # Capacity of nested vectors
 
-For a rectangular table whose dimensions are known and bounded, reserve the **number of rows** in the outer vector and the **number of cells** in each new row. The table in [grid](../../comparison/programs/grid.aic) includes the initial row and column for the empty strings.
+For a rectangular table whose dimensions are known and bounded, reserve the **number of rows** in the outer vector and the **number of cells** in each new row. The table in [grid](../../comparison/programs/grid.liy) includes the initial row and column for the empty strings.
 
 ```aic fragment
 let mut table: Vec[Vec[Int]] = vec.new_vec_with_capacity(a.len + 1);
@@ -56,8 +56,8 @@ python3 benchmarks/memory/grid/measure.py target/release/liyana target/grid --ti
 
 - `--prepare` builds the original AICore and Rust programs unchanged. A second pair changes only the capacity at construction. A third reuses a zero row with copy-on-write in AICore and `Vec::clone` in Rust. Rust already collects the two input matrices from iterators with exact lengths. The generated programs stay in the output directory.
 - Each phase runs in its own process. Matrix construction builds two 300 × 300 inputs and sums their entries. Product includes input construction, multiplication and the trace. The distance phase builds all 2,001 rows for prefixes of the same second string. The nine widths span the 8 and 16 KiB boundaries with and without the AICore header. The phases overlap and their peaks and times do not add up.
-- The runner checks `2025000.0 1760` on each full run. Both languages report every cell for five small examples including empty inputs. A separate rolling row provides the final answers for the width sweep. [shared_rows.aic](shared_rows.aic) checks aliases, overwrites, empty rows, a failed reservation and cleanup under both the forced-copy and release leak checks.
-- `--timing` runs uninstrumented release programs built at O3. AICore checks integer overflow and Rust wraps. Each case gets one warmup (round 0) and 11 measured rounds with rotating order. `samples.json` retains user and system CPU in microseconds, peak resident bytes from `wait4`, answers and load. A small parent process avoids inheriting Python’s memory peak on Linux. `summary.json` gives medians and ranges, pairing total CPU within each round for every ratio. The flat control alternates order. Both flat entries run the identical [push](../speed/push.aic) binary to show timing noise without changing growth.
+- The runner checks `2025000.0 1760` on each full run. Both languages report every cell for five small examples including empty inputs. A separate rolling row provides the final answers for the width sweep. [shared_rows.liy](shared_rows.liy) checks aliases, overwrites, empty rows, a failed reservation and cleanup under both the forced-copy and release leak checks.
+- `--timing` runs uninstrumented release programs built at O3. AICore checks integer overflow and Rust wraps. Each case gets one warmup (round 0) and 11 measured rounds with rotating order. `samples.json` retains user and system CPU in microseconds, peak resident bytes from `wait4`, answers and load. A small parent process avoids inheriting Python’s memory peak on Linux. `summary.json` gives medians and ranges, pairing total CPU within each round for every ratio. The flat control alternates order. Both flat entries run the identical [push](../speed/push.liy) binary to show timing noise without changing growth.
 
 ## Read the storage measurements
 

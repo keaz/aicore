@@ -85,6 +85,6 @@ Like fs byte APIs, these wrappers keep `Bytes` in stdlib-facing signatures and b
 
 ## Examples
 
-- `examples/data/bytes_api_roundtrip.aic`
-- `examples/data/net_bytes_pipeline.aic`
-- `examples/data/bytes_random_access.aic`
+- `examples/data/bytes_api_roundtrip.liy`
+- `examples/data/net_bytes_pipeline.liy`
+- `examples/data/bytes_random_access.liy`

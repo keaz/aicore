@@ -38,9 +38,9 @@ impl Shop {
         let folder = tempfile::tempdir().expect("a folder");
         let shop = Self { folder, attribute };
         fs::create_dir(shop.root().join("src")).expect("make a folder");
-        let manifest = "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\nlanguage = 1\n";
-        shop.write("aic.toml", manifest);
-        shop.write("src/main.aic", MAIN);
+        let manifest = "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\nlanguage = 1\n";
+        shop.write("liyana.toml", manifest);
+        shop.write("src/main.liy", MAIN);
         shop.set_body(FREE);
         shop.git(&["init", "--quiet"]);
         shop.commit("base");
@@ -57,7 +57,7 @@ impl Shop {
 
     fn set_body(&self, body: &str) {
         let text = PRICE.replace("ATTRIBUTE", self.attribute);
-        self.write("src/price.aic", &text.replace("BODY", body));
+        self.write("src/price.liy", &text.replace("BODY", body));
     }
 
     fn git(&self, args: &[&str]) {
@@ -160,7 +160,7 @@ fn a_review_analyzes_each_version_once() {
         }
 
         // Another file that starts a program has its own instances and its own calls.
-        shop.write("src/tool.aic", &MAIN.replace("shop.main", "shop.tool"));
+        shop.write("src/tool.liy", &MAIN.replace("shop.main", "shop.tool"));
         shop.commit("two");
         shop.set_body("all[0] + 2 + all.len() - all.len()");
         let costs = if has_promise { 4 } else { 0 };
@@ -172,11 +172,11 @@ fn a_review_analyzes_each_version_once() {
 #[test]
 fn a_semantic_diff_analyzes_each_version_once() {
     let shop = Shop::new("");
-    let old = shop.root().join("old.aic");
+    let old = shop.root().join("old.liy");
     let text = "module old;\n\nfn main() -> Int { 0 }\n";
     fs::write(&old, text).expect("write a file");
-    shop.write("new.aic", &text.replace("old", "new"));
-    let found = shop.run(&["diff", "--semantic", "old.aic", "new.aic"]).1;
+    shop.write("new.liy", &text.replace("old", "new"));
+    let found = shop.run(&["diff", "--semantic", "old.liy", "new.liy"]).1;
     assert_eq!(found, passes(2, 2, 0));
 }
 
@@ -207,7 +207,7 @@ fn an_agent_request_analyzes_the_program_once() {
     }
 }
 
-/// `--project src/price.aic` names a file. The program of the project has all answers for it.
+/// `--project src/price.liy` names a file. The program of the project has all answers for it.
 #[test]
 fn a_query_for_a_file_of_the_program_compiles_it_once() {
     let shop = Shop::new("#[no_alloc]");
@@ -221,16 +221,16 @@ fn a_query_for_a_file_of_the_program_compiles_it_once() {
             answer["symbols"].take()
         };
         let answer = query(".");
-        for file in ["src/main.aic", "src/price.aic"] {
+        for file in ["src/main.liy", "src/price.liy"] {
             assert_eq!(query(file), answer, "{file} {more:?}");
         }
     }
     // The program of the project does not have this file.
     shop.write(
-        "src/other.aic",
+        "src/other.liy",
         "module shop.other;\n\nfn one(a: Int) -> Int { a }\n",
     );
     let args = ["query", "--name", "one", "--ownership", "--project"];
-    let found = shop.passes(&[&args[..], &["src/other.aic"]].concat());
+    let found = shop.passes(&[&args[..], &["src/other.liy"]].concat());
     assert_eq!(found, passes(2, 2, 2));
 }

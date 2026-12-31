@@ -104,7 +104,7 @@ fn main() -> Int {
 }
 ```
 
-This file needs a second file, `app/math.aic`, that declares `module app.math;` and `pub fn add(a: Int, b: Int) -> Int`. [Tutorial 9](docs/tutorial/09-modules-and-packages.md) has the full layout.
+This file needs a second file, `app/math.liy`, that declares `module app.math;` and `pub fn add(a: Int, b: Int) -> Int`. [Tutorial 9](docs/tutorial/09-modules-and-packages.md) has the full layout.
 
 - `module` is optional for single-file inputs.
 - Qualified calls use `<module_tail>.<symbol>(...)` (e.g. `math.add(...)`).
@@ -647,7 +647,7 @@ Overrides:
 
 ### Hello World
 
-Create a file `hello.aic`:
+Create a file `hello.liy`:
 
 ```aic
 module hello;
@@ -662,13 +662,13 @@ fn main() -> Int effects { io } capabilities { io } {
 Run it:
 
 ```bash
-cargo run -- run hello.aic
+cargo run -- run hello.liy
 ```
 
 Or compile to a native binary:
 
 ```bash
-cargo run -- build hello.aic -o hello
+cargo run -- build hello.liy -o hello
 ./hello
 ```
 
@@ -848,7 +848,7 @@ AICore diagnostics are machine-readable by default, designed for agent consumpti
 ### JSON Format
 
 ```bash
-liyana check src/main.aic --json
+liyana check src/main.liy --json
 ```
 
 This is one diagnostic, shortened: the real output also has the field `reasoning`.
@@ -861,7 +861,7 @@ This is one diagnostic, shortened: the real output also has the field `reasoning
     "message": "calling 'io_fn' requires undeclared effects: io",
     "spans": [
       {
-        "file": "/work/app/src/main.aic",
+        "file": "/work/app/src/main.liy",
         "start": 95,
         "end": 102,
         "label": null,
@@ -881,14 +881,14 @@ This is one diagnostic, shortened: the real output also has the field `reasoning
 
 ```text
 error[E2001]: calling 'io_fn' requires undeclared effects: io
-  --> /work/app/src/main.aic:6:5
+  --> /work/app/src/main.liy:6:5
       help: add `effects { io }` on the enclosing function
 ```
 
 ### SARIF Export
 
 ```bash
-liyana check src/main.aic --sarif
+liyana check src/main.liy --sarif
 ```
 
 ### Diagnostic Explanation

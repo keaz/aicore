@@ -58,7 +58,7 @@ fn program(body: &str) -> String {
 
 fn diagnostics(source: &str) -> Vec<Diagnostic> {
     let dir = tempfile::tempdir().expect("tempdir");
-    let main = dir.path().join("main.aic");
+    let main = dir.path().join("main.liy");
     fs::write(&main, source).expect("write source");
     run_on_compiler_stack("unused-results", move || run_frontend(&main))
         .expect("compiler thread")
@@ -403,9 +403,9 @@ fn a_value_that_must_be_ended_keeps_its_error() {
 fn apply_fixes_makes_the_program_right() {
     let dir = tempfile::tempdir().expect("tempdir");
     let example =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/core/unused_result_invalid.aic");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/core/unused_result_invalid.liy");
     let source = fs::read_to_string(example).expect("read the example");
-    let main = dir.path().join("main.aic");
+    let main = dir.path().join("main.liy");
     let aic = |args: &[&str]| {
         let mut command = Command::new(support::liyana());
         let output = command

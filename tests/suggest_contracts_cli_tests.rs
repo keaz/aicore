@@ -15,7 +15,7 @@ fn run_aic(args: &[&str]) -> Output {
 
 fn write_fixture_source() -> (TempDir, String) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let source_path = dir.path().join("suggest_contracts_demo.aic");
+    let source_path = dir.path().join("suggest_contracts_demo.liy");
     fs::write(
         &source_path,
         concat!(
@@ -126,11 +126,11 @@ fn write_package() -> TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let files = [
         (
-            "aic.toml",
-            "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n\n[dependencies]\nlib = { path = \"lib\" }\n",
+            "liyana.toml",
+            "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n\n[dependencies]\nlib = { path = \"lib\" }\n",
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             "module shop.main;
 import std.io;
 import shop.shapes;
@@ -142,7 +142,7 @@ fn main() -> Int effects { io } { log(size(1)); 0 }
 ",
         ),
         (
-            "src/shapes.aic",
+            "src/shapes.liy",
             "module shop.shapes;
 import std.traits;
 struct Sq { s: Int }
@@ -152,11 +152,11 @@ pub fn size(s: Int) -> Int { s }
 ",
         ),
         (
-            "lib/aic.toml",
-            "[package]\nname = \"lib\"\nmain = \"src/numbers.aic\"\n",
+            "lib/liyana.toml",
+            "[package]\nname = \"lib\"\nmain = \"src/numbers.liy\"\n",
         ),
         (
-            "lib/src/numbers.aic",
+            "lib/src/numbers.liy",
             "module lib.numbers;\npub fn number(x: Int) -> Bool { true }\n",
         ),
     ];
@@ -196,7 +196,7 @@ fn suggestions_are_for_functions_of_the_package_only() {
     );
 
     // Contracts are for a program without errors.
-    let main = package.path().join("src/main.aic");
+    let main = package.path().join("src/main.liy");
     let text = fs::read_to_string(&main).expect("read main");
     let text = text.replace("-> () {", "-> () effects { io } capabilities { io } {");
     let text = text.replace(
@@ -220,7 +220,7 @@ fn suggestions_are_for_functions_of_the_package_only() {
 #[test]
 fn a_program_with_errors_gets_no_suggestions() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, "fn main() -> Int { nope(1); 0 }\n").expect("write source");
     let path = path.to_string_lossy().to_string();
     let output = run_aic(&["suggest-contracts", &path]);
@@ -300,7 +300,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn a_function_with_a_suggested_precondition_accepts_each_good_argument() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let file = path.to_string_lossy().to_string();
     let write = |clauses: &[&(String, String)]| {
         let mut text = REFUSING.to_string();

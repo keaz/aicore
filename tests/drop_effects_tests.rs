@@ -36,7 +36,7 @@ fn main() -> Int { 0 }
 
 fn write_program(source: &str) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write program");
     (dir, file)
 }

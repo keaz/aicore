@@ -1470,7 +1470,7 @@ mod tests {
     #[test]
     fn docgen_keeps_the_effects_of_function_types() {
         let dir = tempdir().expect("tempdir");
-        let src = dir.path().join("main.aic");
+        let src = dir.path().join("main.liy");
         let signatures = [
             "fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E }",
             "fn loud() -> (Fn(Int) -> Int effects { io }) capabilities { io }",
@@ -1494,7 +1494,7 @@ mod tests {
     #[test]
     fn docgen_emits_signatures_effects_and_contracts() {
         let dir = tempdir().expect("tempdir");
-        let src = dir.path().join("main.aic");
+        let src = dir.path().join("main.liy");
         fs::write(
             &src,
             r#"module app.main;

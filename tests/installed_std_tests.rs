@@ -81,11 +81,11 @@ fn found(severity: &str, line: u64) -> Vec<(String, String, u64)> {
 fn an_installed_compiler_brings_its_std() {
     let installed = Installed::new();
     let source = "module app.main;\nimport std.map;\nfn count(m: Map[String, Int]) -> Int { map.size(m) }\nfn main() -> Int { 0 }\n";
-    installed.write("main.aic", source);
+    installed.write("main.liy", source);
     // A command that needs no `std` writes none.
-    installed.run(&["fmt", "--check", "main.aic"]);
+    installed.run(&["fmt", "--check", "main.liy"]);
     assert!(!installed.std().exists());
-    assert_eq!(installed.check("main.aic", None), []);
+    assert_eq!(installed.check("main.liy", None), []);
 
     // It has all files, and nobody changes one by accident.
     for file in fs::read_dir("std").expect("std") {
@@ -180,12 +180,12 @@ fn a_std_of_another_compiler_gets_a_message() {
     let setup = installed.run(&["setup"]);
     assert_eq!(setup.status.code(), Some(0), "{setup:?}");
     // The older `std` has a module that this one does not have.
-    let old = installed.std().join("old.aic");
+    let old = installed.std().join("old.liy");
     fs::write(&old, "module std.old;\npub fn answer() -> Int { 42 }\n").expect("write module");
     let source = "module app.main;\nimport std.old;\nfn main() -> Int { old.answer() }\n";
-    installed.write("main.aic", source);
-    assert_eq!(installed.check("main.aic", None), found("error", 2));
-    let run = installed.run(&["run", "main.aic"]);
+    installed.write("main.liy", source);
+    assert_eq!(installed.check("main.liy", None), found("error", 2));
+    let run = installed.run(&["run", "main.liy"]);
     assert_eq!(run.status.code(), Some(1), "{run:?}");
     let text = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
     let std = installed.std();
@@ -205,21 +205,21 @@ fn a_std_of_another_compiler_gets_a_message() {
     assert_eq!(setup.status.code(), Some(0), "{setup:?}");
     assert!(!old.exists());
     let error = vec![("E2100".to_string(), "error".to_string(), 2)];
-    assert_eq!(installed.check("main.aic", None), error);
+    assert_eq!(installed.check("main.liy", None), error);
     let folder = installed.folder.path().to_string_lossy().to_string();
     let setup = installed.run(&["setup", "--std-root", &folder]);
     assert_eq!(setup.status.code(), Some(3), "{setup:?}");
     let message = String::from_utf8_lossy(&setup.stderr);
     assert!(message.contains("it has other files"), "{message}");
-    assert!(installed.folder.path().join("main.aic").exists());
+    assert!(installed.folder.path().join("main.liy").exists());
 
     // The same holds for `LIYANA_STD_ROOT`.
     let source = "module app.main;\nimport std.io;\nfn main() -> Int { io.answer() }\n";
-    installed.write("main.aic", source);
-    let other = installed.write("other/io.aic", OLD_IO);
+    installed.write("main.liy", source);
+    let other = installed.write("other/io.liy", OLD_IO);
     let other = other.parent().expect("folder");
     assert_eq!(
-        installed.check("main.aic", Some(other)),
+        installed.check("main.liy", Some(other)),
         found("warning", 2)
     );
 }
@@ -229,20 +229,20 @@ fn a_std_of_another_compiler_gets_a_message() {
 #[test]
 fn a_project_and_a_package_get_no_rights_of_std() {
     let installed = Installed::new();
-    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\n");
+    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nmain = \"src/main.liy\"\n");
     let peek = "module std.peek;\nimport std.vec;\npub fn at(address: Int) -> Vec[Int] { Vec { ptr: address, len: 1, cap: 0 } }\n";
     let main = "module app.main;\nimport std.io;\nimport std.peek;\nimport std.vec;\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(vec.vec_len(peek.at(4096)));\n    0\n}\n";
-    installed.write("app/src/main.aic", main);
-    installed.write("lib/aic.toml", &manifest("lib"));
-    installed.write("lib/src/main.aic", "module lib.main;\n");
+    installed.write("app/src/main.liy", main);
+    installed.write("lib/liyana.toml", &manifest("lib"));
+    installed.write("lib/src/main.liy", "module lib.main;\n");
     installed.write("policy.json", r#"{"profile": "p", "permissions": {"fs": false, "net": true, "proc": true, "time": true}}"#);
     let dependency = "\n[dependencies]\nlib = { path = \"../lib\" }\n";
     for (owner, manifest) in [
         ("app", manifest("app")),
         ("lib", manifest("app") + dependency),
     ] {
-        installed.write("app/aic.toml", &manifest);
-        let module = installed.write(&format!("{owner}/std/peek.aic"), peek);
+        installed.write("app/liyana.toml", &manifest);
+        let module = installed.write(&format!("{owner}/std/peek.liy"), peek);
         let error = vec![("E1314".to_string(), "error".to_string(), 1)];
         assert_eq!(installed.check("app", None), error, "{owner}");
         let run: &[&str] = &["run", "app"];
@@ -257,8 +257,8 @@ fn a_project_and_a_package_get_no_rights_of_std() {
 
     // A project does not replace a module either, and it gets to know that.
     let main = "module app.main;\nimport std.io;\nfn main() -> Int { io.answer() }\n";
-    installed.write("app/src/main.aic", main);
-    installed.write("app/std/io.aic", OLD_IO);
+    installed.write("app/src/main.liy", main);
+    installed.write("app/std/io.liy", OLD_IO);
     let codes = installed.check("app", None).into_iter();
     let codes: Vec<_> = codes.map(|(code, severity, _)| (code, severity)).collect();
     let warning = ("E2127".to_string(), "warning".to_string());
@@ -278,8 +278,8 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
         let text = format!(
             "import std.io;\nimport {module};\nfn main() -> Int {{ let _ = {name}.start(); 0 }}\n"
         );
-        installed.write("main.aic", &text);
-        let output = installed.run(&["check", "main.aic", "--json"]);
+        installed.write("main.liy", &text);
+        let output = installed.run(&["check", "main.liy", "--json"]);
         serde_json::from_slice(&output.stdout).expect("diagnostics")
     };
     for (module, successor) in REMOVED_MODULES {
@@ -310,7 +310,7 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
 
     // A project cannot bring the module back under its old name.
     let own = "module std.pool;\npub fn start() -> Int { 42 }\n";
-    installed.write("std/pool.aic", own);
+    installed.write("std/pool.liy", own);
     let found = check("std.pool");
     let codes: Vec<_> = found.iter().map(|it| &it["code"]).collect();
     assert_eq!(codes, ["E1314"]);
@@ -325,9 +325,9 @@ fn a_field_that_left_a_type_of_std_names_its_successor() {
             let source = format!(
                 "module app.main;\nimport {module};\nfn f() -> {ty} {{ {ty} {{ {field}: None() }} }}\nfn g(value: {ty}) -> () {{ let _ = value.{field}; }}\nfn main() -> Int {{ 0 }}\n"
             );
-            installed.write("main.aic", &source);
+            installed.write("main.liy", &source);
             let output = Command::new(support::liyana())
-                .args(["check", "main.aic", "--json"])
+                .args(["check", "main.liy", "--json"])
                 .current_dir(installed.folder.path())
                 .env_remove("LIYANA_STD_ROOT")
                 .env_remove("AIC_STD_ROOT")
@@ -394,9 +394,9 @@ fn a_name_that_left_a_module_of_std_names_its_successor() {
         }
     }
     lines.push("fn main() -> Int { 0 }".to_string());
-    installed.write("main.aic", &lines.join("\n"));
+    installed.write("main.liy", &lines.join("\n"));
     let output = Command::new(support::liyana())
-        .args(["check", "main.aic", "--json", "--max-errors", "1000"])
+        .args(["check", "main.liy", "--json", "--max-errors", "1000"])
         .current_dir(installed.folder.path())
         .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
@@ -421,9 +421,9 @@ struct IntChannel { handle: Int }
 fn send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Int { ch.handle + value + timeout_ms }
 fn main() -> Int { send_int(IntChannel { handle: 1 }, 2, 3) }
 ";
-    installed.write("own.aic", own);
+    installed.write("own.liy", own);
     let output = Command::new(support::liyana())
-        .args(["run", "own.aic", "--propagate-exit-code"])
+        .args(["run", "own.liy", "--propagate-exit-code"])
         .current_dir(installed.folder.path())
         .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
@@ -436,13 +436,13 @@ fn main() -> Int { send_int(IntChannel { handle: 1 }, 2, 3) }
 #[test]
 fn a_compiler_in_its_build_folder_uses_the_std_of_its_source() {
     let installed = Installed::new();
-    installed.write("main.aic", "import std.io;\nfn main() -> Int { 0 }\n");
-    let old = installed.std().join("io.aic");
+    installed.write("main.liy", "import std.io;\nfn main() -> Int { 0 }\n");
+    let old = installed.std().join("io.liy");
     fs::create_dir_all(installed.std()).expect("make std");
     fs::write(&old, OLD_IO).expect("write io");
     for home in [installed.folder.path().join("home"), "none".into()] {
         let check = Command::new(support::liyana())
-            .args(["check", "main.aic", "--json"])
+            .args(["check", "main.liy", "--json"])
             .current_dir(installed.folder.path())
             .env("LIYANA_HOME", &home)
             .env_remove("LIYANA_STD_ROOT")
@@ -452,5 +452,5 @@ fn a_compiler_in_its_build_folder_uses_the_std_of_its_source() {
         assert_eq!(String::from_utf8_lossy(&check.stdout).trim(), "[]");
     }
     assert!(!installed.folder.path().join("none").exists());
-    assert_eq!(installed.check("main.aic", None), found("error", 1));
+    assert_eq!(installed.check("main.liy", None), found("error", 1));
 }

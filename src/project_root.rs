@@ -15,9 +15,9 @@ use crate::project_files::{ProjectFile, CACHE_FOLDER};
 /// Without a manifest it is the directory of `path` itself.
 ///
 /// The result keeps the form `path` is written in: absolute for an absolute
-/// path, relative to the working directory otherwise (`..` for `main.aic`
+/// path, relative to the working directory otherwise (`..` for `main.liy`
 /// inside `src/`). It is empty when it is the working directory and `path` does
-/// not say `.` (`src/main.aic`). Paths can be joined to an empty root, but it
+/// not say `.` (`src/main.liy`). Paths can be joined to an empty root, but it
 /// has to be opened through [`project_dir`].
 pub fn find_project_root(path: &Path) -> PathBuf {
     find_manifest_root(path).unwrap_or_else(|| start_dir(path))
@@ -172,15 +172,15 @@ mod tests {
     fn nearest_manifest_above_a_file_or_directory_wins() {
         let dir = tempdir().expect("tempdir");
         let app = dir.path().join("app");
-        write(app.join("aic.toml"));
-        write(app.join("src/main.aic"));
-        write(app.join("deps/util/aic.toml"));
-        write(app.join("deps/util/src/main.aic"));
+        write(app.join("liyana.toml"));
+        write(app.join("src/main.liy"));
+        write(app.join("deps/util/liyana.toml"));
+        write(app.join("deps/util/src/main.liy"));
 
-        for path in ["", "src", "src/main.aic", "src/not_written_yet.aic", "deps"] {
+        for path in ["", "src", "src/main.liy", "src/not_written_yet.liy", "deps"] {
             assert_eq!(find_project_root(&app.join(path)), app, "{path}");
         }
-        for path in ["deps/util", "deps/util/src/main.aic"] {
+        for path in ["deps/util", "deps/util/src/main.liy"] {
             assert_eq!(find_project_root(&app.join(path)), app.join("deps/util"));
         }
     }
@@ -188,14 +188,14 @@ mod tests {
     #[test]
     fn without_a_manifest_the_root_is_the_directory_of_the_path() {
         let dir = tempdir().expect("tempdir");
-        write(dir.path().join("loose/main.aic"));
+        write(dir.path().join("loose/main.liy"));
         let loose = dir.path().join("loose");
 
-        assert_eq!(find_manifest_root(&loose.join("main.aic")), None);
-        assert_eq!(find_project_root(&loose.join("main.aic")), loose);
+        assert_eq!(find_manifest_root(&loose.join("main.liy")), None);
+        assert_eq!(find_project_root(&loose.join("main.liy")), loose);
         assert_eq!(find_project_root(&loose), loose);
         assert_eq!(
-            find_project_root(Path::new("no-such-file.aic")),
+            find_project_root(Path::new("no-such-file.liy")),
             Path::new("")
         );
     }
@@ -204,15 +204,15 @@ mod tests {
     fn parent_directories_in_the_path_leave_the_project() {
         let dir = tempdir().expect("tempdir");
         let app = dir.path().join("app");
-        write(app.join("aic.toml"));
-        write(app.join("src/main.aic"));
-        write(dir.path().join("other/main.aic"));
+        write(app.join("liyana.toml"));
+        write(app.join("src/main.liy"));
+        write(dir.path().join("other/main.liy"));
 
         // Every component before `..` is inside `app`, but the file is not.
-        let outside = app.join("src/../../other/main.aic");
+        let outside = app.join("src/../../other/main.liy");
         assert_eq!(find_manifest_root(&outside), None);
 
-        let inside = app.join("src/../src/main.aic");
+        let inside = app.join("src/../src/main.liy");
         assert_eq!(find_project_root(&inside), app.join("src/.."));
     }
 
@@ -220,14 +220,14 @@ mod tests {
     fn a_relative_path_leads_from_the_directory_to_the_file() {
         let dir = tempdir().expect("tempdir");
         let app = dir.path().join("app");
-        write(app.join("aic.toml"));
-        write(app.join("src/main.aic"));
+        write(app.join("liyana.toml"));
+        write(app.join("src/main.liy"));
         write(dir.path().join("out/build.json"));
 
         for (from, to, expected) in [
-            ("app", "app/src/main.aic", "src/main.aic"),
-            ("app/src", "app/src/../src/main.aic", "main.aic"),
-            ("out", "app/src/main.aic", "../app/src/main.aic"),
+            ("app", "app/src/main.liy", "src/main.liy"),
+            ("app/src", "app/src/../src/main.liy", "main.liy"),
+            ("out", "app/src/main.liy", "../app/src/main.liy"),
             ("app/src", "out/build.json", "../../out/build.json"),
             ("app", "app", "."),
             ("app/src", "app", ".."),
@@ -239,10 +239,10 @@ mod tests {
 
         // The tests run in the package directory.
         let text = |path: &str| path_in_project(Path::new(path)).expect(path);
-        let main = "examples/core/shared_import_tails/src/main.aic";
-        assert_eq!(text(main), "src/main.aic");
+        let main = "examples/core/shared_import_tails/src/main.liy";
+        assert_eq!(text(main), "src/main.liy");
         let whole = std::env::current_dir().expect("directory").join(main);
-        assert_eq!(path_in_project(&whole).expect("absolute"), "src/main.aic");
+        assert_eq!(path_in_project(&whole).expect("absolute"), "src/main.liy");
         assert_eq!(text("examples/core/shared_import_tails"), ".");
     }
 
@@ -295,8 +295,8 @@ mod tests {
     fn relative_results_keep_the_written_form() {
         let project = "examples/core/shared_import_tails";
         for (path, root) in [
-            (format!("{project}/src/main.aic"), project.to_string()),
-            (format!("./{project}/src/main.aic"), format!("./{project}")),
+            (format!("{project}/src/main.liy"), project.to_string()),
+            (format!("./{project}/src/main.liy"), format!("./{project}")),
             (format!("{project}/src/text"), project.to_string()),
         ] {
             assert_eq!(find_project_root(Path::new(&path)), Path::new(&root));
@@ -313,20 +313,20 @@ mod tests {
         let dir = tempdir().expect("tempdir");
         let base = fs::canonicalize(dir.path()).expect("canonical tempdir");
         for project in ["app", "vendor"] {
-            write(base.join(project).join("aic.toml"));
-            write(base.join(project).join("src/main.aic"));
+            write(base.join(project).join("liyana.toml"));
+            write(base.join(project).join("src/main.liy"));
         }
         symlink(base.join("vendor/src"), base.join("app/vendored")).expect("link into project");
         symlink(base.join("app/src"), base.join("src_link")).expect("link directory");
-        symlink(base.join("app/src/main.aic"), base.join("entry.aic")).expect("link file");
+        symlink(base.join("app/src/main.liy"), base.join("entry.liy")).expect("link file");
 
         let root = |path: &str| find_project_root(&base.join(path));
-        assert_eq!(root("app/vendored/main.aic"), base.join("app"));
-        assert_eq!(root("src_link/main.aic"), base.join("app"));
-        assert_eq!(root("entry.aic"), base.join("app"));
+        assert_eq!(root("app/vendored/main.liy"), base.join("app"));
+        assert_eq!(root("src_link/main.liy"), base.join("app"));
+        assert_eq!(root("entry.liy"), base.join("app"));
         // `..` after a link is the parent of the link's target.
         assert_eq!(
-            root("app/vendored/../src/main.aic"),
+            root("app/vendored/../src/main.liy"),
             base.join("app/vendored/..")
         );
     }

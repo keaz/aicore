@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn a_trait_alone_still_gets_its_generated_function() {
         let source = "trait Shape[T] { fn area(self: T) -> Int { 42 } }";
-        let (program, diagnostics) = parse(source, "test.aic");
+        let (program, diagnostics) = parse(source, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let modules = vec![Some(vec!["shapes".to_string()])];
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_default_body_is_one_function_and_a_method_of_each_impl_without_it() {
-        let (program, diagnostics) = parse(SOURCE, "test.aic");
+        let (program, diagnostics) = parse(SOURCE, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
 

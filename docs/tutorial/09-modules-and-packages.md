@@ -11,7 +11,7 @@ Organize code across files and import functionality from local packages.
 - Exported symbols that cross module boundaries need `pub`.
 
 ## Runnable snippet (multi-file module)
-`examples/e2/multi_file_app/src/math.aic`
+`examples/e2/multi_file_app/src/math.liy`
 ```aic
 module app.math;
 
@@ -20,7 +20,7 @@ pub fn add(x: Int, y: Int) -> Int {
 }
 ```
 
-`examples/e2/multi_file_app/src/main.aic` (imports `app.math` from the file above, so it only compiles together with it)
+`examples/e2/multi_file_app/src/main.liy` (imports `app.math` from the file above, so it only compiles together with it)
 ```aic fragment
 module app.main;
 import app.math;
@@ -35,7 +35,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Run it:
 ```bash
-liyana run examples/e2/multi_file_app/src/main.aic
+liyana run examples/e2/multi_file_app/src/main.liy
 ```
 
 Expected output:
@@ -44,7 +44,7 @@ Expected output:
 ```
 
 ## Runnable snippet (package import)
-This file needs the `http_client` package to be resolved, so it is not a whole program on its own. It is `examples/pkg/consume_http_client.aic`.
+This file needs the `http_client` package to be resolved, so it is not a whole program on its own. It is `examples/pkg/consume_http_client.liy`.
 ```aic fragment
 module pkg.consume_http_client;
 
@@ -68,7 +68,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Run it:
 ```bash
-liyana run examples/pkg/consume_http_client.aic
+liyana run examples/pkg/consume_http_client.liy
 ```
 
 Expected output:

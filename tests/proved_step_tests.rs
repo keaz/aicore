@@ -330,7 +330,7 @@ fn compare(front: &FrontendOutput, with_code: BTreeSet<ir::SymbolId>, said: &Sai
 #[test]
 fn a_step_has_no_check_only_when_the_compiler_shows_it() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, STEPS).expect("write the program");
     let front = front_of(&file);
     let report = report_of(&front);
@@ -361,7 +361,7 @@ fn a_step_has_no_check_only_when_the_compiler_shows_it() {
 #[test]
 fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, STEPS).expect("write the program");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let build = |name: &str, checks_proofs: &str| {
@@ -395,7 +395,7 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
         let (_, output, message) = run(index + 1);
         assert_eq!(output, "1\nthe end\n", "{name}");
         assert!(message.contains("integer_overflow{"), "{name}: {message}");
-        let at = format!("main.aic:{}:{}", place.line, place.column);
+        let at = format!("main.liy:{}:{}", place.line, place.column);
         assert!(message.contains(&at), "{name} at {at}: {message}");
     }
     let (code, output, _) = run(0);

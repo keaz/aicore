@@ -9,7 +9,7 @@
       "severity": "note",
       "message": "requires contract for 'labs' kept as residual runtime obligation",
       "spans": [
-        {"file":"trust_report.aic","start":528,"end":562,"label":null,"start_line":15,"start_column":14,"end_line":15,"end_column":48}
+        {"file":"trust_report.liy","start":528,"end":562,"label":null,"start_line":15,"start_column":14,"end_line":15,"end_column":48}
       ],
       "help": [],
       "suggested_fixes": []
@@ -19,7 +19,7 @@
       "severity": "note",
       "message": "ensures contract for 'labs' kept as residual runtime obligation",
       "spans": [
-        {"file":"trust_report.aic","start":575,"end":586,"label":null,"start_line":16,"start_column":13,"end_line":16,"end_column":24}
+        {"file":"trust_report.liy","start":575,"end":586,"label":null,"start_line":16,"start_column":13,"end_line":16,"end_column":24}
       ],
       "help": [],
       "suggested_fixes": []
@@ -29,7 +29,7 @@
       "severity": "note",
       "message": "requires contract for 'distance' kept as residual runtime obligation",
       "spans": [
-        {"file":"trust_report.aic","start":906,"end":926,"label":null,"start_line":26,"start_column":49,"end_line":26,"end_column":69}
+        {"file":"trust_report.liy","start":906,"end":926,"label":null,"start_line":26,"start_column":49,"end_line":26,"end_column":69}
       ],
       "help": [],
       "suggested_fixes": []
@@ -38,7 +38,7 @@
   "programs": [
     {
       "package": "",
-      "input": "trust_report.aic",
+      "input": "trust_report.liy",
       "is_program": true,
       "tests_left_out": 0,
       "packages": [
@@ -46,25 +46,25 @@
         {"name":"std","role":"std","panic":null,"c_functions":0,"unsafe_functions":0,"unsafe_blocks":0,"places":{"division":{"proved":37,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":1,"without_check":0},"ensures":{"proved":0,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":1,"without_check":0},"index":{"proved":26,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":40,"without_check":0},"overflow":{"proved":117,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":49,"without_check":90},"panic":{"proved":0,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":2,"without_check":0},"requires":{"proved":23,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":2,"without_check":0},"shift":{"proved":2,"not_reached":0,"proved_with_invariant":0,"counter":0,"accepted":0,"open":2,"without_check":0}}}
       ],
       "c_functions": [
-        {"package":"","key":"verify.trust_report::labs","file":"trust_report.aic","line":14,"abi":"C","signature":"extern \"C\" fn labs(value: Int) -> Int","effects":[],"requires":["value > -9_223_372_036_854_775_808"],"ensures":["result >= 0"],"uses":[{"in":"verify.trust_report::distance","file":"trust_report.aic","line":28,"column":9,"kind":"call","source":"labs(from - to)"},{"in":"verify.trust_report::main","file":"trust_report.aic","line":46,"column":9,"kind":"value","source":"labs"}]},
-        {"package":"","key":"verify.trust_report::toupper","file":"trust_report.aic","line":19,"abi":"C","signature":"extern \"C\" fn toupper(letter: Int32) -> Int32","effects":[],"requires":[],"ensures":[],"uses":[{"in":"verify.trust_report::upper","file":"trust_report.aic","line":23,"column":5,"kind":"call","source":"toupper(letter)"}]}
+        {"package":"","key":"verify.trust_report::labs","file":"trust_report.liy","line":14,"abi":"C","signature":"extern \"C\" fn labs(value: Int) -> Int","effects":[],"requires":["value > -9_223_372_036_854_775_808"],"ensures":["result >= 0"],"uses":[{"in":"verify.trust_report::distance","file":"trust_report.liy","line":28,"column":9,"kind":"call","source":"labs(from - to)"},{"in":"verify.trust_report::main","file":"trust_report.liy","line":46,"column":9,"kind":"value","source":"labs"}]},
+        {"package":"","key":"verify.trust_report::toupper","file":"trust_report.liy","line":19,"abi":"C","signature":"extern \"C\" fn toupper(letter: Int32) -> Int32","effects":[],"requires":[],"ensures":[],"uses":[{"in":"verify.trust_report::upper","file":"trust_report.liy","line":23,"column":5,"kind":"call","source":"toupper(letter)"}]}
       ],
       "unsafe_functions": [
-        {"package":"","key":"verify.trust_report::upper","file":"trust_report.aic","line":22,"signature":"unsafe fn upper(letter: Int32) -> Int32","uses":[{"in":"verify.trust_report::main","file":"trust_report.aic","line":53,"column":9,"kind":"call","source":"upper(97)"}]}
+        {"package":"","key":"verify.trust_report::upper","file":"trust_report.liy","line":22,"signature":"unsafe fn upper(letter: Int32) -> Int32","uses":[{"in":"verify.trust_report::main","file":"trust_report.liy","line":53,"column":9,"kind":"call","source":"upper(97)"}]}
       ],
       "unsafe_blocks": [
-        {"package":"","in":"verify.trust_report::distance","file":"trust_report.aic","line":27,"column":5,"uses":["labs"]},
-        {"package":"","in":"verify.trust_report::main","file":"trust_report.aic","line":45,"column":16,"uses":["labs"]},
-        {"package":"","in":"verify.trust_report::main","file":"trust_report.aic","line":52,"column":17,"uses":["upper"]}
+        {"package":"","in":"verify.trust_report::distance","file":"trust_report.liy","line":27,"column":5,"uses":["labs"]},
+        {"package":"","in":"verify.trust_report::main","file":"trust_report.liy","line":45,"column":16,"uses":["labs"]},
+        {"package":"","in":"verify.trust_report::main","file":"trust_report.liy","line":52,"column":17,"uses":["upper"]}
       ],
       "accepted": [
-        {"package":"","in":"verify.trust_report::add_points","file":"trust_report.aic","kind":"overflow","number":1,"answer":"accepted","has_check":true,"line":35,"column":5,"source":"points + more","reason":"the points of one game are small","missing":["points + more >= -9223372036854775808","points + more <= 9223372036854775807"],"known":["points is any Int (a parameter)","more is any Int (a parameter)"]}
+        {"package":"","in":"verify.trust_report::add_points","file":"trust_report.liy","kind":"overflow","number":1,"answer":"accepted","has_check":true,"line":35,"column":5,"source":"points + more","reason":"the points of one game are small","missing":["points + more >= -9223372036854775808","points + more <= 9223372036854775807"],"known":["points is any Int (a parameter)","more is any Int (a parameter)"]}
       ],
       "open": [
-        {"package":"","in":"verify.trust_report::labs","file":"trust_report.aic","kind":"ensures","number":1,"answer":"open","line":16,"column":13,"source":"result >= 0","missing":["result >= 0"]},
-        {"package":"","in":"verify.trust_report::distance","file":"trust_report.aic","kind":"requires","number":1,"answer":"open","line":28,"column":9,"source":"labs(from - to)","missing":["value > -9223372036854775808"],"known":["value is -9223372036854775807 or more (a parameter)"]},
-        {"package":"","in":"verify.trust_report::pick","file":"trust_report.aic","kind":"index","detail":"element","number":1,"answer":"open","line":40,"column":5,"source":"values[index]","missing":["index >= 0","index < values.len()"],"known":["index is any Int (a parameter)","values.len() is from 0 to 72057594037927936"]},
-        {"package":"","in":"verify.trust_report::main","file":"trust_report.aic","kind":"requires","detail":"function value","number":1,"answer":"open","line":46,"column":9,"source":"labs","missing":["value > -9223372036854775808"]}
+        {"package":"","in":"verify.trust_report::labs","file":"trust_report.liy","kind":"ensures","number":1,"answer":"open","line":16,"column":13,"source":"result >= 0","missing":["result >= 0"]},
+        {"package":"","in":"verify.trust_report::distance","file":"trust_report.liy","kind":"requires","number":1,"answer":"open","line":28,"column":9,"source":"labs(from - to)","missing":["value > -9223372036854775808"],"known":["value is -9223372036854775807 or more (a parameter)"]},
+        {"package":"","in":"verify.trust_report::pick","file":"trust_report.liy","kind":"index","detail":"element","number":1,"answer":"open","line":40,"column":5,"source":"values[index]","missing":["index >= 0","index < values.len()"],"known":["index is any Int (a parameter)","values.len() is from 0 to 72057594037927936"]},
+        {"package":"","in":"verify.trust_report::main","file":"trust_report.liy","kind":"requires","detail":"function value","number":1,"answer":"open","line":46,"column":9,"source":"labs","missing":["value > -9223372036854775808"]}
       ],
       "intrinsics": {
         "modules": {"std.io":1,"std.vec":3},

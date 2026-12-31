@@ -63,7 +63,7 @@ Implementation and test references:
 
 - `tests/unit_tests.rs` (ABI/unsafe diagnostics)
 - `tests/e7_cli_tests.rs` (`build_links_native_c_library_from_manifest_native_section`)
-- `examples/pkg/ffi_zlib.aic`
+- `examples/pkg/ffi_zlib.liy`
 
 
 ## Registry provenance and trust policy (PKG-T4)
@@ -156,7 +156,7 @@ Validation hooks:
 
 `src/package_workflow.rs`:
 
-- Computes deterministic package checksum from `liyana.toml` + `.aic` files.
+- Computes deterministic package checksum from `liyana.toml` + the source files.
 - Verifies dependency checksums before compilation.
 - Maintains `.liyana-cache/` copies for offline builds.
 - `is_part_of_package` says which entries of a package folder count. The checksum, `liyana pkg publish`, `liyana pkg install` and the cache all ask it, because the checksum of a copy has to be the checksum of the source. `liyana coverage`, `liyana checkpoint` and `liyana migrate` ask it too. A command that reads all sources of a project calls `collect_project_sources`, which asks it for each entry: `liyana test`, `liyana symbols`, `liyana context`, `liyana synthesize` and the language server do. Add a new folder of `liyana` there, and do not write a second list. A file that `liyana build` wrote does not count either: `is_build_output` finds its copy in `.liyana/artifacts/` by the hash of the content.

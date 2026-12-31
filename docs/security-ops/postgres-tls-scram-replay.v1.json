@@ -2,7 +2,7 @@
   "schema_version": 1,
   "format": "aic-postgres-tls-scram-replay-v1",
   "deterministic": true,
-  "example": "examples/io/postgres_tls_scram_reference.aic",
+  "example": "examples/io/postgres_tls_scram_reference.liy",
   "default_mode": "replay-suite",
   "scenarios": [
     {
@@ -74,8 +74,8 @@
     }
   ],
   "validation": {
-    "check": "cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.aic",
-    "run_suite": "cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.aic",
-    "run_scenario": "cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.aic -- <scenario-id>"
+    "check": "cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.liy",
+    "run_suite": "cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy",
+    "run_scenario": "cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy -- <scenario-id>"
   }
 }

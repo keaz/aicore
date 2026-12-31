@@ -335,7 +335,7 @@ define i64 @aic_h() !dbg !7 {
 shared:
   ret i64 1, !dbg !9
 }
-!1 = !DIFile(filename: "f.aic", directory: "FOLDER")
+!1 = !DIFile(filename: "f.liy", directory: "FOLDER")
 !7 = distinct !DISubprogram(name: "f[\22]", scope: !1, file: !1, line: 1, type: !5, scopeLine: 1, unit: !0)
 !8 = !DILocation(line: 1, column: 1, scope: !7)
 !9 = !DILocation(line: 2, column: 5, scope: !7)
@@ -345,11 +345,11 @@ shared:
     #[test]
     fn a_function_notes_the_places_of_its_calls() {
         let folder = tempfile::tempdir().expect("a folder");
-        let path = folder.path().join("f.aic");
+        let path = folder.path().join("f.liy");
         fs::write(&path, "fn f(a: Int) -> Int {\n    g(a)\n}\n").expect("write the source");
         let file = CountedFile {
             module: "m".to_string(),
-            path: "src/f.aic".to_string(),
+            path: "src/f.liy".to_string(),
         };
         let code = CODE.replace(
             "FOLDER",
@@ -404,7 +404,7 @@ shared:
             assert_eq!(counted.matches(&origin).count(), 1, "{counted}");
         }
         assert!(counted.contains(r#"\22function\22:\22f[\5C\22]\22"#));
-        assert!(counted.contains(r#"\22file\22:\22src/f.aic\22"#));
+        assert!(counted.contains(r#"\22file\22:\22src/f.liy\22"#));
         assert!(counted.contains(
             r#"@aic_count_build = constant [17 x i8] c"{\22input\22:\22a\5C\22b\22}\00""#
         ));

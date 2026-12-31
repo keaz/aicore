@@ -1307,24 +1307,24 @@ mod tests {
 
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
 
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             "module app.main;\nimport app.math;\nfn main() -> Int { add(1, 2) }\n",
         )
         .expect("write main");
 
         fs::write(
-            root.join("src/math.aic"),
+            root.join("src/math.liy"),
             "module app.math;\nfn add(x: Int, y: Int) -> Int { x + y }\n",
         )
         .expect("write math");
 
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        let loaded = load_entry(&root.join("src/main.liy")).expect("load package");
         assert!(
             loaded.diagnostics.is_empty(),
             "diags={:#?}",
@@ -1348,23 +1348,23 @@ mod tests {
         let root = dir.path();
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             "module app.main;\nimport std.hack;\nfn main() -> Int { 0 }\n",
         )
         .expect("write main");
         // Found by the conventional path lookup, but not under a std root.
         fs::create_dir_all(root.join("src/std")).expect("mkdir src/std");
         fs::write(
-            root.join("src/std/hack.aic"),
+            root.join("src/std/hack.liy"),
             "module std.hack;\nfn f() -> Int { 1 }\n",
         )
         .expect("write hack");
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        let loaded = load_entry(&root.join("src/main.liy")).expect("load package");
         let e1314 = loaded
             .diagnostics
             .iter()
@@ -1377,11 +1377,11 @@ mod tests {
 
         // The entry file itself.
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             "module std.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("write main");
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        let loaded = load_entry(&root.join("src/main.liy")).expect("load package");
         assert!(
             loaded.diagnostics.iter().any(|d| d.code == "E1314"),
             "{:#?}",
@@ -1401,7 +1401,7 @@ mod tests {
             fs::write(file, text).expect("write file");
         };
         let errors = || {
-            let loaded = load_entry(&root.join("app/src/main.aic")).expect("load package");
+            let loaded = load_entry(&root.join("app/src/main.liy")).expect("load package");
             let found = loaded.diagnostics.iter();
             let found = found.map(|it| (it.code.clone(), it.message.clone(), it.is_error()));
             (found.collect::<Vec<_>>(), loaded.module_files)
@@ -1410,13 +1410,13 @@ mod tests {
             let message = format!("module name '{module}' is reserved for the standard library");
             ("E1314".to_string(), message, true)
         };
-        let manifest = "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n";
-        write("app/aic.toml", manifest);
+        let manifest = "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n";
+        write("app/liyana.toml", manifest);
         let peek = "module std.peek;\npub fn at() -> Int { 1 }\n";
         let main = "module app.main;\nimport std.peek;\nfn main() -> Int { peek.at() }\n";
-        write("app/src/main.aic", main);
+        write("app/src/main.liy", main);
 
-        for file in ["app/std/peek.aic", "app/src/std/peek.aic", "app/src/x.aic"] {
+        for file in ["app/std/peek.liy", "app/src/std/peek.liy", "app/src/x.liy"] {
             write(file, peek);
             assert_eq!(errors().0, [reserved("std.peek")], "{file}");
             fs::remove_file(root.join(file)).expect("remove file");
@@ -1424,11 +1424,11 @@ mod tests {
 
         let with_dependency =
             format!("{manifest}\n[dependencies]\nlib = {{ path = \"../lib\" }}\n");
-        write("app/aic.toml", &with_dependency);
-        let library = "[package]\nname = \"lib\"\nmain = \"src/main.aic\"\n";
-        write("lib/aic.toml", library);
-        write("lib/src/main.aic", "module lib.main;\n");
-        for file in ["lib/std/peek.aic", "lib/src/std/peek.aic"] {
+        write("app/liyana.toml", &with_dependency);
+        let library = "[package]\nname = \"lib\"\nmain = \"src/main.liy\"\n";
+        write("lib/liyana.toml", library);
+        write("lib/src/main.liy", "module lib.main;\n");
+        for file in ["lib/std/peek.liy", "lib/src/std/peek.liy"] {
             write(file, peek);
             assert_eq!(errors().0, [reserved("std.peek")], "{file}");
             fs::remove_file(root.join(file)).expect("remove file");
@@ -1436,10 +1436,10 @@ mod tests {
 
         // A file with the name of a module that `std` has takes the place of none.
         let main = "module app.main;\nimport std.math;\nfn main() -> Int { math.abs(1) }\n";
-        write("app/src/main.aic", main);
-        write("lib/std/math.aic", "module std.math;\n");
-        write("app/std/math.aic", "module std.math;\n");
-        for file in ["app/std/math.aic", "lib/std/math.aic"] {
+        write("app/src/main.liy", main);
+        write("lib/std/math.liy", "module std.math;\n");
+        write("app/std/math.liy", "module std.math;\n");
+        for file in ["app/std/math.liy", "lib/std/math.liy"] {
             let (found, files) = errors();
             assert!(!files["std.math"].ends_with(file), "{files:#?}");
             let [(code, message, is_error)] = &found[..] else {
@@ -1460,32 +1460,32 @@ mod tests {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::create_dir_all(root.join("deps/util/src")).expect("mkdir dep");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write manifest");
         fs::write(
-            root.join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/math.aic\"\n",
+            root.join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/math.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            root.join("deps/util/src/math.aic"),
+            root.join("deps/util/src/math.liy"),
             "module util.math;\npub fn add(x: Int, y: Int) -> Int { x + y }\n",
         )
         .expect("write dep");
         fs::write(
-            root.join("src/helper.aic"),
+            root.join("src/helper.liy"),
             "module app.helper;\npub(crate) fn two() -> Int { 2 }\n",
         )
         .expect("write helper");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             "module app.main;\nimport app.helper;\nimport util.math;\nimport std.io;\nfn main() -> Int { math.add(helper.two(), 1) }\n",
         )
         .expect("write main");
 
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        let loaded = load_entry(&root.join("src/main.liy")).expect("load package");
         assert!(
             loaded.diagnostics.is_empty(),
             "diags={:#?}",
@@ -1515,23 +1515,23 @@ mod tests {
         let root = dir.path().join("loose");
         fs::create_dir_all(root.join("lib")).expect("mkdir lib");
         fs::write(
-            root.join("main.aic"),
+            root.join("main.liy"),
             "module app.main;\nimport app.lib.util;\nfn main() -> Int { util.f() }\n",
         )
         .expect("write main");
         fs::write(
-            root.join("lib/util.aic"),
+            root.join("lib/util.liy"),
             "module app.lib.util;\npub(crate) fn f() -> Int { 1 }\n",
         )
         .expect("write util");
 
-        let loaded = load_entry(&root.join("main.aic")).expect("load");
+        let loaded = load_entry(&root.join("main.liy")).expect("load");
         assert!(
             loaded.diagnostics.is_empty(),
             "diags={:#?}",
             loaded.diagnostics
         );
-        // Without `aic.toml` the package is named after the entry directory.
+        // Without `liyana.toml` the package is named after the entry directory.
         assert_eq!(
             loaded.module_packages.get("app.main").map(String::as_str),
             Some("loose")
@@ -1552,12 +1552,12 @@ mod tests {
 
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             "module app.main;\nimport app.missing;\nfn main() -> Int { 0 }\n",
         )
         .expect("write main");
 
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        let loaded = load_entry(&root.join("src/main.liy")).expect("load package");
         assert!(loaded.diagnostics.iter().any(|d| d.code == "E2100"));
         assert!(loaded
             .diagnostics
@@ -1572,7 +1572,7 @@ mod tests {
 
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             r#"module app.main;
 import app.a;
 import app.b;
@@ -1583,7 +1583,7 @@ fn main() -> Int { 0 }
         .expect("write main");
 
         fs::write(
-            root.join("src/a.aic"),
+            root.join("src/a.liy"),
             r#"module app.a;
 import app.b;
 
@@ -1593,7 +1593,7 @@ fn a() -> Int { 1 }
         .expect("write a");
 
         fs::write(
-            root.join("src/b.aic"),
+            root.join("src/b.liy"),
             r#"module app.b;
 import app.a;
 
@@ -1602,7 +1602,7 @@ fn b() -> Int { 2 }
         )
         .expect("write b");
 
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        let loaded = load_entry(&root.join("src/main.liy")).expect("load package");
         let cycle_diags = loaded
             .diagnostics
             .iter()
@@ -1621,10 +1621,10 @@ fn b() -> Int { 2 }
         fs::create_dir_all(root.join("deps/util/src")).expect("mkdir dep src");
 
         fs::write(
-            root.join("aic.toml"),
+            root.join("liyana.toml"),
             r#"[package]
 name = "app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [dependencies]
 util = { path = "deps/util" }
@@ -1633,22 +1633,22 @@ util = { path = "deps/util" }
         .expect("write app manifest");
 
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             "module app.main;\nimport util.math;\nfn main() -> Int { util_answer() }\n",
         )
         .expect("write app main");
 
         fs::write(
-            root.join("deps/util/aic.toml"),
+            root.join("deps/util/liyana.toml"),
             r#"[package]
 name = "util"
-main = "src/math.aic"
+main = "src/math.liy"
 "#,
         )
         .expect("write dep manifest");
 
         fs::write(
-            root.join("deps/util/src/math.aic"),
+            root.join("deps/util/src/math.liy"),
             "module util.math;\nfn util_answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -1670,21 +1670,21 @@ main = "src/math.aic"
     /// Siblings that would fail the load if they were parsed and indexed.
     fn write_hostile_siblings(root: &std::path::Path, count: usize) {
         fs::create_dir_all(root.join("scratch/nested")).expect("mkdir scratch");
-        fs::write(root.join("broken.aic"), "trait T { fn f( ").expect("write broken");
+        fs::write(root.join("broken.liy"), "trait T { fn f( ").expect("write broken");
         fs::write(
-            root.join("dup_a.aic"),
+            root.join("dup_a.liy"),
             "module app.dup;\nfn a() -> Int { 1 }\n",
         )
         .expect("write dup a");
         fs::write(
-            root.join("dup_b.aic"),
+            root.join("dup_b.liy"),
             "module app.dup;\nfn b() -> Int { 2 }\n",
         )
         .expect("write dup b");
-        fs::write(root.join("not_utf8.aic"), [0xff_u8, 0xfe, 0x00, 0x41]).expect("write bytes");
+        fs::write(root.join("not_utf8.liy"), [0xff_u8, 0xfe, 0x00, 0x41]).expect("write bytes");
         for idx in 0..count {
             fs::write(
-                root.join(format!("scratch/nested/p{idx}.aic")),
+                root.join(format!("scratch/nested/p{idx}.liy")),
                 format!("module scratch.p{idx};\nfn f{idx}() -> Int {{ {idx} }}\n"),
             )
             .expect("write sibling");
@@ -1696,9 +1696,9 @@ main = "src/math.aic"
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
         write_hostile_siblings(root, 200);
-        fs::write(root.join("one.aic"), "fn main() -> Int { 0 }\n").expect("write entry");
+        fs::write(root.join("one.liy"), "fn main() -> Int { 0 }\n").expect("write entry");
 
-        let loaded = load_entry(&root.join("one.aic")).expect("load");
+        let loaded = load_entry(&root.join("one.liy")).expect("load");
         assert!(
             loaded.diagnostics.is_empty(),
             "diags={:#?}",
@@ -1713,12 +1713,12 @@ main = "src/math.aic"
         let root = dir.path();
         write_hostile_siblings(root, 50);
         fs::write(
-            root.join("io.aic"),
+            root.join("io.liy"),
             "import std.io;\nfn main() -> Int effects { io } capabilities { io } { print_int(1); 0 }\n",
         )
         .expect("write entry");
 
-        let loaded = load_entry(&root.join("io.aic")).expect("load");
+        let loaded = load_entry(&root.join("io.liy")).expect("load");
         assert!(
             loaded.diagnostics.is_empty(),
             "diags={:#?}",
@@ -1740,9 +1740,9 @@ main = "src/math.aic"
     fn a_loop_loads_maps_sets_and_deques_only_for_a_program_that_can_use_them() {
         let load = |source: &str, other: &str| {
             let dir = tempdir().expect("tempdir");
-            let main = dir.path().join("main.aic");
+            let main = dir.path().join("main.liy");
             fs::write(&main, source).expect("write main");
-            fs::write(dir.path().join("other.aic"), other).expect("write other");
+            fs::write(dir.path().join("other.liy"), other).expect("write other");
             let loaded = load_entry(&main).expect("load");
             assert!(loaded.diagnostics.is_empty(), "{:#?}", loaded.diagnostics);
             let program = loaded.program.expect("program");
@@ -1818,17 +1818,17 @@ main = "src/math.aic"
         write_hostile_siblings(root, 50);
         fs::create_dir_all(root.join("app")).expect("mkdir app");
         fs::write(
-            root.join("app/util.aic"),
+            root.join("app/util.liy"),
             "module app.util;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write util");
         fs::write(
-            root.join("main.aic"),
+            root.join("main.liy"),
             "module app.main;\nimport app.util;\nfn main() -> Int { answer() }\n",
         )
         .expect("write main");
 
-        let loaded = load_entry(&root.join("main.aic")).expect("load");
+        let loaded = load_entry(&root.join("main.liy")).expect("load");
         assert!(
             loaded.diagnostics.is_empty(),
             "diags={:#?}",
@@ -1851,17 +1851,17 @@ main = "src/math.aic"
         write_hostile_siblings(root, 10);
         fs::create_dir_all(root.join("lib/helpers")).expect("mkdir lib");
         fs::write(
-            root.join("lib/helpers/numbers.aic"),
+            root.join("lib/helpers/numbers.liy"),
             "module app.util;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write util");
         fs::write(
-            root.join("main.aic"),
+            root.join("main.liy"),
             "module app.main;\nimport app.util;\nfn main() -> Int { answer() }\n",
         )
         .expect("write main");
 
-        let loaded = load_entry(&root.join("main.aic")).expect("load");
+        let loaded = load_entry(&root.join("main.liy")).expect("load");
         // The scan parses siblings, but their errors (syntax, duplicate
         // `app.dup`, invalid UTF-8) belong to modules nobody imports.
         assert!(
@@ -1884,17 +1884,17 @@ main = "src/math.aic"
         let root = dir.path();
         write_hostile_siblings(root, 0);
         fs::write(
-            root.join("main.aic"),
+            root.join("main.liy"),
             "module app.main;\nimport app.dup;\nfn main() -> Int { a() }\n",
         )
         .expect("write main");
         fs::write(
-            root.join("other.aic"),
+            root.join("other.liy"),
             "module app.other;\nimport app.dup;\nfn other() -> Int { 0 }\n",
         )
         .expect("write other");
 
-        let loaded = load_entry(&root.join("main.aic")).expect("load");
+        let loaded = load_entry(&root.join("main.liy")).expect("load");
         assert_eq!(
             codes(&loaded),
             vec!["E2105"],
@@ -1904,7 +1904,7 @@ main = "src/math.aic"
         let diag = &loaded.diagnostics[0];
         assert!(diag.message.contains("app.dup"), "diag={diag:#?}");
         assert!(
-            diag.spans[0].file.ends_with("dup_b.aic"),
+            diag.spans[0].file.ends_with("dup_b.liy"),
             "duplicate should point at the later declaration: {diag:#?}"
         );
     }
@@ -1942,21 +1942,21 @@ main = "src/math.aic"
         // as the original; the entry must not be reported as a duplicate.
         fs::create_dir_all(root.join(".aic-cache/harness")).expect("mkdir cache");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"demo\"\nmain = \"copy.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"demo\"\nmain = \"copy.liy\"\n",
         )
         .expect("write manifest");
         fs::write(
-            root.join("copy.aic"),
+            root.join("copy.liy"),
             "module app.main;\nfn copy() -> Int { 0 }\n",
         )
         .expect("write original");
         fs::write(
-            root.join("util.aic"),
+            root.join("util.liy"),
             "module helpers.util;\nfn one() -> Int { 1 }\n",
         )
         .expect("write util");
-        let entry = root.join(".aic-cache/harness/main.aic");
+        let entry = root.join(".aic-cache/harness/main.liy");
         fs::write(
             &entry,
             "module app.main;\nimport helpers.util;\nfn main() -> Int { one() }\n",
@@ -1982,7 +1982,7 @@ main = "src/math.aic"
     fn an_import_with_two_underscores_at_the_start_of_a_name_has_one_error() {
         for import in ["__m", "app.__m", "std.__m"] {
             let dir = tempdir().expect("tempdir");
-            let main = dir.path().join("main.aic");
+            let main = dir.path().join("main.liy");
             let source = format!("import {import};\nfn main() -> Int {{ 0 }}\n");
             fs::write(&main, source).expect("write main");
             let loaded = load_entry(&main).expect("load");
@@ -1996,12 +1996,12 @@ main = "src/math.aic"
         let root = dir.path();
         write_hostile_siblings(root, 5);
         fs::write(
-            root.join("main.aic"),
+            root.join("main.liy"),
             "module app.main;\nimport app.nowhere;\nfn main() -> Int { 0 }\n",
         )
         .expect("write main");
 
-        let loaded = load_entry(&root.join("main.aic")).expect("load");
+        let loaded = load_entry(&root.join("main.liy")).expect("load");
         assert_eq!(
             codes(&loaded),
             vec!["E2100"],
@@ -2018,23 +2018,23 @@ main = "src/math.aic"
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
         fs::create_dir_all(root.join("locked")).expect("mkdir locked");
-        fs::write(root.join("locked/x.aic"), "module locked.x;\n").expect("write locked");
+        fs::write(root.join("locked/x.liy"), "module locked.x;\n").expect("write locked");
         fs::create_dir_all(root.join("lib")).expect("mkdir lib");
         std::os::unix::fs::symlink(root, root.join("lib/loop")).expect("symlink loop");
         fs::write(
-            root.join("lib/numbers.aic"),
+            root.join("lib/numbers.liy"),
             "module app.util;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write util");
         fs::write(
-            root.join("main.aic"),
+            root.join("main.liy"),
             "module app.main;\nimport app.util;\nfn main() -> Int { answer() }\n",
         )
         .expect("write main");
         fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o000))
             .expect("lock dir");
 
-        let loaded = load_entry(&root.join("main.aic"));
+        let loaded = load_entry(&root.join("main.liy"));
         fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o755))
             .expect("unlock dir");
         let loaded = loaded.expect("load must not fail on an unreadable sibling directory");

@@ -329,7 +329,7 @@ def source_of(record: Record, repository: Repository) -> tuple[str, Entry, Comma
         if same := repository.same_as(name, texts[0]) or repository.same_as(name, text):
             command.pop("of", None)
             return same, tracked(same, repository), command
-        files: Files = {"main.aic": text}
+        files: Files = {"main.liy": text}
         return identifier(files), Entry("file", files), command
     files = {}
     for name, text in sorted(zip(names, texts)):

@@ -1,0 +1,13 @@
+# `liyana check examples/pkg/invalid_manifest` reports the line of `util` (E2128): a
+# branch moves, so a package from git needs a `tag` or the full commit as `rev`.
+# Without that line, it warns that `[metric]` is no section (E2129).
+[package]
+name = "invalid_manifest"
+main = "src/main.liy"
+aic = ">=0.1.0"
+
+[dependencies]
+util = { git = "https://example.com/util", branch = "main" }
+
+[metric]
+max_lines = 40

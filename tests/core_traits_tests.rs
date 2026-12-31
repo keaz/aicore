@@ -30,7 +30,7 @@ trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
 fn aic(command: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     Command::new(support::liyana())
         .arg(command[0])
@@ -56,7 +56,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
 /// The errors of a program as `CODE message (help)`.
 fn errors(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("core traits", move || run_frontend(&path))
         .expect("compiler thread")

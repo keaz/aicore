@@ -11,15 +11,15 @@ mod support;
 /// module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"aliases\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"aliases\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     let source_dir = dir.path().join("src");
     std::fs::create_dir_all(&source_dir).expect("create folder");
     for (module, source) in files {
-        let file = source_dir.join(format!("{module}.aic"));
+        let file = source_dir.join(format!("{module}.liy"));
         std::fs::write(file, format!("module {module};\n{source}")).expect("write source");
     }
-    let entry = source_dir.join("main.aic");
+    let entry = source_dir.join("main.liy");
     (dir, entry)
 }
 

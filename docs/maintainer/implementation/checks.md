@@ -46,7 +46,7 @@ Gates, fuzzing, speed, releases and the port of the compiler to AICore. The [ind
 - Tests:
   - `tests/e8_differential_tests.rs`
 - Reference file:
-  - `examples/e8/roundtrip_random_seed.aic`
+  - `examples/e8/roundtrip_random_seed.liy`
 
 ### Execution matrix across targets (E8-T4)
 
@@ -119,11 +119,11 @@ elapsed nor CPU time decides the result.
 - Gate:
   - `tests/e8_concurrency_stress_tests.rs`
 - Coverage:
-  - `examples/io/worker_pool.aic`
-  - `examples/io/structured_concurrency.aic`
-  - `examples/io/generic_channel_types.aic`
-  - `examples/io/select_many_receivers.aic`
-  - `examples/io/many_senders_and_receivers.aic`
+  - `examples/io/worker_pool.liy`
+  - `examples/io/structured_concurrency.liy`
+  - `examples/io/generic_channel_types.liy`
+  - `examples/io/select_many_receivers.liy`
+  - `examples/io/many_senders_and_receivers.liy`
 - Artifacts:
   - `target/e8/concurrency-stress-report.json`
   - `target/e8/concurrency-stress-schedule.json`
@@ -146,16 +146,16 @@ Agent-grade docs for all QV gates:
 
 Verifier-focused examples:
 
-- `examples/verify/qv_contract_proof_fail.aic`
-- `examples/verify/qv_contract_proof_fixed.aic`
-- `examples/verify/capability_protocol_ok.aic`
-- `examples/verify/capability_missing_invalid.aic`
-- `examples/verify/fs_protocol_ok.aic`
-- `examples/verify/fs_protocol_invalid.aic`
-- `examples/verify/file_protocol.aic`
-- `examples/verify/file_protocol_invalid.aic`
-- `examples/verify/net_proc_protocol_ok.aic`
-- `examples/verify/net_proc_protocol_invalid.aic`
+- `examples/verify/qv_contract_proof_fail.liy`
+- `examples/verify/qv_contract_proof_fixed.liy`
+- `examples/verify/capability_protocol_ok.liy`
+- `examples/verify/capability_missing_invalid.liy`
+- `examples/verify/fs_protocol_ok.liy`
+- `examples/verify/fs_protocol_invalid.liy`
+- `examples/verify/file_protocol.liy`
+- `examples/verify/file_protocol_invalid.liy`
+- `examples/verify/net_proc_protocol_ok.liy`
+- `examples/verify/net_proc_protocol_invalid.liy`
 
 ## E9 Summary (Release Security + Operations)
 
@@ -238,10 +238,10 @@ Verifier-focused examples:
   - `target/e8/perf-trend-*.json`
   - `target/e8/nightly-fuzz-report.json`
 - Verification examples:
-  - `examples/verify/qv_contract_proof_fail.aic`
-  - `examples/verify/qv_contract_proof_fixed.aic`
-  - `examples/verify/file_protocol.aic`
-  - `examples/verify/file_protocol_invalid.aic`
+  - `examples/verify/qv_contract_proof_fail.liy`
+  - `examples/verify/qv_contract_proof_fixed.liy`
+  - `examples/verify/file_protocol.liy`
+  - `examples/verify/file_protocol_invalid.liy`
 
 ## Operations Gate Blocking (EPIC-OPS #64)
 
@@ -285,26 +285,26 @@ Verifier-focused examples:
 
 ### Examples
 
-- `examples/e6/std_smoke.aic`
+- `examples/e6/std_smoke.liy`
 - `examples/e6/pkg_app/`
-- `examples/e6/deps_checksum.aic`
-- `examples/e6/doc_sample.aic`
-- `examples/e6/deprecated_api_use.aic`
-- `examples/e7/cli_smoke.aic`
-- `examples/e7/diag_errors.aic`
-- `examples/e7/explain_trigger.aic`
-- `examples/e7/suggest_effects_demo.aic`
+- `examples/e6/deps_checksum.liy`
+- `examples/e6/doc_sample.liy`
+- `examples/e6/deprecated_api_use.liy`
+- `examples/e7/cli_smoke.liy`
+- `examples/e7/diag_errors.liy`
+- `examples/e7/explain_trigger.liy`
+- `examples/e7/suggest_effects_demo.liy`
 - `examples/e7/lsp_project/`
 - `examples/e7/harness/`
 - `examples/e8/conformance_pack/`
-- `examples/e8/roundtrip_random_seed.aic`
-- `examples/e8/matrix_program.aic`
+- `examples/e8/roundtrip_random_seed.liy`
+- `examples/e8/matrix_program.liy`
 - `examples/e8/large_project_bench/`
-- `examples/e9/sandbox_smoke.aic`
-- `examples/data/bitwise_protocol.aic`
-- `examples/data/char_ops.aic`
-- `examples/data/template_literals.aic`
-- `examples/io/tcp_echo_client.aic`
+- `examples/e9/sandbox_smoke.liy`
+- `examples/data/bitwise_protocol.liy`
+- `examples/data/char_ops.liy`
+- `examples/data/template_literals.liy`
+- `examples/io/tcp_echo_client.liy`
 
 What an example does has a line in `scripts/ci/example-results.txt`, in
 alphabetical order: its last line of output, its exit code, or that `liyana fmt`
@@ -341,7 +341,7 @@ uses `if` and `exit 1`.
 - Its diagnostic codes are `retired` in the catalog, and stay registered, so that no new error gets one of them. `E5200` belongs to `liyanac` now. `E1060` and `E1071` are `internal`, because the parser still has a check for them.
 - The ledger has the role of the old audit of Rust files: `scripts/port/ledger.py check` fails for a file in `src/` without an entry, and for an entry without its file.
 - `the_records_of_the_port_have_the_parts_that_others_name` and `no_document_offers_the_compiler_in_aicore_for_programs` in `tests/repo_hygiene_tests.rs` check the documents.
-- `scripts/ci/edit-builds.py`, `scripts/ci/report-times.py` and `benchmarks/comparison/cost-emission/trial.py` use `compiler/liyanac/` as the large program. Numbers from before this change are for the first compiler, with 44,000 lines, and cannot be compared with new ones.
+- `scripts/ci/edit-builds.py`, `scripts/ci/report-times.py` and `benchmarks/comparison/cost-emission/trial.py` use `compiler/liyanac/` as the large program. Numbers from before this change are for the first compiler, with 44,000 lines, and cannot be compared with new ones. All three measure the sources of the checkout that they are in, which end in `.liy`. For a compiler from before that ending, run the scripts of its own commit.
 
 ## One Corpus With All Inputs Of The Comparison (SELF-T2, #661)
 

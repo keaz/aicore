@@ -37,22 +37,22 @@ def check_error(path, source, code):
 def main():
     # Without a manifest, context searches the whole directory of the entry file.
     # Each version must resolve its own batch_size without finding the other one.
-    for worker in ("core/batch_size.aic", "verify/batch_size_progress.aic"):
+    for worker in ("core/batch_size.liy", "verify/batch_size_progress.liy"):
         context = json.loads(subprocess.check_output([
             "liyana", "context", "--project", EXAMPLES / worker,
             "--for", "function", "batch_size", "--ownership", "--json",
         ]))
         has_progress = "result > 0" in context["contracts"]["ensures"]
-        if has_progress != (worker == "verify/batch_size_progress.aic"):
+        if has_progress != (worker == "verify/batch_size_progress.liy"):
             raise SystemExit(f"Wrong contract for {worker}: {context['contracts']}")
         if {"attribute": "no_alloc", "status": "kept"} not in context["ownership"]["promises"]:
             raise SystemExit(f"Expected no_alloc on {worker}")
 
-    original = run_example("core/batch_size.aic", "16 40 0")
-    progress = run_example("verify/batch_size_progress.aic", "16 40 0 8 3")
-    queue = run_example("verify/queue.aic", "24")
+    original = run_example("core/batch_size.liy", "16 40 0")
+    progress = run_example("verify/batch_size_progress.liy", "16 40 0 8 3")
+    queue = run_example("verify/queue.liy", "24")
     with TemporaryDirectory() as folder:
-        path = Path(folder) / "worker.aic"
+        path = Path(folder) / "worker.liy"
         missing = original.replace("Interactive, Background", "Interactive, Background, Maintenance")
         check_error(path, missing, "E1249")
         check_error(path, original.replace("available: 40", "available: -1", 1), "E4006")
@@ -64,7 +64,7 @@ def main():
         if inputs != {"mode": "Mode::Maintenance", "available": "1"} or call["result"] != "0":
             raise SystemExit(f"Unexpected counterexample: {call}")
 
-        path = Path(folder) / "queue.aic"
+        path = Path(folder) / "queue.liy"
         cases = [
             ("requires", "q.take(16)", "q.take(41)"),
             ("ensures", "self.pending -= count", "self.pending -= 15"),

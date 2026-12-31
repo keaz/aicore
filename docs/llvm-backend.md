@@ -20,7 +20,7 @@ A release object that includes the runtime also includes its key. The build prep
 
 The linker still reads the libraries and any C inputs on every executable build. The object keys alone do not cover linker inputs, external debug files or the signature of an existing executable. A build recreates the output and runs the same debug and signing steps even when all the objects come from the cache.
 
-To compare changed and unchanged release builds of `benchmarks/speed/orders.aic` with independent clean builds, run `python3 scripts/ci/edit-builds.py --input small --profile release --compare`.
+To compare changed and unchanged release builds of `benchmarks/speed/orders.liy` with independent clean builds, run `python3 scripts/ci/edit-builds.py --input small --profile release --compare`.
 
 ### Names of types
 
@@ -241,7 +241,7 @@ Some enums need no number. This is so for two variants when one has no payload a
 
 **No C code may depend on this.** It can change with each version of the compiler. An `extern` function takes no enum ([`E2123`](diagnostic-codes.md)), and an exported function that takes or returns one is for code of the same compiler only. Give C code a number for the variant and the values as arguments of their own.
 
-A payload containing `Int128` or `UInt128` shares the area even when the integer is inside another enum or a struct. For example, variants holding `(UInt128, String)`, `(UInt128, Int)`, `(UInt128, Bool)` and `(UInt128, Char)` together take 64 bytes on macOS arm64, including the tag. On x86-64 before LLVM 18 the alignment of the integer is 8 bytes and the same enum takes 48. On wasm32 before LLVM 20 the integer also has an alignment of 8 bytes. A reference sees the same layout as a standalone payload in either case. See [wide_enum.aic](../examples/types/wide_enum.aic).
+A payload containing `Int128` or `UInt128` shares the area even when the integer is inside another enum or a struct. For example, variants holding `(UInt128, String)`, `(UInt128, Int)`, `(UInt128, Bool)` and `(UInt128, Char)` together take 64 bytes on macOS arm64, including the tag. On x86-64 before LLVM 18 the alignment of the integer is 8 bytes and the same enum takes 48. On wasm32 before LLVM 20 the integer also has an alignment of 8 bytes. A reference sees the same layout as a standalone payload in either case. See [wide_enum.liy](../examples/types/wide_enum.liy).
 
 The debugger script shows only the active variant. Without the script, GDB can also print the same bytes as fields of the other variants. The debug information names `Char` as an alias of `char32_t` so GDB reads one 32-bit value even when a different variant stores an integer there.
 
@@ -307,7 +307,7 @@ pub fn area(side: Int) -> Int { squared(side) }
 long aic_area(long side);
 ```
 
-The example `examples/e5/library_from_c.aic` has the commands for a C program that calls a library.
+The example `examples/e5/library_from_c.liy` has the commands for a C program that calls a library.
 
 - Methods, generic functions, `pub(crate)` functions, and the functions of `std` and of other packages are not exported. Write a `pub` function that calls them.
 - When two modules of the package have a `pub` function with the same name, the one of the entry module gets the name. C code cannot call the other one by a name that stays the same.
@@ -359,17 +359,17 @@ Examples:
 
 ```bash
 # debug-oriented build
-cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.aic -O0
+cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.liy -O0
 
 # release-oriented default (O2)
-cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.aic --release
+cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.liy --release
 
 # explicit max optimization
-cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.aic --release -O3
+cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.liy --release -O3
 
 # run a program, and tests, with the code of a release
-cargo run --quiet --bin liyana -- run examples/core/opt_levels_demo.aic --release
-cargo run --quiet --bin liyana -- test examples/test/edge_values.aic --release
+cargo run --quiet --bin liyana -- run examples/core/opt_levels_demo.liy --release
+cargo run --quiet --bin liyana -- test examples/test/edge_values.liy --release
 ```
 
 Validation references:
@@ -378,7 +378,7 @@ Validation references:
 - `tests/run_options_tests.rs` (the levels of `liyana build`, `liyana run` and `liyana test`, with and without an option)
 - `make test-exec-levels` (all execution tests at `-O0` and at `-O1`; the CI job `execution-levels` runs it on Linux and macOS)
 - `tests/execution_tests.rs` (semantic equivalence across O0..O3 + O2 vs O0 speed check)
-- `examples/core/opt_levels_demo.aic`
+- `examples/core/opt_levels_demo.liy`
 
 ## Cross-Compilation Targets (`--target`)
 
@@ -395,14 +395,14 @@ Examples:
 
 ```bash
 # Explicit host target build
-cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.aic --target aarch64-macos
+cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.liy --target aarch64-macos
 
 # Build object/library artifacts for a non-host target
-cargo run --quiet --bin liyana -- build examples/e5/object_link_main.aic --artifact obj --target x86_64-linux
-cargo run --quiet --bin liyana -- build examples/e5/object_link_main.aic --artifact lib --target x86_64-linux
+cargo run --quiet --bin liyana -- build examples/e5/object_link_main.liy --artifact obj --target x86_64-linux
+cargo run --quiet --bin liyana -- build examples/e5/object_link_main.liy --artifact lib --target x86_64-linux
 
 # Build WebAssembly module
-cargo run --quiet --bin liyana -- build examples/interop/wasm_hello_world.aic --target wasm32
+cargo run --quiet --bin liyana -- build examples/interop/wasm_hello_world.liy --target wasm32
 ```
 
 When `--target` is omitted, `liyana` uses the host build target.
@@ -448,7 +448,7 @@ Behavioral notes:
 Example:
 
 ```bash
-cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.aic --target x86_64-linux --static-link
+cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.liy --target x86_64-linux --static-link
 ```
 
 ## Panic ABI and Source Mapping (E5-T6)
@@ -461,7 +461,7 @@ The code generator computes the place from source spans. `file` is a C string, a
 when the place is not known (then `line` and `column` are 0). The message has the place in
 front, for example:
 
-- `Liyana panic at src/main.aic:4:11: <message>`
+- `Liyana panic at src/main.liy:4:11: <message>`
 - `Liyana panic: <message>` without a place
 
 The place is in the file of the function that panics. [Debugging](debugging.md) says which
@@ -474,7 +474,7 @@ Use `--debug-info` on `liyana build` to enable debug metadata emission and `clan
 Example:
 
 ```bash
-cargo run --quiet --bin liyana -- build examples/e5/panic_line_map.aic --debug-info -o panic_dbg
+cargo run --quiet --bin liyana -- build examples/e5/panic_line_map.liy --debug-info -o panic_dbg
 ```
 
 When enabled, emitted IR includes:
@@ -506,11 +506,11 @@ before these parts existed.
 
 ## Examples
 
-- `examples/e5/hello_int.aic`
-- `examples/e5/enum_match.aic`
-- `examples/e5/generic_pair.aic`
-- `examples/e5/string_len.aic`
-- `examples/e5/object_link_main.aic`
-- `examples/e5/library_from_c.aic` with the C program `examples/e5/library_from_c.c`
-- `examples/e5/panic_line_map.aic`
-- `examples/interop/wasm_hello_world.aic`
+- `examples/e5/hello_int.liy`
+- `examples/e5/enum_match.liy`
+- `examples/e5/generic_pair.liy`
+- `examples/e5/string_len.liy`
+- `examples/e5/object_link_main.liy`
+- `examples/e5/library_from_c.liy` with the C program `examples/e5/library_from_c.c`
+- `examples/e5/panic_line_map.liy`
+- `examples/interop/wasm_hello_world.liy`

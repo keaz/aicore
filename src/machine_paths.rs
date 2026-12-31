@@ -80,14 +80,14 @@ mod tests {
     #[test]
     fn canonical_machine_path_is_absolute_and_separator_normalized() {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("nested").join("main.aic");
+        let file = dir.path().join("nested").join("main.liy");
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir nested");
         fs::write(&file, "fn main() -> Int { 0 }\n").expect("write source");
 
         let out = canonical_machine_path(&file);
         assert!(out.starts_with('/'));
         assert!(!out.contains('\\'));
-        assert!(out.ends_with("/nested/main.aic"));
+        assert!(out.ends_with("/nested/main.liy"));
     }
 
     #[test]
@@ -96,11 +96,11 @@ mod tests {
         let existing = dir.path().join("workspace");
         fs::create_dir_all(&existing).expect("mkdir workspace");
 
-        let missing = existing.join("src").join("main.aic");
+        let missing = existing.join("src").join("main.liy");
         let out = canonical_machine_path_buf(&missing);
 
         assert!(out.is_absolute());
-        assert!(normalize_separators_path(&out).ends_with("/workspace/src/main.aic"));
+        assert!(normalize_separators_path(&out).ends_with("/workspace/src/main.liy"));
     }
 
     #[cfg(unix)]
@@ -115,10 +115,10 @@ mod tests {
         fs::create_dir_all(&real).expect("mkdir real");
         symlink(&real, &link).expect("create symlink");
 
-        let through_symlink = link.join("src").join("main.aic");
+        let through_symlink = link.join("src").join("main.liy");
         let normalized = canonical_machine_path(&through_symlink);
 
-        assert!(normalized.contains("/real/src/main.aic"));
-        assert!(!normalized.contains("/link/src/main.aic"));
+        assert!(normalized.contains("/real/src/main.liy"));
+        assert!(!normalized.contains("/link/src/main.liy"));
     }
 }

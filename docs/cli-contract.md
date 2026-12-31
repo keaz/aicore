@@ -103,9 +103,9 @@ Session lock symbol file segments stay project-relative by design, but still use
 
 ## Search for Sources
 
-A command that gets a folder, or looks through a project, skips the files and folders whose names begin with a point, for example `.git`, `.liyana-cache` and `src/._main.aic`. macOS writes files such as `._main.aic` next to the others on a drive with exFAT and into a tar archive. They have no text.
+A command that gets a folder, or looks through a project, skips the files and folders whose names begin with a point, for example `.git`, `.liyana-cache` and `src/._main.liy`. macOS writes files such as `._main.liy` next to the others on a drive with exFAT and into a tar archive. They have no text.
 
-A file or folder that the command line names is used all the same: `liyana check .notes/try.aic`, `liyana fmt .notes`.
+A file or folder that the command line names is used all the same: `liyana check .notes/try.liy`, `liyana fmt .notes`.
 
 ## Exit codes
 
@@ -436,7 +436,7 @@ Assertion contract:
 A test with [`#[allocation_limit(N)]`](reference/memory.md#allocation_limit) has an `allocations` object in `liyana test --json`, also when it passed:
 
 ```json
-{"limit_bytes": 80, "requested_bytes": 224, "complete": true, "places": [{"file": "squares_test.aic", "line": 7, "column": 15, "function": "squares", "bytes": 224}]}
+{"limit_bytes": 80, "requested_bytes": 224, "complete": true, "places": [{"file": "squares_test.liy", "line": 7, "column": 15, "function": "squares", "bytes": 224}]}
 ```
 
 - `places` has at most three places, those with the most bytes first.
@@ -855,7 +855,7 @@ A file that has only `spec fn` declarations and comments is a spec file. It can 
 
 - A command that reads all files of a project leaves a spec file out and says nothing about it: `check`, `coverage`, `context`, `query`, `symbols`, `impact`, `review`, `fmt`, `doc` and `test`. The files do not count in `files_scanned` and `files_total`. `liyana review` lists a changed one in `changed_files`, and `liyana checkpoint` keeps it.
 - `liyana patch` can create one. It checks the declarations as `liyana synthesize` does, and a conflict names the place of the error ([guide](agent-tooling/patch-authoring.md#create_file)).
-- A command that gets the path of a spec file as its input, such as `liyana check specs/half.aic`, reports `E1003`: the file is no program.
+- A command that gets the path of a spec file as its input, such as `liyana check specs/half.liy`, reports `E1003`: the file is no program.
 - A file with a `spec fn` and code of a program, a `module` line or an `import` is no spec file. Each command reports `E1003` for it.
 
 ## `liyana testgen` output modes
@@ -1092,7 +1092,7 @@ Session behavior:
 - lock ownership is exclusive per resolved symbol key; active conflicting acquisitions return `ok: false` with `denied_by`
 - expired leases are reclaimable deterministically; successful reclaims surface `reclaimed_from`
 - `conflicts` consumes patch-backed plan documents and reports unknown sessions, unresolved symbols, overlapping symbol edits, and merge-time lock violations without mutating the workspace
-- the items and files that a patch adds are symbols with a `pending:` key, such as `pending:function:src/main.aic:helper` and `pending:file:src/new.aic`; they need no lock, and two sessions that add the same one are an overlap
+- the items and files that a patch adds are symbols with a `pending:` key, such as `pending:function:src/main.liy:helper` and `pending:file:src/new.liy`; they need no lock, and two sessions that add the same one are an overlap
 - `merge` is validation-only: it applies plan patches in memory, rejects individually invalid patch documents as `conflicts[]`, then runs the frontend on the merged result and rejects type/effect-invalid combined state with structured `diagnostics[]`
 - current lock keys are based on deterministic source selectors (`kind`, module/name, project-relative file, span start) rather than persistent IR ids
 
@@ -1299,9 +1299,9 @@ The input is a file, or a directory with `liyana.toml`. A directory has the diag
   ```text
   check: ok
   panics: 2 functions ran, 1 did not
-    main.aic:3: 'average' stops in 6 of 25 calls, for `total = 0` and `count = 0`: it divides by zero
-    main.aic:5: 'double_of_small' stops in none of 5 calls
-    main.aic:7: 'main' did not run: it has effects: `io`
+    main.liy:3: 'average' stops in 6 of 25 calls, for `total = 0` and `count = 0`: it divides by zero
+    main.liy:5: 'double_of_small' stops in none of 5 calls
+    main.liy:7: 'main' did not run: it has effects: `io`
   A function that stops in no call here can still stop for other arguments.
   ```
 
@@ -1313,7 +1313,7 @@ The input is a file, or a directory with `liyana.toml`. A directory has the diag
 
   ```text
   check: ok
-  main.aic:6:22: 'base' gets a second owner here: 'vec.push' keeps it, and it is read again at 7:22
+  main.liy:6:22: 'base' gets a second owner here: 'vec.push' keeps it, and it is read again at 7:22
       type Vec[Int]
   shares: 1 place
   ```
@@ -1327,8 +1327,8 @@ The input is a file, or a directory with `liyana.toml`. A directory has the diag
 - Text: one line for each function, and a last line with their number.
 
   ```text
-  main.aic:3: label: allocate, copy, release, free
-  main.aic:7: main: none
+  main.liy:3: label: allocate, copy, release, free
+  main.liy:7: main: none
   ownership: 2 functions, and all of their code is known
   ```
 
@@ -1437,7 +1437,7 @@ Agent tooling references:
 - **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `liyana` says so in one line and makes all objects again.
 - **Large programs.** A program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). This holds for debug builds, `--debug-info` and `--release`. `clang` runs for several objects at a time: one for each processor, or at most `LIYANA_BUILD_JOBS=<number>`.
 - **What stays slow.** With `--release`, `clang` optimizes the whole program after each change, and only the machine code comes from the cache. For a program with 44,000 lines, a build after a change of one function needs about 20 seconds with `--release`, and 6 to 8 seconds in a debug build with or without `--debug-info`.
-- **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `liyana` does not notice when the content of such a file changes. `LIYANA_BUILD_CACHE=off liyana build main.aic` builds once without the cache, and `liyana cache clear` removes the old objects for all later builds.
+- **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `liyana` does not notice when the content of such a file changes. `LIYANA_BUILD_CACHE=off liyana build main.liy` builds once without the cache, and `liyana cache clear` removes the old objects for all later builds.
 - **Scripts.** When `LIYANA_CLANG` names a script, there is no cache, because nobody knows what the script does.
 
 `liyana cache` prints the folder and the size, and `liyana cache clear` removes all objects. The only case that needs this is a changed file that the cache does not see.

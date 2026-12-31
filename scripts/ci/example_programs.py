@@ -35,29 +35,29 @@ CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
 
 # Programs that panic in `main`, on purpose. They clean up like all others.
 PANICKING = {
-    "examples/contracts_abs_fail.aic",
-    "examples/core/integer_division_by_zero.aic",
-    "examples/core/integer_overflow_trap.aic",
-    "examples/core/repeated_contract_clause_violation.aic",
-    "examples/e4/contracts_all_returns.aic",
-    "examples/e4/non_empty_string_ctor.aic",
-    "examples/e5/panic_line_map.aic",
-    "examples/ops/stack_trace/src/main.aic",
-    "examples/verify/contract_not_a_number.aic",
-    "examples/verify/extern_contract_violation.aic",
-    "examples/verify/method_contract_violation.aic",
-    "examples/verify/quantifier_violation.aic",
-    "examples/verify/tried_calls_invalid.aic",
+    "examples/contracts_abs_fail.liy",
+    "examples/core/integer_division_by_zero.liy",
+    "examples/core/integer_overflow_trap.liy",
+    "examples/core/repeated_contract_clause_violation.liy",
+    "examples/e4/contracts_all_returns.liy",
+    "examples/e4/non_empty_string_ctor.liy",
+    "examples/e5/panic_line_map.liy",
+    "examples/ops/stack_trace/src/main.liy",
+    "examples/verify/contract_not_a_number.liy",
+    "examples/verify/extern_contract_violation.liy",
+    "examples/verify/method_contract_violation.liy",
+    "examples/verify/quantifier_violation.liy",
+    "examples/verify/tried_calls_invalid.liy",
 }
 
 # Other programs that do not run to their end.
 NOT_FINISHING = {
-    "examples/pkg/ffi_zlib.aic": "needs zlib on the linker command line",
+    "examples/pkg/ffi_zlib.liy": "needs zlib on the linker command line",
 }
 
 # Programs that would only run into the timeout.
 SKIPPED = {
-    "examples/io/signal_shutdown.aic": "waits for a signal",
+    "examples/io/signal_shutdown.liy": "waits for a signal",
 }
 
 MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)

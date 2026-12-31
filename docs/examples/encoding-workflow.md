@@ -19,12 +19,12 @@ This workflow demonstrates deterministic UTF-8 validation and lossy decoding for
 
 ## Runnable Example
 
-- `examples/data/string_encoding.aic`
+- `examples/data/string_encoding.liy`
 
 Run:
 
 ```bash
-cargo run --quiet --bin liyana -- run examples/data/string_encoding.aic
+cargo run --quiet --bin liyana -- run examples/data/string_encoding.liy
 ```
 
 Expected output: `42`.

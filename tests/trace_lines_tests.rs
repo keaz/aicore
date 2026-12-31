@@ -38,7 +38,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
 
-const MESSAGE: &str = "Liyana panic at src/shop/stock.aic:6:5: ";
+const MESSAGE: &str = "Liyana panic at src/shop/stock.liy:6:5: ";
 
 struct Program {
     dir: TempDir,
@@ -53,13 +53,13 @@ fn build_with(options: &[&str], environment: &[(&str, &str)]) -> Program {
     let dir = tempdir().expect("tempdir");
     let source = dir.path().join("src/shop");
     fs::create_dir_all(&source).expect("make folders");
-    let manifest = "[package]\nname = \"shop\"\nmain = \"src/shop/main.aic\"\n";
-    fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
-    fs::write(source.join("main.aic"), MAIN).expect("write main");
-    fs::write(source.join("stock.aic"), STOCK).expect("write stock");
+    let manifest = "[package]\nname = \"shop\"\nmain = \"src/shop/main.liy\"\n";
+    fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
+    fs::write(source.join("main.liy"), MAIN).expect("write main");
+    fs::write(source.join("stock.liy"), STOCK).expect("write stock");
     let path = dir.path().join("program");
     let output = Command::new(support::liyana())
-        .args(["build", "src/shop/main.aic", "-o", "program"])
+        .args(["build", "src/shop/main.liy", "-o", "program"])
         .args(options)
         .envs(environment.iter().copied())
         .current_dir(dir.path())
@@ -92,9 +92,9 @@ fn places(trace: &str) -> Vec<String> {
 }
 
 const PLACES: [&str; 3] = [
-    "src/shop/stock.aic:6",
-    "src/shop/main.aic:8",
-    "src/shop/main.aic:13",
+    "src/shop/stock.liy:6",
+    "src/shop/main.liy:8",
+    "src/shop/main.liy:13",
 ];
 
 #[test]

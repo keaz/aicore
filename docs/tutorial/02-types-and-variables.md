@@ -30,7 +30,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-liyana run examples/core/mut_vec.aic
+liyana run examples/core/mut_vec.liy
 ```
 
 Expected output:

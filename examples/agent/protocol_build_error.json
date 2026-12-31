@@ -1,13 +1,13 @@
 {
   "protocol_version": "1.0",
   "phase": "build",
-  "input": "examples/effects_reject.aic",
+  "input": "examples/effects_reject.liy",
   "artifact": "exe",
   "output": "target/agent/effects_reject",
   "ok": false,
   "cache_hit": false,
   "frontend_cache_hit": false,
-  "fingerprint": "input=examples/effects_reject.aic\nproject_root=examples\noffline=false\nself=sha256:<redacted>\nlockfile_used=false\nartifact=exe\ndebug_info=false\noutput=target/agent/effects_reject",
+  "fingerprint": "input=examples/effects_reject.liy\nproject_root=examples\noffline=false\nself=sha256:<redacted>\nlockfile_used=false\nartifact=exe\ndebug_info=false\noutput=target/agent/effects_reject",
   "has_errors": true,
   "diagnostics": [
     {
@@ -16,7 +16,7 @@
       "message": "calling 'io_fn' requires undeclared effects: io",
       "spans": [
         {
-          "file": "examples/effects_reject.aic",
+          "file": "examples/effects_reject.liy",
           "start": 77,
           "end": 82,
           "label": null

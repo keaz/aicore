@@ -2822,7 +2822,7 @@ mod tests {
     fn build_proofs_stay_with_their_body_and_assumptions() {
         run_on_compiler_stack("aic-test-build-proofs", || {
             let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("app.aic");
+            let path = folder.path().join("app.liy");
             let link = LinkOptions::default();
             let check = |requires: &str, body: &str| {
                 let source = format!(
@@ -2872,7 +2872,7 @@ mod tests {
     fn foreign_targets_and_failed_builds_do_not_keep_clause_proofs() {
         run_on_compiler_stack("aic-test-build-settings", || {
             let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("app.aic");
+            let path = folder.path().join("app.liy");
             fs::write(&path, "fn main() -> Int ensures result == 0 { 0 }").unwrap();
             let link = LinkOptions::default();
             let foreign = LinkOptions {

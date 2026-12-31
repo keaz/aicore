@@ -90,10 +90,10 @@ liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-rep
 `liyana run` supports sandbox profiles:
 
 ```bash
-liyana run examples/option_match.aic --sandbox none
-liyana run examples/option_match.aic --sandbox ci
-liyana run examples/option_match.aic --sandbox strict
-liyana run examples/ops/sandbox_profiles/fs_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
+liyana run examples/option_match.liy --sandbox none
+liyana run examples/option_match.liy --sandbox ci
+liyana run examples/option_match.liy --sandbox strict
+liyana run examples/ops/sandbox_profiles/fs_blocked_demo.liy --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
 ```
 
 Profile policy:
@@ -136,7 +136,7 @@ Enable structured telemetry events for compiler/runtime phases:
 ```bash
 LIYANA_TRACE_ID=ops-trace-001 \
 LIYANA_TELEMETRY_PATH=target/ops/telemetry.jsonl \
-liyana check examples/ops/observability_demo/main.aic
+liyana check examples/ops/observability_demo/main.liy
 ```
 
 Telemetry schema and runbook:

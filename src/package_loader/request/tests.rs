@@ -11,10 +11,10 @@ fn put(path: PathBuf, text: &str) {
 fn app(entries: usize, unused: usize, reached: usize) -> TempDir {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
-    put(root.join("aic.toml"), "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n[dependencies]\nlib = { path = \"lib\" }\n");
+    put(root.join("liyana.toml"), "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n[dependencies]\nlib = { path = \"lib\" }\n");
     put(
-        root.join("lib/aic.toml"),
-        "[package]\nname = \"lib\"\nmain = \"src/part0.aic\"\n",
+        root.join("lib/liyana.toml"),
+        "[package]\nname = \"lib\"\nmain = \"src/part0.liy\"\n",
     );
     for i in 0..entries {
         let name = if i == 0 {
@@ -23,7 +23,7 @@ fn app(entries: usize, unused: usize, reached: usize) -> TempDir {
             format!("extra{i}")
         };
         put(
-            root.join(format!("src/{name}.aic")),
+            root.join(format!("src/{name}.liy")),
             &format!("module app.{name};\nimport lib.p0;\nfn main() -> Int {{ p0.answer0() }}\n"),
         );
     }
@@ -37,7 +37,7 @@ fn app(entries: usize, unused: usize, reached: usize) -> TempDir {
                 format!("p{next}.answer{next}()"),
             )
         };
-        put(root.join(format!("lib/src/part{i}.aic")), &format!(
+        put(root.join(format!("lib/src/part{i}.liy")), &format!(
             "/* module wrong; */\nmodule lib.p{i};\n{import}\npub fn answer{i}() -> Int {{ {value} }}\n"));
     }
     for i in 0..unused {
@@ -45,7 +45,7 @@ fn app(entries: usize, unused: usize, reached: usize) -> TempDir {
             .map(|j| format!("fn g{j}() -> Int {{ {j} }}\n"))
             .collect();
         put(
-            root.join(format!("lib/src/unused{i}.aic")),
+            root.join(format!("lib/src/unused{i}.liy")),
             &format!("module lib.other{i};\n{body}"),
         );
     }
@@ -91,9 +91,9 @@ fn request_reuses_syntax_but_each_entry_keeps_its_own_ids_and_locations() {
     run_on_compiler_stack("declaration index", || {
         let project = app(2, 1, 2);
         let root = project.path().canonicalize().unwrap();
-        let main = root.join("src/main.aic");
-        let extra = root.join("src/extra1.aic");
-        let part = root.join("lib/src/part1.aic");
+        let main = root.join("src/main.liy");
+        let extra = root.join("src/extra1.liy");
+        let part = root.join("lib/src/part1.liy");
         let overlay = Sources::from([
             (
                 extra.clone(),
@@ -137,12 +137,12 @@ fn request_reuses_syntax_but_each_entry_keeps_its_own_ids_and_locations() {
 fn only_a_reached_duplicate_reports_its_span_even_for_an_unsaved_new_file() {
     let project = app(1, 1, 1);
     let root = project.path().canonicalize().unwrap();
-    let duplicate = root.join("lib/src/z.aic");
+    let duplicate = root.join("lib/src/z.liy");
     let source = "/* module lib.bogus; */\nmodule lib.p0;\n";
     let sources = Sources::from([
         (duplicate.clone(), source.into()),
         (
-            root.join("lib/src/other.aic"),
+            root.join("lib/src/other.liy"),
             "module lib.other0;\nfn invalid(".into(),
         ),
     ]);
@@ -168,7 +168,7 @@ fn a_locked_offline_root_is_separate_and_cycle_errors_repeat() {
     let project = app(1, 2, 2);
     let root = project.path();
     put(
-        root.join("lib/src/part1.aic"),
+        root.join("lib/src/part1.liy"),
         "module lib.p1;\nimport lib.p0;\npub fn answer1() -> Int { 7 }\n",
     );
     generate_and_write_lockfile(root).unwrap();

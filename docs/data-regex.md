@@ -84,8 +84,8 @@ Behavior notes:
 
 ## Example
 
-- `examples/data/log_parse_regex.aic`
-- `examples/data/regex_capture_groups.aic`
+- `examples/data/log_parse_regex.liy`
+- `examples/data/regex_capture_groups.liy`
 
 ## Compatibility appendices
 
@@ -135,7 +135,7 @@ Notes:
 
 ### Example
 
-See `examples/data/serde_models.aic`, `examples/data/json_derive.aic` and `examples/data/json_checked_decoding.aic`.
+See `examples/data/serde_models.liy`, `examples/data/json_derive.liy` and `examples/data/json_checked_decoding.liy`.
 
 ## Date Time Formatting and Parsing (`std.time`) - DT-T5
 
@@ -159,4 +159,4 @@ Behavior:
 
 Example:
 
-- `examples/data/audit_timestamps.aic`
+- `examples/data/audit_timestamps.liy`

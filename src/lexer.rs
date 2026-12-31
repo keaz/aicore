@@ -1335,10 +1335,10 @@ mod tests {
     #[test]
     fn plain_lexing_scans_comments_without_storing_their_text() {
         let src = "// λ 🪶\n/* 雪 /* inner */ */ name /* unterminated";
-        let mut plain = super::Lexer::new(src, "test.aic");
+        let mut plain = super::Lexer::new(src, "test.liy");
         plain.run();
         assert_eq!(plain.comments.capacity(), 0);
-        let (tokens, comments, errors) = lex_with_comments(src, "test.aic");
+        let (tokens, comments, errors) = lex_with_comments(src, "test.liy");
         assert_eq!(comments.len(), 2);
         assert_eq!(errors[0].code, "E0002");
         assert_eq!(plain.tokens, tokens);
@@ -1350,7 +1350,7 @@ mod tests {
     #[test]
     fn keeps_line_comments_as_trivia_with_spans() {
         let src = "// head   \nfn main() -> Int { // brace\r\n    \"// not a comment\" /// doc\n}";
-        let (tokens, comments, diags) = lex_with_comments(src, "test.aic");
+        let (tokens, comments, diags) = lex_with_comments(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert_eq!(
             comments,
@@ -1376,14 +1376,14 @@ mod tests {
             .iter()
             .any(|t| matches!(&t.kind, TokenKind::String(s) if s == "// not a comment")));
 
-        let (plain_tokens, plain_diags) = lex(src, "test.aic");
+        let (plain_tokens, plain_diags) = lex(src, "test.liy");
         assert_eq!(plain_tokens, tokens);
         assert_eq!(plain_diags, diags);
     }
 
     #[test]
     fn comment_at_end_of_input_without_newline() {
-        let (tokens, comments, _) = lex_with_comments("fn // tail", "test.aic");
+        let (tokens, comments, _) = lex_with_comments("fn // tail", "test.liy");
         assert_eq!(comments.len(), 1);
         assert_eq!(comments[0].text, "// tail");
         assert!(matches!(
@@ -1395,7 +1395,7 @@ mod tests {
     #[test]
     fn lexes_keywords_and_symbols() {
         let src = "type Id = Int; const BASE: Int = 1; async fn main() -> Int effects { io } capabilities { io } { let mut x = await ping()?; let y = &mut x; while true { continue; } loop { break; } match x { Some(v) | None => v } for i in 0..1 { break; } }";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty());
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::KwType)));
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::KwConst)));
@@ -1429,7 +1429,7 @@ mod tests {
     #[test]
     fn lexes_size_primitive_names_as_identifiers() {
         let src = "type SI = ISize; type SU = USize; type AU = UInt;";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens
             .iter()
@@ -1445,7 +1445,7 @@ mod tests {
     #[test]
     fn lexes_strings() {
         let src = r#"let x = "hello";"#;
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty());
         assert!(tokens
             .iter()
@@ -1455,7 +1455,7 @@ mod tests {
     #[test]
     fn lexes_template_literals_with_prefixes() {
         let src = r#"let a = f"Hello, {name}! \{ok\}"; let b = $"x{y}";"#;
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens.iter().any(
             |t| matches!(&t.kind, TokenKind::Template(raw) if raw == "Hello, {name}! \\{ok\\}")
@@ -1466,7 +1466,7 @@ mod tests {
     }
     #[test]
     fn lexes_range_operators_and_at() {
-        let (tokens, diags) = lex("0..5 0..=5 x @ 1..", "test.aic");
+        let (tokens, diags) = lex("0..5 0..=5 x @ 1..", "test.liy");
         assert!(diags.is_empty(), "{diags:#?}");
         let kinds: Vec<_> = tokens.iter().map(|t| t.kind.clone()).collect();
         assert_eq!(
@@ -1490,7 +1490,7 @@ mod tests {
     fn lexes_loop_labels_apart_from_char_literals() {
         let (tokens, diags) = lex(
             "'outer: loop { break 'outer 'x'; continue 'a_1; } 'b'",
-            "test.aic",
+            "test.liy",
         );
         assert!(diags.is_empty(), "{diags:#?}");
         let kinds: Vec<_> = tokens.iter().map(|t| t.kind.clone()).collect();
@@ -1506,14 +1506,14 @@ mod tests {
             2
         );
         // A quoted word is still a malformed char literal, not a label.
-        let (_, diags) = lex("let c = 'ab';", "test.aic");
+        let (_, diags) = lex("let c = 'ab';", "test.liy");
         assert!(diags.iter().any(|d| d.code == "E0008"), "{diags:#?}");
     }
 
     #[test]
     fn lexes_raw_and_multiline_strings() {
         let src = "r\"C:\\\\dir\\n\" r#\"say \"hi\"\"# \"\"\"\n    a \"b\"\n      c\\td\n    \"\"\" \"\"\"x\"\"\"";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "{diags:#?}");
         let strings: Vec<String> = tokens
             .iter()
@@ -1532,12 +1532,12 @@ mod tests {
             ]
         );
         // `r` alone is still an identifier.
-        let (tokens, _) = lex("let r = 1;", "test.aic");
+        let (tokens, _) = lex("let r = 1;", "test.liy");
         assert!(tokens
             .iter()
             .any(|t| matches!(&t.kind, TokenKind::Ident(name) if name == "r")));
         for src in ["r\"open", "r#\"open\"", "\"\"\"open"] {
-            let (_, diags) = lex(src, "test.aic");
+            let (_, diags) = lex(src, "test.liy");
             assert!(diags.iter().any(|d| d.code == "E0006"), "{src}: {diags:#?}");
         }
     }
@@ -1546,7 +1546,7 @@ mod tests {
     fn lexes_binary_octal_literals_and_digit_separators() {
         let (tokens, diags) = lex(
             "1_000_000 0b1010_0101 0xFF_FF 0o17 0B11 1_000_i64 1_000.5_5 2_5e1_0 0b1111u8",
-            "test.aic",
+            "test.liy",
         );
         assert!(diags.is_empty(), "{diags:#?}");
         let ints: Vec<(u128, String)> = tokens
@@ -1590,7 +1590,7 @@ mod tests {
                 "invalid integer literal",
             ),
         ] {
-            let (_, diags) = lex(src, "test.aic");
+            let (_, diags) = lex(src, "test.liy");
             assert!(
                 diags
                     .iter()
@@ -1603,21 +1603,21 @@ mod tests {
     #[test]
     fn lexes_nested_block_comments_as_comments() {
         let src = "/* a /* nested */ b */ fn /* inline */ f() -> Int { 1 }";
-        let (tokens, comments, diags) = lex_with_comments(src, "test.aic");
+        let (tokens, comments, diags) = lex_with_comments(src, "test.liy");
         assert!(diags.is_empty(), "{diags:#?}");
         assert!(matches!(tokens[0].kind, TokenKind::KwFn));
         assert_eq!(
             comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
             vec!["/* a /* nested */ b */", "/* inline */"]
         );
-        let (_, diags) = lex("fn f() -> Int { 1 } /* never /* closed */", "test.aic");
+        let (_, diags) = lex("fn f() -> Int { 1 } /* never /* closed */", "test.liy");
         assert!(diags.iter().any(|d| d.code == "E0002"), "{diags:#?}");
     }
 
     #[test]
     fn lexes_char_literals_and_escapes() {
         let src = r#"let a = 'x'; let b = '\n'; let c = '\u{1F600}'; let d = '\'';"#;
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens
             .iter()
@@ -1636,7 +1636,7 @@ mod tests {
     #[test]
     fn lexes_trait_and_impl_keywords() {
         let src = "trait Order[T]; impl Order[Int];";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty());
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::KwTrait)));
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::KwImpl)));
@@ -1645,7 +1645,7 @@ mod tests {
     #[test]
     fn lexes_extern_intrinsic_and_unsafe_keywords() {
         let src = r#"extern "C" fn c_abs(x: Int) -> Int; intrinsic fn aic_math_abs_intrinsic(x: Int) -> Int; unsafe fn wrap(x: Int) -> Int { unsafe { c_abs(x) } }"#;
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty());
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::KwExtern)));
         assert!(tokens
@@ -1657,7 +1657,7 @@ mod tests {
     #[test]
     fn lexes_attribute_tokens() {
         let src = r#"#[note("text")] fn main() -> Int { 0 }"#;
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::Hash)));
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::LBracket)));
@@ -1669,7 +1669,7 @@ mod tests {
     #[test]
     fn lexes_float_literals() {
         let src = "let a = 3.125; let b = 0.5; let c = 1e10; let d = 2.5e-3;";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens
             .iter()
@@ -1688,7 +1688,7 @@ mod tests {
     #[test]
     fn lexes_typed_float_literal_suffixes() {
         let src = "let a = 1.0f32; let b = 2.5e1f64;";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens.iter().any(|t| {
             matches!(
@@ -1715,7 +1715,7 @@ mod tests {
     #[test]
     fn lexes_bitwise_and_shift_tokens_with_hex_literals() {
         let src = "let x = 0xFF & 0x0F | 0xF0 ^ 0x0A; let y = ~x; let z = x << 2; let w = z >> 1; let u = w >>> 3; x &= 1; x |= 2; x ^= 3; x <<= 1; x >>= 1; x >>>= 1;";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens
             .iter()
@@ -1742,7 +1742,7 @@ mod tests {
     #[test]
     fn lexes_typed_integer_literal_suffixes() {
         let src = "let a = 1i8; let b = 2u16; let c = 0xFFu8; let d = 3i128; let e = 4u128;";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens.iter().any(|t| {
             matches!(
@@ -1794,7 +1794,7 @@ mod tests {
     #[test]
     fn lexes_large_u128_suffix_without_overflow_diagnostic() {
         let src = "let max = 340282366920938463463374607431768211455u128;";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens.iter().any(|t| {
             matches!(
@@ -1813,7 +1813,7 @@ mod tests {
         let src = "18446744073709551615u64 9223372036854775808 9223372036854775808i64 \
                    0xFFFF_FFFF_FFFF_FFFF 1_000_000_000_000_000_000_000 \
                    340282366920938463463374607431768211455";
-        let (tokens, diags) = lex(src, "test.aic");
+        let (tokens, diags) = lex(src, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         let ints: Vec<(u128, Option<IntLiteralSuffixToken>)> = tokens
             .iter()
@@ -1841,7 +1841,7 @@ mod tests {
             "let too_big = 340282366920938463463374607431768211456u128;",
             "let too_big = 340282366920938463463374607431768211456;",
         ] {
-            let (_tokens, diags) = lex(src, "test.aic");
+            let (_tokens, diags) = lex(src, "test.liy");
             assert!(
                 diags.iter().any(|d| {
                     d.code == "E0004"
@@ -1860,7 +1860,7 @@ mod tests {
     #[test]
     fn a_wrong_string_has_one_error_with_the_text_of_the_source() {
         let messages = |source: &str| -> Vec<String> {
-            let errors = lex(source, "test.aic").1.into_iter();
+            let errors = lex(source, "test.liy").1.into_iter();
             errors
                 .map(|it| format!("{} {}", it.code, it.message))
                 .collect()
@@ -1876,7 +1876,7 @@ mod tests {
     #[test]
     fn reports_invalid_integer_suffix() {
         let src = "let a = 1i32x;";
-        let (_tokens, diags) = lex(src, "test.aic");
+        let (_tokens, diags) = lex(src, "test.liy");
         assert!(diags.iter().any(|d| {
             d.code == "E0009"
                 && d.message.contains("invalid integer literal suffix")
@@ -1887,7 +1887,7 @@ mod tests {
     #[test]
     fn reports_float_suffix_deterministically() {
         let src = "let a = 1.5u8;";
-        let (_tokens, diags) = lex(src, "test.aic");
+        let (_tokens, diags) = lex(src, "test.liy");
         assert!(diags.iter().any(|d| {
             d.code == "E0010"
                 && d.message.contains("invalid float literal suffix")

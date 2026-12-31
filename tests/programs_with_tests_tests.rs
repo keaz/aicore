@@ -11,11 +11,11 @@ use tempfile::{tempdir, TempDir};
 
 mod support;
 
-const MANIFEST: &str = "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n";
+const MANIFEST: &str = "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n";
 
 fn project(files: &[(&str, &str)]) -> TempDir {
     let project = tempdir().expect("tempdir");
-    fs::write(project.path().join("aic.toml"), MANIFEST).expect("write the manifest");
+    fs::write(project.path().join("liyana.toml"), MANIFEST).expect("write the manifest");
     fs::create_dir(project.path().join("src")).expect("make src");
     for (file, text) in files {
         fs::write(project.path().join("src").join(file), text).expect("write a file");
@@ -103,7 +103,7 @@ fn add(a: Int, b: Int) -> Int { a + b }
 #[property(iterations = 3)] fn g_property(a: Int8) { assert_eq(add(a as Int, 0), a as Int); }
 #[test] fn h_own_name() { let assert = |n: Int| -> Int { n + 1 }; assert_eq(assert(1), 2); }
 "#;
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     assert_eq!(check(project.path()), []);
     assert_eq!(build_and_run(project.path()), Ok("5\n".to_string()));
     let names = [
@@ -133,7 +133,7 @@ fn wrong_calls() {
     missing("only a test has this text");
 }
 "#;
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     let errors = check(project.path());
     let expected = [
         ("E1214", 4),
@@ -157,7 +157,7 @@ import std.io;
 fn add(a: Int, b: Int) -> Int { a + b }
 #[test] fn has_a_text() { print_str("only a test has this text"); }
 "#;
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     for artifact in ["exe", "obj", "lib"] {
         let args = ["build", ".", "--artifact", artifact, "-o", artifact];
         let output = aic(project.path(), &args);
@@ -182,7 +182,7 @@ fn add(a: Int, b: Int) -> Int { a + b }
 fn is_small(n: Int) -> () effects { panic } { assert(n < 10); }
 #[test] fn small() { is_small(3); assert(true); }
 ";
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     let errors = check(project.path());
     assert_eq!(codes(&errors), [("E1218", 4)], "{errors:?}");
     let error = build_and_run(project.path()).expect_err("no such function");
@@ -194,7 +194,7 @@ fn is_small(n: Int) -> () effects { panic } { assert(n < 10); }
 fn a_test_that_the_program_calls_is_a_function_like_the_others() {
     let called = |body: &str| {
         project(&[(
-            "main.aic",
+            "main.liy",
             &format!(
                 "module app.main;
 import std.io;
@@ -227,7 +227,7 @@ fn twice(half: Int) -> Int { match Some(half) { Some(other) => other * 2, None =
 #[test] fn half() { assert_eq(twice(2), 4); }
 #[test] fn other() { assert(true); }
 ";
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     assert_eq!(check(project.path()), []);
     assert_eq!(build_and_run(project.path()), Ok("5\n".to_string()));
 }
@@ -245,14 +245,14 @@ pub fn sum(a: Int, b: Int) -> Int { a + b }
 #[test] fn sums() { assert_eq(sum(1, 2), 3); assert(sum(1, 1) == 2); }
 ";
     let main = format!("{main}{MAIN}");
-    let first = project(&[("main.aic", &main), ("calc.aic", calc)]);
+    let first = project(&[("main.liy", &main), ("calc.liy", calc)]);
     assert_eq!(check(first.path()), []);
     assert_eq!(build_and_run(first.path()), Ok("5\n".to_string()));
     assert_eq!(run_tests(first.path()), passed(&["sums", "adds"]));
 
     // The error in one module does not stop the tests of the others.
     let calc = format!("{calc}#[test] fn wrong() {{ assert(1); }}\n");
-    let second = project(&[("main.aic", &main), ("calc.aic", &calc)]);
+    let second = project(&[("main.liy", &main), ("calc.liy", &calc)]);
     let errors = check(second.path());
     assert_eq!(codes(&errors), [("E1214", 4)], "{errors:?}");
     assert_eq!(build_and_run(second.path()), Ok("5\n".to_string()));
@@ -279,14 +279,14 @@ import std.io;
 "
         )
     };
-    let public = project(&[("main.aic", &main), ("expect.aic", &expect("pub "))]);
+    let public = project(&[("main.liy", &main), ("expect.liy", &expect("pub "))]);
     assert_eq!(check(public.path()), []);
     assert_eq!(build_and_run(public.path()), Ok("5\n".to_string()));
     assert_eq!(run_tests(public.path()), passed(&["own", "adds"]));
 
     // Another module cannot call this one.
     let main = main.replace("assert(add(1, 2), \"three\")", "assert(add(1, 2) == 3)");
-    let private = project(&[("main.aic", &main), ("expect.aic", &expect(""))]);
+    let private = project(&[("main.liy", &main), ("expect.liy", &expect(""))]);
     assert_eq!(check(private.path()), []);
     assert_eq!(run_tests(private.path()), passed(&["own", "adds"]));
 }
@@ -299,13 +299,13 @@ fn add(a: Int, b: Int) -> Int { a + b }
 fn nothing() { }
 #[test] fn wrong_arrow() Int { 3 }
 ";
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     let errors = check(project.path());
     assert_eq!(codes(&errors), [("E1006", 4), ("E1006", 5)], "{errors:?}");
 
-    let file = project.path().join("src/main.aic");
+    let file = project.path().join("src/main.liy");
     fs::write(&file, "#[test] fn a() { assert(true); }\n").expect("write main");
-    let output = aic(project.path(), &["fmt", "src/main.aic"]);
+    let output = aic(project.path(), &["fmt", "src/main.liy"]);
     assert!(output.status.success(), "{output:?}");
     let formatted = fs::read_to_string(&file).expect("read main");
     assert_eq!(formatted, "#[test]\nfn a() -> () {\n    assert(true);\n}\n");
@@ -320,7 +320,7 @@ fn add(a: Int, b: Int) -> Int { a + b }
 #[test] fn adds() { assert_eq(add(1, 2), 3); }
 #[test] fn has_a_clause() effects { io } capabilities { io } { assert(add(1, 1) == 2); }
 ";
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     let output = aic(project.path(), &["check", ".", "--warn-unused"]);
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{output:?}");
@@ -338,8 +338,8 @@ import std.io;
 fn add(a: Int, b: Int) -> Int { a + b }
 #[test] fn adds() { assert_eq(add(1, 2), 3); }
 ";
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
-    let args = ["doc", "src/main.aic", "--format", "json", "-o", "docs"];
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
+    let args = ["doc", "src/main.liy", "--format", "json", "-o", "docs"];
     let output = aic(project.path(), &args);
     assert!(output.status.success(), "{output:?}");
     let files = fs::read_dir(project.path().join("docs")).expect("read docs");
@@ -366,7 +366,7 @@ import std.io;
 fn add(a: Int, b: Int) -> Int { a + b }
 #[test] fn wrong() { assert(1); }
 ";
-    let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
+    let project = project(&[("main.liy", &format!("{source}{MAIN}"))]);
     let mut daemon = Command::new(support::liyana())
         .arg("daemon")
         .current_dir(project.path())
@@ -375,7 +375,7 @@ fn add(a: Int, b: Int) -> Int { a + b }
         .spawn()
         .expect("start the daemon");
     let request = |id: u64, method: &str, params: Value| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-    let input = "src/main.aic";
+    let input = "src/main.liy";
     let requests = [
         request(1, "check", json!({ "input": input })),
         request(2, "build", json!({ "input": input, "output": "program" })),

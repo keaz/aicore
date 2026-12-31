@@ -1990,15 +1990,15 @@ mod tests {
     fn write_package(root: &Path, name: &str, version: &str, module: &str, value: i32) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
+            root.join("liyana.toml"),
             format!(
-                "[package]\nname = \"{}\"\nversion = \"{}\"\nmain = \"src/main.aic\"\n",
+                "[package]\nname = \"{}\"\nversion = \"{}\"\nmain = \"src/main.liy\"\n",
                 name, version
             ),
         )
         .expect("write manifest");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             format!(
                 "module {}.main;\nfn value() -> Int {{ {} }}\n",
                 module, value
@@ -2047,12 +2047,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2068,10 +2068,13 @@ mod tests {
         assert_eq!(installed.audit.len(), 1);
         assert_eq!(installed.audit[0].decision, "allow");
         assert!(installed.audit[0].checksum_verified);
-        assert!(consumer.path().join("deps/http_client/aic.toml").exists());
-        assert!(consumer.path().join("aic.lock").exists());
+        assert!(consumer
+            .path()
+            .join("deps/http_client/liyana.toml")
+            .exists());
+        assert!(consumer.path().join("liyana.lock").exists());
 
-        let manifest = fs::read_to_string(consumer.path().join("aic.toml")).expect("manifest");
+        let manifest = fs::read_to_string(consumer.path().join("liyana.toml")).expect("manifest");
         assert!(
             manifest.contains("resolved_version = \"1.2.0\""),
             "manifest={manifest}"
@@ -2082,7 +2085,7 @@ mod tests {
         );
 
         let lock: crate::package_workflow::Lockfile = serde_json::from_str(
-            &fs::read_to_string(consumer.path().join("aic.lock")).expect("lock"),
+            &fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock"),
         )
         .expect("parse lock");
         let dep = lock
@@ -2174,19 +2177,19 @@ mod tests {
         let published = publish(package.path(), Some(registry.path())).expect("publish");
         let published_root = PathBuf::from(&published.registry_path);
         fs::write(
-            published_root.join("src/main.aic"),
+            published_root.join("src/main.liy"),
             "module tamper_pkg.main;\nfn value() -> Int { 999 }\n",
         )
         .expect("tamper package");
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2212,17 +2215,17 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
         fs::write(
-            consumer.path().join("aic.registry.json"),
+            consumer.path().join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -2267,12 +2270,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2314,12 +2317,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2330,7 +2333,7 @@ mod tests {
             Some(registry.path()),
         )
         .expect("install first");
-        let lock1 = fs::read_to_string(consumer.path().join("aic.lock")).expect("lock1");
+        let lock1 = fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock1");
 
         install(
             consumer.path(),
@@ -2338,7 +2341,7 @@ mod tests {
             Some(registry.path()),
         )
         .expect("install second");
-        let lock2 = fs::read_to_string(consumer.path().join("aic.lock")).expect("lock2");
+        let lock2 = fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock2");
 
         assert_eq!(lock1, lock2);
     }
@@ -2354,12 +2357,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2367,7 +2370,7 @@ mod tests {
         let token_file = consumer.path().join("private.token");
         fs::write(&token_file, "secret-token\n").expect("token file");
         fs::write(
-            consumer.path().join("aic.registry.json"),
+            consumer.path().join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -2430,18 +2433,18 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
 
         fs::write(
-            consumer.path().join("aic.registry.json"),
+            consumer.path().join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -2467,6 +2470,6 @@ mod tests {
         )
         .expect("mirror fallback install");
         assert_eq!(installed.installed.len(), 1);
-        assert!(consumer.path().join("deps/mirror_pkg/aic.toml").exists());
+        assert!(consumer.path().join("deps/mirror_pkg/liyana.toml").exists());
     }
 }

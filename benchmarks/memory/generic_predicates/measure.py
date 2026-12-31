@@ -4,7 +4,7 @@
     python3 measure.py path/to/aic results --runs 11
 
 Use a fresh results directory and the compiler's matching LIYANA_STD_ROOT. The mixed
-program is predicate.aic. The other two programs differ only in which operations
+program is predicate.liy. The other two programs differ only in which operations
 share a generic definition. Every call continues to infer its own type arguments.
 """
 
@@ -42,7 +42,7 @@ GUARDS = {
 
 def source(version: str) -> str:
     """Use a separate definition only for one ownership behavior at a time."""
-    text = (HERE / "predicate.aic").read_text(encoding="utf-8")
+    text = (HERE / "predicate.liy").read_text(encoding="utf-8")
     if version == "mixed":
         return text
     if version not in VERSIONS:
@@ -200,7 +200,7 @@ def verify_run(binary: Path, mode: str, env: dict, source_file: Path) -> None:
         # Both callbacks fail at this line, once for Packet and once for String.
         lines = source_file.read_text().splitlines()
         line = lines.index("    small[s.len()] == 0") + 1
-        errors = (f"Liyana panic at predicate.aic:{line}:5: "
+        errors = (f"Liyana panic at predicate.liy:{line}:5: "
                   "index_out_of_bounds{op:index}: index is out of bounds\n").encode() * 2
     require((done.returncode, done.stdout, done.stderr) == (0, expected(mode), errors),
             f"{binary} {mode}: {done.returncode} {done.stdout!r} {done.stderr!r}")
@@ -241,11 +241,11 @@ def check_guard(image: bytes, guard: str | None = None) -> None:
 def program(compiler: Path, folder: Path, version: str, env: dict, guards: list[str]) -> dict:
     folder.mkdir()
     if version == "fallback":
-        path = folder / "fallback.aic"
+        path = folder / "fallback.liy"
         shutil.copyfile(HERE / path.name, path)
         modes = ("fallback",)
     else:
-        path = folder / "predicate.aic"
+        path = folder / "predicate.liy"
         path.write_text(source("mixed" if version == "candidate" else version), encoding="utf-8")
         modes = MODES
     env = dict(env, LIYANA_BUILD_CACHE=str(folder / "cache"))

@@ -53,7 +53,7 @@ impl Counted {
 }
 
 fn write_program(folder: &Path, body: &str) -> PathBuf {
-    let file = folder.join("program.aic");
+    let file = folder.join("program.liy");
     let modules = "box char concurrent io map panic proc string time vec".split(' ');
     let imports = modules.map(|module| format!("import std.{module};\n"));
     let source = format!("module program;\n{}{body}\n", imports.collect::<String>());
@@ -1013,7 +1013,7 @@ fn the_example_shows_a_growth_of_each_kind() {
     let output = Command::new(support::liyana())
         .args(["run", "--count-memory", "--count-memory-output"])
         .arg(&path)
-        .arg("examples/core/vector_growth.aic")
+        .arg("examples/core/vector_growth.liy")
         .output()
         .expect("run aic");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "42");
@@ -1167,7 +1167,7 @@ fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
     let build = Command::new(support::liyana())
         .args([
             "build",
-            "benchmarks/memory/candidates/drains.aic",
+            "benchmarks/memory/candidates/drains.liy",
             "--release",
             "--count-memory",
             "-o",
@@ -1288,7 +1288,7 @@ fn a_panic_has_counts_of_its_own() {
     let mut places = caught.report["places"].as_array().expect("places").iter();
     let catch = places.find(|at| at["place"]["module"] == "std.panic");
     let catch = catch.expect("a place in `std.panic`");
-    assert_eq!(catch["place"]["file"], "std/panic.aic");
+    assert_eq!(catch["place"]["file"], "std/panic.liy");
     assert_eq!(catch["counts"]["allocate"]["count"], 2);
     assert_eq!(
         shown(&caught.report["counts_while_unwinding"]),
@@ -1353,7 +1353,7 @@ copy.count=1 detach.count=1 release.local=1 | \n\
             .filter(|at| at["place"]["module"] == "program");
         let lines = own.map(|at| {
             let place = &at["place"];
-            assert_eq!(place["file"], "program.aic");
+            assert_eq!(place["file"], "program.liy");
             // The lines of the program, without those of the imports.
             let line = place["line"].as_u64().expect("a line") - 11;
             let function = place["function"].as_str().expect("a function");
@@ -1377,17 +1377,17 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
                 fn main() -> Int { twice(\"a\").len() - 2 }\n";
     let files = [
         (
-            "app/aic.toml",
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n\
+            "app/liyana.toml",
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n\
              [dependencies]\nutil = { path = \"../cache/files\" }\n",
         ),
-        ("app/src/main.aic", main),
+        ("app/src/main.liy", main),
         (
-            "cache/files/aic.toml",
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            "cache/files/liyana.toml",
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         ),
         (
-            "cache/files/src/main.aic",
+            "cache/files/src/main.liy",
             "module util.main;\nimport std.string;\n\n\
              pub fn twice(text: String) -> String { text + text }\n",
         ),
@@ -1410,7 +1410,7 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
     let places = report["places"].as_array().expect("places");
     let files = places.iter().map(|at| at["place"]["file"].as_str());
     let files = files.collect::<std::collections::BTreeSet<_>>();
-    assert!(files.contains(&Some("util/src/main.aic")), "{files:?}");
+    assert!(files.contains(&Some("util/src/main.liy")), "{files:?}");
     let mut names = files.iter().map(|file| file.expect("a file"));
     assert!(names.all(|name| !name.starts_with('/')), "{files:?}");
 }

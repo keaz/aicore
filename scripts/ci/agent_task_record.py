@@ -91,7 +91,7 @@ def hash_of(data: bytes) -> str:
 
 
 def hash_of_files(root: Path, files: Iterable[Path]) -> str:
-    """One hash for the names and the contents of the files. Files such as `._io.aic`,
+    """One hash for the names and the contents of the files. Files such as `._io.liy`,
     which macOS adds on some drives, do not count."""
     lines = [
         f"{hash_of(file.read_bytes())}  {file.relative_to(root).as_posix()}\n"

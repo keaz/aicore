@@ -989,30 +989,30 @@ mod tests {
     fn checkpoint_file_collection_skips_internal_state_and_sorts_paths() {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src/nested")).expect("mkdir src/nested");
-        fs::create_dir_all(project.path().join(".aic-cache/tmp")).expect("mkdir cache");
-        fs::create_dir_all(project.path().join(".aic-checkpoints/ckpt-0001")).expect("mkdir cp");
+        fs::create_dir_all(project.path().join(".liyana-cache/tmp")).expect("mkdir cache");
+        fs::create_dir_all(project.path().join(".liyana-checkpoints/ckpt-0001")).expect("mkdir cp");
         fs::write(
-            project.path().join("aic.toml"),
+            project.path().join("liyana.toml"),
             "[package]\nname=\"demo\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             "fn main() -> Int { 0 }\n",
         )
-        .expect("write src/main.aic");
+        .expect("write src/main.liy");
         fs::write(
-            project.path().join("src/nested/lib.aic"),
+            project.path().join("src/nested/lib.liy"),
             "fn lib() -> Int { 1 }\n",
         )
-        .expect("write src/nested/lib.aic");
-        fs::write(project.path().join(".aic-cache/tmp/ignored.aic"), "bad")
+        .expect("write src/nested/lib.liy");
+        fs::write(project.path().join(".liyana-cache/tmp/ignored.liy"), "bad")
             .expect("write ignored file");
 
         let files = collect_checkpointable_paths(project.path()).expect("collect paths");
         assert_eq!(
             files,
-            vec!["aic.toml", "src/main.aic", "src/nested/lib.aic"]
+            vec!["liyana.toml", "src/main.liy", "src/nested/lib.liy"]
         );
     }
 
@@ -1063,28 +1063,28 @@ mod tests {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src")).expect("mkdir src");
         fs::write(
-            project.path().join("aic.toml"),
-            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n",
+            project.path().join("liyana.toml"),
+            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            project.path().join("aic.lock"),
+            project.path().join("liyana.lock"),
             "{\n  \"schema_version\": 2\n}\n",
         )
-        .expect("write aic.lock");
+        .expect("write liyana.lock");
         let initial = concat!(
             "module demo.checkpoint;\n",
             "fn main() -> Int {\n",
             "    0\n",
             "}\n",
         );
-        fs::write(project.path().join("src/main.aic"), initial).expect("write initial source");
+        fs::write(project.path().join("src/main.liy"), initial).expect("write initial source");
 
         let created = create_checkpoint(project.path()).expect("create checkpoint");
         assert_eq!(created.checkpoint.id, "ckpt-0001");
 
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             concat!(
                 "module demo.checkpoint;\n",
                 "fn helper() -> Int {\n",
@@ -1097,7 +1097,7 @@ mod tests {
         )
         .expect("rewrite source");
         fs::write(
-            project.path().join("aic.lock"),
+            project.path().join("liyana.lock"),
             "{\n  \"schema_version\": 3\n}\n",
         )
         .expect("rewrite lockfile");
@@ -1111,11 +1111,11 @@ mod tests {
         let restored = restore_checkpoint(project.path(), "ckpt-0001").expect("restore");
         assert_eq!(restored.restored_files, 3);
         assert_eq!(
-            fs::read_to_string(project.path().join("src/main.aic")).expect("read restored source"),
+            fs::read_to_string(project.path().join("src/main.liy")).expect("read restored source"),
             initial
         );
         assert_eq!(
-            fs::read_to_string(project.path().join("aic.lock")).expect("read restored lockfile"),
+            fs::read_to_string(project.path().join("liyana.lock")).expect("read restored lockfile"),
             "{\n  \"schema_version\": 2\n}\n"
         );
     }
@@ -1125,12 +1125,12 @@ mod tests {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src")).expect("mkdir src");
         fs::write(
-            project.path().join("aic.toml"),
-            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n",
+            project.path().join("liyana.toml"),
+            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             "module demo;\nfn main() -> Int { 0 }\n",
         )
         .expect("write source");

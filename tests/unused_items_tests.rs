@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 mod support;
 
-const MANIFEST: &str = "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n";
+const MANIFEST: &str = "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n";
 
 fn folder(files: &[(&str, &str)]) -> TempDir {
     let dir = tempfile::tempdir().expect("folder");
@@ -57,7 +57,7 @@ fn unused(dir: &Path, input: &str) -> Vec<String> {
 fn unused_in_program(files: &[(&str, &str)]) -> Vec<String> {
     let dir = folder(files);
     let found = unused(dir.path(), ".");
-    assert_eq!(unused(dir.path(), "src/main.aic"), found);
+    assert_eq!(unused(dir.path(), "src/main.liy"), found);
     found
 }
 
@@ -90,25 +90,25 @@ fn dead() -> Int { util.make().last() }
 fn main() -> Int { util.make().next() }
 ";
     let found = unused_in_program(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", main),
-        ("src/util.aic", util),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", main),
+        ("src/util.liy", util),
     ]);
     assert_eq!(
         found,
         [
-            "main.aic: constant app.main.LIMIT",
-            "main.aic: function app.main.dead",
-            "util.aic: import std.io",
-            "util.aic: constant app.util.LIMIT",
-            "util.aic: type app.util.Count",
-            "util.aic: struct app.util.Room",
-            "util.aic: enum app.util.Mode",
-            "util.aic: trait app.util.Wide",
-            "util.aic: method app.util.Id.last",
-            "util.aic: method app.util.Id.hidden",
-            "util.aic: function app.util.dead",
-            "util.aic: function app.util.open_but_dead",
+            "main.liy: constant app.main.LIMIT",
+            "main.liy: function app.main.dead",
+            "util.liy: import std.io",
+            "util.liy: constant app.util.LIMIT",
+            "util.liy: type app.util.Count",
+            "util.liy: struct app.util.Room",
+            "util.liy: enum app.util.Mode",
+            "util.liy: trait app.util.Wide",
+            "util.liy: method app.util.Id.last",
+            "util.liy: method app.util.Id.hidden",
+            "util.liy: function app.util.dead",
+            "util.liy: function app.util.open_but_dead",
         ]
     );
 }
@@ -127,29 +127,29 @@ fn dead() -> Int { 1 }
 pub fn offered() -> Int { 1 }
 ";
     let expected = [
-        "util.aic: method app.util.Id.hidden",
-        "util.aic: struct app.util.Room",
-        "util.aic: function app.util.inside",
-        "util.aic: function app.util.dead",
+        "util.liy: method app.util.Id.hidden",
+        "util.liy: struct app.util.Room",
+        "util.liy: function app.util.inside",
+        "util.liy: function app.util.dead",
     ];
-    let library = folder(&[("aic.toml", MANIFEST), ("src/util.aic", util)]);
+    let library = folder(&[("liyana.toml", MANIFEST), ("src/util.liy", util)]);
     assert_eq!(unused(library.path(), "."), expected);
-    assert_eq!(unused(library.path(), "src/util.aic"), expected);
+    assert_eq!(unused(library.path(), "src/util.liy"), expected);
 
-    // Without `aic.toml`, other files next to these can use what is not private.
+    // Without `liyana.toml`, other files next to these can use what is not private.
     let files = folder(&[
         (
-            "main.aic",
+            "main.liy",
             "module app.main;\nimport util;\nfn main() -> Int { util.offered() }\n",
         ),
-        ("util.aic", &util.replace("app.util", "util")),
+        ("util.liy", &util.replace("app.util", "util")),
     ]);
     assert_eq!(
-        unused(files.path(), "main.aic"),
+        unused(files.path(), "main.liy"),
         [
-            "util.aic: method util.Id.hidden",
-            "util.aic: struct util.Room",
-            "util.aic: function util.dead",
+            "util.liy: method util.Id.hidden",
+            "util.liy: struct util.Room",
+            "util.liy: function util.dead",
         ]
     );
 }
@@ -171,53 +171,53 @@ fn checked() -> Int { 1 }
     let by_test =
         format!("module app.uses;\n{user}#[test] fn t() -> () {{ assert(uses() == 5); }}\n");
     let by_program = format!("module app.second;\n{user}fn main() -> Int {{ uses() }}\n");
-    let import = "main.aic: import app.util";
+    let import = "main.liy: import app.util";
     for (name, text) in [
-        ("tests/uses.aic", &by_test),
-        ("src/second.aic", &by_program),
+        ("tests/uses.liy", &by_test),
+        ("src/second.liy", &by_program),
     ] {
         let dir = folder(&[
-            ("aic.toml", MANIFEST),
-            ("src/main.aic", main),
-            ("src/util.aic", util),
+            ("liyana.toml", MANIFEST),
+            ("src/main.liy", main),
+            ("src/util.liy", util),
             (name, text),
         ]);
         assert_eq!(unused(dir.path(), "."), [import], "{name}");
-        assert_eq!(unused(dir.path(), "src/main.aic"), [import], "{name}");
+        assert_eq!(unused(dir.path(), "src/main.liy"), [import], "{name}");
         assert_eq!(unused(dir.path(), name), [""; 0], "{name}");
 
         // A file with an error can use everything that it names.
         write(dir.path(), name, &format!("{text}fn broken( -> {{\n"));
-        assert_eq!(unused(dir.path(), "src/main.aic"), [import], "{name}");
+        assert_eq!(unused(dir.path(), "src/main.liy"), [import], "{name}");
         fs::remove_file(dir.path().join(name)).expect("remove");
         let unused_now = [
             import,
-            "util.aic: constant app.util.LIMIT",
-            "util.aic: struct app.util.Id",
-            "util.aic: function app.util.make",
-            "util.aic: function app.util.helper",
+            "util.liy: constant app.util.LIMIT",
+            "util.liy: struct app.util.Id",
+            "util.liy: function app.util.make",
+            "util.liy: function app.util.helper",
         ];
         assert_eq!(unused(dir.path(), "."), unused_now, "{name}");
     }
 
     let workspace = folder(&[
         (
-            "aic.workspace.toml",
+            "liyana.workspace.toml",
             "[workspace]\nmembers = [\"app\", \"user\"]\n",
         ),
-        ("app/aic.toml", MANIFEST),
-        ("app/src/main.aic", main),
-        ("app/src/util.aic", util),
+        ("app/liyana.toml", MANIFEST),
+        ("app/src/main.liy", main),
+        ("app/src/util.liy", util),
         (
-            "user/aic.toml",
-            "[package]\nname = \"user\"\nmain = \"src/main.aic\"\n\n[dependencies]\napp = { path = \"../app\" }\n",
+            "user/liyana.toml",
+            "[package]\nname = \"user\"\nmain = \"src/main.liy\"\n\n[dependencies]\napp = { path = \"../app\" }\n",
         ),
         (
-            "user/src/main.aic",
+            "user/src/main.liy",
             &format!("module user.main;\n{user}fn main() -> Int {{ uses() }}\n"),
         ),
     ]);
-    for input in [".", "app", "app/src/main.aic"] {
+    for input in [".", "app", "app/src/main.liy"] {
         assert_eq!(unused(workspace.path(), input), [import], "{input}");
     }
     // A package says nothing about the ones that it depends on.
@@ -287,11 +287,11 @@ import app.kinds;
 fn main() -> Int { kinds.run(kinds.Shape::Empty) }
 ";
     let found = unused_in_program(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", main),
-        ("src/kinds.aic", kinds),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", main),
+        ("src/kinds.liy", kinds),
     ]);
-    assert_eq!(found, ["kinds.aic: import std.io"]);
+    assert_eq!(found, ["kinds.liy: import std.io"]);
 }
 
 /// The fix changes the file of the import, and the package still has no error.
@@ -308,14 +308,14 @@ import app.util;
 fn main() -> Int { util.count() + [3][0] }
 ";
     let dir = folder(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", main),
-        ("src/util.aic", util),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", main),
+        ("src/util.liy", util),
     ]);
     let output = aic(dir.path(), &["diag", "apply-fixes", ".", "--warn-unused"]);
     assert!(output.status.success(), "{output:?}");
     let read = |name: &str| fs::read_to_string(dir.path().join(name)).expect("read");
-    assert_eq!(read("src/main.aic"), main);
-    assert_eq!(read("src/util.aic"), util.replace("import std.io;\n", ""));
+    assert_eq!(read("src/main.liy"), main);
+    assert_eq!(read("src/util.liy"), util.replace("import std.io;\n", ""));
     assert_eq!(unused(dir.path(), "."), [""; 0]);
 }

@@ -25,4 +25,4 @@ The package has no code in the compiler or the runtime. These general parts are 
 - The last copy of a `Sender` closes the channel. So the task ends when nobody can send a request any more, and a program needs no close call.
 - Effect variables (`[T, effect E]`), so that the functions that make and end a connection can have effects of their own.
 
-[`examples/io/tasks_end_by_themselves.aic`](../../examples/io/tasks_end_by_themselves.aic) has a small service of this kind, and [`examples/io/channel_slot_reuse.aic`](../../examples/io/channel_slot_reuse.aic) asks a task 1,000 times.
+[`examples/io/tasks_end_by_themselves.liy`](../../examples/io/tasks_end_by_themselves.liy) has a small service of this kind, and [`examples/io/channel_slot_reuse.liy`](../../examples/io/channel_slot_reuse.liy) asks a task 1,000 times.

@@ -36,8 +36,8 @@ Everything other than whitespace that the programmer wrote is kept:
 ## Usage
 
 ```bash
-liyana fmt src/main.aic
-liyana fmt src/main.aic --check
+liyana fmt src/main.liy
+liyana fmt src/main.liy --check
 liyana fmt .                       # each file of the project
 liyana fmt . --check
 ```
@@ -196,5 +196,5 @@ cargo test --locked --test formatter_tests
 cargo test --locked --test golden_tests
 ```
 
-`tests/formatter_tests.rs` formats every checked-in `.aic` file that parses and fails
+`tests/formatter_tests.rs` formats every checked-in `.liy` file that parses and fails
 if a comment changes, the safety check trips, or a second run changes the output.

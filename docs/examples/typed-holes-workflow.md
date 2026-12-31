@@ -4,12 +4,12 @@ Use typed holes (`_`) while iterating on function signatures and local annotatio
 
 Example source:
 
-- `examples/e7/typed_holes.aic`
+- `examples/e7/typed_holes.liy`
 
 Inspect inferred hole types:
 
 ```bash
-liyana check examples/e7/typed_holes.aic --show-holes
+liyana check examples/e7/typed_holes.liy --show-holes
 ```
 
 Output shape:

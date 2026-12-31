@@ -13,9 +13,9 @@ This file has the text of each GitHub issue that is necessary to make the compil
 | Rust compiler, all of `src/` | 299,840 lines, of them 1,176 unit tests | `find src -name '*.rs' \| xargs cat \| wc -l` |
 | Largest parts | code generation 70,588, type check 42,061, contracts 28,850, ownership 18,769, parser 15,548, cost 8,897 | the same, for each folder |
 | C runtime (stays in C) | 34,376 lines | `find src -name '*.c' -o -name '*.h'` |
-| Frozen compiler | 44,132 lines, 5 commands | `find compiler -name '*.aic'` |
+| Frozen compiler | 44,132 lines, 5 commands | `find compiler -name '*.liy'` |
 | Commands of `liyana` | 45 | `enum` of commands in `src/main.rs` |
-| AICore files in the repository | 865 | `git ls-files '*.aic'` |
+| AICore files in the repository | 865 | `git ls-files '*.liy'` |
 | Test files in `tests/` | 129 files, 2,741 tests. 72 files call the Rust library, 57 only start the program | `grep -l "aicore::" tests/*.rs` |
 | Things to be ready first (`port-decision.md`) | all closed: #558, #562, #565, #567, #568, #573, #574 | `gh issue view` |
 | Version 1.0 | not tagged. The newest tag is `v0.1.0` | `git tag` |
@@ -106,12 +106,12 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - The test helpers in `tests/support/` and the unit test helpers in `src/` write each source that they compile into a folder, when `AIC_RECORD_CORPUS=<folder>` is set. One entry is a file or a folder of a package, with the command line of the test.
 - `make port-corpus` runs the tests with the variable, removes duplicates by checksum, and writes `tests/port/corpus/` and `tests/port/corpus.json`. Each entry has an identifier, its origin (file and test name), its kind (file, package, workspace) and the commands that the test used.
-- All tracked `.aic` files are entries too, with their package when they have one.
+- All tracked source files are entries too, with their package when they have one.
 - A check in `make ci` fails when a test compiles a source that is not in the corpus.
 
 **Acceptance criteria.**
 
-- [ ] `tests/port/corpus.json` has an entry for each tracked `.aic` file and for each source that a Rust test compiles. The issue names both counts.
+- [ ] `tests/port/corpus.json` has an entry for each tracked source file and for each source that a Rust test compiles. The issue names both counts.
 - [ ] Two runs of `make port-corpus` on two computers give the same bytes.
 - [ ] A new test with a new wrong program makes `make ci` fail until the corpus is updated. A test proves it.
 - [ ] The corpus has no absolute path, no time and no name of a user.
@@ -353,7 +353,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Problem.** Rust source: `src/package_loader.rs`, `src/project.rs`, `src/project_root.rs`, `src/resolver.rs`, `src/std_policy.rs`, `src/std_names.rs`, `src/type_names.rs` and the parts of `src/driver.rs` that load a program (about 7,700 lines). Without them, the candidate can read only one file.
 
-**Scope.** Find the root of a project, read `aic.toml` and `aic.lock`, load the packages of a program from folders and from the cache of git packages (the fetch is SELF-T28), load `std`, resolve imports and names, apply the visibility rules and the rules of `std_policy`. The command `liyanac check` with the diagnostics of these parts, and the form "resolved modules and names" of SELF-T4.
+**Scope.** Find the root of a project, read `liyana.toml` and `liyana.lock`, load the packages of a program from folders and from the cache of git packages (the fetch is SELF-T28), load `std`, resolve imports and names, apply the visibility rules and the rules of `std_policy`. The command `liyanac check` with the diagnostics of these parts, and the form "resolved modules and names" of SELF-T4.
 
 **Acceptance criteria.**
 
@@ -575,7 +575,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Acceptance criteria.**
 
-- [ ] `aic.lock` from the candidate has the same bytes as from the reference, for each package of `scripts/ci/packages.txt`.
+- [ ] `liyana.lock` from the candidate has the same bytes as from the reference, for each package of `scripts/ci/packages.txt`.
 - [ ] `make packages-check` passes with the candidate.
 - [ ] `tests/check_package_tests.rs` and the package tests of `tests/e7_*` pass with the candidate.
 - [ ] An address of a repository cannot start another command. The test of the reference runs with the candidate.

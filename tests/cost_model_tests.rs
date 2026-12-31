@@ -645,7 +645,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
             .filter(|event| calls.contains(&format!("@{}(", event.callee).as_str()))
             .count();
         assert!(
-            in_text > 0 || case.ends_with("panics.aic"),
+            in_text > 0 || case.ends_with("panics.liy"),
             "{}",
             case.display()
         );
@@ -657,7 +657,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
 fn text_that_grows_is_allocated_and_copied_without_a_share() {
     let runtime = cost::runtime();
     let traced = trace_of(
-        &Path::new(CASES).join("growing_text.aic"),
+        &Path::new(CASES).join("growing_text.liy"),
         ArtifactKind::Exe,
         runtime,
     );
@@ -692,7 +692,7 @@ fn text_that_grows_is_allocated_and_copied_without_a_share() {
 fn a_panic_is_not_counted_but_its_text_is() {
     let runtime = cost::runtime();
     let traced = trace_of(
-        &Path::new(CASES).join("panics.aic"),
+        &Path::new(CASES).join("panics.liy"),
         ArtifactKind::Exe,
         runtime,
     );
@@ -705,7 +705,7 @@ fn a_panic_is_not_counted_but_its_text_is() {
 #[test]
 fn a_function_of_a_library_releases_what_a_function_of_a_program_borrows() {
     let runtime = cost::runtime();
-    let case = Path::new(CASES).join("repeated_read.aic");
+    let case = Path::new(CASES).join("repeated_read.liy");
     let in_program = trace_of(&case, ArtifactKind::Exe, runtime).costs_of("total");
     let in_library = trace_of(&case, ArtifactKind::Obj, runtime).costs_of("total");
     assert_eq!(in_program, Costs::default());

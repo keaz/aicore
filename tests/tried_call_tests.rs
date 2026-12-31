@@ -7,13 +7,13 @@ use tempfile::tempdir;
 
 mod support;
 
-/// The code and the output of `liyana` with `args` and the file `main.aic` with `source`.
+/// The code and the output of `liyana` with `args` and the file `main.liy` with `source`.
 fn aic(args: &[&str], source: &str) -> (Option<i32>, String) {
     let dir = tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("main.aic"), source).expect("write source");
+    std::fs::write(dir.path().join("main.liy"), source).expect("write source");
     let output = Command::new(support::liyana())
         .args(args)
-        .arg("main.aic")
+        .arg("main.liy")
         .current_dir(dir.path())
         .output()
         .expect("run aic");
@@ -229,12 +229,12 @@ fn main() -> Int effects { io } capabilities { io } { print_int(average(4, 2)); 
     assert_eq!(code, Some(0), "{text}");
     for part in [
         "panics: 2 functions ran, 3 did not",
-        "main.aic:2: 'average' stops in",
+        "main.liy:2: 'average' stops in",
         "calls, for `total = 0` and `count = 0`: it divides by zero",
-        "main.aic:3: 'flip' stops in none of 2 calls",
-        "main.aic:4: 'endless' did not run: the calls need too many steps",
-        "main.aic:5: 'first' did not run: it has type parameters",
-        "main.aic:6: 'main' did not run: it has effects: `io`",
+        "main.liy:3: 'flip' stops in none of 2 calls",
+        "main.liy:4: 'endless' did not run: the calls need too many steps",
+        "main.liy:5: 'first' did not run: it has type parameters",
+        "main.liy:6: 'main' did not run: it has effects: `io`",
         "can still stop for other arguments",
     ] {
         assert!(text.contains(part), "{part}\n{text}");
@@ -258,7 +258,7 @@ fn main() -> Int effects { io } capabilities { io } { print_int(average(4, 2)); 
 #[test]
 fn two_checks_have_the_same_output() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, REVERSED).expect("write source");
     let run = || {
         let mut check = Command::new(support::liyana());

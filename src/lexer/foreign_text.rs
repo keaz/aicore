@@ -252,7 +252,7 @@ mod tests {
             ("`{a} ${b}`", "f\"\\{a\\} {b}\"", Guess),
         ] {
             let source = format!("let a = {source};");
-            let (tokens, errors) = lex(&source, "test.aic");
+            let (tokens, errors) = lex(&source, "test.liy");
             let [error] = &errors[..] else {
                 panic!("{source}: {errors:#?}");
             };
@@ -263,7 +263,7 @@ mod tests {
             assert_eq!(fix.confidence, confidence, "{source}");
             let place = (fix.start, fix.end);
             assert_eq!(place, (Some(8), Some(source.len() - 1)), "{source}");
-            let with_fix = lex(&format!("let a = {fixed};"), "test.aic").0;
+            let with_fix = lex(&format!("let a = {fixed};"), "test.liy").0;
             let kinds = |tokens: &[super::super::Token]| -> Vec<TokenKind> {
                 tokens.iter().map(|it| it.kind.clone()).collect()
             };
@@ -279,7 +279,7 @@ mod tests {
             "'a : for x in v { continue 'a; }",
             "fn f<'a, 'b: 'a, T>(x: &'a T, y: &'b mut T) -> R<'a> { 'x' }",
         ] {
-            let (_, errors) = lex(source, "test.aic");
+            let (_, errors) = lex(source, "test.liy");
             assert!(errors.is_empty(), "{source}: {errors:#?}");
         }
         for (source, code) in [
@@ -287,7 +287,7 @@ mod tests {
             ("a `` b", "E0001"),
             ("`a\nb`", "E0001"),
         ] {
-            let (_, errors) = lex(source, "test.aic");
+            let (_, errors) = lex(source, "test.liy");
             assert_eq!(errors[0].code, code, "{source}");
             assert!(errors[0].suggested_fixes.is_empty(), "{source}");
         }

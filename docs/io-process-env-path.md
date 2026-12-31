@@ -178,6 +178,6 @@ LLVM/runtime entrypoints used by codegen:
 
 ## Example
 
-- `examples/io/run_program.aic`: arguments from outside, errors, options and pipes
-- `examples/io/subprocess_pipeline.aic`
-- `examples/io/process_pipeline.aic`: the functions with the shell
+- `examples/io/run_program.liy`: arguments from outside, errors, options and pipes
+- `examples/io/subprocess_pipeline.liy`
+- `examples/io/process_pipeline.liy`: the functions with the shell

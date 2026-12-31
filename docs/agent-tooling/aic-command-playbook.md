@@ -106,7 +106,7 @@ Reasoning metadata notes:
 | `liyana diag [input] --json` | Diagnostics stream without full check wrapper | Diagnostics JSON |
 | `liyana diag apply-fixes [input] --dry-run --json` | Planning safe automated edits | Planned edit JSON |
 | `liyana explain <code> [--json]` | Translating error codes into fix intent | Text/JSON explanation |
-| `liyana fmt [file or folder] [--check]` | Deterministic formatting gate; keeps comments, typed holes, and literal spellings; lines of at most 100 characters; a folder means each `.aic` file below it ([guide](commands/aic-fmt.md)) | Exit code + file rewrite/check |
+| `liyana fmt [file or folder] [--check]` | Deterministic formatting gate; keeps comments, typed holes, and literal spellings; lines of at most 100 characters; a folder means each `.liy` file below it ([guide](commands/aic-fmt.md)) | Exit code + file rewrite/check |
 | `liyana ir [input] --emit json|text` | Inspecting canonical frontend IR | IR JSON/text |
 | `liyana impact <function> [input]` | Blast-radius estimation for refactors | JSON impact report |
 | `liyana suggest-effects <input>` | Inferring missing effects/capabilities | JSON suggestions |

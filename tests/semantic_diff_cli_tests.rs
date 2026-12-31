@@ -22,8 +22,8 @@ fn run_aic(args: &[&str]) -> std::process::Output {
 #[test]
 fn semantic_diff_cli_emits_json_changes_and_summary() {
     let dir = tempdir().expect("tempdir");
-    let old_file = dir.path().join("old.aic");
-    let new_file = dir.path().join("new.aic");
+    let old_file = dir.path().join("old.liy");
+    let new_file = dir.path().join("new.liy");
 
     fs::write(
         &old_file,
@@ -62,8 +62,8 @@ fn semantic_diff_cli_compares_the_two_versions_of_the_example() {
     let output = run_aic(&[
         "diff",
         "--semantic",
-        "examples/e7/semantic_diff_v1.aic",
-        "examples/e7/semantic_diff_v2.aic",
+        "examples/e7/semantic_diff_v1.liy",
+        "examples/e7/semantic_diff_v2.liy",
     ]);
     assert_eq!(output.status.code(), Some(0));
     let payload: Value = serde_json::from_slice(&output.stdout).expect("parse JSON");
@@ -104,8 +104,8 @@ fn semantic_diff_cli_compares_the_two_versions_of_the_example() {
 #[test]
 fn semantic_diff_cli_fail_on_breaking_returns_non_zero() {
     let dir = tempdir().expect("tempdir");
-    let old_file = dir.path().join("old.aic");
-    let new_file = dir.path().join("new.aic");
+    let old_file = dir.path().join("old.liy");
+    let new_file = dir.path().join("new.liy");
 
     fs::write(&old_file, "module demo.main;\nfn f(x: Int) -> Int { x }\n").expect("write old file");
     fs::write(
@@ -147,29 +147,29 @@ fn semantic_diff_cli_reports_cross_module_changes() {
     fs::create_dir_all(new_root.join("demo")).expect("mkdir new demo");
 
     fs::write(
-        old_root.join("main.aic"),
+        old_root.join("main.liy"),
         "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n",
     )
     .expect("write old main");
     fs::write(
-        new_root.join("main.aic"),
+        new_root.join("main.liy"),
         "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n",
     )
     .expect("write new main");
 
     fs::write(
-        old_root.join("demo/util.aic"),
+        old_root.join("demo/util.liy"),
         "module demo.util;\nfn helper() -> Int effects { io } { 1 }\n",
     )
     .expect("write old util");
     fs::write(
-        new_root.join("demo/util.aic"),
+        new_root.join("demo/util.liy"),
         "module demo.util;\nfn helper() -> Int effects { io, fs } { 1 }\n",
     )
     .expect("write new util");
 
-    let old_main = old_root.join("main.aic").to_string_lossy().to_string();
-    let new_main = new_root.join("main.aic").to_string_lossy().to_string();
+    let old_main = old_root.join("main.liy").to_string_lossy().to_string();
+    let new_main = new_root.join("main.liy").to_string_lossy().to_string();
     let output = run_aic(&["diff", "--semantic", &old_main, &new_main]);
     assert_eq!(
         output.status.code(),
@@ -200,7 +200,7 @@ fn a_function_method_or_trait_that_fewer_modules_can_use_is_breaking() {
         path.to_string_lossy().to_string()
     };
     let changes = |module: &str, old: &str, new: &str| -> Vec<(String, String, bool)> {
-        let (old, new) = (file("old.aic", module, old), file("new.aic", module, new));
+        let (old, new) = (file("old.liy", module, old), file("new.liy", module, new));
         let output = run_aic(&["diff", "--semantic", &old, &new]);
         let payload: Value = serde_json::from_slice(&output.stdout).expect("parse JSON");
         let changes = payload["changes"].as_array().expect("changes").iter();
@@ -230,7 +230,7 @@ fn a_function_method_or_trait_that_fewer_modules_can_use_is_breaking() {
 /// The changes between two versions of the module `demo.main`.
 fn changes_between(old: &str, new: &str) -> Vec<Value> {
     let dir = tempdir().expect("tempdir");
-    let [old, new] = [("old.aic", old), ("new.aic", new)].map(|(name, body)| {
+    let [old, new] = [("old.liy", old), ("new.liy", new)].map(|(name, body)| {
         let file = dir.path().join(name);
         let source = format!(
             "module demo.main;\nimport std.concurrent;\nimport std.io;\nimport std.map;\nimport std.vec;\n{body}"

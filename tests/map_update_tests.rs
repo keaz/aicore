@@ -51,7 +51,7 @@ fn aic(args: &[&str], parts: &str, file: &Path) -> Output {
 
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
     for (option, parts) in [("--check-leaks", "1"), ("--release", "1"), ("-O0", "16")] {
         let output = aic(&["run", option], parts, &file);
@@ -476,7 +476,7 @@ fn a_list_in_a_map_changes_without_a_copy() {
     );
     let allocations = |source: &str| {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         std::fs::write(&file, source).expect("write source");
         let shares = aic(&["check", "--report-shares"], "1", &file);
         let shares = String::from_utf8_lossy(&shares.stdout).into_owned();

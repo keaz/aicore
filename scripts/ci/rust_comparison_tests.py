@@ -68,7 +68,7 @@ class Comparison(unittest.TestCase):
         self.programs.mkdir(parents=True)
         (self.crate / "src/bin").mkdir(parents=True)
         (self.root / "std").mkdir()
-        (self.root / "std/vec.aic").write_text("module std.vec;", encoding="utf-8")
+        (self.root / "std/vec.liy").write_text("module std.vec;", encoding="utf-8")
         for name in ("Cargo.toml", "Cargo.lock"):
             (self.crate / name).write_text(name, encoding="utf-8")
         for name, output in (("one", "11"), ("two", "22"), ("empty", "")):
@@ -104,14 +104,14 @@ class Comparison(unittest.TestCase):
         self.set(module, "drop_inherited_peaks", lambda runs, own_peak: None)
 
     def pair(self, name: str, aic: str, rust: str | None = None):
-        (self.programs / f"{name}.aic").write_text(aic, encoding="utf-8")
+        (self.programs / f"{name}.liy").write_text(aic, encoding="utf-8")
         (self.crate / f"src/bin/{name}.rs").write_text(aic if rust is None else rust, encoding="utf-8")
 
     def original_set(self):
         """A set `old` with a pair `one` of its own. It prints the same as the other `one`."""
         folder = self.comparison / "old"
         folder.mkdir()
-        for file in ("one.aic", "one.rs"):
+        for file in ("one.liy", "one.rs"):
             (folder / file).write_text(speed.program("11") + "# old\n", encoding="utf-8")
         found = hashlib.sha256((folder / "one.rs").read_bytes()).hexdigest()
         case = {**self.manifest["cases"]["one"], "folder": str(folder), "origin": "original"}
@@ -613,7 +613,7 @@ class Comparison(unittest.TestCase):
         folder, case = self.original_set()
         case.update(work={"items": 2000}, output="1999\n")
         arguments = ("check-work", "--set", "old", "--aic", self.aic, "--std", self.root / "std")
-        for file in ("one.aic", "one.rs"):
+        for file in ("one.liy", "one.rs"):
             (folder / file).write_text("#!/bin/sh\n# 2000\necho 1999\n", encoding="utf-8")
         found = hashlib.sha256((folder / "one.rs").read_bytes()).hexdigest()
         case["sha256"] = {"aic": found, "rust": found}
@@ -629,7 +629,7 @@ class Comparison(unittest.TestCase):
         case["also"] = {"items": {"1998": 2198}}
         code, output = self.call(*arguments)
         self.assertEqual(code, 1, output)
-        self.assertIn("one.aic has no 1998", output)
+        self.assertIn("one.liy has no 1998", output)
 
     def test_a_number_in_a_source_is_found_in_each_form(self):
         source = "0..3000 3_000 3000i64 [3000] 3000.5 13000 x3000 2.3000 -3000"

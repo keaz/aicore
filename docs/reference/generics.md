@@ -51,7 +51,7 @@ impl_decl        = "impl" generics? type where_clause? (";" | "{" (impl_method |
 - If generic inference is incomplete, checker reports inference failure and requests stronger type context (`E1204` for a `let`, `E1212` for a call).
 - A `let` without an annotation whose initializer type is incomplete (`vec.new_vec()`, `map.new_map()`, `None`, `Ok(1)`, a call of `fn mk[T]() -> Option[T]`, or a struct literal with one of them such as `Row { cells: vec.new_vec() }`) takes its type from a later use: `let v = vec.new_vec(); let w = vec.push(v, 42);` makes `v` a `Vec[Int]`. A use is any place that expects a concrete type: a call argument, a later `let` with an annotation or one that hides the binding (`let v = vec.push(v, 42);`), an assignment, a struct field or a tail expression. It can come after other uses, and it can be inside an `if`, `while`, `loop` or `for` body or a `{ }` block. The checker then checks the initializer again with that type, as if it were the binding's annotation, so `liyana build` lowers the initializer as that type and instantiates the generic functions it calls (#513). A chain of bindings is typed together: in `let a = None; let b = a; take(b)`, both `a` and `b` take the type of `take`'s parameter.
 - A text shows values of many types, so it decides a type only when no other use does. In `let v = mk(); let s = f"{v}"; half(v)` for `fn mk[T]() -> T`, `v` has the type of the parameter of `half`, wherever the text stands. With the text alone, `v` is a `String`. The same holds for the names of a pattern and for a parameter with the type `_`.
-  For example, `liyana check --show-holes example.aic` reports `Int` for `p` in this program. The addition and the call agree on its type.
+  For example, `liyana check --show-holes example.liy` reports `Int` for `p` in this program. The addition and the call agree on its type.
 
   ```aic
   fn next(p: _) -> Int {
@@ -206,7 +206,7 @@ When the header of a block of the type fits the value and the block has the meth
 - When no bound holds, the call is `E1258`. It does not fall back to a trait, because then a new bound or `impl` elsewhere would silently change what the call runs. The help names the trait's method if there is one; a function with a bound calls it.
 - Without a fitting header, the traits are asked. A block counts only when its bounds hold, and several are `E2104` ([Methods with equal names](./modules.md#methods-with-equal-names)).
 
-`examples/core/generic_impls.aic` is a runnable program, and `examples/core/generic_impls_invalid.aic` shows the errors.
+`examples/core/generic_impls.liy` is a runnable program, and `examples/core/generic_impls_invalid.liy` shows the errors.
 
 ## Default method bodies
 
@@ -252,7 +252,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - When a type has the same method from the default bodies of two traits, a call on a value is `E2104`, as for [methods with equal names](./modules.md#methods-with-equal-names). A function with a bound says which one.
 - A default body is a generic function, so a recursion through it needs stack for each call: there is no [guaranteed tail call](../runtime-performance/tail-call-optimization.md).
 
-`examples/core/trait_default_methods.aic` is a runnable program, and `examples/core/trait_default_methods_invalid.aic` shows the errors.
+`examples/core/trait_default_methods.liy` is a runnable program, and `examples/core/trait_default_methods_invalid.liy` shows the errors.
 
 ## Supertraits
 
@@ -305,7 +305,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Wrong declarations are errors at the supertrait: an unknown trait is `E1259`. `E1350` is a cycle, a trait that is its own supertrait, a supertrait that is named twice with the same type arguments, a wrong number of type arguments, and a first type argument that is not the type of the trait (`trait Solid[T]: Shape[Int]`).
 - The bounds of the other type parameters of a trait (`trait Convert[T, U: Shape]`) hold at each `impl` too. A type that does not satisfy one is `E1258` there.
 
-`examples/core/supertraits.aic` is a runnable program, and `examples/core/supertraits_invalid.aic` shows the errors.
+`examples/core/supertraits.liy` is a runnable program, and `examples/core/supertraits_invalid.liy` shows the errors.
 
 ## Associated constants
 
@@ -377,7 +377,7 @@ A path names a constant or a function without `self`:
 - A module can stand in front: `shapes.Header::SIZE`, `shapes.Packet::SIZE::[Header]`.
 - `Self::new()` in `impl[T] Stack[T]` is the function for this `Stack[T]`. For another type, name it: `Stack::new::[Int]()`.
 
-`examples/core/associated_constants.aic` is a runnable program, and `examples/core/associated_constants_invalid.aic` shows the errors.
+`examples/core/associated_constants.liy` is a runnable program, and `examples/core/associated_constants_invalid.liy` shows the errors.
 
 ## Associated types
 
@@ -476,7 +476,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - A path can stand wherever a type can: in fields of structs and enums, parameters, results, `let`, closures, type arguments (`vec.new_vec::[S::Item]()`), type aliases and in the types of an `impl`.
 - `T::Item` that no bound of `T` gives is `E1346`, and the help names a trait that has it. A path that fits two traits is `E1347`, and the help has the full forms: ``write `Left[T]::Out` or `Right[T]::Out` ``. A type that needs itself (`type Item = Self::Item;`) is `E1347` too.
-- A method that takes `T::Item` in a generic function knows only what the bounds say about it. It follows the rules of a type parameter: the item can be a type with one owner, so it moves, and its `drop` method runs where its last owner ends. `examples/core/associated_type_owners.aic` shows this.
+- A method that takes `T::Item` in a generic function knows only what the bounds say about it. It follows the rules of a type parameter: the item can be a type with one owner, so it moves, and its `drop` method runs where its last owner ends. `examples/core/associated_type_owners.liy` shows this.
 
 ### Bounds with associated types
 
@@ -495,7 +495,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Two blocks that only differ in `[Item = ..]` [overlap](#overlaps): `impl[S: Source[Item = Int]] Show[S]` and `impl[S: Source[Item = String]] Show[S]` are `E1351`.
 - A trait with an associated type cannot be `dyn` (`E1370`), because the value does not say which type it is. Use a type parameter with the trait as its bound.
 
-`examples/core/associated_types.aic` is a runnable program, and `examples/core/associated_types_invalid.aic` shows the errors.
+`examples/core/associated_types.liy` is a runnable program, and `examples/core/associated_types_invalid.liy` shows the errors.
 
 ## Example
 

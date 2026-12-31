@@ -1593,12 +1593,12 @@ mod tests {
     fn write_session_fixture(root: &Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"session_fixture\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"session_fixture\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             concat!(
                 "module demo.session;\n",
                 "struct Config {\n",
@@ -1762,7 +1762,7 @@ mod tests {
                 "operations": [
                     {
                         "kind": "modify_match_arm",
-                        "target_file": "src/main.aic",
+                        "target_file": "src/main.liy",
                         "target_function": "handle_result",
                         "match_index": 0,
                         "arm_pattern": "Err(e)",
@@ -1779,7 +1779,7 @@ mod tests {
                 "operations": [
                     {
                         "kind": "modify_match_arm",
-                        "target_file": "src/main.aic",
+                        "target_file": "src/main.liy",
                         "target_function": "handle_result",
                         "match_index": 0,
                         "arm_pattern": "Err(e)",
@@ -1847,7 +1847,7 @@ mod tests {
         let root = dir.path();
         write_session_fixture(root);
         let mut document = json!({ "operations": [
-            { "kind": "add_item", "target_file": "src/main.aic", "source": "const LIMIT: Int = 1;" }
+            { "kind": "add_item", "target_file": "src/main.liy", "source": "const LIMIT: Int = 1;" }
         ] });
         let patch = root.join("patch.json");
         fs::write(&patch, document.to_string()).expect("write patch");
@@ -1857,7 +1857,7 @@ mod tests {
         let plan = write_plan(root, &[document]);
         let merge = || validate_merge(root, &plan, false, Some(100)).expect("merge validation");
         assert!(merge().valid);
-        let main = root.join("src/main.aic");
+        let main = root.join("src/main.liy");
         let text = fs::read_to_string(&main).expect("read main") + "\n// newer\n";
         fs::write(&main, text).expect("write main");
         let conflicts = detect_conflicts(root, &plan).expect("conflicts").conflicts;
@@ -1875,20 +1875,20 @@ mod tests {
         // A dependency outside of the project.
         let root = dir.path().join("app");
         write_session_fixture(&root);
-        let mut manifest = fs::read_to_string(root.join("aic.toml")).expect("read manifest");
+        let mut manifest = fs::read_to_string(root.join("liyana.toml")).expect("read manifest");
         manifest.push_str("\n[dependencies]\nutil = { path = \"../util\" }\n");
-        fs::write(root.join("aic.toml"), manifest).expect("write manifest");
+        fs::write(root.join("liyana.toml"), manifest).expect("write manifest");
         write_session_fixture(&dir.path().join("util"));
-        let manifest = "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n";
-        fs::write(dir.path().join("util/aic.toml"), manifest).expect("write manifest");
+        let manifest = "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n";
+        fs::write(dir.path().join("util/liyana.toml"), manifest).expect("write manifest");
         let util = "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n";
-        fs::write(dir.path().join("util/src/main.aic"), util).expect("write util");
+        fs::write(dir.path().join("util/src/main.liy"), util).expect("write util");
 
         let new_file = |name: &str| {
             json!([
                 {
                     "kind": "create_file",
-                    "target_file": format!("src/demo/{name}.aic"),
+                    "target_file": format!("src/demo/{name}.liy"),
                     "content": format!("module demo.{name};\nfn {name}() -> Int {{\n    1\n}}\n")
                 },
                 {
@@ -1898,7 +1898,7 @@ mod tests {
                 },
                 {
                     "kind": "add_import",
-                    "target_file": format!("src/demo/{name}.aic"),
+                    "target_file": format!("src/demo/{name}.liy"),
                     "module": "util.main"
                 },
                 { "kind": "add_import", "module": "std.vec" }
@@ -1908,7 +1908,7 @@ mod tests {
         let mut left = new_file("left");
         left.as_array_mut().expect("operations").push(json!({
             "kind": "create_file",
-            "target_file": "specs/left.aic",
+            "target_file": "specs/left.liy",
             "content": "spec fn left() -> Int {\n    ensures result > 0\n}\n"
         }));
         let plan = write_plan(&root, &[left, new_file("right")]);
@@ -1917,10 +1917,10 @@ mod tests {
         assert_eq!(
             response.merged_files,
             [
-                "specs/left.aic",
-                "src/demo/left.aic",
-                "src/demo/right.aic",
-                "src/main.aic"
+                "specs/left.liy",
+                "src/demo/left.liy",
+                "src/demo/right.liy",
+                "src/main.liy"
             ]
         );
         let keys: Vec<_> = (response.operations[0].symbols.iter())
@@ -1929,9 +1929,9 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "pending:file:specs/left.aic",
-                "pending:file:src/demo/left.aic",
-                "pending:function:src/demo/left.aic:left"
+                "pending:file:specs/left.liy",
+                "pending:file:src/demo/left.liy",
+                "pending:function:src/demo/left.liy:left"
             ]
         );
         assert!(!root.join("src/demo").exists());
@@ -1943,7 +1943,7 @@ mod tests {
         assert_eq!(conflict.kind, "symbol_overlap");
         assert!(conflict
             .message
-            .ends_with("pending:const:src/main.aic:LIMIT"));
+            .ends_with("pending:const:src/main.liy:LIMIT"));
     }
 
     #[test]
@@ -1952,7 +1952,7 @@ mod tests {
         let root = dir.path();
         write_session_fixture(root);
         let main = "module app.main;\nstruct P {\n    x: Int,\n}\nimpl P {\n    fn a(self) -> Int {\n        1\n    }\n    fn b(self) -> Int {\n        2\n    }\n}\nfn main() -> Int {\n    0\n}\n";
-        fs::write(root.join("src/main.aic"), main).expect("write main");
+        fs::write(root.join("src/main.liy"), main).expect("write main");
         let remove = |symbol: &str| json!([{ "kind": "remove_item", "symbol": symbol }]);
         let method = |name: &str| {
             json!([{

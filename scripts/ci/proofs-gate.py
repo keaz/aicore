@@ -12,7 +12,7 @@ else. This takes twice as long.
 
     proofs-gate.py                                   all examples, as in `make ci`
     proofs-gate.py --compare                         the same with a normal build of each
-    proofs-gate.py examples/verify/range_proofs.aic  one program
+    proofs-gate.py examples/verify/range_proofs.liy  one program
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ WRONG_PROOF = "Liyana compiler error: a proof is wrong"
 
 # Programs whose output differs between two runs, each with the reason.
 NOT_COMPARED = {
-    "examples/e6/std_docs_walkthrough.aic": "prints the current time",
+    "examples/e6/std_docs_walkthrough.liy": "prints the current time",
 }
 
 

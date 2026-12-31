@@ -5,7 +5,7 @@ memory must not grow.
     memory-soak.py                        the small run of `make ci`
     memory-soak.py --requests 1000000     the run of the production gate
 
-`benchmarks/memory/soak_server.aic` takes orders as JSON, keeps maps behind
+`benchmarks/memory/soak_server.liy` takes orders as JSON, keeps maps behind
 locks, starts tasks for its reports and sends their results through channels.
 The clients of this script check every answer. They also send requests that the
 server must refuse, close connections in the middle of a request, and send
@@ -56,7 +56,7 @@ from pathlib import Path
 
 import example_programs as examples
 
-SERVER = examples.ROOT / "benchmarks/memory/soak_server.aic"
+SERVER = examples.ROOT / "benchmarks/memory/soak_server.liy"
 SMALL_RUN = 100_000
 TENTHS = 10
 CLIENTS = 4

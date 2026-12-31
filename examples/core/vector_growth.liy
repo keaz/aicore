@@ -1,0 +1,53 @@
+module examples.core.vector_growth;
+
+// Why a vector that grows got another buffer, with `aic run --count-memory`.
+//
+// Run: cargo run --quiet --bin aic -- run --count-memory examples/core/vector_growth.liy
+//
+// `memory-counts.json` then has `vector_growth` for the program and for each place. The
+// function `filled` asks for room 11 times. The first request finds no buffer. The runtime
+// moves the elements 9 times, because a buffer below 16 KB is a `small_buffer`. The
+// allocator gives the last one another size:
+//   "requests": {"count": 11, "capacity": 8188, "bytes": 65504}
+//   "first_buffer": {"count": 1}
+//   "resize": {"count": 1}
+//   "transfer": {"count": 9, "copied_bytes": 16352}
+// `with_room` asks once, and nothing has to move.
+import std.io;
+import std.vec;
+
+fn filled(count: Int) -> Vec[Int] {
+    let mut values = vec.new_vec();
+    for number in 0..count {
+        values = values.push(number);
+    };
+    values
+}
+
+fn with_room(count: Int) -> Vec[Int] {
+    let mut values = vec.new_vec_with_capacity(count);
+    for number in 0..count {
+        values = values.push(number);
+    };
+    values
+}
+
+// The buffer of `values` is full and the caller keeps it, so the longer vector is a
+// `shared_copy`.
+fn and_one_more(values: Vec[Int], number: Int) -> Vec[Int] {
+    values.push(number)
+}
+
+// The buffer still has the slot of the first element. The allocator would keep that slot,
+// so the runtime moves the others: `skipped_elements`.
+fn next_turn(waiting: Vec[Int], number: Int) -> Vec[Int] {
+    waiting.remove_at(0).push(number)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let values = filled(4096);
+    let longer = and_one_more(values, 1);
+    let turn = next_turn(with_room(3000), 2);
+    print_int(values.len() + longer.len() + turn.len() - 11151);
+    0
+}

@@ -59,7 +59,7 @@ fn shifted(value: u128, op: &str, amount: u32, signed: bool, bits: u32) -> Strin
 
 /// Builds `source` with `options`, and gives what the program prints.
 fn output(folder: &Path, source: &str, options: &[&str]) -> String {
-    let file = folder.join("main.aic");
+    let file = folder.join("main.liy");
     fs::write(&file, source).expect("write the source");
     let program = folder.join("program");
     let mut build = Command::new(support::liyana());

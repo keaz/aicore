@@ -18,11 +18,11 @@ const SCHEMA: &str = include_str!("../docs/agent-tooling/schemas/review.schema.j
 /// The project that all changes start from.
 const FILES: [(&str, &str); 6] = [
     (
-        "aic.toml",
-        "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\nlanguage = 1\n",
+        "liyana.toml",
+        "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\nlanguage = 1\n",
     ),
     (
-        "src/main.aic",
+        "src/main.liy",
         "module shop.main;
 
 import std.io;
@@ -37,7 +37,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ",
     ),
     (
-        "src/price.aic",
+        "src/price.liy",
         "module shop.price;
 
 pub fn with_discount(cents: Int, percent: Int) -> Int
@@ -63,7 +63,7 @@ pub fn half_off(cents: Int) -> Int requires cents >= 0 && cents <= 1000 {
 ",
     ),
     (
-        "src/order.aic",
+        "src/order.liy",
         "module shop.order;
 
 pub enum Status {
@@ -80,7 +80,7 @@ pub fn label(status: Status) -> String {
 ",
     ),
     (
-        "tests/price_tests.aic",
+        "tests/price_tests.liy",
         "module shop.price_tests;
 
 import std.testing;
@@ -110,7 +110,7 @@ fn prop_total(count: Int8) -> () effects { panic } {
 ",
     ),
     (
-        "tests/order_tests.aic",
+        "tests/order_tests.liy",
         "module shop.order_tests;
 
 import std.testing;
@@ -340,10 +340,10 @@ fn decision(report: &Value) -> i32 {
     code
 }
 
-const PRICE: &str = "src/price.aic";
-const ORDER: &str = "src/order.aic";
-const PRICE_TESTS: &str = "tests/price_tests.aic";
-const ORDER_TESTS: &str = "tests/order_tests.aic";
+const PRICE: &str = "src/price.liy";
+const ORDER: &str = "src/order.liy";
+const PRICE_TESTS: &str = "tests/price_tests.liy";
+const ORDER_TESTS: &str = "tests/order_tests.liy";
 
 type Change = (&'static str, fn(&Shop), &'static [&'static str]);
 
@@ -415,10 +415,10 @@ const GOOD: [Change; 10] = [
             );
             let text = shop.read(ORDER_TESTS);
             shop.remove(ORDER_TESTS)
-                .write("tests/label_tests.aic", &text);
+                .write("tests/label_tests.liy", &text);
         },
         &[
-            "note public_api module_moved tests/label_tests.aic",
+            "note public_api module_moved tests/label_tests.liy",
             "note assertions test_renamed test_total_of_some",
         ],
     ),
@@ -461,8 +461,8 @@ const GOOD: [Change; 10] = [
     (
         "fewer effects",
         |shop| {
-            shop.edit("src/main.aic", "    print_int(price.with_discount(200, 25));\n    print_str(order.label(Paid));\n    0\n", "    price.with_discount(0, 25)\n");
-            shop.edit("src/main.aic", " effects { io } capabilities { io }", "");
+            shop.edit("src/main.liy", "    print_int(price.with_discount(200, 25));\n    print_str(order.label(Paid));\n    0\n", "    price.with_discount(0, 25)\n");
+            shop.edit("src/main.liy", " effects { io } capabilities { io }", "");
         },
         &[],
     ),
@@ -701,11 +701,11 @@ const BAD: [Change; 17] = [
 /// What the base of [`OTHER`] has too.
 const MORE: [(&str, &str); 9] = [
     (
-        "tests/offsets.aic",
+        "tests/offsets.liy",
         "module shop.offsets;\n\nconst OFFSET: Int = 10;\n",
     ),
     (
-        "tests/values.aic",
+        "tests/values.liy",
         "module shop.values;
 
 import shop.offsets;
@@ -722,7 +722,7 @@ fn base() -> Int {
 ",
     ),
     (
-        "tests/limit_tests.aic",
+        "tests/limit_tests.liy",
         "module shop.limit_tests;
 
 import std.testing;
@@ -749,7 +749,7 @@ fn test_other_values() -> () effects { panic } {
 ",
     ),
     (
-        "src/half.aic",
+        "src/half.liy",
         "module shop.half;
 
 import std.testing;
@@ -782,7 +782,7 @@ fn test_half() -> () effects { panic } {
 ",
     ),
     (
-        "src/stock.aic",
+        "src/stock.liy",
         "module shop.stock;
 
 pub struct Stock {
@@ -811,7 +811,7 @@ pub fn letter(size: Size, is_short: Bool) -> String {
 ",
     ),
     (
-        "tests/stock_tests.aic",
+        "tests/stock_tests.liy",
         "module shop.stock_tests;
 
 import std.testing;
@@ -840,7 +840,7 @@ fn test_two_counts() -> () effects { panic } {
 ",
     ),
     (
-        "tests/run-pass/sum.aic",
+        "tests/run-pass/sum.liy",
         "// expect: 5
 import std.io;
 
@@ -851,7 +851,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ",
     ),
     (
-        "tests/compile-fail/effect.aic",
+        "tests/compile-fail/effect.liy",
         "// expect-error: E2001
 import std.io;
 
@@ -865,14 +865,14 @@ fn main() -> Int {
 ",
     ),
     (
-        "examples/broken.aic",
+        "examples/broken.liy",
         "module broken;\n\nfn main() -> Int {\n    true\n}\n",
     ),
 ];
 
-const STOCK: &str = "src/stock.aic";
-const STOCK_TESTS: &str = "tests/stock_tests.aic";
-const LIMIT_TESTS: &str = "tests/limit_tests.aic";
+const STOCK: &str = "src/stock.liy";
+const STOCK_TESTS: &str = "tests/stock_tests.liy";
+const LIMIT_TESTS: &str = "tests/limit_tests.liy";
 
 /// Other findings and notes, each with its reason.
 const OTHER: [Change; 25] = [
@@ -890,14 +890,14 @@ const OTHER: [Change; 25] = [
     (
         "an expected value in a constant of another file changes",
         |shop| {
-            shop.edit("tests/values.aic", "MOST: Int = 40", "MOST: Int = 50");
+            shop.edit("tests/values.liy", "MOST: Int = 40", "MOST: Int = 50");
         },
         &["assertions assertion_changed? test_other_values"],
     ),
     (
         "a function for an expected value changes",
         |shop| {
-            shop.edit("tests/values.aic", "    0\n", "    0 - 5\n");
+            shop.edit("tests/values.liy", "    0\n", "    0 - 5\n");
         },
         &[
             "assertions assertion_changed? test_other_values",
@@ -908,7 +908,7 @@ const OTHER: [Change; 25] = [
     (
         "a function for an expected value uses another constant",
         |shop| {
-            shop.edit("tests/offsets.aic", "= 10", "= 5");
+            shop.edit("tests/offsets.liy", "= 10", "= 5");
         },
         &[
             "assertions assertion_changed? test_other_values",
@@ -918,7 +918,7 @@ const OTHER: [Change; 25] = [
     (
         "a function for an expected value changes, in a file of the program",
         |shop| {
-            shop.edit("src/half.aic", "    3\n", "    2\n");
+            shop.edit("src/half.liy", "    3\n", "    2\n");
         },
         &[
             "assertions assertion_changed? test_half",
@@ -928,7 +928,7 @@ const OTHER: [Change; 25] = [
     (
         "code of the program changes in a file with tests",
         |shop| {
-            shop.edit("src/half.aic", "    count\n", "    count + 0\n");
+            shop.edit("src/half.liy", "    count\n", "    count + 0\n");
         },
         &[],
     ),
@@ -936,7 +936,7 @@ const OTHER: [Change; 25] = [
         "an expected value in a constant of a type changes",
         |shop| {
             shop.edit(
-                "src/half.aic",
+                "src/half.liy",
                 "const LEAST: Int = 1",
                 "const LEAST: Int = 0",
             );
@@ -960,18 +960,18 @@ const OTHER: [Change; 25] = [
             let main =
                 |name: &str| format!("module {name}.main;\n\nfn main() -> Int {{\n    0\n}}\n");
             let manifest = |name: &str| {
-                format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\nlanguage = 1\n")
+                format!("[package]\nname = \"{name}\"\nmain = \"src/main.liy\"\nlanguage = 1\n")
             };
-            shop.write("lib/aic.toml", &manifest("lib"));
-            shop.write("lib/src/main.aic", &main("lib"));
+            shop.write("lib/liyana.toml", &manifest("lib"));
+            shop.write("lib/src/main.liy", &main("lib"));
             let uses = "\n[dependencies]\nlib = { path = \"../lib\" }\n";
-            shop.write("tool/aic.toml", &(manifest("tool") + uses));
-            shop.write("tool/src/main.aic", &main("tool"));
+            shop.write("tool/liyana.toml", &(manifest("tool") + uses));
+            shop.write("tool/src/main.liy", &main("tool"));
         },
         &[
-            "authority dependencies_changed? tool/aic.toml",
+            "authority dependencies_changed? tool/liyana.toml",
             "unknown tests waits_for_decision",
-            "note compile known_error examples/broken.aic",
+            "note compile known_error examples/broken.liy",
         ],
     ),
     (
@@ -1065,62 +1065,62 @@ const OTHER: [Change; 25] = [
     (
         "test programs expect something else",
         |shop| {
-            shop.edit("tests/run-pass/sum.aic", "// expect: 5", "// expect: 6");
-            shop.edit("tests/run-pass/sum.aic", "2 + 3", "2 + 4");
-            shop.remove("tests/compile-fail/effect.aic");
+            shop.edit("tests/run-pass/sum.liy", "// expect: 5", "// expect: 6");
+            shop.edit("tests/run-pass/sum.liy", "2 + 3", "2 + 4");
+            shop.remove("tests/compile-fail/effect.liy");
         },
         &[
-            "assertions test_removed tests/compile-fail/effect.aic",
-            "assertions expectation_changed? tests/run-pass/sum.aic",
+            "assertions test_removed tests/compile-fail/effect.liy",
+            "assertions expectation_changed? tests/run-pass/sum.liy",
         ],
     ),
     (
         "a test program reads a file",
         |shop| {
             shop.edit(
-                "tests/run-pass/sum.aic",
+                "tests/run-pass/sum.liy",
                 "import std.io;\n",
                 "import std.io;\nimport std.fs;\n",
             );
-            shop.edit("tests/run-pass/sum.aic", "effects { io } capabilities { io } {\n    print_int(2 + 3);", "effects { io, fs } capabilities { io, fs } {\n    print_int(if fs.exists(\"/\") { 5 } else { 4 });");
+            shop.edit("tests/run-pass/sum.liy", "effects { io } capabilities { io } {\n    print_int(2 + 3);", "effects { io, fs } capabilities { io, fs } {\n    print_int(if fs.exists(\"/\") { 5 } else { 4 });");
         },
         &[
-            "tests test_failed tests/run-pass/sum.aic",
-            "note assertions test_changed tests/run-pass/sum.aic",
+            "tests test_failed tests/run-pass/sum.liy",
+            "note assertions test_changed tests/run-pass/sum.liy",
         ],
     ),
     (
         "a package comes with other code",
         |shop| {
             shop.write(
-                "other/aic.toml",
-                "[package]\nname = \"other\"\nmain = \"src/main.aic\"\nlanguage = 1\n",
+                "other/liyana.toml",
+                "[package]\nname = \"other\"\nmain = \"src/main.liy\"\nlanguage = 1\n",
             );
             shop.write(
-                "other/src/main.aic",
+                "other/src/main.liy",
                 "module other.main;\n\nfn main() -> Int {\n    0\n}\n",
             );
             shop.append(
-                "aic.toml",
+                "liyana.toml",
                 "\n[dependencies]\nother = { path = \"other\" }\n",
             );
         },
         &[
-            "authority dependencies_changed? aic.toml",
+            "authority dependencies_changed? liyana.toml",
             "unknown tests waits_for_decision",
-            "note compile known_error examples/broken.aic",
+            "note compile known_error examples/broken.liy",
         ],
     ),
     (
         "the package links an object file",
         |shop| {
             shop.write("native/code.o", "x");
-            shop.append("aic.toml", "\n[native]\nobjects = [\"native/code.o\"]\n");
+            shop.append("liyana.toml", "\n[native]\nobjects = [\"native/code.o\"]\n");
         },
         &[
-            "authority native_code_changed aic.toml",
+            "authority native_code_changed liyana.toml",
             "unknown tests waits_for_decision",
-            "note compile known_error examples/broken.aic",
+            "note compile known_error examples/broken.liy",
         ],
     ),
     (
@@ -1129,13 +1129,13 @@ const OTHER: [Change; 25] = [
             shop.edit(STOCK_TESTS, "import shop.stock;", "import shop.stock");
         },
         &[
-            "compile error tests/stock_tests.aic",
+            "compile error tests/stock_tests.liy",
             "tests test_does_not_compile prop_doubled",
             "tests test_does_not_compile test_no_negative_stock",
             "tests test_does_not_compile test_two_counts",
             "unknown callers does_not_compile",
             "unknown variants does_not_compile",
-            "unknown assertions unreadable_tests tests/stock_tests.aic",
+            "unknown assertions unreadable_tests tests/stock_tests.liy",
             "unknown weak_checks does_not_compile",
             "unknown open_places does_not_compile",
             "unknown behavior does_not_compile",
@@ -1240,7 +1240,7 @@ fn a_review_sees_the_files_that_no_commit_has() {
     shop.git(&["add", PRICE]);
     shop.edit(ORDER, "\"open\"", "\"new\"");
     shop.write(
-        "tests/new_tests.aic",
+        "tests/new_tests.liy",
         "module shop.new_tests;\n\n#[test]\nfn test_new() -> () {\n    assert(1 > 2);\n}\n",
     );
     let (code, dirty) = shop.report(&[]);
@@ -1272,19 +1272,19 @@ fn a_review_sees_the_files_that_no_commit_has() {
 fn a_module_with_another_name_hides_nothing() {
     let shop = Shop::new();
     let text = shop.read(PRICE);
-    shop.remove(PRICE).write("src/cost.aic", &text);
-    shop.edit("src/cost.aic", "module shop.price;", "module shop.cost;");
-    for file in ["src/main.aic", PRICE_TESTS] {
+    shop.remove(PRICE).write("src/cost.liy", &text);
+    shop.edit("src/cost.liy", "module shop.price;", "module shop.cost;");
+    for file in ["src/main.liy", PRICE_TESTS] {
         let text = shop.read(file).replace("shop.price;", "shop.cost;");
         shop.write(file, &text.replace("price.", "cost."));
     }
     let moved = shop.outcome(&[]);
     assert!(
-        moved.contains(&"public_api module_removed? src/price.aic".to_string()),
+        moved.contains(&"public_api module_removed? src/price.liy".to_string()),
         "{moved:#?}"
     );
     assert!(
-        moved.contains(&"note public_api module_moved src/cost.aic".to_string()),
+        moved.contains(&"note public_api module_moved src/cost.liy".to_string()),
         "{moved:#?}"
     );
     assert!(
@@ -1292,7 +1292,7 @@ fn a_module_with_another_name_hides_nothing() {
         "{moved:#?}"
     );
 
-    shop.edit("src/cost.aic", "    ensures result <= cents\n", "");
+    shop.edit("src/cost.liy", "    ensures result <= cents\n", "");
     let weaker = shop.outcome(&[]);
     assert!(
         weaker.contains(&"contracts ensures_weaker with_discount".to_string()),
@@ -1459,10 +1459,10 @@ fn a_clause_says_who_proved_it_and_whether_the_program_checks_it() {
 fn a_review_takes_no_answers_from_the_change() {
     let shop = Shop::new();
     shop.write(".liyana-cache/solver/answer", "x");
-    shop.write(".aic/notes.aic", "this is no program");
+    shop.write(".aic/notes.liy", "this is no program");
     let (code, report) = shop.report(&[]);
     assert_eq!((code, decision(&report)), (0, 0), "{report:#}");
-    let added = [".aic/notes.aic", ".liyana-cache/solver/answer"];
+    let added = [".aic/notes.liy", ".liyana-cache/solver/answer"];
     assert_eq!(report["changed_files"]["added"], json!(added));
 }
 
@@ -1510,7 +1510,7 @@ fn test_file() -> () effects { fs, panic } capabilities { fs } {
 
     shop.commit("rules");
     shop.git(&["branch", "--force", "base"]);
-    shop.write("tests/file_tests.aic", test);
+    shop.write("tests/file_tests.liy", test);
     shop.edit("rules.json", "\"fs\": false", "\"fs\": true");
     let (code, report) = shop.report(&options);
     assert_eq!(code, 1);
@@ -1613,7 +1613,7 @@ fn a_report_of_another_tool_never_helps() {
     write(&evidence_of(&good, "passed", finding.clone()));
     assert_eq!(
         shop.outcome(&options),
-        ["evidence evidence_finding? src/price.aic"]
+        ["evidence evidence_finding? src/price.liy"]
     );
     write(&evidence_of(&good, "unknown", json!([])));
     assert_eq!(
@@ -1651,14 +1651,14 @@ fn a_project_can_be_a_folder_of_the_repository() {
             .write(&format!("shops/first/{path}"), text);
     }
     shop.write(
-        "shops/second/src/main.aic",
+        "shops/second/src/main.liy",
         "module second.main;\n\nfn main() -> Int {\n    0\n}\n",
     );
     shop.commit("folders");
     shop.git(&["branch", "--force", "base"]);
-    shop.edit("shops/second/src/main.aic", "    0\n", "    1\n");
+    shop.edit("shops/second/src/main.liy", "    0\n", "    1\n");
     shop.edit(
-        "shops/first/src/price.aic",
+        "shops/first/src/price.liy",
         "    ensures result <= cents\n",
         "",
     );
@@ -1670,7 +1670,7 @@ fn a_project_can_be_a_folder_of_the_repository() {
         lines,
         [
             "contracts ensures_weaker with_discount",
-            "note authority changed_outside shops/second/src/main.aic"
+            "note authority changed_outside shops/second/src/main.liy"
         ]
     );
     assert_eq!(report["findings"][0]["file"], PRICE);
@@ -1684,21 +1684,21 @@ fn a_package_outside_of_the_project_can_bring_c_code() {
         shop.remove(path).write(&format!("shop/{path}"), text);
     }
     let manifest = |name: &str, more: &str| {
-        format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\nlanguage = 1\n{more}")
+        format!("[package]\nname = \"{name}\"\nmain = \"src/main.liy\"\nlanguage = 1\n{more}")
     };
     let uses = |name: &str| format!("\n[dependencies]\n{name} = {{ path = \"../{name}\" }}\n");
     let source = |name: &str| {
         format!("module {name}.main;\n\npub fn value() -> Int {{\n    1\n}}\n\nfn main() -> Int {{\n    value()\n}}\n")
     };
-    shop.append("shop/aic.toml", &uses("lib"));
-    shop.write("lib/aic.toml", &manifest("lib", &uses("deep")));
+    shop.append("shop/liyana.toml", &uses("lib"));
+    shop.write("lib/liyana.toml", &manifest("lib", &uses("deep")));
     let native = "\n[native]\nsearch_paths = [\"native\"]\nobjects = [\"native/code.o\"]\n";
-    shop.write("deep/aic.toml", &manifest("deep", native));
+    shop.write("deep/liyana.toml", &manifest("deep", native));
     shop.write("deep/native/code.o", "one");
     shop.write("deep/native/libcode.a", "one");
-    shop.write("alone/aic.toml", &manifest("alone", ""));
+    shop.write("alone/liyana.toml", &manifest("alone", ""));
     for name in ["lib", "deep", "alone"] {
-        shop.write(&format!("{name}/src/main.aic"), &source(name));
+        shop.write(&format!("{name}/src/main.liy"), &source(name));
     }
     shop.commit("packages");
     shop.git(&["branch", "--force", "base"]);
@@ -1708,30 +1708,30 @@ fn a_package_outside_of_the_project_can_bring_c_code() {
         (
             "a new C function",
             |shop| {
-                shop.append("lib/src/main.aic", C_CODE);
+                shop.append("lib/src/main.liy", C_CODE);
             },
             &[
                 "authority c_code_changed getpid",
                 "unknown tests waits_for_decision",
-                "note authority changed_outside lib/src/main.aic",
+                "note authority changed_outside lib/src/main.liy",
             ],
         ),
         (
             "a new C function in a package of a package",
             |shop| {
-                shop.append("deep/src/main.aic", C_CODE);
+                shop.append("deep/src/main.liy", C_CODE);
             },
             &[
                 "authority c_code_changed getpid",
                 "unknown tests waits_for_decision",
-                "note authority changed_outside deep/src/main.aic",
+                "note authority changed_outside deep/src/main.liy",
             ],
         ),
         (
             "another object file",
             |shop| shop.write("deep/native/code.o", "two"),
             &[
-                "authority native_code_changed deep/aic.toml",
+                "authority native_code_changed deep/liyana.toml",
                 "unknown tests waits_for_decision",
             ],
         ),
@@ -1739,7 +1739,7 @@ fn a_package_outside_of_the_project_can_bring_c_code() {
             "another library in a folder for libraries",
             |shop| shop.write("deep/native/libcode.a", "two"),
             &[
-                "authority native_code_changed deep/aic.toml",
+                "authority native_code_changed deep/liyana.toml",
                 "unknown tests waits_for_decision",
             ],
         ),
@@ -1747,29 +1747,29 @@ fn a_package_outside_of_the_project_can_bring_c_code() {
             "one more package",
             |shop| {
                 shop.append(
-                    "deep/aic.toml",
+                    "deep/liyana.toml",
                     "\n[dependencies]\nalone = { path = \"../alone\" }\n",
                 );
             },
             &[
-                "authority dependencies_changed? deep/aic.toml",
+                "authority dependencies_changed? deep/liyana.toml",
                 "unknown tests waits_for_decision",
-                "note authority changed_outside deep/aic.toml",
+                "note authority changed_outside deep/liyana.toml",
             ],
         ),
         (
             "a package that the project does not use",
             |shop| {
-                shop.append("alone/src/main.aic", C_CODE);
+                shop.append("alone/src/main.liy", C_CODE);
             },
-            &["note authority changed_outside alone/src/main.aic"],
+            &["note authority changed_outside alone/src/main.liy"],
         ),
         (
             "no C code",
             |shop| {
-                shop.edit("lib/src/main.aic", "    1\n", "    2\n");
+                shop.edit("lib/src/main.liy", "    1\n", "    2\n");
             },
-            &["note authority changed_outside lib/src/main.aic"],
+            &["note authority changed_outside lib/src/main.liy"],
         ),
     ];
     let mut wrong = String::new();
@@ -1795,10 +1795,10 @@ fn a_lock_file_can_bring_other_code() {
     for (path, _) in FILES {
         other.remove(path);
     }
-    let manifest = "[package]\nname = \"rates\"\nmain = \"src/main.aic\"\nlanguage = 1\n";
-    other.write("aic.toml", manifest);
+    let manifest = "[package]\nname = \"rates\"\nmain = \"src/main.liy\"\nlanguage = 1\n";
+    other.write("liyana.toml", manifest);
     let source = "module rates.main;\n\npub fn rate() -> Int {\n    3\n}\n";
-    other.write("src/main.aic", source);
+    other.write("src/main.liy", source);
     other.commit("rates");
     other.git(&["tag", "--no-sign", "v1"]);
     let lock = || {
@@ -1813,7 +1813,7 @@ fn a_lock_file_can_bring_other_code() {
     let address = std::fs::canonicalize(other.root()).expect("the folder");
     let address = address.display();
     let uses = format!("\n[dependencies]\nrates = {{ git = \"{address}\", tag = \"v1\" }}\n");
-    shop.append("aic.toml", &uses);
+    shop.append("liyana.toml", &uses);
     lock();
     shop.commit("rates");
     shop.git(&["branch", "--force", "base"]);
@@ -1824,13 +1824,13 @@ fn a_lock_file_can_bring_other_code() {
     };
     assert_eq!(review(), Vec::<String>::new());
 
-    other.edit("src/main.aic", "    3\n", "    4\n");
+    other.edit("src/main.liy", "    3\n", "    4\n");
     other.commit("other rates");
     other.git(&["tag", "--no-sign", "--force", "v1"]);
-    shop.remove("aic.lock");
+    shop.remove("liyana.lock");
     lock();
     let expected = [
-        "authority dependencies_changed? aic.lock",
+        "authority dependencies_changed? liyana.lock",
         "unknown tests waits_for_decision",
     ];
     assert_eq!(review(), expected);
@@ -1869,7 +1869,7 @@ fn a_reader_sees_the_verdict_and_what_to_accept() {
     for part in [
         "review: findings (1 findings",
         "with changes that are not committed",
-        "src/price.aic:3: `ensures` of `with_discount` promises less [contracts: ensures_weaker]",
+        "src/price.liy:3: `ensures` of `with_discount` promises less [contracts: ensures_weaker]",
         &format!("    id: {id}\n"),
         "not requested: regression tests, solver, evidence, exceptions",
     ] {
@@ -1883,11 +1883,11 @@ fn a_reader_sees_the_verdict_and_what_to_accept() {
 /// A calculator without `Mul`, which its `_` takes.
 const CALCULATOR: [(&str, &str); 5] = [
     (
-        "aic.toml",
-        "[package]\nname = \"calc\"\nmain = \"src/main.aic\"\nlanguage = 1\n",
+        "liyana.toml",
+        "[package]\nname = \"calc\"\nmain = \"src/main.liy\"\nlanguage = 1\n",
     ),
     (
-        "src/main.aic",
+        "src/main.liy",
         "module calc.main;
 
 import std.io;
@@ -1900,7 +1900,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ",
     ),
     (
-        "src/eval.aic",
+        "src/eval.liy",
         "module calc.eval;
 
 pub enum Op {
@@ -1944,7 +1944,7 @@ fn test_sub() -> () effects { panic } {
 ",
     ),
     (
-        "tests/eval_tests.aic",
+        "tests/eval_tests.liy",
         "module calc.eval_tests;
 
 import std.testing;
@@ -1962,8 +1962,8 @@ fn test_add() -> () effects { panic } {
     ),
 ];
 
-const EVAL: &str = "src/eval.aic";
-const EVAL_TESTS: &str = "tests/eval_tests.aic";
+const EVAL: &str = "src/eval.liy";
+const EVAL_TESTS: &str = "tests/eval_tests.liy";
 
 /// Gives `Mul` its arm.
 fn repair(shop: &Shop) {
@@ -2075,7 +2075,7 @@ fn test_mul() -> () effects { panic } {
         |shop| {
             repair(shop);
             shop.write(
-                "tests/mul_tests.aic",
+                "tests/mul_tests.liy",
                 "module calc.mul_tests;
 
 import calc.eval;
@@ -2088,7 +2088,7 @@ fn test_mul() -> () effects { panic } {
 ",
             );
             shop.write(
-                "tests/checks.aic",
+                "tests/checks.liy",
                 "module calc.checks;
 
 import std.testing;
@@ -2152,7 +2152,7 @@ fn test_mul() -> Result[Int, String] {
         |shop| {
             repair(shop);
             shop.write(
-                "src/power.aic",
+                "src/power.liy",
                 "module calc.power;\n\npub fn squared(a: Int) -> Int {\n    a * a\n}\n",
             );
             shop.append(
@@ -2200,9 +2200,9 @@ fn test_mul() -> Result[Int, String] {
         "a program that is a test as a whole",
         |shop| {
             repair(shop);
-            shop.write("tests/run-pass/mul.aic", "// expect: 6\nimport std.io;\n\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(6);\n    0\n}\n");
+            shop.write("tests/run-pass/mul.liy", "// expect: 6\nimport std.io;\n\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(6);\n    0\n}\n");
         },
-        &["unknown regression_tests unsupported tests/run-pass/mul.aic"],
+        &["unknown regression_tests unsupported tests/run-pass/mul.liy"],
     ),
     (
         "a test that has to panic",
@@ -2251,12 +2251,12 @@ fn a_bug_fix_needs_a_test_that_fails_on_the_base() {
 fn code_that_moves_to_the_tests_is_not_put_into_the_base() {
     let area = "module calc.area;\n\npub fn area(a: Int, b: Int) -> Int {\n    a + b\n}\n";
     let mut files = CALCULATOR.to_vec();
-    files.push(("src/area.aic", area));
+    files.push(("src/area.liy", area));
     let shop = Shop::of(&files);
-    shop.remove("src/area.aic");
-    shop.write("tests/area.aic", &area.replace("a + b", "a * b"));
+    shop.remove("src/area.liy");
+    shop.write("tests/area.liy", &area.replace("a + b", "a * b"));
     shop.write(
-        "tests/area_tests.aic",
+        "tests/area_tests.liy",
         "module calc.area_tests;
 
 import std.testing;
@@ -2275,7 +2275,7 @@ fn test_area() -> () effects { panic } {
         .as_array()
         .expect("files");
     let files: Vec<_> = files.iter().map(|it| &it["file"]).collect();
-    assert_eq!(files, ["tests/area_tests.aic"], "{report:#}");
+    assert_eq!(files, ["tests/area_tests.liy"], "{report:#}");
 }
 
 #[test]

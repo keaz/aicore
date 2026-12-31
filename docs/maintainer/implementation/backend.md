@@ -27,7 +27,7 @@ In `src/codegen/`:
 
 - `String` lowered as `{ i8*, i64, i64 }` (ptr-len-cap); its data is a counted block (see [Heap Memory](runtime.md#heap-memory-mem-t2-470))
 - runtime panic ABI: `aic_rt_panic(ptr, len, cap, line, column, file)`
-- an argument that a function of `std` cannot use is a `requires` clause of the function in `std/*.aic`, and not a check in C: so `liyana check` finds the call (`E4006`), and the check runs once. `tests/std_argument_tests.rs` needs a wrong call for each clause. A call of a function with a contract always goes to its body and never straight to the intrinsic (`Generator::call_must_reach_function`)
+- an argument that a function of `std` cannot use is a `requires` clause of the function in `std/*.liy`, and not a check in C: so `liyana check` finds the call (`E4006`), and the check runs once. `tests/std_argument_tests.rs` needs a wrong call for each clause. A call of a function with a contract always goes to its body and never straight to the intrinsic (`Generator::call_must_reach_function`)
 - string runtime intrinsics surface deterministic panic payloads for texts that are too large and for memory that is not there:
   - `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`
   - valid empty-string results are preserved and are no longer used as failure sentinels
@@ -76,7 +76,7 @@ In `src/codegen/`:
 
 ### WebAssembly target (`[INTEROP-T2]`)
 
-- CLI target: `liyana build --target wasm32 <input.aic>`
+- CLI target: `liyana build --target wasm32 <input.liy>`
 - clang triple: `wasm32-unknown-unknown`
 - output naming: default executable artifact uses `.wasm` extension
 - current wasm constraints:
@@ -91,7 +91,7 @@ In `src/codegen/`:
   - wasm entry wrapper removes argv/env initialization bridge so pure programs do not force `aic_rt_env_set_args` imports
 - validation references:
   - `tests/e7_build_hermetic_tests.rs`
-  - `examples/interop/wasm_hello_world.aic`
+  - `examples/interop/wasm_hello_world.liy`
   - `scripts/ci/examples.sh` (node/wasmtime validation when available, byte/import fallback otherwise)
 
 ## Intrinsic declarations (AGX1-T1)
@@ -125,8 +125,8 @@ Canonical IR/JSON excerpt:
 Additional implementation guidance, troubleshooting, and runnable examples:
 
 - `docs/intrinsics-runtime-bindings.md`
-- `examples/core/intrinsic_declaration_demo.aic`
-- `examples/core/intrinsic_declaration_invalid_body.aic`
+- `examples/core/intrinsic_declaration_demo.liy`
+- `examples/core/intrinsic_declaration_invalid_body.liy`
 
 ## Intrinsic binding verifier (AGX1-T3)
 
@@ -146,11 +146,11 @@ Examples:
 
 ```bash
 liyana verify-intrinsics std --json
-liyana verify-intrinsics examples/verify/intrinsics/invalid_bindings.aic --json
+liyana verify-intrinsics examples/verify/intrinsics/invalid_bindings.liy --json
 make intrinsic-placeholder-guard
 ```
 
-`make intrinsic-placeholder-guard` enforces that AGX1 runtime-bound std intrinsics remain declaration-only in policy modules (`std/concurrent.aic`, `std/net.aic`, `std/proc.aic`).
+`make intrinsic-placeholder-guard` enforces that AGX1 runtime-bound std intrinsics remain declaration-only in policy modules (`std/concurrent.liy`, `std/net.liy`, `std/proc.liy`).
 
 ## Debug Builds on Apple arm64 (TRAIT-T5, #481)
 
@@ -182,4 +182,4 @@ Verification: `exec_bool_fields_on_the_stack_keep_their_place` in `tests/executi
   - `src/typecheck.rs` tests cover accepted `Int` paths and rejected `Bool` misuse.
   - `tests/execution_tests.rs` includes runtime validation of all operators.
 - Example:
-  - `examples/data/bitwise_protocol.aic`
+  - `examples/data/bitwise_protocol.liy`

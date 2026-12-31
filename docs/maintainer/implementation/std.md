@@ -22,9 +22,9 @@ Notes:
 - `bytes.compare_bytes` resolves a first-byte difference directly and finishes the comparison inline when either input is shorter than eight bytes. For larger inputs the existing `String.cmp` compares unsigned bytes up to the shorter length, including any zero bytes. The result is always −1, 0 or 1.
 - `aic_rt_string_find_first_raw` and `aic_rt_string_find_last_raw` in `part02.c` retain the short loops for needles below 32 bytes. Longer searches filter on both ends and allow up to one input length of failed comparisons. Then a Two-Way search computes a critical cut and period and finishes in linear time with constant space. A last search keeps the latest match, including overlaps. The sanitizer tests in `tests/runtime/old_texts.c` compare every starting position against the simple loop. `tests/runtime/search_work.c` bounds the bytes requested from `memcmp` on repeated prefixes.
 - `std.set` mutator/query APIs are `add`, `has`, and `discard`; `union`/`intersection`/`difference` preserve deterministic ordering via `to_vec`.
-- `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
+- `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.liy`.
 - `std.deque` keeps the front in reverse order and the back in forward order. When a side is empty, `vec.take_at(other, 0)` usually takes a view. At 8,388,608 elements, twice the range of the packed offset, `split_deque_side` splits the full side in half. Moving from the end limits a split to linear work even when the offset would fill up many times on a drain. Reversing the other side would move a quadratic number of elements on an alternating drain. The runtime inlines the common first-element case for plain data. At the view offset limit, when a buffer can shrink or when an element needs cleanup, it uses the full removal path. On an owned extension, `aic_rt_vec_extend_owned` can move the live range over a skipped prefix. The prefix must have at least half as many slots as the live range and the new elements must fit. This pays for the move with preceding removals. Buffers with marks, elements beyond the view or observable release order keep the usual growth path.
-- `vec.enumerate`, `vec.zip` and `vec.map_vec` make one reservation for a nonempty output using the normal growth rule. The exact-capacity constructor would change the capacity that programs see. `map_vec` keeps its callback before the first allocation, and a sparse filter still allocates for matches only. `benchmarks/memory/candidates/known_sizes.aic` separates output growth from building the input. See `tests/memory_count_tests.rs` for counts and `tests/out_of_memory_tests.rs` for failure order.
+- `vec.enumerate`, `vec.zip` and `vec.map_vec` make one reservation for a nonempty output using the normal growth rule. The exact-capacity constructor would change the capacity that programs see. `map_vec` keeps its callback before the first allocation, and a sparse filter still allocates for matches only. `benchmarks/memory/candidates/known_sizes.liy` separates output growth from building the input. See `tests/memory_count_tests.rs` for counts and `tests/out_of_memory_tests.rs` for failure order.
 - In executable IR, the driver recognizes a resolved `std.vec.sort[Int]` call whose closure body consists solely of the two parameters in order with `<`. The source IR stays intact for diagnostics and agent queries. At 4,096 or more elements, `sort_ascending_int` returns ordered inputs immediately and uses the general sort for fewer than 32 descents. Otherwise it skips uniform bytes, flips the sign bit in the high byte and scatters each half stably. Pass parity selects the initial buffer so that the existing backwards merge can finish with half a vector of scratch space.
 - The general `vec.sort` has no branch on the result of `less`: the result chooses an index. First groups of 4 with 5 comparisons, then a merge that takes elements from both ends of two neighbors. When both sides do not meet, `less` contradicts itself, and a merge from one side starts again, so no element is lost or there twice. A list in order costs one more comparison for each merge. `vec.count` adds 1 or 0 for the same reason.
 - `std.crypto` provides runtime-backed primitives for MD5/SHA-256/HMAC/PBKDF2 plus hex/base64 encoding, secure random bytes, and constant-time byte comparison.
@@ -42,17 +42,17 @@ Notes:
   - stable error enum `FsError` and metadata struct `FsMetadata`
 - Filesystem API contract and examples:
   - `docs/io-filesystem.md`
-  - `examples/io/fs_backup.aic`
-  - `examples/io/fs_all_ops.aic`
+  - `examples/io/fs_backup.liy`
+  - `examples/io/fs_all_ops.liy`
 - Process/env/path API contract and examples:
   - `docs/io-process-env-path.md`
-  - `examples/io/process_pipeline.aic`
+  - `examples/io/process_pipeline.liy`
 - Concurrency runtime contract and examples:
   - `docs/io-concurrency-runtime.md`
-  - `examples/io/worker_pool.aic`
-  - `examples/io/generic_channel_types.aic`
-  - `examples/io/structured_concurrency.aic`
-  - `examples/io/channel_slot_reuse.aic` (closed channels release their runtime slot; stale handles fail with `Closed`; see `docs/maintainer/channel-slot-reclamation.md`)
+  - `examples/io/worker_pool.liy`
+  - `examples/io/generic_channel_types.liy`
+  - `examples/io/structured_concurrency.liy`
+  - `examples/io/channel_slot_reuse.liy` (closed channels release their runtime slot; stale handles fail with `Closed`; see `docs/maintainer/channel-slot-reclamation.md`)
   - structured APIs: `try_scoped`, `try_scope_spawn`, `scope_join_all`, `timeout_task(Task, Int)`, `select2`, `select_any`
 - Complete IO agent playbooks:
   - `docs/io-runtime/README.md`
@@ -64,36 +64,36 @@ Notes:
   - `docs/io-cookbook.md`
   - `docs/agent-recipes/io.md`
   - `docs/io-migration.md`
-  - `examples/io/interactive_greeter.aic`
-  - `examples/io/file_processor.aic`
-  - `examples/io/log_tee.aic`
-  - `examples/io/env_config.aic`
-  - `examples/io/subprocess_pipeline.aic`
+  - `examples/io/interactive_greeter.liy`
+  - `examples/io/file_processor.liy`
+  - `examples/io/log_tee.liy`
+  - `examples/io/env_config.liy`
+  - `examples/io/subprocess_pipeline.liy`
 - In `std.regex`, `find_all` uses a single runtime call (#718). Only the C runtime can keep the POSIX engine, the NUL-terminated string and the offsets together through the search. `aic_rt_regex_next` in `src/codegen/runtime/part05.c` also serves `captures`. The generator checks the field order of `RegexMatch`, supplies the element operations and takes over the result vector. The runtime adopts each group vector before the push, so a later search error can release all earlier matches. `tests/runtime/regex_scan.c` checks the two POSIX paths, a failure during a scan and the fallback without POSIX.
 - Dynamic JSON (#719) uses the existing `Map[String, JsonValue]` reader and writer for many operations. The reader checks the final entry count against the map size so a repeated decoded key cannot disappear during insertion. The writer uses entries in key order. In `src/codegen/runtime/part05.c`, the individual object operations borrow the input until the result owns its bytes. `AicJsonObjectEntry.decoded_key` is the only key buffer they own. An ordered object needs only an adjacent key comparison to check uniqueness. `tests/json_types_tests.rs` compares the map and individual operations, and `tests/memory_count_tests.rs` bounds the number of allocations and copied bytes per field.
 - Data/text/regex/datetime contracts and examples:
   - `docs/data-text/README.md`
   - `docs/data-text/cookbook.md`
   - `docs/data-regex.md`
-  - `examples/data/log_parse_regex.aic`
-  - `examples/data/config_json.aic`
-  - `examples/data/serde_models.aic`
-  - `examples/data/serde_negative_cases.aic`
-  - `examples/data/json_checked_decoding.aic`
-  - `examples/data/json_derive.aic`
-  - `examples/data/json_derive_invalid.aic`
-  - `examples/data/json_dynamic_fields.aic`
-  - `examples/data/json_field_names.aic`
-  - `examples/data/json_field_names_invalid.aic`
-  - `examples/data/json_handles_invalid.aic`
-  - `examples/data/address_parts.aic`
-  - `examples/data/audit_timestamps.aic`
-  - `examples/data/ingest_transform_emit.aic`
-  - `examples/data/data_stack_negative_cases.aic`
+  - `examples/data/log_parse_regex.liy`
+  - `examples/data/config_json.liy`
+  - `examples/data/serde_models.liy`
+  - `examples/data/serde_negative_cases.liy`
+  - `examples/data/json_checked_decoding.liy`
+  - `examples/data/json_derive.liy`
+  - `examples/data/json_derive_invalid.liy`
+  - `examples/data/json_dynamic_fields.liy`
+  - `examples/data/json_field_names.liy`
+  - `examples/data/json_field_names_invalid.liy`
+  - `examples/data/json_handles_invalid.liy`
+  - `examples/data/address_parts.liy`
+  - `examples/data/audit_timestamps.liy`
+  - `examples/data/ingest_transform_emit.liy`
+  - `examples/data/data_stack_negative_cases.liy`
 - Crypto contract and example:
   - `docs/io-api-reference.md` (`std.crypto` section)
   - `docs/io-cookbook.md` (`Crypto Patterns`)
-  - `examples/crypto/pg_scram_auth.aic`
+  - `examples/crypto/pg_scram_auth.liy`
 
 ## Enum method chaining example (Option/Result)
 
@@ -151,7 +151,7 @@ Diagnostics:
 ## Connectivity Binary Protocol Buffer (CONN-T5)
 
 - Module surface:
-  - `std/buffer.aic`
+  - `std/buffer.liy`
   - `BufferError` variants: `Underflow`, `Overflow`, `InvalidUtf8`, `InvalidInput`
   - Cursor APIs: `buf_position`, `buf_remaining`, `buf_seek`, `buf_reset`
   - Lifecycle APIs: `buf_close` and drop-safe cleanup of `ByteBuffer` resources
@@ -178,14 +178,14 @@ Diagnostics:
     - `exec_buffer_growable_mode_and_explicit_close_are_deterministic`
   - `make verify-intrinsics`
 - Example and CI integration:
-  - `examples/data/binary_protocol.aic`
+  - `examples/data/binary_protocol.liy`
   - `scripts/ci/example-results.txt` has a line for the example, which the `check` and `run` gates read
 
 ## Char Type and std.char (ERGO-T3 #169)
 
 - `Char` is a primitive Unicode scalar value lowered to LLVM `i32`.
 - Lexer/parser accept single-quoted literals (for example `'a'`, `'😀'`, and escapes).
-- `std/char.aic` exposes runtime-backed APIs:
+- `std/char.liy` exposes runtime-backed APIs:
   - `is_digit(c: Char) -> Bool`
   - `is_alpha(c: Char) -> Bool`
   - `is_whitespace(c: Char) -> Bool`
@@ -194,15 +194,15 @@ Diagnostics:
   - `chars(s: String) -> Vec[Char]`
   - `from_chars(cs: Vec[Char]) -> String`
 - JSON serde support encodes `Char` as integer codepoints and rejects invalid scalar values on decode.
-- Reference example: `examples/data/char_ops.aic` (with a line in `scripts/ci/example-results.txt`).
+- Reference example: `examples/data/char_ops.liy` (with a line in `scripts/ci/example-results.txt`).
 
 
 ## Functions of `std.math` (CALC-T5, #527, #639)
 
-- `math.name(x)` in `std/math.aic` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, the name of the function of the C library in `WITHOUT_MEMORY` of `src/cost/c_source.rs`, and `docs/std-api-baseline.json`.
+- `math.name(x)` in `std/math.liy` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, the name of the function of the C library in `WITHOUT_MEMORY` of `src/cost/c_source.rs`, and `docs/std-api-baseline.json`.
 - `min`, `max`, `min_float` and `max_float` are instructions of LLVM and no calls (#566). `min_float` and `max_float` use compares and selects: `llvm.minnum` becomes a call of `fmin` for WebAssembly, and it does not say which zero is the smaller one.
 - `is_nan` and `is_infinite` are written in AICore. The help of `E1230` for `%` with two floats names `math.rem`.
-- Tests: `exec_math_float_functions_equal_the_ones_of_the_system` in `tests/execution_tests.rs` compares about 2,000 results with the ones of Rust, or of the C library for `asinh`, `acosh` and `atanh`, for NaN, the infinities, `-0.0` and the limits too. Page for users: `docs/std-api/math.md`. Example: `examples/data/math_functions.aic`.
+- Tests: `exec_math_float_functions_equal_the_ones_of_the_system` in `tests/execution_tests.rs` compares about 2,000 results with the ones of Rust, or of the C library for `asinh`, `acosh` and `atanh`, for NaN, the infinities, `-0.0` and the limits too. Page for users: `docs/std-api/math.md`. Example: `examples/data/math_functions.liy`.
 
 ## `vec.sort` (#571, #649, #707)
 
@@ -216,8 +216,8 @@ Diagnostics:
 ## Std Essentials: Secure Random, Assertions (REL-T7, #498)
 
 - `std.rand` gains `secure_bytes`, `secure_int` and `secure_range` (`Result[_, RandError]`, `effects { rand }`). Their intrinsics (`aic_rand_secure_*_intrinsic`) are bound in `INTRINSIC_BINDING_EXPECTATIONS` to `aic_rt_rand_secure_bytes` / `_int` / `_range`, lowered in `src/codegen/generator_io.rs` (`gen_rand_secure_*_call`, `wrap_rand_result`; error codes 1/2/3 map to `InvalidInput` / `Unavailable` / `Internal`). The runtime (`src/codegen/runtime/part01.c`) reads the OS generator through `aic_rt_os_random_fill`: `BCryptGenRandom` (Windows, linked with `-lbcrypt`), `getrandom` (Linux, `/dev/urandom` on `ENOSYS`), `getentropy` (macOS, FreeBSD, OpenBSD), `/dev/urandom` elsewhere. There is no PRNG fallback, and the test seeds do not apply. `aic_rt_crypto_fill_random` (behind `crypto.random_bytes`) now uses the same function; it used to fall back to the seeded PRNG, and always used it on Windows.
-- `std.testing` (`std/testing.aic`) provides `assert`, `assert_eq`, `assert_ne`, the `_msg` forms and `fail`. `assert_eq[T: AssertValue]` prints both values; `AssertValue` is implemented for the integer and float types, `Bool`, `Char` and `String`. The report format is documented in `docs/std-api/testing.md`.
-- Time limit of a test (`--timeout`): `src/test_program/run.rs` runs every program of `liyana test` and `liyana coverage`. Two threads read what the program writes, and the runner waits for the end of both outputs until the deadline; so it needs no polling for a program that ends in time. An attribute or property test keeps its text in the mock buffers of `runtime/part01.c`, where the runner cannot see it: `aic_rt_mock_stop_over_limit` ends the program at the same 64 MiB, with exit code 72 and a message, and the runner takes both together as the sign. `RunSettings` carries the limit and the recorder of `liyana coverage` to the three runners. Tests: `tests/test_time_limit_tests.rs`. Example: `examples/test/endless_loop.aic`.
+- `std.testing` (`std/testing.liy`) provides `assert`, `assert_eq`, `assert_ne`, the `_msg` forms and `fail`. `assert_eq[T: AssertValue]` prints both values; `AssertValue` is implemented for the integer and float types, `Bool`, `Char` and `String`. The report format is documented in `docs/std-api/testing.md`.
+- Time limit of a test (`--timeout`): `src/test_program/run.rs` runs every program of `liyana test` and `liyana coverage`. Two threads read what the program writes, and the runner waits for the end of both outputs until the deadline; so it needs no polling for a program that ends in time. An attribute or property test keeps its text in the mock buffers of `runtime/part01.c`, where the runner cannot see it: `aic_rt_mock_stop_over_limit` ends the program at the same 64 MiB, with exit code 72 and a message, and the runner takes both together as the sign. `RunSettings` carries the limit and the recorder of `liyana coverage` to the three runners. Tests: `tests/test_time_limit_tests.rs`. Example: `examples/test/endless_loop.liy`.
 - Test runners: `test_harness::parse_assertion_failure` reads the report from a failed test's output into `HarnessCase.assertion` (`liyana test --json`).
 - Compiler fixes found on the way:
   - Trait-bound method calls (`v.show()` with `T: Show`) failed with `E1228` in any file with a `module` line: `find_trait_bound_method` looked the current function up by its `module::name` key in the bare-name map. It now uses `fn_sig_for_key` and `lookup_trait_info`.
@@ -226,11 +226,11 @@ Diagnostics:
   - A resource local (`Map`, `Set`, file handle, ...) moved into a returned struct or enum (`Holder { m: m }`, `Ok(Holder { m: m })`) was closed at function exit, so the caller got an empty map. Tail and `return` move-marking now runs when the returned type contains such a resource (`type_contains_explicit_drop`), not only when it is one.
   - Panics inside functions of other modules printed a line and column of the entry file. Now they name their own file (`src/codegen/panic_place.rs`).
 - Tests: `tests/std_essentials_tests.rs`; unit tests for the report parser in `src/test_harness.rs`.
-- Examples: `examples/crypto/secure_token.aic`, `examples/test/std_testing_asserts.aic`; `examples/e7/test_framework/tests.aic` now imports `std.testing` and passes `liyana check`.
+- Examples: `examples/crypto/secure_token.liy`, `examples/test/std_testing_asserts.liy`; `examples/e7/test_framework/tests.liy` now imports `std.testing` and passes `liyana check`.
 
 ## Comments and Examples of Std (#534)
 
-- `scripts/ci/std_doc_coverage.py` (`make std-doc-check`) finds declarations of `std/*.aic` without a comment, and lines with placeholder text (`PLACEHOLDER_RE`). `scripts/ci/std_doc_placeholders.json` had the number of placeholder lines for each unfinished module. It is empty since #572, so every such line is an error. `--update` never adds one.
+- `scripts/ci/std_doc_coverage.py` (`make std-doc-check`) finds declarations of `std/*.liy` without a comment, and lines with placeholder text (`PLACEHOLDER_RE`). `scripts/ci/std_doc_placeholders.json` had the number of placeholder lines for each unfinished module. It is empty since #572, so every such line is an error. `--update` never adds one.
 - When you add a function to `std`, write a real comment with its edge cases and an example. The gate refuses placeholder text, and a test fails without the example.
 - `tests/std_doc_examples_tests.rs` runs each `## Example` of all modules, which `finished_modules!` lists, also those of the methods in an `impl` of a type. A method of a trait and a `pub(crate) fn` need no example. It puts the examples with the same imports into one program, and each of them prints when it begins and ends. So an example that panics, or that leaves early through `else { return }`, fails with its name. It also tests the gate.
 - The rules for the text are in `docs/std-api/index.md` ("Comments in std").

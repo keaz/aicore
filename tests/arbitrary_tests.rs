@@ -27,7 +27,7 @@ trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
     let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
@@ -45,7 +45,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
 /// The errors of a program as `CODE message (help)`.
 fn errors(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let source =
         format!("import std.box;\nimport std.testing;\n{source}\nfn main() -> Int {{ 0 }}\n");
     std::fs::write(&path, source).expect("write source");

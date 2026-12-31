@@ -35,7 +35,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 ## `check` request
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"examples/agent/incremental_demo/app/src/main.aic","offline":false}}
+{"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"examples/agent/incremental_demo/app/src/main.liy","offline":false}}
 ```
 
 `input` is a file or a directory with `liyana.toml`. A directory is checked as `liyana check <directory>` does: its main file and each other file under `src`.
@@ -54,7 +54,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 ## `parse` request
 
 ```json
-{"jsonrpc":"2.0","id":0,"method":"parse","params":{"input":"examples/agent/incremental_demo/app/src/main.aic"}}
+{"jsonrpc":"2.0","id":0,"method":"parse","params":{"input":"examples/agent/incremental_demo/app/src/main.liy"}}
 ```
 
 `parse` response includes:
@@ -69,7 +69,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 ## `build` request
 
 ```json
-{"jsonrpc":"2.0","id":2,"method":"build","params":{"input":"examples/agent/incremental_demo/app/src/main.aic","artifact":"exe","output":"target/incremental-demo","debug_info":false,"offline":false}}
+{"jsonrpc":"2.0","id":2,"method":"build","params":{"input":"examples/agent/incremental_demo/app/src/main.liy","artifact":"exe","output":"target/incremental-demo","debug_info":false,"offline":false}}
 ```
 
 `build` response includes:

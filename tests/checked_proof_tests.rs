@@ -274,7 +274,7 @@ struct Program {
 /// Builds `source` with `LIYANA_CHECK_PROOFS=mode`, or without the variable.
 fn build(source: &str, mode: Option<&str>) -> Program {
     let folder = tempdir().expect("a folder");
-    let source_file = folder.path().join("main.aic");
+    let source_file = folder.path().join("main.liy");
     fs::write(&source_file, source).expect("write the program");
     let file = folder.path().join("program");
     let out = aic(&["build"], &source_file, mode)
@@ -325,7 +325,7 @@ fn a_wrong_proof_of_each_kind_is_found() {
         let out = program.run(&[&case.to_string()]);
         let text = text(&out);
         assert!(text.contains(WRONG_PROOF), "case {case}: {text}");
-        assert!(text.contains("main.aic:"), "case {case}: {text}");
+        assert!(text.contains("main.liy:"), "case {case}: {text}");
         // It is a defect of the compiler and no panic, so it has not the exit code of one.
         assert_eq!(out.status.code(), None, "case {case}: {text}");
     }
@@ -379,11 +379,11 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 #[test]
 fn a_normal_program_has_nothing_for_the_proofs() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, PROVED).expect("write the program");
     let front = run_frontend(&file).expect("the program");
     let program = front.lowered_for(ArtifactKind::Exe, &LinkOptions::default());
-    let ir = emit_llvm(&program, "main.aic").expect("the IR").llvm_ir;
+    let ir = emit_llvm(&program, "main.liy").expect("the IR").llvm_ir;
     assert!(ir.contains("aic_rt_panic"), "{ir}");
     assert!(!ir.contains("proved_call"), "{ir}");
     assert!(!ir.contains("checked_panic"), "{ir}");

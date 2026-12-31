@@ -44,7 +44,7 @@ or a body that lowering could have changed for a loop or a measure. A build
 that checks proofs, an explicit target and each analysis use the original
 path. Mutable frontend results and saved IR carry no such verdicts.
 
-For example, `liyana check example.aic --show-checks=all` lists an open
+For example, `liyana check example.liy --show-checks=all` lists an open
 precondition and a proved postcondition in this program. A native build
 retains the entry check and can use the proof of the result. Changing
 the body to `x` requires a fresh proof.
@@ -64,7 +64,7 @@ fn main() -> Int { nonnegative(-2) }
 - `requires_checked_at_runtime` and `ensures_checked_at_runtime` prove clauses before the type checker has marked each `*r` too. So the environments for proofs do not narrow fields (`Env::narrows_fields`); only the walk over calls does, which runs after all passes.
 - `contracts::check_calls` reports `E4006`. `Walk` follows a body in the order of the program. A fact is only about a name that nothing can write to, so it stays true in loops and after calls. `Env::split(cond, truth)` gives the places after a condition; `None` as the environment means that the program cannot get there.
 - `#[should_panic]` functions can break contracts. `TestFile::runnable` keeps the attribute for them, so that the test runner compiles them too.
-- `tests/contract_proof_tests.rs` compares each verdict about random functions and calls with real runs. Extend its generator when the verifier learns a new kind of expression. `tests/contract_call_tests.rs` has the calls with and without an error. Examples: `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic`.
+- `tests/contract_proof_tests.rs` compares each verdict about random functions and calls with real runs. Extend its generator when the verifier learns a new kind of expression. `tests/contract_call_tests.rs` has the calls with and without an error. Examples: `examples/verify/checked_calls.liy`, `examples/verify/checked_calls_invalid.liy`.
 
 ### Contract Language (VERIFY-T4, #490)
 
@@ -143,7 +143,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - `refuse_requires_of_drop` (`src/typecheck/trait_methods.rs`) reports `E4017`.
 - A `requires` clause of an `impl` that is always true gets `E4005` and not `E4018` when the trait method requires something (`OfTrait::requires_something`), because it takes the place of the clause of the trait.
 - `liyana impact` counts an `impl` method as a caller of the functions in the clauses that it takes over (`calls_of_inherited_clauses`).
-- Tests: `tests/trait_contract_tests.rs`. `the_verdicts_about_random_clauses_are_right` compares the verdicts about 300 random pairs of clauses with their values; extend its generator when a verifier learns more. Examples: `examples/verify/trait_contracts.aic`, `examples/verify/trait_contracts_invalid.aic`.
+- Tests: `tests/trait_contract_tests.rs`. `the_verdicts_about_random_clauses_are_right` compares the verdicts about 300 random pairs of clauses with their values; extend its generator when a verifier learns more. Examples: `examples/verify/trait_contracts.liy`, `examples/verify/trait_contracts_invalid.liy`.
 
 ### Repeated Contract Clauses (CORR-T14, #504)
 
@@ -151,7 +151,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - `ast::Function` and `ir::Function` carry `requires_clause_count` / `ensures_clause_count` (serialized only when greater than 1; `ir_builder` copies them). `Function::requires_clauses()` / `ensures_clauses()` (`ast::contract_clauses`, `ir::contract_clauses`) split the chain back into the written clauses by peeling `count - 1` right operands of the outermost `&&`. A stale count (a tool replaced the contract) stops at the end of the chain; splitting a top-level `&&` never changes the meaning.
 - Per-clause users: the formatter prints one `requires`/`ensures` per clause; `typecheck` reports `E1200`/`E1201` per clause; `contracts::verify_function_contracts` proves and reports each clause; `contracts::lower_function_contracts` emits one runtime `Assert` per clause the prover cannot discharge (requires at entry, ensures at each exit, in source order), so the first false clause panics at its own span.
 - `symbol_query`, which quotes the source, cannot slice one span for a folded contract, because the text between clauses holds the keyword; it quotes each clause and joins them with `ast::join_contract_clause_texts` (`(a) && (b)`).
-- Tests: `tests/unit_tests.rs` (`unit_parse_keeps_every_repeated_contract_clause_in_source_order`, `unit_typecheck_checks_every_repeated_contract_clause_is_bool`, `unit_contract_static_checks_every_repeated_clause`, `unit_formatter_keeps_repeated_contract_clauses`, `unit_symbols_quote_repeated_contract_clauses_as_one_expression`), `src/contracts.rs` (`repeated_clauses_lower_to_one_assert_per_residual_clause`), `tests/execution_tests.rs` (`exec_repeated_requires_clauses_are_all_checked`, `exec_repeated_ensures_clauses_are_all_checked`, `exec_repeated_method_contract_clauses_are_all_checked`). Examples: `examples/core/repeated_contract_clauses.aic`, `examples/core/repeated_contract_clause_violation.aic`.
+- Tests: `tests/unit_tests.rs` (`unit_parse_keeps_every_repeated_contract_clause_in_source_order`, `unit_typecheck_checks_every_repeated_contract_clause_is_bool`, `unit_contract_static_checks_every_repeated_clause`, `unit_formatter_keeps_repeated_contract_clauses`, `unit_symbols_quote_repeated_contract_clauses_as_one_expression`), `src/contracts.rs` (`repeated_clauses_lower_to_one_assert_per_residual_clause`), `tests/execution_tests.rs` (`exec_repeated_requires_clauses_are_all_checked`, `exec_repeated_ensures_clauses_are_all_checked`, `exec_repeated_method_contract_clauses_are_all_checked`). Examples: `examples/core/repeated_contract_clauses.liy`, `examples/core/repeated_contract_clause_violation.liy`.
 
 ### Generated Tests (VERIFY-T12, #496)
 
@@ -179,7 +179,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - Traps (`E2015`): `check_total_arithmetic` proves `+ - *` with `overflow_facts::expr_range` (locals' declared types via `total_operand_range`, parameter `requires` ranges) and `/ %` with `divisor_fact` (zero, and `MIN / -1` for signed types unless the dividend's range excludes the minimum); `check_total_negation`, `check_total_assignment` (`op=` and element assignment), `ensures` that `contracts::ensures_checked_at_runtime` keeps, struct inits with an `invariant`, and `Stmt::Assert`. These ranges say nothing about mutable bindings and call results. `contracts::operations::drop_proved` looks again at each of these errors about arithmetic, calls with a `requires` clause and new structs with an `invariant`, with the conditions on the way and the values of mutable bindings (see "Contract Language" above). `report_total_check` makes the errors about calls and structs. An operator or a `?` that runs a function with a `requires` clause has no call node in the program, so its error stays.
 - Std: closure-free `Option`/`Result` methods are `total fn` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`); everything backed by an intrinsic stays non-total.
 - Not included: `unwrap`/`expect` (they need caller-location panics). A proof by the solver (VERIFY-T3 #489) does not count for `total`, because it removes no check.
-- Verification: `typecheck::total_function_tests` (8 tests), `totality::tests`, `effects::tests::control_effects_are_known_effects_but_not_capabilities` and `add_effect_to_signature_inserts_once`, parser tests `parses_total_functions_and_methods` and `reports_total_on_declarations_that_cannot_be_total`, formatter test `total_modifier_round_trips`, execution test `exec_total_functions_and_control_effects_run`, catalog rows `E1371`, `E2012`-`E2015`, examples `examples/core/total_functions.aic` (run, prints 42) and `examples/core/total_functions_invalid.aic` (check fails with `E2012,E2013,E2014,E2015`).
+- Verification: `typecheck::total_function_tests` (8 tests), `totality::tests`, `effects::tests::control_effects_are_known_effects_but_not_capabilities` and `add_effect_to_signature_inserts_once`, parser tests `parses_total_functions_and_methods` and `reports_total_on_declarations_that_cannot_be_total`, formatter test `total_modifier_round_trips`, execution test `exec_total_functions_and_control_effects_run`, catalog rows `E1371`, `E2012`-`E2015`, examples `examples/core/total_functions.liy` (run, prints 42) and `examples/core/total_functions_invalid.liy` (check fails with `E2012,E2013,E2014,E2015`).
 
 ## User-declared Effects (VERIFY-T8, #493)
 
@@ -190,7 +190,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - Never print a canonical name: `Diagnostic` and `type_names::shown` turn it into `billing.db`. Text that goes into a file has to be right for that file: `EffectIndex::names_in` (`src/effect_names.rs`) gives the short name or a path, and the imports that are missing. The fixes of `E2001`, `E2005` and `E2009` (`src/typecheck/effect_names.rs`) and `liyana suggest-effects` use it. `import_fix` (`src/import_fix.rs`) is the edit that adds an import.
 - `src/effect_docs.rs` finds the declarations, with their `///` text, behind the effects of a function. Hover, `liyana context` and `liyana doc` use it.
 - Tools: `src/lsp/effects.rs` (completion between the braces of a clause, hover), `src/lsp_names.rs` (rename and definition), `src/unused_analysis.rs` (`E2024`; an import that only an effect needs is used), `src/semantic_diff.rs` (`effect_added`, `effect_removed`, `effect_visibility_changed`), `src/testgen.rs` (copies the declaration into the generated module), `effects::every_effect_clause` (the functions around a test get the effects of the test).
-- Verification: `tests/user_effects_tests.rs`, the unit tests in `src/effects.rs`, `src/effect_names.rs`, `src/lsp/effects.rs` and `src/semantic_diff.rs`, `a_rename_of_an_effect_covers_every_clause` (`src/lsp_names.rs`), `lsp_knows_declared_effects` (`tests/lsp_smoke_tests.rs`), catalog rows `E2021`-`E2024`, and the project `examples/core/user_effects/` (prints 42 last; `main_invalid.aic` shows the errors).
+- Verification: `tests/user_effects_tests.rs`, the unit tests in `src/effects.rs`, `src/effect_names.rs`, `src/lsp/effects.rs` and `src/semantic_diff.rs`, `a_rename_of_an_effect_covers_every_clause` (`src/lsp_names.rs`), `lsp_knows_declared_effects` (`tests/lsp_smoke_tests.rs`), catalog rows `E2021`-`E2024`, and the project `examples/core/user_effects/` (prints 42 last; `main_invalid.liy` shows the errors).
 
 ## Effects in Function Types (VERIFY-T6, #492)
 
@@ -205,7 +205,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - Associated types (`src/projection.rs`, `src/associated_types.rs`): the text `SourceǃItem[S]` can stand in `effects[..]` and can have a function type with effects as its argument. A walk through a `TypeExpr` goes into `WithEffects` too (`inner_types`), and `with_names` skips the word after `~`. After the check, `Projections::erase_effects` takes the effects out for code generation.
 - Never print the type string: `Diagnostic` turns it into source form, and other output uses `fn_effects::in_source_form`. The same holds for the name of an effect variable: `type_names::shown`.
 - Tools: `ir::Program::types_with_effects` has the types as the program writes them, for `liyana doc` (`src/docgen.rs`). `liyana suggest-effects` counts the calls of function values and of `drop` methods, and an effect variable is no capability there. `liyana validate-call` reports `E2016` with the same help as the checker (`push_type_mismatch_at`). `liyana synthesize` and `liyana testgen` refuse a parameter with a function type, because they cannot make up a function. `src/lsp/effects.rs` and `src/lsp_names.rs` have the hover, the completion, the definition and the rename of effect variables. A changed effect in a function type of a public function is a breaking change for `liyana diff --semantic`, as any other changed type.
-- Verification: `tests/function_effects_tests.rs`, catalog rows `E2016`, `E2017`, `E2019` and `E2020`, `examples/core/effect_polymorphism.aic` (prints 42 last) and `examples/core/effect_polymorphism_invalid.aic`.
+- Verification: `tests/function_effects_tests.rs`, catalog rows `E2016`, `E2017`, `E2019` and `E2020`, `examples/core/effect_polymorphism.liy` (prints 42 last) and `examples/core/effect_polymorphism_invalid.liy`.
 
 ## Hidden Changes of a `Map` or `Set` (#549)
 
@@ -232,7 +232,7 @@ User-facing rules: "Changes of a `Map` or `Set` of the caller" in `docs/referenc
 - `E1378` has a fix with the edits in the function itself. It is not in `SAFE_FIX_CODES`, because the change can be the mistake. The language server offers the edits of one fix as one action.
 - `MIG004` (`src/migration/hidden_changes.rs`) finds the programs in the path, plans over all of them, and checks each one with its edits. When an edit makes a new error, it tries the groups one by one and leaves the ones that fail.
 
-Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the unit test in `src/std_policy.rs`, `examples/core/changed_maps.aic` (prints 42) and `examples/core/changed_maps_invalid.aic`. The agent tasks `ask-the-stock` and `cache-for-caller` ask for this rule.
+Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the unit test in `src/std_policy.rs`, `examples/core/changed_maps.liy` (prints 42) and `examples/core/changed_maps_invalid.liy`. The agent tasks `ask-the-stock` and `cache-for-caller` ask for this rule.
 
 ## Effects of `drop` Methods (VERIFY-T6, #492)
 
@@ -249,7 +249,7 @@ Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the
 - Errors: `E2001` for a function (`report_drop`), a help line of `E2016` for a closure or a function value (`explain_drops`), `E2018` for a `dyn` value (`check_boxed`), `E2012` for a `total` function.
 - Circles: `src/ownership/drop_effects/circles.rs` (`check_drop_circles`) runs in a program without errors that has a `drop` method and, outside of `std`, a `total` function or a `decreases` clause. It does the same search for all written `drop` methods. The search then also has `hidden`: what the end of a `dyn` value or of a closure can run. The calls by name and the ends of values make one graph. A circle through the end of a value is `E2014` in a `total` function and `E4011` with a measure on it, and a `drop` method without `total` is `E2013` in a `total` function. The checker finds the circles of calls alone (`totality::recursive_edges`), and `contracts/measures.rs` compares the measures there. Test: `a_circle_through_a_drop_method_is_found` in `tests/drop_effects_tests.rs`.
 - Limits: a function that lets a closure or a `dyn` value go without a call to it needs no effect, and the value `None` of a parameter counts as a full one (`o.unwrap_or(make())`).
-- Verification: `tests/drop_effects_tests.rs` (one of the tests compares with a run), catalog row `E2018`, `examples/core/drop_effects.aic` (prints 42 last) and `examples/core/drop_effects_invalid.aic`.
+- Verification: `tests/drop_effects_tests.rs` (one of the tests compares with a run), catalog row `E2018`, `examples/core/drop_effects.liy` (prints 42 last) and `examples/core/drop_effects_invalid.liy`.
 
 ## Capabilities (VERIFY-T11, #497)
 
@@ -262,10 +262,10 @@ Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the
 - `drop` methods: `are_declared` in `src/typecheck/drop_effects.rs` looks at the clauses too. When they are complete, `add_calls_of` adds the capabilities to the first check.
 - `TypecheckOutput::capability_usage` has what each function outside of `std` needs, with the call path. `liyana suggest-effects` and the warning `E2030` (`unused_capabilities` in `src/unused_analysis.rs`) read it.
 - Other readers of the clause: `liyana diff --semantic` has the kind `capabilities_changed` (`src/semantic_diff.rs`), and `liyana std-compat` compares the clauses of `std` (`src/std_policy.rs`). `liyana synthesize` copies the clause of the spec and adds none.
-- `Dir` and `ReadDir`: types and methods in `std/fs.aic`, calls in `src/codegen/generator_fs_dir.rs` (one table), runtime at the end of `src/codegen/runtime/part03.c`. A value is a `FileHandle` whose `FILE*` is the open directory. Every name goes through `aic_rt_dir_openat` or `aic_rt_dir_has`. A new operation must use them too, and `mkdirat`, `unlinkat` and such only with the last part of a name in a directory from `aic_rt_dir_open_parent`.
+- `Dir` and `ReadDir`: types and methods in `std/fs.liy`, calls in `src/codegen/generator_fs_dir.rs` (one table), runtime at the end of `src/codegen/runtime/part03.c`. A value is a `FileHandle` whose `FILE*` is the open directory. Every name goes through `aic_rt_dir_openat` or `aic_rt_dir_has`. A new operation must use them too, and `mkdirat`, `unlinkat` and such only with the last part of a name in a directory from `aic_rt_dir_open_parent`.
 - `scratch_dir`: the slot of the handle has the `AicScratchDir`, and `aic_rt_fs_file_leave` removes the directory when the last user leaves. `in_scratch` marks the handles below it, which `liyana test` allows (`aic_rt_fs_file_refused`).
-- Verification of directories: `tests/dir_tests.rs` (each name with each operation, links and directories that another process changes at the same time, ways to forge a value, the end of a scratch directory), `examples/io/scoped_directory.aic` (prints 42) and `examples/io/scoped_directory_invalid.aic`.
-- Verification: `tests/capability_tests.rs` (the rule, ways around it, the fixes, the list of `std`), catalog row `E2030`, `examples/core/capability_clause.aic` (prints 42) and `examples/core/capability_clause_invalid.aic`.
+- Verification of directories: `tests/dir_tests.rs` (each name with each operation, links and directories that another process changes at the same time, ways to forge a value, the end of a scratch directory), `examples/io/scoped_directory.liy` (prints 42) and `examples/io/scoped_directory_invalid.liy`.
+- Verification: `tests/capability_tests.rs` (the rule, ways around it, the fixes, the list of `std`), catalog row `E2030`, `examples/core/capability_clause.liy` (prints 42) and `examples/core/capability_clause_invalid.liy`.
 
 ## Contracts in `liyana synthesize` (CALC-T7, #529)
 
@@ -284,4 +284,4 @@ Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the
   - In doubt there is no warning. Add a new way to fail to `Graph::checks_something`.
 - `liyana test` first checks the file with the rules of `liyana check` (`Builder::attempt`). `Builder::warnings` (`src/test_suite.rs`) takes the three codes (`is_about_weak_checks`) from this check, without those in tests that do not run. `RunSettings::add_warnings` collects them, and `HarnessReport::warnings` has each one once.
 - `TestFunction::call` gives a `Result` of a test to `testing.test_result`, which fails for `Err`. `returns_result` comes from the tokens, also through an alias in the same file.
-- Tests: `tests/weak_tests_tests.rs`, `a_clause_that_no_result_breaks_says_nothing`. Example: `examples/verify/says_nothing.aic`.
+- Tests: `tests/weak_tests_tests.rs`, `a_clause_that_no_result_breaks_says_nothing`. Example: `examples/verify/says_nothing.liy`.

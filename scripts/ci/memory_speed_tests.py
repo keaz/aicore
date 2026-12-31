@@ -108,7 +108,7 @@ class Fixture(unittest.TestCase):
         return str(file)
 
     def write(self, name: str, text: str):
-        (self.programs / f"{name}.aic").write_text(text, encoding="utf-8")
+        (self.programs / f"{name}.liy").write_text(text, encoding="utf-8")
 
     def call(self, *arguments: str, env: dict[str, str] | None = None) -> tuple[int, str]:
         output = io.StringIO()
@@ -191,7 +191,7 @@ class Gate(Fixture):
 
     def test_a_program_that_does_not_compile_fails(self):
         self.aic = self.tool("aic", "#!/bin/sh\necho 'error[E1234]' >&2\nexit 1\n")
-        self.assert_ends("failed", "one.aic does not compile:\nerror[E1234]")
+        self.assert_ends("failed", "one.liy does not compile:\nerror[E1234]")
 
     def test_a_broken_report_of_the_counter_fails(self):
         for line in ("==7== I   refs:      1,0x0", "==7== I   refs:", "==7== I   refs:  0", "none"):
@@ -346,7 +346,7 @@ class Inputs(unittest.TestCase):
             second = commit("src/a.rs", "3")
             with mock.patch.object(examples, "ROOT", root), mock.patch.dict(os.environ, env, clear=True):
                 inputs = dataclasses.replace(REAL_GATE, programs=root / "programs").inputs_of
-                programs = commit("programs/one.aic", "4")
+                programs = commit("programs/one.liy", "4")
                 self.assertIn("src", inputs(first))
                 self.assertEqual(inputs(first), inputs(text))
                 self.assertNotEqual(inputs(first), inputs(second))

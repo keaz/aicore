@@ -45,8 +45,8 @@ That compiler used some codes with other meanings, and the catalog had a table f
 Settled in Wave 2, item 2.5 (#467): `tests/e7_cli_tests.rs` has one `package_diagnostic_e21xx_*`
 test per code (`E2101`, `E2106`, `E2108`, `E2110`, `E2111`, `E2113`, `E2115`, `E2125`), each checking
 the code in the `--json` output and that the documented fix clears it; the rows cite them. Found on
-the way and fixed in the rows: `E2101` needs the imported file at `src/app/util.aic`, not
-`src/util.aic`; duplicate workspace member paths are merged, not reported; an empty spec list reaches
+the way and fixed in the rows: `E2101` needs the imported file at `src/app/util.liy`, not
+`src/util.liy`; duplicate workspace member paths are merged, not reported; an empty spec list reaches
 `E2110` only through the library (the CLI requires a spec). `liyana lock` now reports `E2125` as a
 diagnostic with exit 1 instead of an internal error (exit 3). Not tested: the `E2111` read and write
 failures while rewriting `[dependencies]`, which need a file-permission failure.

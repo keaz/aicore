@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "shared_vector.aic",
+      "input": "shared_vector.liy",
       "digest": "ecbeab58472fe57d11ba1c7c5e1c11aa3004c315d6b871fa4f3c9d92b18e5258",
       "functions": [
         {
           "key": "main",
-          "file": "shared_vector.aic",
+          "file": "shared_vector.liy",
           "line": 31,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
           "unknown": ["library"],
@@ -30,7 +30,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "shared_vector.aic", "line": 48, "column": 5},
+                  "at": {"file": "shared_vector.liy", "line": 48, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -50,7 +50,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -60,7 +60,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -70,7 +70,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -80,7 +80,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -90,7 +90,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -100,7 +100,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -110,7 +110,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "at": {"file": "shared_vector.liy", "line": 36, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -125,7 +125,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "shared_vector.aic", "line": 48, "column": 5},
+                    "at": {"file": "shared_vector.liy", "line": 48, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -303,7 +303,7 @@
         },
         {
           "key": "play",
-          "file": "shared_vector.aic",
+          "file": "shared_vector.liy",
           "line": 12,
           "parameters": [{"name": "board", "mode": "takes", "value": "data"}],
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique"],
@@ -315,7 +315,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -325,7 +325,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -335,7 +335,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -345,7 +345,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -355,7 +355,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -365,7 +365,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -375,7 +375,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -385,7 +385,7 @@
                 {
                   "function": "play",
                   "site": "assign:next#1",
-                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "at": {"file": "shared_vector.liy", "line": 15, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -424,7 +424,7 @@
         },
         {
           "key": "sum",
-          "file": "shared_vector.aic",
+          "file": "shared_vector.liy",
           "line": 21,
           "parameters": [{"name": "board", "mode": "borrows", "value": "data"}],
           "possible": [],

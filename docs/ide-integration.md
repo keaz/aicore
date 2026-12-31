@@ -177,5 +177,5 @@ Use:
 
 - `examples/e7/lsp_project/` for hover/definition/formatting smoke
 - `examples/agent/lsp_workspace/` for completion/rename/semantic token/code-action workflow checks
-- `examples/vscode/doc_hover_completion_showcase.aic` for doc-aware hover/completion behavior
-- `examples/vscode/debugger_launch_demo.aic` for debugger launch/step variable inspection workflow
+- `examples/vscode/doc_hover_completion_showcase.liy` for doc-aware hover/completion behavior
+- `examples/vscode/debugger_launch_demo.liy` for debugger launch/step variable inspection workflow

@@ -16,19 +16,19 @@ fn run_aic_in_dir(cwd: &Path, args: &[&str]) -> std::process::Output {
 }
 
 /// Writes a package with the modules `src/<name>.aic` and the test file
-/// `tests/shop_test.aic`.
+/// `tests/shop_test.liy`.
 fn package(modules: &[(&str, &str)], tests: &str) -> tempfile::TempDir {
     let project = tempdir().expect("project");
     let root = project.path();
     let main = modules[0].0;
-    let manifest = format!("[package]\nname = \"shop\"\nmain = \"src/{main}.aic\"\n");
-    fs::write(root.join("aic.toml"), manifest).expect("write manifest");
+    let manifest = format!("[package]\nname = \"shop\"\nmain = \"src/{main}.liy\"\n");
+    fs::write(root.join("liyana.toml"), manifest).expect("write manifest");
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::create_dir_all(root.join("tests")).expect("mkdir tests");
     for (name, source) in modules {
-        fs::write(root.join(format!("src/{name}.aic")), source).expect("write module");
+        fs::write(root.join(format!("src/{name}.liy")), source).expect("write module");
     }
-    fs::write(root.join("tests/shop_test.aic"), tests).expect("write tests");
+    fs::write(root.join("tests/shop_test.liy"), tests).expect("write tests");
     project
 }
 
@@ -114,16 +114,16 @@ fn impact_finds_callers_in_every_module_and_in_test_files() {
         price,
         json!({
             "function": "shop.math.price",
-            "direct_callers": ["shop.main.total", "tests/shop_test.aic::prices"],
+            "direct_callers": ["shop.main.total", "tests/shop_test.liy::prices"],
             "transitive_callers": ["shop.main.in_closure", "shop.main.main"],
-            "affected_tests": ["tests/shop_test.aic::prices"],
+            "affected_tests": ["tests/shop_test.liy::prices"],
             "affected_contracts": [],
             "callers_complete": true,
             "unknown_callers": [],
             "blast_radius": "medium",
         })
     );
-    let input = project.path().join("src/math.aic");
+    let input = project.path().join("src/math.liy");
     let from_module = run_aic_in_dir(
         project.path(),
         &["impact", "shop.math.price", &input.to_string_lossy()],
@@ -141,8 +141,8 @@ fn impact_finds_callers_in_every_module_and_in_test_files() {
 fn impact_without_a_module_line_lists_plain_names() {
     let project = tempdir().expect("project");
     let source = "fn adult(age: Int) -> Bool { age >= 18 }\nfn main() -> Int { if adult(20) { 0 } else { 1 } }\n";
-    fs::write(project.path().join("main.aic"), source).expect("write main");
-    let out = run_aic_in_dir(project.path(), &["impact", "adult", "main.aic"]);
+    fs::write(project.path().join("main.liy"), source).expect("write main");
+    let out = run_aic_in_dir(project.path(), &["impact", "adult", "main.liy"]);
     let report: Value = serde_json::from_slice(&out.stdout).expect("impact json");
     assert_eq!(report["function"], "adult");
     assert_eq!(report["direct_callers"], json!(["main"]));
@@ -176,7 +176,7 @@ fn impact_follows_methods_traits_contracts_and_invariants() {
         (
             "add",
             "Money::add",
-            vec!["tests/shop_test.aic::money_is_positive"],
+            vec!["tests/shop_test.liy::money_is_positive"],
         ),
         ("Sq::size", "Sq::size", vec!["shop.main.draw"]),
         ("Shape::size", "Shape::size", vec!["shop.main.draw"]),
@@ -210,7 +210,7 @@ fn impact_follows_methods_traits_contracts_and_invariants() {
         json!([
             "shop.main.change",
             "shop.shapes.Money::add",
-            "tests/shop_test.aic::money_is_positive"
+            "tests/shop_test.liy::money_is_positive"
         ])
     );
 }
@@ -235,14 +235,14 @@ fn impact_says_when_callers_are_unknown() {
 
     // A test file that does not parse can hold a caller.
     fs::write(
-        project.path().join("tests/broken.aic"),
+        project.path().join("tests/broken.liy"),
         "import shop.math;\nfn b() -> Int { unused( }\n",
     )
     .expect("write broken file");
     let unused = impact(project.path(), "unused");
     assert_eq!(
         unused["unknown_callers"],
-        json!(["`tests/broken.aic` has errors; its calls can be missing"])
+        json!(["`tests/broken.liy` has errors; its calls can be missing"])
     );
     assert_eq!(unused["blast_radius"], "unknown");
 

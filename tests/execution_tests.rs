@@ -92,7 +92,7 @@ where
     F: FnOnce(&Path),
 {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend(&src).expect("frontend");
@@ -162,7 +162,7 @@ where
     F: FnOnce(&Path) -> Option<Child>,
 {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend(&src).expect("frontend");
@@ -234,7 +234,7 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
 
 fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, String, String) {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
     let front = run_frontend(&src).expect("frontend");
     let diagnostics = &front.diagnostics;
@@ -269,8 +269,8 @@ fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, Strin
     )
 }
 
-/// Builds and runs `main.aic` next to the module files in `modules`, each
-/// given as a path relative to the project root (`app/alpha.aic`).
+/// Builds and runs `main.liy` next to the module files in `modules`, each
+/// given as a path relative to the project root (`app/alpha.liy`).
 fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32, String, String) {
     compile_and_run_with_sources(source, modules, &ON_DISK)
 }
@@ -286,7 +286,7 @@ fn compile_and_run_with_sources(
         fs::create_dir_all(file.parent().expect("module dir")).expect("mkdir module dir");
         fs::write(&file, text).expect("write module");
     }
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend_with_sources(&src, sources).expect("frontend");
@@ -330,7 +330,7 @@ fn compile_and_run_in_std(source: &str) -> (i32, String, String) {
     );
     let main = format!("import std.probe;\n\n{signature}\n    probe.probe()\n}}\n");
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
-    let file = std.canonicalize().expect("path of std").join("probe.aic");
+    let file = std.canonicalize().expect("path of std").join("probe.liy");
     compile_and_run_with_sources(&main, &[], &Sources::from([(file, probe)]))
 }
 
@@ -344,7 +344,7 @@ fn assert_unsupported_map_key_diagnostic(source: &str) {
     // `liyana check` rejects key types without `Hash` (E1361), so the program
     // never reaches code generation.
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
     let front = run_frontend(&src).expect("frontend");
     assert!(
@@ -2351,7 +2351,7 @@ async fn main() -> Int effects { io, concurrency } capabilities { io, concurrenc
         "1 2 3 4",
     ];
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     assert!(
@@ -3532,7 +3532,7 @@ pub fn m_ok() -> Int {
 fn exec_fstring_let_builds_as_object_artifact_without_std_string() {
     for (idx, prelude) in ["", "import std.vec;\n"].into_iter().enumerate() {
         let dir = tempdir().expect("tempdir");
-        let src = dir.path().join("fmt.aic");
+        let src = dir.path().join("fmt.liy");
         let llvm_ir = compile_to_llvm(&src, &format!("{prelude}{FSTRING_LET_OBJECT_SOURCE}"));
 
         let obj = dir.path().join("fmt.o");
@@ -4492,7 +4492,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_stream_copy_copies_until_the_end_of_the_input() {
     let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("main.aic");
+    let source = dir.path().join("main.liy");
     let program = r#"
 import std.fs;
 import std.io;
@@ -4555,7 +4555,7 @@ fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concur
 "#;
     std::fs::write(&source, program).expect("write source");
     let mut child = Command::new(support::liyana())
-        .args(["run", "main.aic"])
+        .args(["run", "main.liy"])
         .current_dir(dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -4588,7 +4588,7 @@ fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concur
 #[test]
 fn exec_streams_know_whether_they_are_a_terminal() {
     let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("main.aic");
+    let source = dir.path().join("main.liy");
     let program = r#"
 import std.io;
 import std.vec;
@@ -12863,8 +12863,8 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn exec_net_async_lifecycle_controls_example_smoke() {
-    let src = fs::read_to_string("examples/io/async_lifecycle_controls.aic")
-        .expect("read examples/io/async_lifecycle_controls.aic");
+    let src = fs::read_to_string("examples/io/async_lifecycle_controls.liy")
+        .expect("read examples/io/async_lifecycle_controls.liy");
     let (code, stdout, stderr) = compile_and_run(&src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
@@ -13395,7 +13395,7 @@ fn main() -> Int {
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, src).expect("write source");
     let front = run_frontend(&path).expect("frontend");
     assert!(
@@ -13604,8 +13604,8 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_numeric_examples_smoke() {
     for path in [
-        "examples/types/bigint_factorial.aic",
-        "examples/types/decimal_invoice_total.aic",
+        "examples/types/bigint_factorial.liy",
+        "examples/types/decimal_invoice_total.liy",
     ] {
         let src = fs::read_to_string(path).expect("read numeric example");
         let (code, stdout, stderr) = compile_and_run(&src);
@@ -14276,7 +14276,7 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
 #[test]
 fn exec_debug_build_reports_panic_source_line() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("panic_line_map.aic");
+    let src = dir.path().join("panic_line_map.liy");
     let source = r#"import std.io;
 
 fn main() -> Int effects { panic } {
@@ -14321,7 +14321,7 @@ fn main() -> Int effects { panic } {
     assert_ne!(output.status.code().unwrap_or(0), 0);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("Liyana panic at panic_line_map.aic:4:"),
+        stderr.contains("Liyana panic at panic_line_map.liy:4:"),
         "stderr did not contain mapped source line:\n{stderr}"
     );
 }
@@ -14329,7 +14329,7 @@ fn main() -> Int effects { panic } {
 #[test]
 fn exec_o2_outperforms_o0_on_deterministic_workload() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("opt_bench.aic");
+    let src = dir.path().join("opt_bench.liy");
     let source = r#"import std.io;
 
 fn mix(x: Int, y: Int) -> Int {
@@ -14672,7 +14672,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 #[test]
 fn exec_optimization_levels_preserve_semantics_across_o0_to_o3() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("opt_semantics.aic");
+    let src = dir.path().join("opt_semantics.liy");
     let source = r#"import std.io;
 
 fn branchy(x: Int) -> Int {
@@ -14844,7 +14844,7 @@ struct BuiltProgram {
 impl BuiltProgram {
     fn new(source: &str) -> Self {
         let dir = tempdir().expect("tempdir");
-        let src = dir.path().join("main.aic");
+        let src = dir.path().join("main.liy");
         fs::write(&src, source).expect("write source");
         let front = run_frontend(&src).expect("frontend");
         assert!(
@@ -14902,7 +14902,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 1, "stderr={stderr}");
     assert_eq!(stdout, "255 255\n0\n");
-    let message = "main.aic:5:13: integer_overflow{op:add,type:UInt8}: UInt8 addition overflows";
+    let message = "main.liy:5:13: integer_overflow{op:add,type:UInt8}: UInt8 addition overflows";
     assert!(stderr.contains(message), "stderr={stderr}");
 }
 
@@ -16256,8 +16256,8 @@ fn main() -> Int effects { io } capabilities { io } {
     let (code, stdout, stderr) = compile_and_run_with_modules(
         src,
         &[
-            ("app/alpha.aic", SAME_NAMED_METER_ALPHA),
-            ("app/beta.aic", SAME_NAMED_METER_BETA),
+            ("app/alpha.liy", SAME_NAMED_METER_ALPHA),
+            ("app/beta.liy", SAME_NAMED_METER_BETA),
         ],
     );
     assert_eq!(code, 0, "stderr={stderr}");
@@ -16294,7 +16294,7 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     let alpha = "module a.util;\nenum Alpha { Zeroth(Int), Red(Int) }\n\
                  pub fn go() -> Int { let x = Zeroth(3); match x { Zeroth(n) => n, Red(n) => n + 10 } }\n";
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.aic", alpha)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.liy", alpha)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "5\n3\n6\n4\n9\n");
 }
@@ -16343,7 +16343,7 @@ pub fn go() -> Int {
     o + g + match m { Meters(n) => n } * 10 + match p { Pair(a, b) => a + b }
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/names.aic", names)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/names.liy", names)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "3\n4\n13\n375\n6\n8\n1145\n");
 }
@@ -16369,7 +16369,7 @@ fn main() -> Int effects { io } capabilities { io } {
         "module a.util;\nimport std.vec;\npub struct Config { pub x: Int = 3 }\nstruct Blank;\n\
                 pub fn first() -> Int { let c = Config::default(); let e = Blank; c.x }\n\
                 pub fn last() -> Int { let v: Vec[Int] = [1, 2]; vec.vec_len(v) }\n";
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.aic", util)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.liy", util)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "3\n3\n");
 }
@@ -16399,19 +16399,19 @@ fn main() -> Int effects { io } capabilities { io } {
         src,
         &[
             (
-                "a/util.aic",
+                "a/util.liy",
                 "module a.util;\n\npub fn one() -> Int {\n    1\n}\n\npub fn same() -> Int {\n    10\n}\n",
             ),
             (
-                "b/util.aic",
+                "b/util.liy",
                 "module b.util;\n\npub fn two() -> Int {\n    2\n}\n\npub fn same() -> Int {\n    30\n}\n",
             ),
             (
-                "c/mid.aic",
+                "c/mid.liy",
                 "module c.mid;\nimport a.util;\nimport b.util;\n\npub fn total() -> Int {\n    a.util.same() * 100 + b.util.same()\n}\n",
             ),
             (
-                "util.aic",
+                "util.liy",
                 "module util;\n\npub fn same() -> Int {\n    7\n}\n",
             ),
         ],
@@ -16452,11 +16452,11 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     let modules = [
         (
-            "a/util.aic",
+            "a/util.liy",
             "module a.util;\npub struct Pair { pub left: Int }\nimpl Pair { pub fn make(n: Int) -> Pair { Pair { left: n } } }\npub fn add(x: Int, y: Int) -> Int { x + y }\n",
         ),
         (
-            "b/util.aic",
+            "b/util.liy",
             "module b.util;\npub fn add(x: Int, y: Int) -> Int { x * y }\n",
         ),
     ];
@@ -16575,7 +16575,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 fn is_std_schema(s: String) -> Bool { s != "codec-schema" }
 "#;
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("app/codec.aic", codec)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("app/codec.liy", codec)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "77\n{\"x\":1,\"y\":2}\n88\n12\ncodec-schema\n1\n");
 }
@@ -17207,7 +17207,7 @@ fn assert_contract_panic_at(src: &str, kind: &str, owner: &str, clause: &str) {
     let (code, _stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0, "src={src}\nstderr={stderr}");
     let expected = format!(
-        "Liyana panic at main.aic:{}: contract_violation{{kind:{kind},owner:{owner}}}",
+        "Liyana panic at main.liy:{}: contract_violation{{kind:{kind},owner:{owner}}}",
         source_location(src, clause)
     );
     assert!(
@@ -17327,7 +17327,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_extern_effects_pure_caller_is_rejected_before_codegen() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(
         &src,
         r#"
@@ -17358,7 +17358,7 @@ fn main() -> Int {
 #[test]
 fn exec_extern_c_string_view_parameter_round_trips_through_native_fixture() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("ffi_string_view.aic");
+    let src = dir.path().join("ffi_string_view.liy");
     let source = r#"import std.io;
 
 extern "C" fn ffi_string_len(s: String) -> Int effects { };
@@ -17445,7 +17445,7 @@ int64_t ffi_string_len(const char* ptr, int64_t len, int64_t cap) {
 #[test]
 fn exec_object_artifact_links_from_external_c_harness() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("math.aic");
+    let src = dir.path().join("math.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17504,7 +17504,7 @@ fn exec_object_artifact_with_shared_values_links_without_the_runtime() {
     // a function that knows about their copies in other threads (MEM-T8).
     // The module brings weak definitions for a C program that links only it.
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("shared.aic");
+    let src = dir.path().join("shared.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17595,7 +17595,7 @@ fn exec_object_artifact_with_boxes_links_without_the_runtime() {
     // #473: the weak definitions release a long list in a loop as well, and
     // `drop` methods run in the same order as with the runtime.
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("boxes.aic");
+    let src = dir.path().join("boxes.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17692,7 +17692,7 @@ int main(void) {
 #[test]
 fn exec_library_artifacts_report_overflow_panics_without_the_runtime() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("math.aic");
+    let src = dir.path().join("math.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17743,7 +17743,7 @@ int main(void) {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n", "{kind:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "Liyana panic at math.aic:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
+            "Liyana panic at math.liy:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
             "{kind:?}"
         );
     }
@@ -17752,7 +17752,7 @@ int main(void) {
 #[test]
 fn exec_static_library_artifact_links_from_external_c_harness() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("math.aic");
+    let src = dir.path().join("math.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17809,7 +17809,7 @@ int main(void) {
 #[test]
 fn exec_signal_wait_for_sigterm_is_deterministic() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("signal_wait.aic");
+    let src = dir.path().join("signal_wait.liy");
     let source = r#"
 import std.io;
 import std.signal;
@@ -20597,8 +20597,8 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
 #[test]
 fn exec_postgres_tls_scram_replay_scenarios_are_deterministic() {
-    let src = fs::read_to_string("examples/io/postgres_tls_scram_reference.aic")
-        .expect("read examples/io/postgres_tls_scram_reference.aic");
+    let src = fs::read_to_string("examples/io/postgres_tls_scram_reference.liy")
+        .expect("read examples/io/postgres_tls_scram_reference.liy");
     let replay_text = fs::read_to_string("docs/security-ops/postgres-tls-scram-replay.v1.json")
         .expect("read docs/security-ops/postgres-tls-scram-replay.v1.json");
     let replay: Value =
@@ -21355,7 +21355,7 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
 #[test]
 fn exec_frontend_accepts_int128_uint128_boundary_literals() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("int128_frontend_ok.aic");
+    let src = dir.path().join("int128_frontend_ok.liy");
     let source = r#"
 fn main() -> Int {
     let signed_min: Int128 = -170141183460469231731687303715884105728i128;
@@ -21381,7 +21381,7 @@ fn main() -> Int {
 #[test]
 fn exec_frontend_reports_int128_uint128_range_failures() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("int128_frontend_fail.aic");
+    let src = dir.path().join("int128_frontend_fail.liy");
     let source = r#"
 fn main() -> Int {
     let bad_signed: Int128 = 170141183460469231731687303715884105728i128;
@@ -21553,7 +21553,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 #[test]
 fn exec_frontend_rejects_size_integer_sign_change_and_kind_mismatch() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("size_integer_frontend_fail.aic");
+    let src = dir.path().join("size_integer_frontend_fail.liy");
     let source = r#"
 fn sample(a: USize, b: Int) -> Int {
     let _bad_to_int: Int = a;
@@ -24824,7 +24824,7 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
             list(&|n| format!("    println_str(get{n}(V{n}(\"a\")));"), functions).join("\n"),
         );
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         let program = dir.path().join("program");
         fs::write(&file, source).expect("write source");
         let built = Command::new(support::liyana())

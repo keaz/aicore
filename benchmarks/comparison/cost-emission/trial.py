@@ -13,7 +13,7 @@ import time
 from overlay import build
 
 HERE = Path(__file__).resolve().parent
-SMALL = "benchmarks/speed/orders.aic"
+SMALL = "benchmarks/speed/orders.liy"
 LARGE = "compiler/liyanac/tools/liyanac"
 CORE = (
     "generic_impls", "closure_fn_values", "closure_capture_by_value",
@@ -61,15 +61,15 @@ def invoke(tool, repo, input_file, profile, mode, *, counts=False, phases=False)
     report = json.loads(data)
     failures = {d["code"] for d in report["diagnostics"] if d["severity"] == "error"}
     expected = {
-        "promise.aic": {"E1382"},
-        "cost_promises_invalid.aic": {"E1383", "E1384"},
-        "panic.aic": {"E1390"},
+        "promise.liy": {"E1382"},
+        "cost_promises_invalid.liy": {"E1383", "E1384"},
+        "panic.liy": {"E1390"},
     }
     if failures != expected.get(name, set()) or child.returncode != int(bool(failures)):
         raise ValueError((name, failures, child.returncode, report["diagnostics"][:2]))
     if report["profile"] != profile or report["form"] != "full" or report["ok"] == bool(failures):
         raise ValueError((name, "wrong report"))
-    if name == "foreign.aic":
+    if name == "foreign.liy":
         reasons = {f["key"]: set(f["unknown"]) for p in report["programs"] for f in p["functions"]}
         if report["complete"] or reasons != {"main": {"extern"}, "defer": {"function_value"}}:
             raise ValueError(("lost opaque call reasons", reasons))
@@ -105,11 +105,11 @@ def compare(tool, repo, reference, input_file, profile, result):
     facts = dual["facts"]
     if not facts["functions"] or not facts["blocks"]:
         raise ValueError((name, "no recorded functions"))
-    if name == "drop_single_owner.aic" and not facts["deferred"]:
+    if name == "drop_single_owner.liy" and not facts["deferred"]:
         raise ValueError("deferred cleanup was not exercised")
-    if name == "dyn_trait_objects.aic" and not facts["indirect"]:
+    if name == "dyn_trait_objects.liy" and not facts["indirect"]:
         raise ValueError("dynamic call was not exercised")
-    if name == "proofs.aic" and not (dual["complete"] and facts["mapped"] and facts["edges"]
+    if name == "proofs.liy" and not (dual["complete"] and facts["mapped"] and facts["edges"]
                                      and facts["proofs"] and len(dual["parity"]) >= 2):
         raise ValueError(("expected both lowerings and an actual proved call", dual))
     recorded, measurement = one("trial", counts=True)
@@ -117,7 +117,7 @@ def compare(tool, repo, reference, input_file, profile, result):
         raise ValueError((name, "the timed path did not collect the same facts"))
     if recorded != original:
         raise ValueError((name, "changed report, diagnostics or exit status"))
-    if name in ("promise.aic", "proofs.aic"):
+    if name in ("promise.liy", "proofs.liy"):
         fallback, mismatch = one("mismatch")
         if fallback != original or mismatch["parity"] != ["fallback"] * len(dual["parity"]):
             raise ValueError("injected disagreement did not select the original reader")
@@ -155,8 +155,8 @@ def run(args, tool):
     result = {"verification": [], "differences": [], "pairs": [], "phases": []}
     if (repo / ".git").exists():
         result["revision"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
-    programs = [f"examples/core/{name}.aic" for name in CORE]
-    programs.extend(HERE / name for name in ("foreign.aic", "promise.aic", "panic.aic", "proofs.aic"))
+    programs = [f"examples/core/{name}.liy" for name in CORE]
+    programs.extend(HERE / name for name in ("foreign.liy", "promise.liy", "panic.liy", "proofs.liy"))
     programs.append(SMALL)
     if args.large:
         programs.append(LARGE)

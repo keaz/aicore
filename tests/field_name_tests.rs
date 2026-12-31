@@ -13,7 +13,7 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 /// Runs `liyana` with `args` and a file that has `source`. Returns the file as it is then, too.
 fn aic(args: &[&str], source: &str) -> (Output, String) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let mut command = Command::new(support::liyana());
     let output = command.args(args).arg(&file).output().expect("run aic");
@@ -34,7 +34,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
 /// and the help.
 fn findings(source: &str) -> Vec<(String, String, String, String)> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let front = run_on_compiler_stack("field names", move || run_frontend(&file));
     let front = front.expect("start the checker").expect("run the checker");

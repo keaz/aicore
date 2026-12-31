@@ -529,6 +529,6 @@ mod tests {
     #[test]
     fn minimize_returns_none_when_no_mismatch() {
         let src = "fn main() -> Int { 42 }";
-        assert!(minimize_source_for_divergence(src, "test.aic").is_none());
+        assert!(minimize_source_for_divergence(src, "test.liy").is_none());
     }
 }

@@ -54,7 +54,7 @@ fn run(binary: &Path, env: &[(&str, &str)]) -> Output {
 
 fn run_source(source: &str, flags: &[&str]) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     run(&build(&file, flags, &[]), &[])
 }
@@ -72,7 +72,7 @@ fn assert_ends(output: &Output, code: i32, stdout: &str, message: &str) {
 /// `no memory` when it gets the error.
 fn assert_no_allocation_fails_silently(name: &str, source: &str) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let binary = build(&file, &[], &[("LIYANA_CHECK_LEAKS", "1")]);
     let whole = run(&binary, &[]);
@@ -230,13 +230,13 @@ async fn main() -> Int effects { io, concurrency } capabilities { io, concurrenc
 #[test]
 fn no_allocation_of_an_example_fails_silently() {
     for name in [
-        "core/try_reserve.aic",
-        "data/config_json.aic",
-        "data/json_derive.aic",
-        "data/map_headers.aic",
-        "data/regex_capture_groups.aic",
-        "io/atomic_counter_vs_mutex.aic",
-        "io/structured_concurrency.aic",
+        "core/try_reserve.liy",
+        "data/config_json.liy",
+        "data/json_derive.liy",
+        "data/map_headers.liy",
+        "data/regex_capture_groups.liy",
+        "io/atomic_counter_vs_mutex.liy",
+        "io/structured_concurrency.liy",
     ] {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
@@ -393,7 +393,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     };
     let dir = tempdir().expect("tempdir");
     let ends = |room: &str, count: &str, number: &str| {
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         std::fs::write(&file, program(room, count)).expect("write source");
         let binary = build(&file, &[], &[("LIYANA_CHECK_LEAKS", "1")]);
         let output = run(&binary, &[("LIYANA_TEST_FAIL_ALLOCATION", number)]);
@@ -415,7 +415,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
 #[test]
 fn an_output_allocation_failure_preserves_the_first_map_effect() {
     let dir = tempdir().unwrap();
-    let source = dir.path().join("map.aic");
+    let source = dir.path().join("map.liy");
     std::fs::write(
         &source,
         r#"

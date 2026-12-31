@@ -478,7 +478,7 @@ mod tests {
     /// test, or the messages of the errors.
     fn programs(source: &str) -> Vec<(String, Result<usize, Vec<String>>)> {
         let folder = tempdir().expect("tempdir");
-        let file = folder.path().join("tests.aic");
+        let file = folder.path().join("tests.liy");
         fs::write(&file, source).expect("write tests");
         let tests = TestFile::new(source);
         let cases = tests.functions().iter().enumerate();
@@ -614,7 +614,7 @@ fn stays() -> () { assert(true); }
         let folder = tempdir().expect("tempdir");
         let settings = RunSettings::default();
         let options = SuiteOptions {
-            file: &folder.path().join("tests.aic"),
+            file: &folder.path().join("tests.liy"),
             imports: &["std.io"],
             folder: "liyana-suite-test",
             keeps_folder: false,

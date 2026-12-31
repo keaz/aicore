@@ -90,7 +90,7 @@ python3 scripts/ci/rust-comparison.py run --set original-2efa4857 --profile chec
 This works in a clean checkout, without another file. The profile `checked-o2` and the default of one warmup and 11 rounds are the settings of the old comparison. The old comparison used Apple clang for AICore. On a Mac with another `clang` first in the path, put `LIYANA_CLANG=/usr/bin/clang` in front of `run`. The report names the clang that it used. The programs are built with these commands, and the report has them too:
 
 ```text
-liyana build NAME.aic --release -o PROGRAM
+liyana build NAME.liy --release -o PROGRAM
 rustc -C opt-level=2 -C overflow-checks=yes NAME.rs -o PROGRAM
 ```
 
@@ -144,7 +144,7 @@ It makes each number under `work` larger in both programs, such as the items of 
 
 ## Add a pair
 
-1. Write `benchmarks/comparison/programs/NAME.aic` and `benchmarks/comparison/rust/src/bin/NAME.rs`. Use the same steps in both, and write the Rust program as a Rust programmer would. Print a result that depends on all of the work.
+1. Write `benchmarks/comparison/programs/NAME.liy` and `benchmarks/comparison/rust/src/bin/NAME.rs`. Use the same steps in both, and write the Rust program as a Rust programmer would. Print a result that depends on all of the work.
 2. Add it to `cases` in the list, with its work and its output, and to a set. A set with another program is another set: old reports of it do not fit any more. So give a new collection a new name.
 3. Run `check-work` for the set, and `python3 scripts/ci/rust_comparison_tests.py`.
 

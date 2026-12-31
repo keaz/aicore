@@ -1598,7 +1598,7 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
 ///
 /// Messages print real paths, with one exception: when `written_root` is empty,
 /// the working directory is the project root and the entry path was written from
-/// it (`liyana check src/main.aic`), so files of the project are printed relative
+/// it (`liyana check src/main.liy`), so files of the project are printed relative
 /// to it as well (`liyana.lock`).
 fn message_path(written_root: &Path, project_root: &Path, path: &Path) -> String {
     let relative = if written_root.as_os_str().is_empty() {
@@ -1637,46 +1637,46 @@ mod tests {
         fs::create_dir_all(root.join("packages/tool/src")).expect("mkdir tool");
 
         fs::write(
-            root.join("aic.workspace.toml"),
+            root.join("liyana.workspace.toml"),
             "[workspace]\nmembers = [\"packages/app\", \"packages/tool\", \"packages/util\"]\n",
         )
         .expect("write workspace manifest");
 
         fs::write(
-            root.join("packages/util/aic.toml"),
-            "[package]\nname = \"util_pkg\"\nmain = \"src/main.aic\"\n",
+            root.join("packages/util/liyana.toml"),
+            "[package]\nname = \"util_pkg\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write util manifest");
         fs::write(
-            root.join("packages/util/src/main.aic"),
+            root.join("packages/util/src/main.liy"),
             "module util_pkg.main;\nfn value() -> Int { 41 }\n",
         )
         .expect("write util source");
 
         fs::write(
-            root.join("packages/tool/aic.toml"),
-            "[package]\nname = \"tool_pkg\"\nmain = \"src/main.aic\"\n",
+            root.join("packages/tool/liyana.toml"),
+            "[package]\nname = \"tool_pkg\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write tool manifest");
         fs::write(
-            root.join("packages/tool/src/main.aic"),
+            root.join("packages/tool/src/main.liy"),
             "module tool_pkg.main;\nfn ping() -> Int { 1 }\n",
         )
         .expect("write tool source");
 
         fs::write(
-            root.join("packages/app/aic.toml"),
+            root.join("packages/app/liyana.toml"),
             concat!(
                 "[package]\n",
                 "name = \"app_pkg\"\n",
-                "main = \"src/main.aic\"\n\n",
+                "main = \"src/main.liy\"\n\n",
                 "[dependencies]\n",
                 "util_pkg = { path = \"../util\" }\n",
             ),
         )
         .expect("write app manifest");
         fs::write(
-            root.join("packages/app/src/main.aic"),
+            root.join("packages/app/src/main.liy"),
             "module app_pkg.main;\nimport util_pkg.main;\nfn main() -> Int { value() }\n",
         )
         .expect("write app source");
@@ -1686,10 +1686,10 @@ mod tests {
     fn parses_manifest_dependencies() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [dependencies]
 util = { path = "deps/util" }
@@ -1703,7 +1703,7 @@ http = { path = "deps/http", resolved_version = "1.2.3", source_provenance = "re
             .expect("manifest")
             .expect("manifest present");
         assert_eq!(manifest.package_name, "app");
-        assert_eq!(manifest.main.as_deref(), Some("src/main.aic"));
+        assert_eq!(manifest.main.as_deref(), Some("src/main.liy"));
         assert_eq!(manifest.dependencies.len(), 3);
         let http_dep = manifest
             .dependencies
@@ -1725,10 +1725,10 @@ http = { path = "deps/http", resolved_version = "1.2.3", source_provenance = "re
     fn parses_native_link_configuration() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "ffi_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [native]
 libs = ["m", "z"]
@@ -1747,10 +1747,10 @@ objects = ["native/libextra.a"]
     fn parses_metrics_threshold_configuration() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "metrics_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [metrics]
 max_cyclomatic = 9
@@ -1776,10 +1776,10 @@ max_nesting_depth = 2
         let dir = tempdir().expect("tempdir");
         fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "metrics_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [metrics]
 max_cyclomatic = 11
@@ -1787,12 +1787,12 @@ max_cyclomatic = 11
         )
         .expect("write manifest");
         fs::write(
-            dir.path().join("src/main.aic"),
+            dir.path().join("src/main.liy"),
             "fn main() -> Int { if true { 1 } else { 0 } }\n",
         )
         .expect("write source");
 
-        let thresholds = metrics_thresholds_for_input(&dir.path().join("src/main.aic"))
+        let thresholds = metrics_thresholds_for_input(&dir.path().join("src/main.liy"))
             .expect("metrics thresholds");
         assert_eq!(thresholds.max_cyclomatic, Some(11));
     }
@@ -1801,7 +1801,7 @@ max_cyclomatic = 11
     fn parses_workspace_manifest_members() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.workspace.toml"),
+            dir.path().join("liyana.workspace.toml"),
             "[workspace]\nmembers = [\"packages/app\", \"packages/util\"]\n",
         )
         .expect("write workspace manifest");
@@ -1847,35 +1847,35 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("packages/a/src")).expect("mkdir a");
         fs::create_dir_all(dir.path().join("packages/b/src")).expect("mkdir b");
         fs::write(
-            dir.path().join("aic.workspace.toml"),
+            dir.path().join("liyana.workspace.toml"),
             "[workspace]\nmembers = [\"packages/a\", \"packages/b\"]\n",
         )
         .expect("write workspace manifest");
 
         fs::write(
-            dir.path().join("packages/a/aic.toml"),
+            dir.path().join("packages/a/liyana.toml"),
             concat!(
-                "[package]\nname = \"a_pkg\"\nmain = \"src/main.aic\"\n\n",
+                "[package]\nname = \"a_pkg\"\nmain = \"src/main.liy\"\n\n",
                 "[dependencies]\nb_pkg = { path = \"../b\" }\n",
             ),
         )
         .expect("write a manifest");
         fs::write(
-            dir.path().join("packages/a/src/main.aic"),
+            dir.path().join("packages/a/src/main.liy"),
             "module a_pkg.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("write a source");
 
         fs::write(
-            dir.path().join("packages/b/aic.toml"),
+            dir.path().join("packages/b/liyana.toml"),
             concat!(
-                "[package]\nname = \"b_pkg\"\nmain = \"src/main.aic\"\n\n",
+                "[package]\nname = \"b_pkg\"\nmain = \"src/main.liy\"\n\n",
                 "[dependencies]\na_pkg = { path = \"../a\" }\n",
             ),
         )
         .expect("write b manifest");
         fs::write(
-            dir.path().join("packages/b/src/main.aic"),
+            dir.path().join("packages/b/src/main.liy"),
             "module b_pkg.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("write b source");
@@ -1899,9 +1899,9 @@ max_cyclomatic = 11
             .expect("write workspace lock");
         let lock_path_canonical = fs::canonicalize(&lock_path).expect("canonical lock path");
         let expected_canonical =
-            fs::canonicalize(dir.path().join("aic.lock")).expect("canonical expected lock path");
+            fs::canonicalize(dir.path().join("liyana.lock")).expect("canonical expected lock path");
         assert_eq!(lock_path_canonical, expected_canonical);
-        assert!(!dir.path().join("packages/app/aic.lock").exists());
+        assert!(!dir.path().join("packages/app/liyana.lock").exists());
     }
 
     #[test]
@@ -1931,7 +1931,8 @@ max_cyclomatic = 11
         assert!(canonical_sources.contains(&util_canonical));
         assert!(!canonical_sources.contains(&tool_canonical));
         let lock_canonical = fs::canonicalize(lockfile_path(&app_root)).expect("canonical lock");
-        let expected_lock = fs::canonicalize(dir.path().join("aic.lock")).expect("expected lock");
+        let expected_lock =
+            fs::canonicalize(dir.path().join("liyana.lock")).expect("expected lock");
         assert_eq!(lock_canonical, expected_lock);
     }
 
@@ -1942,19 +1943,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\", resolved_version = \"1.0.0\", source_provenance = \"registry_root=/tmp/registry;index=/tmp/registry/index/util.json\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\", resolved_version = \"1.0.0\", source_provenance = \"registry_root=/tmp/registry;index=/tmp/registry/index/util.json\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -1979,7 +1980,7 @@ max_cyclomatic = 11
     fn read_lockfile_migrates_schema_version_one() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.lock"),
+            dir.path().join("liyana.lock"),
             r#"{
   "schema_version": 1,
   "package": "app",
@@ -2011,19 +2012,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -2031,7 +2032,7 @@ max_cyclomatic = 11
         generate_and_write_lockfile(dir.path()).expect("write lockfile");
 
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 7 }\n",
         )
         .expect("tamper dep source");
@@ -2048,19 +2049,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -2085,7 +2086,7 @@ max_cyclomatic = 11
         let sources = ["a", "b"].map(|name| {
             let source = dir.path().join(name);
             fs::create_dir_all(source.join("src")).expect("mkdir source");
-            for file in ["aic.toml", "src/main.aic", "src/more.aic"] {
+            for file in ["liyana.toml", "src/main.liy", "src/more.liy"] {
                 fs::write(source.join(file), format!("{name} {file}")).expect("write source");
             }
             source
@@ -2115,19 +2116,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -2142,7 +2143,7 @@ max_cyclomatic = 11
         entries.sort_by_key(|e| e.path());
         let first_cache = entries.first().expect("cache entry").path();
         fs::write(
-            first_cache.join("src/main.aic"),
+            first_cache.join("src/main.liy"),
             "module util.main;\nfn answer() -> Int { 0 }\n",
         )
         .expect("corrupt cache source");
@@ -2176,10 +2177,10 @@ max_cyclomatic = 11
     fn checksum_changes_when_source_changes() {
         let dir = tempdir().expect("tempdir");
         fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n")
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n")
             .expect("write source");
         let a = compute_package_checksum(dir.path()).expect("checksum a");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 1 }\n")
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 1 }\n")
             .expect("write source");
         let b = compute_package_checksum(dir.path()).expect("checksum b");
         assert_ne!(a, b);
@@ -2189,7 +2190,7 @@ max_cyclomatic = 11
     fn files_of_macos_and_hidden_sources_belong_to_no_package() {
         let dir = tempdir().expect("tempdir");
         let write = |name: &str| fs::write(dir.path().join(name), name).expect("write file");
-        write("main.aic");
+        write("main.liy");
         write("README.md");
         let checksums = || {
             let sources = compute_package_checksum(dir.path()).expect("checksum");
@@ -2199,7 +2200,7 @@ max_cyclomatic = 11
             )
         };
         let before = checksums();
-        for name in ["._main.aic", "._README.md", "._aic.toml", ".draft.aic"] {
+        for name in ["._main.liy", "._README.md", "._aic.toml", ".draft.liy"] {
             write(name);
             assert!(!is_part_of_package(&dir.path().join(name)), "{name}");
         }

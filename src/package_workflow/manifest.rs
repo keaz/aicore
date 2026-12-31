@@ -709,7 +709,7 @@ mod tests {
     use super::*;
 
     fn parse_for(aic: &str, text: &str) -> Result<Manifest, Diagnostic> {
-        parse_manifest_for(aic, text, Path::new("demo/aic.toml"), "aic.toml")
+        parse_manifest_for(aic, text, Path::new("demo/liyana.toml"), "liyana.toml")
     }
 
     #[test]
@@ -807,7 +807,8 @@ mod tests {
         assert_eq!(name.text, "\"a = #[1], b\"");
         assert_eq!(&text[name.start..name.end()], name.text);
 
-        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        let manifest =
+            parse_manifest(text, Path::new("liyana.toml"), "liyana.toml").expect("manifest");
         assert_eq!(manifest.package_name, "a = #[1], b");
         assert_eq!(manifest.main.as_deref(), Some(" x "));
         assert!(manifest.warnings.is_empty(), "{:?}", manifest.warnings);
@@ -818,7 +819,8 @@ mod tests {
     fn a_list_and_a_dependency_can_have_commas_in_their_strings() {
         let text = "[native]\nlibs = [\"a,b\", \"c\",]\nobjects = []\n[dependencies]\n\
                     \"corp/x\" = { path = \"deps/a, b\", resolved_version = \"1.0.0\" }\n";
-        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        let manifest =
+            parse_manifest(text, Path::new("liyana.toml"), "liyana.toml").expect("manifest");
         assert_eq!(manifest.native.libs, ["a,b", "c"]);
         assert!(manifest.native.objects.is_empty());
         let dependency = &manifest.dependencies[0];
@@ -835,14 +837,16 @@ mod tests {
         let text = "[tool.x]\nmap = [\n  [\"]\", 1], # ]\n]\n[native]\nlibs = [ # first ]\n  \
                     # \"no\",\n  \"a#b\", # \"no\"\r\n\n  \"c]\"\n  # last\n]  # end\n\
                     objects = [\"o\",\n\"p\"]\n[package]\nname = \"app\"";
-        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        let manifest =
+            parse_manifest(text, Path::new("liyana.toml"), "liyana.toml").expect("manifest");
         assert_eq!(manifest.native.libs, ["a#b", "c]"]);
         assert_eq!(manifest.native.objects, ["o", "p"]);
         assert_eq!(manifest.package_name, "app");
         assert_eq!(manifest.warnings.len(), 1);
 
         let members = "[workspace]\nmembers = [\n  \"b\",\n  \"a\",\n]\n";
-        let workspace = parse_workspace_manifest(members, "aic.workspace.toml").expect("members");
+        let workspace =
+            parse_workspace_manifest(members, "liyana.workspace.toml").expect("members");
         assert_eq!(workspace.members, ["a", "b"]);
 
         // No end, more after the end, no comma, and a value that is no list.
@@ -854,7 +858,8 @@ mod tests {
             "{\n}",
         ] {
             let text = format!("[native]\nlibs = {value}\n");
-            let error = parse_manifest(&text, Path::new("aic.toml"), "aic.toml").expect_err(value);
+            let error =
+                parse_manifest(&text, Path::new("liyana.toml"), "liyana.toml").expect_err(value);
             assert_eq!(error.code, "E2128", "{value}");
             assert_eq!(text[..error.spans[0].start].lines().count(), 2, "{value}");
         }

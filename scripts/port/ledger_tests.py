@@ -118,9 +118,9 @@ class Ledger(unittest.TestCase):
 
     def test_the_report(self) -> None:
         port = corpora.CORPUS
-        entries = {"a.aic": {"kind": "file"}, "b.aic": {"kind": "file"}}
+        entries = {"a.liy": {"kind": "file"}, "b.liy": {"kind": "file"}}
         self.put(f"{port}/corpus.json", json.dumps({**entries, "version": 1}))
-        self.put(f"{port}/equal.json", json.dumps({"a.aic": ["ast --json"], "version": 1}))
+        self.put(f"{port}/equal.json", json.dumps({"a.liy": ["ast --json"], "version": 1}))
         code, out = self.run_tool("status")
         self.assertEqual(code, 0)
         rows = [line.split() for line in out.splitlines()]

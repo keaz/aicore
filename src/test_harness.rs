@@ -479,7 +479,7 @@ mod tests {
                 message: Some("names differ".to_string()),
             })
         );
-        let located = "Liyana panic at a_test.aic:4:5: assertion failed: assert\n";
+        let located = "Liyana panic at a_test.liy:4:5: assertion failed: assert\n";
         assert_eq!(
             parse_assertion_failure(located),
             Some(AssertionFailure {
@@ -519,19 +519,19 @@ mod tests {
         fs::create_dir_all(root.join("golden")).expect("mkdir golden");
 
         fs::write(
-            root.join("run-pass/ok.aic"),
+            root.join("run-pass/ok.liy"),
             "// expect:\nfn main() -> Int {\n    0\n}\n",
         )
         .expect("write run pass");
 
         fs::write(
-            root.join("compile-fail/bad.aic"),
+            root.join("compile-fail/bad.liy"),
             "// expect-error: E2001\nimport std.io;\n\nfn io_side_effect() -> Unit effects { io } {\n  print_int(1)\n}\n\nfn main() -> Int {\n  io_side_effect();\n  0\n}\n",
         )
         .expect("write compile fail");
 
         fs::write(
-            root.join("golden/fmt.aic"),
+            root.join("golden/fmt.liy"),
             "fn main() -> Int {\n    1\n}\n",
         )
         .expect("write golden");
@@ -548,7 +548,7 @@ mod tests {
         fs::create_dir_all(root.join("run-pass")).expect("mkdir run-pass");
 
         fs::write(
-            root.join("run-pass/deterministic_time_rand.aic"),
+            root.join("run-pass/deterministic_time_rand.liy"),
             concat!(
                 "// expect: 42\n",
                 "import std.io;\n",

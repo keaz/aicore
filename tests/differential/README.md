@@ -2,7 +2,7 @@
 
 Seed corpus for deterministic differential roundtrip checks.
 
-- `case01_arith_if.aic`: arithmetic + branch typing baseline.
+- `case01_arith_if.liy`: arithmetic + branch typing baseline.
 
 Used by:
 

@@ -24,8 +24,8 @@ DEFAULT_POLICY_PATHS = [
 ]
 # Explicit exemptions for negative fixtures / local custom scans.
 DEFAULT_EXEMPTIONS = {
-    Path("examples/core/intrinsic_declaration_invalid_body.aic"),
-    Path("examples/verify/intrinsics/invalid_bindings.aic"),
+    Path("examples/core/intrinsic_declaration_invalid_body.liy"),
+    Path("examples/verify/intrinsics/invalid_bindings.liy"),
 }
 
 # Intrinsic names with a real function-body opening on the header line.

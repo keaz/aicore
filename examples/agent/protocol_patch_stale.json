@@ -9,11 +9,11 @@
     {
       "operation_index": 0,
       "kind": "receipt",
-      "message": "files changed after the preview: examples/e7/patch_protocol/src/main.aic. No file is changed: make a new preview with `liyana patch --preview --protocol 1.1 --json`",
-      "file": "examples/e7/patch_protocol/src/main.aic",
+      "message": "files changed after the preview: examples/e7/patch_protocol/src/main.liy. No file is changed: make a new preview with `liyana patch --preview --protocol 1.1 --json`",
+      "file": "examples/e7/patch_protocol/src/main.liy",
       "reason": "files_changed",
       "paths": [
-        "examples/e7/patch_protocol/src/main.aic"
+        "examples/e7/patch_protocol/src/main.liy"
       ],
       "recovery": "preview_again"
     }

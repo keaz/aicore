@@ -197,7 +197,7 @@ or closure that the function got is dropped then.
 `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` can have any number of copies, in
 several threads. The channel or lock counts them, and the last copy that goes away
 closes it. A program needs no close call.
-[`examples/io/channels_close_themselves.aic`](../examples/io/channels_close_themselves.aic)
+[`examples/io/channels_close_themselves.liy`](../examples/io/channels_close_themselves.liy)
 shows this.
 
 | What goes away | What happens |
@@ -241,7 +241,7 @@ shows this.
 
 `Task[T]`, `AtomicInt`, `AtomicBool` and `ThreadLocal[T]` count their copies
 in the same way. No program has to join a task only to free something.
-[`examples/io/tasks_end_by_themselves.aic`](../examples/io/tasks_end_by_themselves.aic)
+[`examples/io/tasks_end_by_themselves.liy`](../examples/io/tasks_end_by_themselves.liy)
 shows this.
 
 | What goes away | What happens |
@@ -297,14 +297,14 @@ program does not have to wait for an operation. The last copy ends it, and never
 - When `main` returns, operations that still run end at once. `--check-leaks` reports
   those of `std.net` and `std.tls` as `AsyncOp`, and those of `std.fs` as `Task`.
 
-[`examples/io/async_ops_end_themselves.aic`](../examples/io/async_ops_end_themselves.aic)
+[`examples/io/async_ops_end_themselves.liy`](../examples/io/async_ops_end_themselves.liy)
 shows the rules.
 
 ## Objects and Threads
 
 Every task can create, use and close its own objects while other tasks do the
 same. No program needs a lock for that:
-[`examples/io/maps_in_threads.aic`](../examples/io/maps_in_threads.aic) runs four
+[`examples/io/maps_in_threads.liy`](../examples/io/maps_in_threads.liy) runs four
 tasks that work with their own maps, sets and buffers. An id of a closed object
 is refused, also after another object took over its place in the table.
 
@@ -468,7 +468,7 @@ These parts are not in `std` any more. A program that uses one gets an error wit
 - `select_recv_int(ch1, ch2, timeout)` -> `select2(rx1, rx2, timeout)`
 - `close_channel(ch)` -> nothing: the channel [closes itself](#channels-and-locks-close-themselves). To close it early, `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
 
-`examples/io/structured_concurrency.aic` shows a group of tasks, a race and a task that is too late.
+`examples/io/structured_concurrency.liy` shows a group of tasks, a race and a task that is too late.
 
 ## Runtime Semantics
 
@@ -519,7 +519,7 @@ These parts are not in `std` any more. A program that uses one gets an error wit
   - `select_any(receivers, timeout_ms)` supports fan-in for `N` same-typed receivers and returns `(receiver_index, value)` (`effects { concurrency, env }`).
   - `select_any_u32(receivers, timeout_ms)` is the phase-1 fixed-width wrapper that returns `ConcurrencyIndexU32` indices.
   - `select_any` starts at index zero and rotates its starting index after each wait. A duplicate receiver can win at either index, but only one value is taken. An empty list or all channels closed and drained gives `Closed`. A negative time gives `Timeout`.
-  - [Selecting among workers](../examples/io/select_many_receivers.aic) checks each worker's sequence using the returned index.
+  - [Selecting among workers](../examples/io/select_many_receivers.liy) checks each worker's sequence using the returned index.
 - Fixed-width phase-1 wrappers:
   - `*_u32` capacity wrappers migrate non-negative queue/capacity arguments to `ConcurrencyCapacityU32`.
   - `select_any_u32` migrates the selection index to `ConcurrencyIndexU32`.
@@ -655,17 +655,17 @@ Codegen lowers to these runtime symbols:
 Use these curated examples as the migration and implementation baseline for agents:
 
 - Producer-consumer:
-  - `examples/io/worker_pool.aic`
-  - `examples/io/generic_channel_types.aic`
+  - `examples/io/worker_pool.liy`
+  - `examples/io/generic_channel_types.liy`
 - Shared state:
-  - `examples/io/mutex_rwlock_shared_state.aic`
-  - `examples/io/arc_mutex_shared_ownership.aic`
-  - `examples/io/thread_local_isolation.aic`
+  - `examples/io/mutex_rwlock_shared_state.liy`
+  - `examples/io/arc_mutex_shared_ownership.liy`
+  - `examples/io/thread_local_isolation.liy`
 - Cancellation and select:
-  - `examples/io/structured_concurrency.aic`
-  - `examples/io/select_multi_channel.aic`
+  - `examples/io/structured_concurrency.liy`
+  - `examples/io/select_multi_channel.liy`
 - Misuse diagnostics (expected to fail under `liyana check`):
-  - `examples/verify/generic_channel_protocol_invalid.aic` (use after close; `E1277`)
+  - `examples/verify/generic_channel_protocol_invalid.liy` (use after close; `E1277`)
 
 CI integration:
 - `scripts/ci/examples.sh check` validates positive examples plus negative diagnostics.
@@ -694,14 +694,14 @@ Common agent-facing failures and fixes:
 
 ## Example
 
-- `examples/io/worker_pool.aic`
-- `examples/io/mutex_rwlock_shared_state.aic`
-- `examples/io/arc_mutex_shared_ownership.aic`
-- `examples/io/atomic_counter_vs_mutex.aic`
-- `examples/io/thread_local_isolation.aic`
-- `examples/io/generic_channel_types.aic`
-- `examples/io/structured_concurrency.aic`
-- `examples/io/select_multi_channel.aic`
-- `examples/io/async_await_submit_bridge.aic`
-- `examples/verify/generic_channel_protocol_ok.aic` (`liyana check`)
-- `examples/verify/generic_channel_protocol_invalid.aic` (`liyana check`, expected `E1277`)
+- `examples/io/worker_pool.liy`
+- `examples/io/mutex_rwlock_shared_state.liy`
+- `examples/io/arc_mutex_shared_ownership.liy`
+- `examples/io/atomic_counter_vs_mutex.liy`
+- `examples/io/thread_local_isolation.liy`
+- `examples/io/generic_channel_types.liy`
+- `examples/io/structured_concurrency.liy`
+- `examples/io/select_multi_channel.liy`
+- `examples/io/async_await_submit_bridge.liy`
+- `examples/verify/generic_channel_protocol_ok.liy` (`liyana check`)
+- `examples/verify/generic_channel_protocol_invalid.liy` (`liyana check`, expected `E1277`)

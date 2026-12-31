@@ -9,7 +9,7 @@ use super::*;
 use crate::core_traits::CoreTrait;
 
 /// Makes a method of a core trait for a type that has the trait without an `impl`
-/// (`std/traits.aic`).
+/// (`std/traits.liy`).
 const BUILT_IN_METHOD_PREFIX: &str = "aic_trait_object_";
 
 impl Generator<'_> {

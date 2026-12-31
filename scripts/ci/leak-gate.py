@@ -46,16 +46,16 @@ LEAK_ALLOWLIST: dict[str, str] = {}
 
 # Programs whose output differs between two runs, each with the reason.
 NOT_COMPARED = {
-    "examples/e6/std_docs_walkthrough.aic": "prints the current time",
+    "examples/e6/std_docs_walkthrough.liy": "prints the current time",
 }
 
 # Programs that print something else in the reference build although the normal
 # build is right, each with the reason.
 SHOWS_COUNTS = {
-    "examples/core/empty_place_after_panic.aic": (
+    "examples/core/empty_place_after_panic.liy": (
         "a call takes the only copy out of a place, so a panic in it leaves the place empty"
     ),
-    "examples/core/take_from_vec.aic": "a vector gives its room back only when it has one owner",
+    "examples/core/take_from_vec.liy": "a vector gives its room back only when it has one owner",
 }
 
 MEMORY_ERROR = re.compile(r'^.*"memory_error_detected".*$', re.MULTILINE)

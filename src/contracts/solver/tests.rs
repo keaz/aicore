@@ -19,7 +19,7 @@ fn int(value: i128) -> Term {
 
 fn compile(source: &str) -> FrontendOutput {
     let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("test.aic");
+    let file = dir.path().join("test.liy");
     let source = format!("{source}\nfn main() -> Int {{ 0 }}\n");
     std::fs::write(&file, source).expect("write source");
     let front = run_frontend(&file).expect("frontend");

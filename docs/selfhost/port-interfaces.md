@@ -41,7 +41,7 @@ The first three write JSON without spaces, one record in each line. A record has
 
 ```json
 {"form":"tokens","version":1}
-{"file":"src/main.aic"}
+{"file":"src/main.liy"}
 {"token":{"kind":"KwFn","span":{"start":0,"end":2}}}
 ```
 
@@ -49,7 +49,7 @@ The exit code is 1 when the form has an error, and 0 without one.
 
 ### Tokens
 
-The input is a file, or a folder: then it is each `.aic` file below it in the order of the paths, without hidden files and without `target` and `node_modules`.
+The input is a file, or a folder: then it is each source file below it in the order of the paths, without hidden files and without `target` and `node_modules`.
 
 | Record | Meaning |
 |---|---|

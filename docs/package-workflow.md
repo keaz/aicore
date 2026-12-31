@@ -176,7 +176,7 @@ Lockfile migration behavior:
 - schema version `1` lockfiles are read and migrated in-memory.
 - regenerated lockfiles are emitted as schema version `2`, or `3` with a package from git. An older `liyana` says that it cannot read version `3`.
 
-Example consumer source: `examples/pkg/consume_http_client.aic`
+Example consumer source: `examples/pkg/consume_http_client.liy`
 
 The example package has the types of a request and a response and checks a path. It does not use the network.
 
@@ -261,7 +261,7 @@ C code of the program can call the `pub` functions of the package, without a typ
 long aic_twice(long x);   /* pub fn twice(x: Int) -> Int { x * 2 } */
 ```
 
-Example source files: `examples/pkg/ffi_zlib.aic`, `examples/io/ffi_string_view_demo/`
+Example source files: `examples/pkg/ffi_zlib.liy`, `examples/io/ffi_string_view_demo/`
 
 ## Registry Provenance And Trust Policy (PKG-T4)
 

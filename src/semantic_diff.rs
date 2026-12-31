@@ -1065,8 +1065,8 @@ mod tests {
     #[test]
     fn diff_reports_signature_effect_and_contract_changes_deterministically() {
         let dir = tempdir().expect("tempdir");
-        let old_path = dir.path().join("v1.aic");
-        let new_path = dir.path().join("v2.aic");
+        let old_path = dir.path().join("v1.liy");
+        let new_path = dir.path().join("v2.liy");
 
         fs::write(
             &old_path,
@@ -1123,11 +1123,11 @@ fn added() -> Int { 0 }
             path
         };
         let old = write(
-            "v1.aic",
+            "v1.liy",
             "pub effect db;\npub effect mail;\npub effect log;\neffect cache;\n",
         );
         let new = write(
-            "v2.aic",
+            "v2.liy",
             "pub effect db;\neffect mail;\npub(crate) effect log;\npub effect pay;\n",
         );
         let report = diff_files(&old, &new).expect("diff");
@@ -1155,25 +1155,25 @@ fn added() -> Int { 0 }
         fs::create_dir_all(new_root.join("demo")).expect("mkdir new demo");
 
         fs::write(
-            old_root.join("main.aic"),
+            old_root.join("main.liy"),
             "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n",
         )
         .expect("write old main");
         fs::write(
-            new_root.join("main.aic"),
+            new_root.join("main.liy"),
             "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n",
         )
         .expect("write new main");
 
         fs::write(
-            old_root.join("demo/util.aic"),
+            old_root.join("demo/util.liy"),
             r#"module demo.util;
 fn helper(x: Int) -> Int effects { io } requires x > 0 ensures result > 0 { x }
 "#,
         )
         .expect("write old util");
         fs::write(
-            new_root.join("demo/util.aic"),
+            new_root.join("demo/util.liy"),
             r#"module demo.util;
 fn helper(x: Int) -> Int effects { io, fs } requires x >= 0 ensures result > 0 { x }
 "#,
@@ -1181,7 +1181,7 @@ fn helper(x: Int) -> Int effects { io, fs } requires x >= 0 ensures result > 0 {
         .expect("write new util");
 
         let report =
-            diff_files(&old_root.join("main.aic"), &new_root.join("main.aic")).expect("report");
+            diff_files(&old_root.join("main.liy"), &new_root.join("main.liy")).expect("report");
 
         assert!(report.changes.iter().any(|change| {
             change.module == "demo.util"

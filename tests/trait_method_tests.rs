@@ -14,11 +14,11 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 /// the module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"traits\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"traits\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     let source_dir = dir.path().join("src");
     for (module, source) in files {
-        let file = source_dir.join(format!("{}.aic", module.replace('.', "/")));
+        let file = source_dir.join(format!("{}.liy", module.replace('.', "/")));
         std::fs::create_dir_all(file.parent().expect("parent")).expect("create folder");
         let name = match *module {
             "main" => "traits.main",
@@ -26,7 +26,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
         };
         std::fs::write(file, format!("module {name};\n{source}")).expect("write source");
     }
-    let entry = source_dir.join("main.aic");
+    let entry = source_dir.join("main.liy");
     (dir, entry)
 }
 
@@ -85,7 +85,7 @@ fn assert_errors(source: &str, expected: &[(&str, &str, &str)]) {
 #[test]
 fn local_and_escaping_trait_receivers_keep_their_values() {
     assert_lines(
-        include_str!("support/trait_receivers.aic"),
+        include_str!("support/trait_receivers.liy"),
         &[
             "7", "9", "14", "13", "15", "14", "23", "19", "18", "19", "19", "9",
         ],

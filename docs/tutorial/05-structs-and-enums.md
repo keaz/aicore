@@ -39,7 +39,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-liyana run examples/e5/enum_match.aic
+liyana run examples/e5/enum_match.liy
 ```
 
 Expected output:

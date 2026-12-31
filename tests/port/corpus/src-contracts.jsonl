@@ -1,17 +1,17 @@
-{"files": {"main.aic": "\nstruct Positive { n: Int } invariant n > 0\nstruct Factory { seed: Int }\nimpl Factory {\n    fn make(self: Factory) -> Positive { Positive { n: self.seed } }\n}\nfn main() -> Int { 0 }\n"}, "id": "13fe9417e386b366615c"}
-{"files": {"main.aic": "\nstruct NonEmpty {\n    value: Int,\n} invariant value > 0\n\nfn make(x: Int) -> NonEmpty {\n    NonEmpty { value: x }\n}\n"}, "id": "31c5eac27a5a6a29b896"}
-{"files": {"main.aic": "\nfn choose(x: Int, y: Int) -> Int ensures result >= y {\n    x\n}\n"}, "id": "325d561de5011385c59e"}
-{"files": {"main.aic": "\nfn abs(x: Int) -> Int ensures result >= 0 {\n    if x >= 0 { x } else { 0 - x }\n}\n"}, "id": "5f0a110647ecef0f92bd"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x >= 0 ensures result == x { if x < 0 { 0 } else { x } }"}, "id": "6ac86380bb40300e4c42"}
-{"files": {"main.aic": "fn f() -> Int ensures false { 1 }"}, "id": "7061e87a8d7afd0d54ca"}
-{"files": {"main.aic": "fn id(x: Int) -> Int { x }"}, "id": "8971fda849384e213776"}
-{"files": {"main.aic": "\nfn f(x: Int) -> Int requires x > 0 requires true requires x < 10 ensures result > 0 ensures true ensures result < 10 {\n    g(x)\n}\nfn g(x: Int) -> Int { x * x }\nstruct Counter { value: Int }\nimpl Counter {\n    fn add(self: Counter, n: Int) -> Int requires n > 0 requires n < 10 { self.value + n }\n}\nfn main() -> Int { 0 }\n"}, "id": "959d3fd4ed640ed01a56"}
-{"files": {"main.aic": "fn f(x: Int) -> Int effects { panic } requires true ensures result >= 0 { if x < 0 { 0 } else { x } }"}, "id": "981993968d659de88ebc"}
-{"files": {"main.aic": "\nfn f(x: Int) -> Int ensures result >= 0 {\n    if x >= 0 {\n        return x;\n    } else {\n        return 0 - x;\n    };\n    0\n}\n"}, "id": "99147ea44ad3a9aad9d2"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x >= 0 requires true ensures result >= 0 ensures result == x { if x < 0 { 0 } else { x } }"}, "id": "a1b61026c46944ff084d"}
-{"files": {"main.aic": "\ntrait Score[T] {\n    fn score(self: T, bonus: Int) -> Int requires bonus >= 0;\n}\nstruct Acct { bal: Int }\nimpl Acct {\n    fn withdraw(self: Acct, amt: Int) -> Int requires amt <= self.bal ensures result >= 0 {\n        self.bal - amt\n    }\n    fn plain(self: Acct) -> Int { self.bal }\n    fn always_bad(self: Acct) -> Int requires false { 0 }\n}\nimpl Score[Acct] {\n    fn score(self: Acct, bonus: Int) -> Int requires bonus >= 0 { self.bal + bonus }\n}\nfn main() -> Int { 0 }\n"}, "id": "a699b752b17490384e76"}
-{"files": {"main.aic": "fn id(x: Int) -> Int requires x == x ensures result == result { x }"}, "id": "a94b0f6a8a85ab933e21"}
-{"files": {"main.aic": "fn id(x: Bool) -> Bool { x }"}, "id": "d7864c93332823012064"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x >= 0 requires true ensures result >= 0 ensures result == old(x) { if x < 0 { 0 } else { x } }"}, "id": "e049cad11c509f04c409"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires true ensures result >= 0 { if x < 0 { 0 } else { x } }"}, "id": "e7e8fd098b4aa5937eae"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x > 0 ensures result > 0 { x }"}, "id": "f1b13ea756338b10233c"}
+{"files": {"main.liy": "fn f(x: Int) -> Int effects { panic } requires true ensures result >= 0 { if x < 0 { 0 } else { x } }"}, "id": "17e0c2567b25cffc31ff"}
+{"files": {"main.liy": "\ntrait Score[T] {\n    fn score(self: T, bonus: Int) -> Int requires bonus >= 0;\n}\nstruct Acct { bal: Int }\nimpl Acct {\n    fn withdraw(self: Acct, amt: Int) -> Int requires amt <= self.bal ensures result >= 0 {\n        self.bal - amt\n    }\n    fn plain(self: Acct) -> Int { self.bal }\n    fn always_bad(self: Acct) -> Int requires false { 0 }\n}\nimpl Score[Acct] {\n    fn score(self: Acct, bonus: Int) -> Int requires bonus >= 0 { self.bal + bonus }\n}\nfn main() -> Int { 0 }\n"}, "id": "2b22f0ccf590561224ce"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x >= 0 ensures result == x { if x < 0 { 0 } else { x } }"}, "id": "42eb89c500de3936f1b9"}
+{"files": {"main.liy": "\nstruct Positive { n: Int } invariant n > 0\nstruct Factory { seed: Int }\nimpl Factory {\n    fn make(self: Factory) -> Positive { Positive { n: self.seed } }\n}\nfn main() -> Int { 0 }\n"}, "id": "4afcdaf385275a2cce4e"}
+{"files": {"main.liy": "fn id(x: Bool) -> Bool { x }"}, "id": "4d57f1f43f154a28c38f"}
+{"files": {"main.liy": "\nfn abs(x: Int) -> Int ensures result >= 0 {\n    if x >= 0 { x } else { 0 - x }\n}\n"}, "id": "52c4b8cfa0cdb864633a"}
+{"files": {"main.liy": "\nfn f(x: Int) -> Int ensures result >= 0 {\n    if x >= 0 {\n        return x;\n    } else {\n        return 0 - x;\n    };\n    0\n}\n"}, "id": "6fb0e6a8f61288f91ba5"}
+{"files": {"main.liy": "fn f() -> Int ensures false { 1 }"}, "id": "7d4e2012b25a0b1e6029"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x >= 0 requires true ensures result >= 0 ensures result == old(x) { if x < 0 { 0 } else { x } }"}, "id": "925953f78464b01a15b5"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x >= 0 requires true ensures result >= 0 ensures result == x { if x < 0 { 0 } else { x } }"}, "id": "98e1e812778476d8a1b9"}
+{"files": {"main.liy": "\nstruct NonEmpty {\n    value: Int,\n} invariant value > 0\n\nfn make(x: Int) -> NonEmpty {\n    NonEmpty { value: x }\n}\n"}, "id": "c6ffc3547de6fa1dfcd7"}
+{"files": {"main.liy": "\nfn f(x: Int) -> Int requires x > 0 requires true requires x < 10 ensures result > 0 ensures true ensures result < 10 {\n    g(x)\n}\nfn g(x: Int) -> Int { x * x }\nstruct Counter { value: Int }\nimpl Counter {\n    fn add(self: Counter, n: Int) -> Int requires n > 0 requires n < 10 { self.value + n }\n}\nfn main() -> Int { 0 }\n"}, "id": "d35a31dd839f3694e97d"}
+{"files": {"main.liy": "fn id(x: Int) -> Int { x }"}, "id": "d449069c5b1d38dfa726"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x > 0 ensures result > 0 { x }"}, "id": "dddcae2654b8c713672f"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires true ensures result >= 0 { if x < 0 { 0 } else { x } }"}, "id": "e83833a64cca1cef38e4"}
+{"files": {"main.liy": "fn id(x: Int) -> Int requires x == x ensures result == result { x }"}, "id": "f3565695f03302833ab9"}
+{"files": {"main.liy": "\nfn choose(x: Int, y: Int) -> Int ensures result >= y {\n    x\n}\n"}, "id": "f8cb2d809f0fb819eb88"}

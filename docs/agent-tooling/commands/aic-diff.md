@@ -32,8 +32,8 @@ High-value moments:
 ## Usage
 
 ```bash
-liyana diff --semantic old/main.aic new/main.aic
-liyana diff --semantic old/main.aic new/main.aic --fail-on-breaking
+liyana diff --semantic old/main.liy new/main.liy
+liyana diff --semantic old/main.liy new/main.liy --fail-on-breaking
 ```
 
 `--fail-on-breaking` exits non-zero when `summary.breaking > 0`.
@@ -174,24 +174,24 @@ Contract-classification detail values:
 
 ```bash
 # baseline check
-liyana check old/main.aic --json
-liyana check new/main.aic --json
+liyana check old/main.liy --json
+liyana check new/main.liy --json
 
 # compatibility gate
-liyana diff --semantic old/main.aic new/main.aic --fail-on-breaking
+liyana diff --semantic old/main.liy new/main.liy --fail-on-breaking
 ```
 
 ## Pre/post refactor snapshot workflow
 
 ```bash
-cp src/main.aic before/main.aic
+cp src/main.liy before/main.liy
 
 # apply automated or manual refactor
-liyana fmt src/main.aic --check
-liyana check src/main.aic --json
+liyana fmt src/main.liy --check
+liyana check src/main.liy --json
 
 # compatibility decision
-liyana diff --semantic before/main.aic src/main.aic --fail-on-breaking
+liyana diff --semantic before/main.liy src/main.liy --fail-on-breaking
 ```
 
 ## Failure handling
@@ -288,7 +288,7 @@ A function with another name has the old one in `before_key`. A closure belongs 
       {
         "function": "shop.main::total",
         "site": "call:raise#1",
-        "at": { "file": "src/main.aic", "line": 19, "column": 26 },
+        "at": { "file": "src/main.liy", "line": 19, "column": 26 },
         "in_loop": true
       }
     ]
@@ -328,33 +328,33 @@ When one of the reports is wrong, `error` also says which one and where:
 - When the last use of a generic function is gone, nobody knows its costs any more: `answer_lost` with the reason `no_instance`.
 - The short form has no places, no ways and no `begins_in`. It finds a new operation and a new number of second owners, but not one more place with the same operation.
 
-[`examples/e7/ownership_diff_v1.aic`](../../../examples/e7/ownership_diff_v1.aic) and [`ownership_diff_v2.aic`](../../../examples/e7/ownership_diff_v2.aic) are two versions of a program with the same result, and [`ownership_diff.txt`](../../../examples/e7/ownership_diff.txt) is the comparison. In [`ownership_diff_closures_v1.aic`](../../../examples/e7/ownership_diff_closures_v1.aic) and [`ownership_diff_closures_v2.aic`](../../../examples/e7/ownership_diff_closures_v2.aic), two closures on one line change their bodies, and [`ownership_diff_closures.txt`](../../../examples/e7/ownership_diff_closures.txt) names the one that costs more.
+[`examples/e7/ownership_diff_v1.liy`](../../../examples/e7/ownership_diff_v1.liy) and [`ownership_diff_v2.liy`](../../../examples/e7/ownership_diff_v2.liy) are two versions of a program with the same result, and [`ownership_diff.txt`](../../../examples/e7/ownership_diff.txt) is the comparison. In [`ownership_diff_closures_v1.liy`](../../../examples/e7/ownership_diff_closures_v1.liy) and [`ownership_diff_closures_v2.liy`](../../../examples/e7/ownership_diff_closures_v2.liy), two closures on one line change their bodies, and [`ownership_diff_closures.txt`](../../../examples/e7/ownership_diff_closures.txt) names the one that costs more.
 
 ## Compare the results of functions
 
 `liyana diff --behavior` calls each changed function in both versions with the same arguments. It answers the question after a refactoring: does a function return something else now? No test is needed for it, and nobody has to write arguments.
 
 ```bash
-liyana diff --behavior old/main.aic new/main.aic
-liyana diff --behavior old/main.aic new/main.aic --json
-liyana diff --behavior old/main.aic new/main.aic --fail-on-difference
-liyana diff --behavior old/main.aic new/main.aic --max-steps 1000000
+liyana diff --behavior old/main.liy new/main.liy
+liyana diff --behavior old/main.liy new/main.liy --json
+liyana diff --behavior old/main.liy new/main.liy --fail-on-difference
+liyana diff --behavior old/main.liy new/main.liy --max-steps 1000000
 ```
 
 Both arguments are a file or a folder with `liyana.toml`. For the example in this repository the answer is:
 
 ```text
 behavior: 4 changed functions compared, 2 not compared, 1 unchanged
-  examples/e7/behavior_diff_v2.aic:16: 'sum': 85 calls gave no difference, which is no proof
-  examples/e7/behavior_diff_v2.aic:25: 'shipping' differs in 1 of 13 calls
+  examples/e7/behavior_diff_v2.liy:16: 'sum': 85 calls gave no difference, which is no proof
+  examples/e7/behavior_diff_v2.liy:25: 'shipping' differs in 1 of 13 calls
     for `total = 50`
       old returns `0`
       new returns `5`
-  examples/e7/behavior_diff_v2.aic:33: 'to_pay': 111 calls gave no difference, which is no proof (it uses 'sum', which changed)
-  examples/e7/behavior_diff_v2.aic:39: 'share': 123 calls gave no difference, which is no proof
+  examples/e7/behavior_diff_v2.liy:33: 'to_pay': 111 calls gave no difference, which is no proof (it uses 'sum', which changed)
+  examples/e7/behavior_diff_v2.liy:39: 'share': 123 calls gave no difference, which is no proof
     contract: only the new version accepts 30 calls, the first for `total = 0` and `people = 0`
-  examples/e7/behavior_diff_v2.aic:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
-  examples/e7/behavior_diff_v2.aic:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
+  examples/e7/behavior_diff_v2.liy:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
+  examples/e7/behavior_diff_v2.liy:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
 note: a change of the contract does not count for `--fail-on-difference`; use `liyana diff --semantic --fail-on-breaking`
 ```
 
@@ -404,4 +404,4 @@ Implementation source: [`src/behavior_diff.rs`](../../../src/behavior_diff.rs). 
 5. For each entry in `contract_changes`: did you want to accept other arguments?
 6. For each `no_difference` and `not_compared`: name them in the review. Do not write "equal": only `equal` is a proof.
 
-[`examples/e7/behavior_diff_v1.aic`](../../../examples/e7/behavior_diff_v1.aic) and [`behavior_diff_v2.aic`](../../../examples/e7/behavior_diff_v2.aic) are the two versions of the text above.
+[`examples/e7/behavior_diff_v1.liy`](../../../examples/e7/behavior_diff_v1.liy) and [`behavior_diff_v2.liy`](../../../examples/e7/behavior_diff_v2.liy) are the two versions of the text above.

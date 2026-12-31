@@ -148,11 +148,11 @@ fn main() -> Int effects { fs } capabilities { fs } {
 - A hard link or a mounted disk below the directory counts as a part of it.
 - macOS and Linux 5.6 or newer have the check. On another system `open_dir` and `scratch_dir` return `Err(Io())`, and never a weaker check.
 
-`examples/io/scoped_directory.aic` runs, and `examples/io/scoped_directory_invalid.aic` shows the errors.
+`examples/io/scoped_directory.liy` runs, and `examples/io/scoped_directory_invalid.liy` shows the errors.
 
 ### Values of your own
 
-A program can protect values of its own in the same way: a `pub struct` with private fields, and one function with a clause that makes it. The decision behind these rules is in [ADR 0003](../adr/0003-capabilities.md). `examples/core/capability_clause.aic` runs, and `examples/core/capability_clause_invalid.aic` shows the errors.
+A program can protect values of its own in the same way: a `pub struct` with private fields, and one function with a clause that makes it. The decision behind these rules is in [ADR 0003](../adr/0003-capabilities.md). `examples/core/capability_clause.liy` runs, and `examples/core/capability_clause_invalid.liy` shows the errors.
 
 ## Declared effects
 
@@ -203,7 +203,7 @@ fn main() -> Int { 0 }
 
 `liyana check --warn-unused` reports an effect that no function has (`E2024`). A `///` comment before the declaration is its documentation: `liyana doc`, `liyana context` and the hover of the language server show it at every function with the effect.
 
-`examples/core/user_effects/` is a runnable project with two effects in two modules; its `main_invalid.aic` shows the errors.
+`examples/core/user_effects/` is a runnable project with two effects in two modules; its `main_invalid.liy` shows the errors.
 
 ## Effects in function types
 
@@ -301,7 +301,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `iter.map` and `iter.filter` of `std.iterator` take pure closures only: the iterator that they return keeps the closure in a field, and a field has no effect variable. Use a `for` loop.
 
-`examples/core/effect_polymorphism.aic` runs, and `examples/core/effect_polymorphism_invalid.aic` shows the errors.
+`examples/core/effect_polymorphism.liy` runs, and `examples/core/effect_polymorphism_invalid.liy` shows the errors.
 
 ### The effect `change`
 
@@ -409,7 +409,7 @@ fn main() -> Int { 0 }
 
 **Limit:** a function that gets such a function value or `dyn` value, never calls it and lets it go runs the `drop` method without the effect in its own clause. The effect is in the type of its parameter then. To need it in the clause too would be wrong for nearly every function with a callback.
 
-`examples/core/drop_effects.aic` runs, and `examples/core/drop_effects_invalid.aic` shows the errors.
+`examples/core/drop_effects.liy` runs, and `examples/core/drop_effects_invalid.liy` shows the errors.
 
 ## Foreign (`extern`) functions
 
@@ -437,7 +437,7 @@ fn newline() -> Int32 effects { io } capabilities { io } {
 }
 ```
 
-Runnable example: `examples/core/extern_effects.aic`.
+Runnable example: `examples/core/extern_effects.liy`.
 
 ## Panic and divergence
 
@@ -519,4 +519,4 @@ Limits of the current rules, each tracked by a later roadmap item:
 - In std only the `Option` and `Result` methods that take no closure are `total` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`). Collection and string functions are backed by runtime intrinsics, which cannot be marked `total`, so total code works on integers, `Bool`, `Char`, `Option`, `Result`, and user structs and enums.
 - Allocation failure and stack exhaustion still stop the program.
 
-Runnable example: `examples/core/total_functions.aic`. The errors about `drop` methods are in `examples/core/total_drop_invalid.aic`.
+Runnable example: `examples/core/total_functions.liy`. The errors about `drop` methods are in `examples/core/total_drop_invalid.liy`.

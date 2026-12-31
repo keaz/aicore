@@ -185,7 +185,7 @@ int64_t c_no_promise(int64_t n) { return same(n); }
 
 /// A project with the C library.
 fn project() -> TempDir {
-    project_of(&[("src/c.aic", WRAPPER), ("src/main.aic", MAIN)], LIBRARY)
+    project_of(&[("src/c.liy", WRAPPER), ("src/main.liy", MAIN)], LIBRARY)
 }
 
 fn project_of(sources: &[(&str, &str)], library: &str) -> TempDir {
@@ -196,8 +196,8 @@ fn project_of(sources: &[(&str, &str)], library: &str) -> TempDir {
         fs::write(file, text).expect("write a file");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"clauses\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\nobjects = [\"native/library.o\"]\n",
+        "liyana.toml",
+        "[package]\nname = \"clauses\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[native]\nobjects = [\"native/library.o\"]\n",
     );
     for (file, source) in sources {
         write(file, source);
@@ -227,7 +227,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 fn build(folder: &Path, name: &str, options: &[&str], mode: Option<&str>) {
-    let mut command = aic(folder, &["build", "src/main.aic", "-o", name]);
+    let mut command = aic(folder, &["build", "src/main.liy", "-o", name]);
     command.args(options);
     if let Some(mode) = mode {
         command.env("LIYANA_CHECK_PROOFS", mode);
@@ -293,7 +293,7 @@ const STOPS: &[(&str, &str, &str, &str)] = &[
 ];
 
 fn assert_stops(folder: &Path, program: &str) {
-    let source = fs::read_to_string(folder.join("src/c.aic")).expect("read the wrapper");
+    let source = fs::read_to_string(folder.join("src/c.liy")).expect("read the wrapper");
     for (case, printed, clause, call) in STOPS {
         let out = run(folder, program, case);
         let error = text(&out.stderr);
@@ -302,7 +302,7 @@ fn assert_stops(folder: &Path, program: &str) {
         assert!(error.contains(clause), "{program} {case}: {error}");
         let at = source.find(call).expect("the call");
         let line = source[..at].matches('\n').count() + 1;
-        let place = format!("src/c.aic:{line}:");
+        let place = format!("src/c.liy:{line}:");
         assert!(error.contains(&place), "{program} {case}, {place} {error}");
     }
 }
@@ -336,7 +336,7 @@ fn a_broken_clause_stops_the_program_at_the_call_in_each_build() {
 /// its own check for 0, also when the clause itself or a later one excludes 0.
 #[test]
 fn a_clause_is_no_fact_inside_of_its_own_check() {
-    let folder = project_of(&[("src/main.aic", STOPPING)], SAME_NUMBER);
+    let folder = project_of(&[("src/main.liy", STOPPING)], SAME_NUMBER);
     let folder = folder.path();
     for (name, options) in [("program", &[][..]), ("release", &["--release"][..])] {
         build(folder, name, options, None);
@@ -365,7 +365,7 @@ fn the_claim_of_c_code_is_no_proof_of_the_compiler() {
     for case in ["ensures", "no handle"] {
         let error = text(&run(folder.path(), "program", case).stderr);
         assert!(
-            error.contains("Liyana panic at src/c.aic:"),
+            error.contains("Liyana panic at src/c.liy:"),
             "{case}: {error}"
         );
         assert!(!error.contains("a proof is wrong"), "{case}: {error}");
@@ -375,8 +375,8 @@ fn the_claim_of_c_code_is_no_proof_of_the_compiler() {
 /// The codes and the messages of `liyana check --json` that are no notes.
 fn findings(source: &str) -> Vec<String> {
     let folder = tempdir().expect("a folder");
-    fs::write(folder.path().join("main.aic"), source).expect("write the program");
-    let out = aic(folder.path(), &["check", "--json", "main.aic"]);
+    fs::write(folder.path().join("main.liy"), source).expect("write the program");
+    let out = aic(folder.path(), &["check", "--json", "main.liy"]);
     let out = { out }.output().expect("run aic");
     let found: Vec<Value> = serde_json::from_slice(&out.stdout).expect("a list");
     let found = found.iter().filter(|it| it["severity"] != "note");
@@ -458,10 +458,10 @@ fn main() -> Int { 0 }
 #[test]
 fn the_proofs_of_a_caller_use_the_claim_and_the_claim_stays_open() {
     let folder = tempdir().expect("a folder");
-    fs::write(folder.path().join("main.aic"), FACTS).expect("write the program");
+    fs::write(folder.path().join("main.liy"), FACTS).expect("write the program");
     let out = aic(
         folder.path(),
-        &["check", "--show-checks=all", "--json", "main.aic"],
+        &["check", "--show-checks=all", "--json", "main.liy"],
     )
     .output();
     let report: Value = serde_json::from_slice(&out.expect("run aic").stdout).expect("a report");
@@ -505,8 +505,8 @@ fn prints(x: Int) -> Int { let _ = unsafe { puts(\"C CODE RAN\") }; 10 / x }
 fn calls(x: Int) -> Int { unsafe { labs(x) } }
 fn main() -> Int { 0 }
 ";
-    fs::write(folder.path().join("main.aic"), source).expect("write the program");
-    let out = aic(folder.path(), &["check", "--show-panics", "main.aic"]).output();
+    fs::write(folder.path().join("main.liy"), source).expect("write the program");
+    let out = aic(folder.path(), &["check", "--show-panics", "main.liy"]).output();
     let out = out.expect("run aic");
     let out = text(&out.stdout) + &text(&out.stderr);
     assert!(!out.contains("C CODE RAN"), "{out}");
@@ -527,9 +527,9 @@ fn a_changed_clause_is_in_the_semantic_diff() {
         );
         fs::write(folder.path().join(file), source).expect("write a version");
     };
-    write("none.aic", "");
-    write("one.aic", " requires x > -9 ensures result >= 0");
-    write("two.aic", " requires x > -5 ensures result >= 0");
+    write("none.liy", "");
+    write("one.liy", " requires x > -9 ensures result >= 0");
+    write("two.liy", " requires x > -5 ensures result >= 0");
     let changes = |old: &str, new: &str| {
         let out = aic(folder.path(), &["diff", "--semantic", old, new]).output();
         let report: Value = serde_json::from_slice(&out.expect("run aic").stdout).expect("JSON");
@@ -544,21 +544,21 @@ fn a_changed_clause_is_in_the_semantic_diff() {
         changes.collect::<Vec<_>>()
     };
     let added = ["requires_changed true", "ensures_changed false"];
-    assert_eq!(changes("none.aic", "one.aic"), added);
-    assert_eq!(changes("one.aic", "two.aic"), ["requires_changed true"]);
-    assert!(changes("two.aic", "two.aic").is_empty());
+    assert_eq!(changes("none.liy", "one.liy"), added);
+    assert_eq!(changes("one.liy", "two.liy"), ["requires_changed true"]);
+    assert!(changes("two.liy", "two.liy").is_empty());
 }
 
 #[test]
 fn the_formatter_keeps_the_clauses() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     let source = "extern \"C\" fn c(x: Int) -> Int effects { } requires x > 0 && x < 9 requires x != 5 ensures result == old(x);
 fn main() -> Int { 0 }
 ";
     fs::write(&file, source).expect("write the program");
     let format = || {
-        let out = aic(folder.path(), &["fmt", "main.aic"])
+        let out = aic(folder.path(), &["fmt", "main.liy"])
             .output()
             .expect("run aic");
         assert!(out.status.success(), "{}", text(&out.stderr));

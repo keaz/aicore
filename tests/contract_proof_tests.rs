@@ -439,7 +439,7 @@ fn function_with(source: &str, diagnostic: &Diagnostic) -> String {
 fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
     let source = functions(cases, &|_| false);
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("contracts.aic");
+    let file = dir.path().join("contracts.liy");
     std::fs::write(&file, &source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let mut verdicts = BTreeMap::new();
@@ -525,7 +525,7 @@ fn solver_verdicts(
     let is_left_out = |name: &str| is_error(name) || is_error(&name.replace("ensures", "assumes"));
     let source = functions(cases, &is_left_out);
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("contracts.aic");
+    let file = dir.path().join("contracts.liy");
     std::fs::write(&file, &source).expect("write source");
     let mut front = run_frontend(&file).expect("frontend");
     check_with_solver(&mut front);
@@ -634,7 +634,7 @@ fn run{index}() -> () {effects} {{
     source.push_str("    0\n}\n");
 
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("runs.aic");
+    let file = dir.path().join("runs.liy");
     std::fs::write(&file, &source).expect("write source");
     let output = Command::new(support::liyana())
         .arg("run")

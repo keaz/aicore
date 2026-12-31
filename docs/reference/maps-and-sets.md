@@ -163,7 +163,7 @@ fn total() -> Int {
 }
 ```
 
-For a set, use `for item in set.to_vec(items)` with `items = set.discard(items, item);`. [The iterator example](../../examples/core/iterator_trait_pipeline.aic) shows both. To keep the collection intact, use ordinary iteration or `.iter()`.
+For a set, use `for item in set.to_vec(items)` with `items = set.discard(items, item);`. [The iterator example](../../examples/core/iterator_trait_pipeline.liy) shows both. To keep the collection intact, use ordinary iteration or `.iter()`.
 
 A snapshot will miss entries added later. Keep individual steps when each turn must see those changes, or when retaining values until the snapshot ends would change when a resource closes. The [ownership report](../agent-tooling/ownership-report.md#loops-that-empty-a-map-or-set) suggests a change for simple loops over integers.
 
@@ -257,11 +257,11 @@ A map owns its keys and values.
 
 ## Examples
 
-- [`examples/core/changed_maps.aic`](../../examples/core/changed_maps.aic): functions that change a map or set of their caller, and [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic): `E1378`
-- [`examples/data/map_update.aic`](../../examples/data/map_update.aic): lists, texts and structs in a map that change in their place
-- [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
-- [`examples/data/read_values_in_a_map.aic`](../../examples/data/read_values_in_a_map.aic): reads that make no owner, and those that need one
-- [`examples/data/maps_in_maps.aic`](../../examples/data/maps_in_maps.aic): maps, sets and values with a `drop` method in a map, and [`maps_in_maps_invalid.aic`](../../examples/data/maps_in_maps_invalid.aic): names that are used too late
-- [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
-- [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values
-- [`examples/core/map_string_workload.aic`](../../examples/core/map_string_workload.aic): a loop that replaces a value, to measure
+- [`examples/core/changed_maps.liy`](../../examples/core/changed_maps.liy): functions that change a map or set of their caller, and [`changed_maps_invalid.liy`](../../examples/core/changed_maps_invalid.liy): `E1378`
+- [`examples/data/map_update.liy`](../../examples/data/map_update.liy): lists, texts and structs in a map that change in their place
+- [`examples/data/generic_map_keys.liy`](../../examples/data/generic_map_keys.liy): struct and enum keys, `Vec`, closure and `dyn` values, and the order
+- [`examples/data/read_values_in_a_map.liy`](../../examples/data/read_values_in_a_map.liy): reads that make no owner, and those that need one
+- [`examples/data/maps_in_maps.liy`](../../examples/data/maps_in_maps.liy): maps, sets and values with a `drop` method in a map, and [`maps_in_maps_invalid.liy`](../../examples/data/maps_in_maps_invalid.liy): names that are used too late
+- [`examples/data/generic_map_keys_invalid.liy`](../../examples/data/generic_map_keys_invalid.liy): the errors `E1361` and `E1362`
+- [`examples/io/maps_between_threads.liy`](../../examples/io/maps_between_threads.liy): maps that go to another thread alone and inside of other values
+- [`examples/core/map_string_workload.liy`](../../examples/core/map_string_workload.liy): a loop that replaces a value, to measure

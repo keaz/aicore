@@ -9,10 +9,10 @@ use tempfile::{tempdir, TempDir};
 
 mod support;
 
-/// The file `limits.aic` with `text`, in a folder of its own.
+/// The file `limits.liy` with `text`, in a folder of its own.
 fn project(text: &str) -> TempDir {
     let project = tempdir().expect("tempdir");
-    fs::write(project.path().join("limits.aic"), text).expect("write file");
+    fs::write(project.path().join("limits.liy"), text).expect("write file");
     project
 }
 
@@ -132,7 +132,7 @@ fn four_places() {{
     let (_, message) = stdout.split_once("-> ").expect("a message");
     let (message, _) = message.split_once("\nreplay").expect("a replay");
     // The line in `std` moves with each change of the file, so look it up.
-    let line = include_str!("../std/string.aic")
+    let line = include_str!("../std/string.liy")
         .lines()
         .position(|line| line.contains("aic_string_repeat_intrinsic(s, count)"))
         .expect("the body of `repeat`")
@@ -141,11 +141,11 @@ fn four_places() {{
         message,
         format!(
             "error[E1388]: the test requested 300 bytes of memory, and its limit is 100
-  --> ./limits.aic:16:1
+  --> ./limits.liy:16:1
       = most of them come from:
-        240 bytes: limits.aic:9:22 in `numbers`
-        41 bytes: std/string.aic:{line}:5 in `repeat`
-        16 bytes: limits.aic:18:17 in `four_places`"
+        240 bytes: limits.liy:9:22 in `numbers`
+        41 bytes: std/string.liy:{line}:5 in `repeat`
+        16 bytes: limits.liy:18:17 in `four_places`"
         )
     );
 
@@ -154,7 +154,7 @@ fn four_places() {{
     assert_eq!(allocations["limit_bytes"], 100);
     assert_eq!(allocations["complete"], true);
     let first = json!({
-        "file": "limits.aic", "line": 9, "column": 22, "function": "numbers", "bytes": 240
+        "file": "limits.liy", "line": 9, "column": 22, "function": "numbers", "bytes": 240
     });
     assert_eq!(allocations["places"][0], first);
     assert_eq!(allocations["places"].as_array().map(Vec::len), Some(3));
@@ -284,7 +284,7 @@ fn d_leaves_one_and_has_too_much() {effects} {{
         panic!("{report:#}");
     };
     assert!(a.passed, "{texts:#?}");
-    assert!(texts[1].contains("8000 bytes: limits.aic:9:22 in `numbers`"));
+    assert!(texts[1].contains("8000 bytes: limits.liy:9:22 in `numbers`"));
     assert!(texts[2].starts_with(
         "error[E1389]: nobody knows how much memory the test requested: other threads still ran at its end"
     ));
@@ -342,7 +342,7 @@ fn check_finds_wrong_limits_and_test_reports_them() {
 fn main() -> Int { b() }
 ";
     let project = project(wrong);
-    let output = aic(project.path(), &["check", "limits.aic"]);
+    let output = aic(project.path(), &["check", "limits.liy"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert_eq!(stdout.matches("error[E1387]").count(), 3, "{stdout}");

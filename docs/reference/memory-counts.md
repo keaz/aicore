@@ -19,9 +19,9 @@ In this repository `make memory-counts` compares the counts of some programs wit
 ## Get a report
 
 ```bash
-liyana run --count-memory main.aic                                  # writes memory-counts.json
-liyana run --count-memory --count-memory-output /tmp/a.json main.aic
-liyana build --count-memory main.aic -o app && ./app                # writes memory-counts.json
+liyana run --count-memory main.liy                                  # writes memory-counts.json
+liyana run --count-memory --count-memory-output /tmp/a.json main.liy
+liyana build --count-memory main.liy -o app && ./app                # writes memory-counts.json
 LIYANA_COUNT_MEMORY_OUTPUT=/tmp/a.json ./app
 ```
 
@@ -64,7 +64,7 @@ Some rules follow from this:
 
 ### An example
 
-[`examples/core/memory_counts.aic`](../../examples/core/memory_counts.aic) fills a vector, gives it a second name and changes that one:
+[`examples/core/memory_counts.liy`](../../examples/core/memory_counts.liy) fills a vector, gives it a second name and changes that one:
 
 ```aic fragment
 let mut values = vec.new_vec_with_capacity(10);   // allocate: 1 block, 80 bytes
@@ -84,7 +84,7 @@ The function `sum` in this program only reads its vector. It borrows it, so the 
 `places` has the operations of each place in the source. This is a part of the report for the example:
 
 ```json
-{"place": {"module": "examples.core.memory_counts", "file": "memory_counts.aic", "line": 36, "column": 16, "function": "main", "origin": "source"},
+{"place": {"module": "examples.core.memory_counts", "file": "memory_counts.liy", "line": 36, "column": 16, "function": "main", "origin": "source"},
  "counts": {"allocate": {"count": 1, "bytes": 80}, "copy": {"count": 1, "bytes": 64}, "detach": {"count": 1}, "release": {"local": 1, "atomic": 0, "owner": 0, "last": 0}, "check_unique": {"count": 9, "unique": 7}},
  "counts_while_unwinding": {}}
 ```
@@ -93,7 +93,7 @@ The function `sum` in this program only reads its vector. It borrows it, so the 
 - The place of an operation is the innermost expression or statement that needs it. Work of the runtime and of functions that the compiler writes for a type, for example to release all parts of a struct, belongs to the place that causes it.
 - A function has places of its own, also a function of `std` or of a package. The place that calls it does not have their operations too.
 - `origin` says what kind of place it is: `source` for an expression or a statement, `scope_end` for the end of a block, where the locals end, and `entry` for the start of a function.
-- `file` starts at the folder of the project, so it is the same on each computer. A file of `std` starts with `std/`, and a file of another package with the name of the package, such as `util/src/half.aic`.
+- `file` starts at the folder of the project, so it is the same on each computer. A file of `std` starts with `std/`, and a file of another package with the name of the package, such as `util/src/half.liy`.
 - A generic function has the same places for all types that it is used with.
 - What a task does outside of its closure belongs to the place that starts the task.
 - What runs while a panic leaves functions belongs to the place of the panic, in `counts_while_unwinding`. Only `drop` methods have places of their own then.
@@ -110,7 +110,7 @@ Compare two reports by `module` and `function` when lines moved between them.
 
 ## Why a vector got another buffer
 
-`vector_growth` explains each request of a `Vec` for more room: which way it took, and why it did not take the cheap one. [`examples/core/vector_growth.aic`](../../examples/core/vector_growth.aic) has a function for each case. This is what the report says about the one that adds 4096 numbers to an empty vector:
+`vector_growth` explains each request of a `Vec` for more room: which way it took, and why it did not take the cheap one. [`examples/core/vector_growth.liy`](../../examples/core/vector_growth.liy) has a function for each case. This is what the report says about the one that adds 4096 numbers to an empty vector:
 
 ```json
 "vector_growth": {
@@ -170,7 +170,7 @@ The schema is [`memory-counts.schema.json`](../agent-tooling/schemas/memory-coun
 {
   "kind": "aicore_memory_counts",
   "schema_version": "1.2",
-  "build": {"input": "main.aic", "input_fingerprint": "…", "code_fingerprint": "…", "compiler_version": "0.1.0", "revision": null, "target": "aarch64-macos", "profile": "program", "opt_level": "O0", "count_every_copy": false},
+  "build": {"input": "main.liy", "input_fingerprint": "…", "code_fingerprint": "…", "compiler_version": "0.1.0", "revision": null, "target": "aarch64-macos", "profile": "program", "opt_level": "O0", "count_every_copy": false},
   "overflowed": [],
   "complete": true,
   "incomplete_reasons": [],

@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn suggest_effects_reports_multi_level_transitive_paths() {
         let project = tempdir().expect("temp project");
-        let source_path = project.path().join("main.aic");
+        let source_path = project.path().join("main.liy");
         fs::write(
             &source_path,
             concat!(
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn control_effects_are_never_suggested_as_capabilities() {
         let project = tempdir().expect("temp project");
-        let source_path = project.path().join("main.aic");
+        let source_path = project.path().join("main.liy");
         fs::write(
             &source_path,
             concat!(

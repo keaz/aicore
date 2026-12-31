@@ -16,7 +16,7 @@ Key rules:
 
 - Intrinsics are signatures only; they never contain bodies.
 - Public APIs should be thin wrappers delegating to intrinsics.
-- Runtime behavior lives in codegen lowering + runtime symbols, not in `std/*.aic` intrinsic bodies.
+- Runtime behavior lives in codegen lowering + runtime symbols, not in `std/*.liy` intrinsic bodies.
 
 ## Runtime Linkage Expectations
 
@@ -107,20 +107,20 @@ This rejects source-level body implementations for `aic_conc_*_intrinsic`, `aic_
 
 ## Executable Examples
 
-- Positive declaration example: `examples/core/intrinsic_declaration_demo.aic`
-- Negative declaration example: `examples/core/intrinsic_declaration_invalid_body.aic`
-- Migration wrapper example: `examples/core/intrinsic_std_wrapper_migration.aic`
+- Positive declaration example: `examples/core/intrinsic_declaration_demo.liy`
+- Negative declaration example: `examples/core/intrinsic_declaration_invalid_body.liy`
+- Migration wrapper example: `examples/core/intrinsic_std_wrapper_migration.liy`
 - Verification fixtures:
-  - `examples/verify/intrinsics/valid_bindings.aic`
-  - `examples/verify/intrinsics/invalid_bindings.aic`
+  - `examples/verify/intrinsics/valid_bindings.liy`
+  - `examples/verify/intrinsics/invalid_bindings.liy`
 - PROD-T1 runtime smoke example:
-  - `examples/io/prod_t1_intrinsics_runtime_smoke.aic`
+  - `examples/io/prod_t1_intrinsics_runtime_smoke.liy`
 
 <!-- docs-test:start -->
-liyana check examples/core/intrinsic_declaration_demo.aic
-! liyana check examples/core/intrinsic_declaration_invalid_body.aic
-liyana verify-intrinsics examples/verify/intrinsics/valid_bindings.aic --json
-! liyana verify-intrinsics examples/verify/intrinsics/invalid_bindings.aic --json
+liyana check examples/core/intrinsic_declaration_demo.liy
+! liyana check examples/core/intrinsic_declaration_invalid_body.liy
+liyana verify-intrinsics examples/verify/intrinsics/valid_bindings.liy --json
+! liyana verify-intrinsics examples/verify/intrinsics/invalid_bindings.liy --json
 liyana verify-intrinsics std --json
-liyana run examples/io/prod_t1_intrinsics_runtime_smoke.aic
+liyana run examples/io/prod_t1_intrinsics_runtime_smoke.liy
 <!-- docs-test:end -->

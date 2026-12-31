@@ -4,7 +4,7 @@
 
 `make program-speed` measures 17 programs, compares them with the numbers of the last version that a person accepted, and shows how many times more than Rust they need. It runs each night in a workflow of its own (`.github/workflows/nightly-speed.yml`), so that a loss of speed does not fail a run of the memory gates. It takes about a minute on a Mac. For a comparison with Rust under other settings, or before and after a change, use [the comparison with Rust](rust-comparison.md). The test is not a part of `make ci`: for the memory management, `make ci` has the [speed gate](memory-gates.md#speed-gate).
 
-`benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same work in the same way. Both print a result at the end that depends on all of the work.
+`benchmarks/speed/NAME.liy` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same work in the same way. Both print a result at the end that depends on all of the work.
 
 | Program | What it does | Instructions, times Rust | Cycles, times Rust |
 |---|---|---|---|
@@ -68,6 +68,6 @@ After that, give the step in `nightly-speed.yml` the variable `LIYANA_REQUIRE_SP
 
 ## A new program
 
-1. Write `benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` with the same steps. Give both the same data structures, and let both print a number that depends on all of the work, or a compiler can leave it out. About 0.1 to 0.5 seconds is a good length.
+1. Write `benchmarks/speed/NAME.liy` and `benchmarks/speed/rust/src/bin/NAME.rs` with the same steps. Give both the same data structures, and let both print a number that depends on all of the work, or a compiler can leave it out. About 0.1 to 0.5 seconds is a good length.
 2. Add what they print to `outputs` in `benchmarks/speed.json`.
 3. Record new baselines. A baseline must have all programs, so first remove the old ones from the file. Keep their `targets`.

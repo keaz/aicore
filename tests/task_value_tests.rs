@@ -30,7 +30,7 @@ impl Drop[Note] {
 /// Builds the program and runs it with a check, `limits` holds for the run only.
 fn run(source: &str, check: &str, limits: &[(&str, &str)]) -> Output {
     let folder = tempdir().expect("make a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     let program = folder.path().join("program");
     std::fs::write(&file, source).expect("write the program");
     let output = Command::new(support::liyana())

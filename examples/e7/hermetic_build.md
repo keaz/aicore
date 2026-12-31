@@ -3,7 +3,7 @@
 Build with deterministic metadata and optional hash verification:
 
 ```bash
-liyana build examples/e7/cli_smoke.aic \
+liyana build examples/e7/cli_smoke.liy \
   -o target/e7/cli_smoke.hermetic \
   --manifest target/e7/build.json \
   --verify-hash <expected-sha256>

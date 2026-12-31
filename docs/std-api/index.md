@@ -4,7 +4,7 @@ This page defines how AICore standard-library API documentation is generated and
 
 ## Source of truth
 
-- `std/*.aic` (including `std/bytes.aic`): canonical API declarations.
+- `std/*.liy` (including `std/bytes.liy`): canonical API declarations.
 - `src/std_policy.rs`: snapshot collector and compatibility comparator.
 - `docs/std-api-baseline.json`: machine-readable baseline consumed by `liyana std-compat`.
 
@@ -33,7 +33,7 @@ The check treats removed/changed symbols as breaking and additive symbols as com
 
 ## Std doc gate
 
-`make std-doc-check` enforces `///` documentation in `std/*.aic` for:
+`make std-doc-check` enforces `///` documentation in `std/*.liy` for:
 
 - module headers (`module ...;`)
 - `struct`, `enum`, and `trait` declarations
@@ -64,8 +64,8 @@ It also refuses placeholder text, which an old version of the gate wrote for a d
 Use these commands to validate module and std documentation generation behavior:
 
 <!-- std-api:docgen:start -->
-liyana doc examples/e4/verified_abs.aic --output target/docs-contract/module-docs
-liyana doc std/fs.aic --output target/docs-contract/std-fs-docs
+liyana doc examples/e4/verified_abs.liy --output target/docs-contract/module-docs
+liyana doc std/fs.liy --output target/docs-contract/std-fs-docs
 <!-- std-api:docgen:end -->
 
 Each command above must produce the following files inside its output directory:

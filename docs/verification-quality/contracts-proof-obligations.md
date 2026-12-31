@@ -41,14 +41,14 @@ Anything outside this subset becomes `E4003` (residual runtime check), not an un
 Failing proof (`E4002`):
 
 ```bash
-liyana check examples/verify/qv_contract_proof_fail.aic --json
+liyana check examples/verify/qv_contract_proof_fail.liy --json
 ```
 
 Fixed version:
 
 ```bash
-liyana check examples/verify/qv_contract_proof_fixed.aic --json
-liyana run examples/verify/qv_contract_proof_fixed.aic
+liyana check examples/verify/qv_contract_proof_fixed.liy --json
+liyana run examples/verify/qv_contract_proof_fixed.liy
 ```
 
 ## Authoring Guidance

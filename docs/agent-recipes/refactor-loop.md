@@ -33,8 +33,8 @@ Perform behavior-preserving refactors while keeping deterministic formatting and
 ## Docs Test
 
 <!-- docs-test:start -->
-liyana fmt examples/agent/lsp_workspace/src/main.aic --check
-liyana check examples/agent/lsp_workspace/src/main.aic
-liyana diff --behavior examples/e7/behavior_diff_v1.aic examples/e7/behavior_diff_v2.aic --json
-liyana build examples/agent/lsp_workspace/src/main.aic --artifact lib -o target/agent-recipes/librefactor-loop.a
+liyana fmt examples/agent/lsp_workspace/src/main.liy --check
+liyana check examples/agent/lsp_workspace/src/main.liy
+liyana diff --behavior examples/e7/behavior_diff_v1.liy examples/e7/behavior_diff_v2.liy --json
+liyana build examples/agent/lsp_workspace/src/main.liy --artifact lib -o target/agent-recipes/librefactor-loop.a
 <!-- docs-test:end -->

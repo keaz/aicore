@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn the_costs_of_the_check_are_those_of_a_new_analysis() {
         let folder = tempfile::tempdir().expect("a folder");
-        let path = folder.path().join("main.aic");
+        let path = folder.path().join("main.liy");
         std::fs::write(&path, PROMISES).expect("write the program");
         // Sources uses canonical paths, even when the temporary folder is a symlink.
         let path = path.canonicalize().expect("the path of the program");

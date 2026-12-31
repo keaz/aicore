@@ -373,7 +373,7 @@ fn daemon_parse_check_build_outputs_validate_against_advertised_schemas() {
             "id": 1,
             "method": "parse",
             "params": {
-                "input": "examples/agent/fixable_imports.aic"
+                "input": "examples/agent/fixable_imports.liy"
             }
         }),
         json!({
@@ -381,7 +381,7 @@ fn daemon_parse_check_build_outputs_validate_against_advertised_schemas() {
             "id": 2,
             "method": "check",
             "params": {
-                "input": "examples/agent/fixable_imports.aic"
+                "input": "examples/agent/fixable_imports.liy"
             }
         }),
         json!({
@@ -389,7 +389,7 @@ fn daemon_parse_check_build_outputs_validate_against_advertised_schemas() {
             "id": 3,
             "method": "build",
             "params": {
-                "input": "examples/e7/cli_smoke.aic",
+                "input": "examples/e7/cli_smoke.liy",
                 "artifact": "obj",
                 "output": build_output,
                 "offline": true
@@ -489,7 +489,7 @@ fn patch_request_schema_agrees_with_the_reader() {
         ),
         (json!({ "kind": "add_doc_comment", "text": "One." }), false),
         (
-            json!({ "kind": "create_file", "target_file": "a.aic", "content": "" }),
+            json!({ "kind": "create_file", "target_file": "a.liy", "content": "" }),
             true,
         ),
         (json!({ "kind": "create_file", "content": "" }), false),
@@ -614,7 +614,7 @@ fn guarded_patches_validate_against_their_schemas() {
 #[test]
 fn diag_apply_fixes_json_validates_against_fix_schema() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("fixable.aic");
+    let file = dir.path().join("fixable.liy");
     fs::write(
         &file,
         "module proto.fix;\nfn main() -> Int {\n    let x = 1\n    x\n}\n",
@@ -641,12 +641,12 @@ fn session_lock_json_validates_against_session_schema() {
     let dir = tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
     fs::write(
-        dir.path().join("aic.toml"),
-        "[package]\nname = \"session_schema\"\nmain = \"src/main.aic\"\n",
+        dir.path().join("liyana.toml"),
+        "[package]\nname = \"session_schema\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
     fs::write(
-        dir.path().join("src/main.aic"),
+        dir.path().join("src/main.liy"),
         concat!(
             "module session.schema;\n",
             "fn helper(x: Int) -> Int {\n",
@@ -700,12 +700,12 @@ fn validate_and_suggest_json_validate_against_published_schemas() {
     let dir = tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
     fs::write(
-        dir.path().join("aic.toml"),
-        "[package]\nname = \"api_conformance\"\nmain = \"src/main.aic\"\n",
+        dir.path().join("liyana.toml"),
+        "[package]\nname = \"api_conformance\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
     fs::write(
-        dir.path().join("src/main.aic"),
+        dir.path().join("src/main.liy"),
         concat!(
             "module api_conformance.main;\n",
             "import api_conformance.math;\n",
@@ -718,7 +718,7 @@ fn validate_and_suggest_json_validate_against_published_schemas() {
     )
     .expect("write main");
     fs::write(
-        dir.path().join("src/math.aic"),
+        dir.path().join("src/math.liy"),
         concat!(
             "module api_conformance.math;\n",
             "\n",
@@ -729,7 +729,7 @@ fn validate_and_suggest_json_validate_against_published_schemas() {
     )
     .expect("write math");
     fs::write(
-        dir.path().join("src/models.aic"),
+        dir.path().join("src/models.liy"),
         concat!(
             "module api_conformance.models;\n",
             "\n",
@@ -827,11 +827,11 @@ pub fn mk() -> Int { 0 }
         let project = tempdir().expect("project");
         let root = project.path();
         fs::create_dir_all(root.join("src")).expect("mkdir src");
-        let manifest = "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n";
-        fs::write(root.join("aic.toml"), manifest).expect("write manifest");
-        fs::write(root.join("src/main.aic"), format!("{line}{main}")).expect("write main");
-        fs::write(root.join("src/shapes.aic"), shapes).expect("write shapes");
-        fs::write(root.join("src/alone.aic"), alone).expect("write alone");
+        let manifest = "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n";
+        fs::write(root.join("liyana.toml"), manifest).expect("write manifest");
+        fs::write(root.join("src/main.liy"), format!("{line}{main}")).expect("write main");
+        fs::write(root.join("src/shapes.liy"), shapes).expect("write shapes");
+        fs::write(root.join("src/alone.liy"), alone).expect("write alone");
 
         let both = vec![entry, "shop.shapes"];
         let private = "mark 'shop.shapes.Secret' as `pub` or use it within module 'shop.shapes'.";
@@ -1030,7 +1030,7 @@ fn context_pages_validate_against_their_schema() {
 
 #[test]
 fn ast_json_validates_against_published_schema() {
-    let out = run_aic(&["ast", "examples/e7/cli_smoke.aic", "--json"]);
+    let out = run_aic(&["ast", "examples/e7/cli_smoke.liy", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let response: Value = serde_json::from_slice(&out.stdout).expect("ast response");
     assert_valid_against_schema(
@@ -1042,7 +1042,7 @@ fn ast_json_validates_against_published_schema() {
 
 #[test]
 fn cli_check_and_diag_json_validate_against_diagnostics_schema() {
-    let check = run_aic(&["check", "examples/agent/fixable_imports.aic", "--json"]);
+    let check = run_aic(&["check", "examples/agent/fixable_imports.liy", "--json"]);
     assert_eq!(check.status.code(), Some(1));
     let check_json: Value = serde_json::from_slice(&check.stdout).expect("check diagnostics json");
     assert_valid_against_schema(
@@ -1051,7 +1051,7 @@ fn cli_check_and_diag_json_validate_against_diagnostics_schema() {
         "check diagnostics json",
     );
 
-    let diag = run_aic(&["diag", "examples/agent/fixable_imports.aic", "--json"]);
+    let diag = run_aic(&["diag", "examples/agent/fixable_imports.liy", "--json"]);
     assert_eq!(diag.status.code(), Some(1));
     let diag_json: Value = serde_json::from_slice(&diag.stdout).expect("diag diagnostics json");
     assert_valid_against_schema(
@@ -1067,17 +1067,17 @@ fn daemon_check_paths_are_stable_for_relative_and_absolute_inputs() {
     let project = dir.path().join("project");
     fs::create_dir_all(project.join("src")).expect("mkdir src");
     fs::write(
-        project.join("src/main.aic"),
+        project.join("src/main.liy"),
         "module demo.path;\nfn main() -> Int {\n    let x = 1\n    x\n}\n",
     )
     .expect("write source");
     fs::write(
-        project.join("aic.toml"),
-        "[package]\nname = \"path_stability\"\nmain = \"src/main.aic\"\n",
+        project.join("liyana.toml"),
+        "[package]\nname = \"path_stability\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
 
-    let absolute_input = project.join("src/main.aic");
+    let absolute_input = project.join("src/main.liy");
     let canonical_input = fs::canonicalize(&absolute_input).expect("canonical input");
     let canonical_label = slash_normalized(&canonical_input);
 
@@ -1089,7 +1089,7 @@ fn daemon_check_paths_are_stable_for_relative_and_absolute_inputs() {
                 "id": 1,
                 "method": "check",
                 "params": {
-                    "input": "src/main.aic"
+                    "input": "src/main.liy"
                 }
             }),
             json!({
@@ -1131,7 +1131,7 @@ fn daemon_check_reports_unused_variables() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "check",
-            "params": { "input": "examples/e7/unused_warnings.aic" }
+            "params": { "input": "examples/e7/unused_warnings.liy" }
         }),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {} }),
     ]);
@@ -1152,18 +1152,18 @@ fn daemon_check_paths_resolve_symlinked_entrypoints_to_canonical_targets() {
     let symlink_root = dir.path().join("project-link");
     fs::create_dir_all(project.join("src")).expect("mkdir src");
     fs::write(
-        project.join("src/main.aic"),
+        project.join("src/main.liy"),
         "module demo.path;\nfn main() -> Int {\n    let x = 1\n    x\n}\n",
     )
     .expect("write source");
     fs::write(
-        project.join("aic.toml"),
-        "[package]\nname = \"path_symlink\"\nmain = \"src/main.aic\"\n",
+        project.join("liyana.toml"),
+        "[package]\nname = \"path_symlink\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
     symlink(&project, &symlink_root).expect("create symlink");
 
-    let canonical_input = fs::canonicalize(project.join("src/main.aic")).expect("canonical input");
+    let canonical_input = fs::canonicalize(project.join("src/main.liy")).expect("canonical input");
     let canonical_label = slash_normalized(&canonical_input);
 
     let responses = run_daemon_requests_in_cwd(
@@ -1174,7 +1174,7 @@ fn daemon_check_paths_resolve_symlinked_entrypoints_to_canonical_targets() {
                 "id": 1,
                 "method": "check",
                 "params": {
-                    "input": "src/main.aic"
+                    "input": "src/main.liy"
                 }
             }),
             json!({
@@ -1207,19 +1207,19 @@ fn query_and_symbols_emit_canonical_project_root_and_symbol_file_paths() {
     let project = dir.path().join("project");
     fs::create_dir_all(project.join("src")).expect("mkdir src");
     fs::write(
-        project.join("src/main.aic"),
+        project.join("src/main.liy"),
         "module demo.path;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n",
     )
     .expect("write source");
     fs::write(
-        project.join("aic.toml"),
-        "[package]\nname = \"query_paths\"\nmain = \"src/main.aic\"\n",
+        project.join("liyana.toml"),
+        "[package]\nname = \"query_paths\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
 
     let canonical_root = slash_normalized(&fs::canonicalize(&project).expect("canonical root"));
     let canonical_main = slash_normalized(
-        &fs::canonicalize(project.join("src/main.aic")).expect("canonical source"),
+        &fs::canonicalize(project.join("src/main.liy")).expect("canonical source"),
     );
 
     let query = run_aic(&[
@@ -1360,7 +1360,7 @@ fn documented_protocol_fixtures_smoke_against_live_surfaces() {
     );
     let shares = run_aic(&[
         "check",
-        "examples/core/ownership_shares.aic",
+        "examples/core/ownership_shares.liy",
         "--report-shares",
         "--json",
     ]);

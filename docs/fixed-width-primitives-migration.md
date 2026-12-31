@@ -41,10 +41,10 @@ Migration guidance for Wave 1:
 
 Canonical Wave 1 examples for CI wiring:
 
-- `examples/types/int128_counter.aic` (literals and operators of `Int128`)
-- `examples/types/u128_id_roundtrip.aic` (the largest `UInt128`, and one above the range of 64 bits)
-- `examples/types/bigint_factorial.aic` (`BigInt` of `std.numeric`)
-- `examples/types/decimal_invoice_total.aic` (`Decimal` of `std.numeric`)
+- `examples/types/int128_counter.liy` (literals and operators of `Int128`)
+- `examples/types/u128_id_roundtrip.liy` (the largest `UInt128`, and one above the range of 64 bits)
+- `examples/types/bigint_factorial.liy` (`BigInt` of `std.numeric`)
+- `examples/types/decimal_invoice_total.liy` (`Decimal` of `std.numeric`)
 
 ## Wave 2A size-family contract (`#318`)
 
@@ -60,8 +60,8 @@ Canonical Wave 1 examples for CI wiring:
 
 Canonical Wave 2A examples for CI wiring:
 
-- `examples/types/uint_counter_policy.aic` (`UInt` is an alias of `USize`)
-- `examples/types/usize_indexing.aic` (parameters and results of the type `USize`)
+- `examples/types/uint_counter_policy.liy` (`UInt` is an alias of `USize`)
+- `examples/types/usize_indexing.liy` (parameters and results of the type `USize`)
 
 ## Wave 2B float-width contract (`#319`)
 
@@ -78,8 +78,8 @@ Canonical Wave 2A examples for CI wiring:
 
 Canonical Wave 2B examples for CI wiring:
 
-- `examples/types/float32_float64_precision.aic` (precision and alias behavior across float widths)
-- `examples/types/float_ffi_contract.aic` (extern ABI signature contract for `Float32` vs `Float64`/`Float`)
+- `examples/types/float32_float64_precision.liy` (precision and alias behavior across float widths)
+- `examples/types/float_ffi_contract.liy` (extern ABI signature contract for `Float32` vs `Float64`/`Float`)
 
 ## Wave 5A numeric adoption matrix (`#330`)
 
@@ -110,8 +110,8 @@ Command-style guard references (tracking only; `#329` state is unchanged):
 
 Wave 5D examples:
 
-- `examples/data/wave5_numeric_end_to_end.aic`
-- `examples/data/wave5_migration_buffer_u32.aic`
+- `examples/data/wave5_numeric_end_to_end.liy`
+- `examples/data/wave5_migration_buffer_u32.liy`
 
 ## Net endpoint/port migration (`#332`, Wave 5C)
 

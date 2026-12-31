@@ -539,7 +539,7 @@ mod tests {
     fn std_with(folder: &TempDir, name: &str, text: &str) -> PathBuf {
         let root = folder.path().canonicalize().expect("path").join(name);
         fs::create_dir_all(&root).expect("make std");
-        fs::write(root.join("io.aic"), format!("module std.io;\n{text}")).expect("write io");
+        fs::write(root.join("io.liy"), format!("module std.io;\n{text}")).expect("write io");
         root
     }
 
@@ -555,12 +555,12 @@ mod tests {
         };
         assert_eq!(places.roots(), [configured.clone(), shared.clone()]);
         let file = places.file("io", Path::exists).expect("file");
-        assert_eq!(file, Some(configured.join("io.aic")));
+        assert_eq!(file, Some(configured.join("io.liy")));
         assert_eq!(places.for_tools().expect("std"), configured);
 
         places.configured = None;
         let file = places.file("io", Path::exists).expect("file");
-        assert_eq!(file, Some(shared.join("io.aic")));
+        assert_eq!(file, Some(shared.join("io.liy")));
         // The tools take no `std` that is not the one of the compiler.
         let error = places.for_tools().expect_err("another std").to_string();
         assert!(error.contains("run `liyana setup`"), "{error}");
@@ -576,11 +576,12 @@ mod tests {
         assert_eq!(places.roots(), std::slice::from_ref(&source));
         assert_eq!(places.for_tools().expect("std"), source);
         // A file that only an editor has.
-        let new = source.join("new.aic");
+        let new = source.join("new.liy");
         let file = places.file("new", |file| file == new).expect("file");
         assert_eq!(file, Some(new));
         // A file with the present ending comes before an old one, but not before a place.
-        fs::write(source.join("io.liy"), "module std.io;\n").expect("write io");
+        fs::write(source.join("io.aic"), "module std.io;\n").expect("write io");
+        fs::rename(configured.join("io.liy"), configured.join("io.aic")).expect("rename io");
         let file = places.file("io", Path::exists).expect("file");
         assert_eq!(file, Some(source.join("io.liy")));
         let named = Places {
@@ -651,7 +652,7 @@ mod tests {
             shared: Some(shared.clone()),
             ..Places::default()
         };
-        // It has no `math.aic`.
+        // It has no `math.liy`.
         let error = places.file("math", Path::exists).expect_err("no file");
         let error = error.to_string();
         assert!(
@@ -688,13 +689,13 @@ mod tests {
             ..places
         };
         let file = named.file("io", Path::exists).expect("file");
-        assert_eq!(file, Some(shared.join("io.aic")));
+        assert_eq!(file, Some(shared.join("io.liy")));
         assert_eq!(named.for_tools().expect("std"), shared);
 
         // An installed compiler does not need the folder.
         let installed = Places::besides_configured(None, Some(shared.clone()));
         let file = installed.file("io", Path::exists).expect("file");
-        assert_eq!(file, Some(shared.join("io.aic")));
+        assert_eq!(file, Some(shared.join("io.liy")));
     }
 
     #[test]
@@ -722,7 +723,7 @@ mod tests {
         assert_eq!(version_in(&root), own_version());
         // Another file, another name and another text each give another version.
         let mut versions = vec![own_version()];
-        for (name, text) in [("new.aic", ""), ("other.aic", ""), ("other.aic", "a")] {
+        for (name, text) in [("new.liy", ""), ("other.liy", ""), ("other.liy", "a")] {
             fs::write(root.join(name), text).expect("write file");
             versions.push(version_in(&root));
         }
@@ -754,7 +755,7 @@ mod tests {
     fn each_std_of_another_compiler_gets_a_message() {
         let folder = tempdir().expect("tempdir");
         let [old, own] = ["old", "own"].map(|it| std_with(&folder, it, "// Old.\n"));
-        fs::write(own.join("io.aic"), own_text("io").expect("io")).expect("write io");
+        fs::write(own.join("io.liy"), own_text("io").expect("io")).expect("write io");
         let help = |places: Places, file: &Path| {
             let found = places.other_std([file]);
             found.map(|it| {
@@ -779,7 +780,7 @@ mod tests {
             shared: place(root),
             ..Places::default()
         };
-        let io = old.join("io.aic");
+        let io = old.join("io.liy");
         for (places, expected) in [
             (configured(&old), "LIYANA_STD_ROOT"),
             (source(&old), "build the compiler again"),
@@ -788,13 +789,13 @@ mod tests {
             let found = help(places.clone(), &io).expect("a message");
             assert!(found.contains(expected), "{found}");
             // A module that the compiler does not know is of another one too.
-            let new = old.join("new.aic");
+            let new = old.join("new.liy");
             assert_eq!(help(places, &new), Some(found));
         }
         for places in [configured(&own), source(&own), shared(&own)] {
-            assert_eq!(help(places.clone(), &own.join("io.aic")), None);
+            assert_eq!(help(places.clone(), &own.join("io.liy")), None);
             // A file of the project is no file of `std`.
-            assert_eq!(help(places, &folder.path().join("main.aic")), None);
+            assert_eq!(help(places, &folder.path().join("main.liy")), None);
         }
     }
 
@@ -802,9 +803,9 @@ mod tests {
     fn setup_replaces_read_only_files_and_no_other_folder() {
         let folder = tempdir().expect("tempdir");
         let destination = std_with(&folder, "toolchain/std", "// Old.\n");
-        let io = destination.join("io.aic");
+        let io = destination.join("io.liy");
         for _ in 0..2 {
-            fs::write(destination.join("._io.aic"), [0, 5, 22, 7]).expect("write ._io.aic");
+            fs::write(destination.join("._io.liy"), [0, 5, 22, 7]).expect("write ._io.liy");
             let installed = install_std(Some(&destination)).expect("install std");
             assert_eq!(installed, destination);
             assert_eq!(
@@ -818,9 +819,9 @@ mod tests {
 
         let project = folder.path().join("project");
         fs::create_dir_all(&project).expect("make project");
-        fs::write(project.join("main.aic"), "module app.main;\n").expect("write main");
+        fs::write(project.join("main.liy"), "module app.main;\n").expect("write main");
         assert!(file_of_no_std(&project).expect("folder").is_some());
         assert!(install_std(Some(&project)).is_err());
-        assert!(project.join("main.aic").exists());
+        assert!(project.join("main.liy").exists());
     }
 }

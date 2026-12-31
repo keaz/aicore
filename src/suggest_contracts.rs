@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn suggest_contracts_infers_guards_and_parameter_postconditions() {
         let project = tempdir().expect("temp project");
-        let source_path = project.path().join("main.aic");
+        let source_path = project.path().join("main.liy");
         fs::write(
             &source_path,
             concat!(
@@ -696,7 +696,7 @@ mod tests {
     /// The clauses for the function `f` in `source`.
     fn clauses(source: &str) -> Vec<String> {
         let project = tempdir().expect("temp project");
-        let path = project.path().join("main.aic");
+        let path = project.path().join("main.liy");
         let head = "module app.main;\nimport std.io;\nimport std.vec;\n\
                     import std.panic;\nimport std.testing;\n\
                     struct P { n: Int }\nfn plus(n: Int) -> Int { n + 1 }\n\
@@ -860,7 +860,7 @@ mod tests {
     #[test]
     fn suggest_contracts_text_mode_is_human_readable() {
         let project = tempdir().expect("temp project");
-        let source_path = project.path().join("main.aic");
+        let source_path = project.path().join("main.liy");
         fs::write(
             &source_path,
             concat!(

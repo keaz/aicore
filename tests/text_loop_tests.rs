@@ -43,7 +43,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
 
 fn assert_source_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     for (option, parts) in [("--check-leaks", "1"), ("--release", "1"), ("-O0", "16")] {
         let output = aic(&["run", option], parts, &file);

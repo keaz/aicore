@@ -452,7 +452,7 @@ pub fn is_source(path: &Path) -> bool {
     ending.is_some_and(|ending| ending == "liy" || ending == "aic")
 }
 
-/// A program or an object file that a build wrote, for tests with a name such as `tool.aic`.
+/// A program or an object file that a build wrote, for tests with a name such as `tool.liy`.
 /// The compiler leaves it out too, and each system writes other bytes.
 fn is_program(bytes: &[u8]) -> bool {
     let first = [&b"\x7fELF"[..], b"\xcf\xfa\xed\xfe", b"!<arch>\n", b"\0asm"];

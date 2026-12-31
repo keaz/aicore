@@ -212,7 +212,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 - Protocol clients can pair `dns_lookup_all` with retry/timeout budgets to attempt each address deterministically.
 - DNS reverse may legitimately return `NotFound` for unmapped addresses.
 - Exact stream reads are deadline-based: `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is met.
-- Exact reads take everything or nothing: after a `Timeout`, the bytes that came are still in the stream, and the next call gets the complete data. `examples/io/exact_reads.aic` reads messages that start with their length.
+- Exact reads take everything or nothing: after a `Timeout`, the bytes that came are still in the stream, and the next call gets the complete data. `examples/io/exact_reads.liy` reads messages that start with their length.
 - `tcp_recv_secret` is the exact read for a password, a key or a token. Its result is a `Secret`, and no other copy of the bytes stays in the program: see [ADR 0006](../adr/0006-secrets.md).
 - Socket tuning is explicit and typed:
   - `tcp_set/get_nodelay` toggles Nagle behavior.
@@ -250,11 +250,11 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 
 ### Example
 
-- `examples/io/tcp_echo.aic`
-- `examples/io/tcp_socket_tuning.aic`
-- `examples/io/async_lifecycle_controls.aic`
-- `examples/io/async_net_worker_pool.aic`
-- `examples/io/async_wait_many_orchestration.aic`
+- `examples/io/tcp_echo.liy`
+- `examples/io/tcp_socket_tuning.liy`
+- `examples/io/async_lifecycle_controls.liy`
+- `examples/io/async_net_worker_pool.liy`
+- `examples/io/async_wait_many_orchestration.liy`
 
 ### Unix domain sockets
 
@@ -288,7 +288,7 @@ fn stop_server() -> Result[Int, NetError] effects { fs, net } capabilities { fs,
 - **Capabilities.** `unix_listen` and `unix_connect` need `net` and `fs`: they open a socket, and they
   take a path of any file.
 
-`examples/io/unix_socket.aic` has a server with a control socket.
+`examples/io/unix_socket.liy` has a server with a control socket.
 
 ## `std.time` (`effects { time }`)
 
@@ -315,7 +315,7 @@ fn sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time }
 
 ### Example
 
-- `examples/data/time_utils.aic`
+- `examples/data/time_utils.liy`
 
 ## `std.rand` (`effects { rand }`)
 
@@ -370,4 +370,4 @@ session tokens and anything an attacker must not predict.
 
 ### Example
 
-- `examples/crypto/secure_token.aic` (secure token and dice roll)
+- `examples/crypto/secure_token.liy` (secure token and dice roll)

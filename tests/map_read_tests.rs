@@ -59,7 +59,7 @@ fn table(all: Bool) -> Map[String, Info] effects { concurrency } capabilities { 
 
 fn run(option: &str, source: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write program");
     let output = Command::new(support::liyana())
         .args(["run", option])

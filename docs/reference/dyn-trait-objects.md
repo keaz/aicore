@@ -13,7 +13,7 @@ This page describes runtime trait objects using `dyn Trait`. Object safety is ch
 
 A concrete value becomes a `dyn Trait` where that type is expected (a `let` annotation, an argument, a return value, a `Vec[dyn Trait]` element). The concrete type needs an `impl Trait[ConcreteType]`. The compiler uses the vtable for a call such as `h.method(...)`. When the concrete type is known, the native optimizer can resolve the call directly. The table also has the methods that the `impl` leaves out because the trait has a [default body](./generics.md#default-method-bodies) for them.
 
-A trait object usually has a counted box on the heap. When an immutable local holds a small struct of scalar fields and its only use is a method call in the next statement, the compiler can keep that box in the current frame. The method still gets the same receiver. A value stored in a collection, returned or captured by a closure keeps its counted box. Compare [a local receiver](../../benchmarks/memory/traits/receivers.aic) with the [list of handlers](../../examples/core/dyn_trait_objects.aic).
+A trait object usually has a counted box on the heap. When an immutable local holds a small struct of scalar fields and its only use is a method call in the next statement, the compiler can keep that box in the current frame. The method still gets the same receiver. A value stored in a collection, returned or captured by a closure keeps its counted box. Compare [a local receiver](../../benchmarks/memory/traits/receivers.liy) with the [list of handlers](../../examples/core/dyn_trait_objects.liy).
 
 The branches of an `if`, the arms of a `match` and the values of `break` are such places too, so they can give values of different types:
 

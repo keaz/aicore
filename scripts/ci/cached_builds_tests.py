@@ -33,7 +33,7 @@ import json, os, sys, time
 from pathlib import Path
 
 target, output, cache = Path(sys.argv[2]), Path(sys.argv[4]), os.environ["LIYANA_BUILD_CACHE"]
-file = target / "src/main.aic"
+file = target / "src/main.liy"
 is_changed = file.is_file() and "EXIT_USAGE_ERROR: Int = 3;" in file.read_text()
 found = 0
 if cache != "off":

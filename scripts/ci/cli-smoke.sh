@@ -21,7 +21,7 @@ else
 fi
 
 PROJECT_DIR="$TMP_DIR/demo"
-MAIN_FILE="$PROJECT_DIR/src/main.aic"
+MAIN_FILE="$PROJECT_DIR/src/main.liy"
 APP_BIN="$PROJECT_DIR/app"
 OBJ_ARTIFACT="$PROJECT_DIR/app.o"
 LIB_ARTIFACT="$PROJECT_DIR/libapp.a"
@@ -49,8 +49,8 @@ fi
 "${LIYANA[@]}" explain E2001 >/dev/null
 "${LIYANA[@]}" contract --json >/dev/null
 "${LIYANA[@]}" test examples/e7/harness --json >/dev/null
-if "${LIYANA[@]}" check "examples/e7/diag_errors.aic" --sarif >"$TMP_DIR/diag.sarif"; then
-  echo "expected diagnostics failure for diag_errors.aic" >&2
+if "${LIYANA[@]}" check "examples/e7/diag_errors.liy" --sarif >"$TMP_DIR/diag.sarif"; then
+  echo "expected diagnostics failure for diag_errors.liy" >&2
   exit 1
 fi
 python3 -m json.tool "$TMP_DIR/diag.sarif" >/dev/null
@@ -67,7 +67,7 @@ sys.exit(not eval(sys.argv[1]))' "$condition"; then
   fi
 }
 AGENT_PROJECT="examples/e7/agent_commands"
-expect_json 'report["direct_callers"] == ["agent_commands.main.points", "agent_commands.users.child", "tests/users_test.aic::eighteen_is_adult"] and report["callers_complete"]' \
+expect_json 'report["direct_callers"] == ["agent_commands.main.points", "agent_commands.users.child", "tests/users_test.liy::eighteen_is_adult"] and report["callers_complete"]' \
   impact adult "$AGENT_PROJECT"
 expect_json 'report["ok"] and report["modules"] == ["agent_commands.main", "agent_commands.users"]' \
   validate-type 'Option[User]' --project "$AGENT_PROJECT"
@@ -80,7 +80,7 @@ expect_json '[f["name"] for file in report["files"] for f in file["functions"] i
 [[ -f "$OBJ_ARTIFACT" ]]
 [[ -f "$LIB_ARTIFACT" ]]
 [[ -f "$DBG_BIN" ]]
-[[ -f "$PROJECT_DIR/aic.lock" ]]
+[[ -f "$PROJECT_DIR/liyana.lock" ]]
 [[ -f "$DOC_DIR/index.md" ]]
 [[ -f "$DOC_DIR/api.json" ]]
 

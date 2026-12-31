@@ -422,7 +422,7 @@ mod tests {
         let issue = &report.issues[0];
         assert_eq!(issue.code, "VI1002");
         assert_eq!(issue.intrinsic.as_deref(), Some(removed));
-        assert!(issue.file.ends_with("vec.aic"), "{issue:#?}");
+        assert!(issue.file.ends_with("vec.liy"), "{issue:#?}");
     }
 
     #[test]
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn unknown_intrinsic_declaration_is_reported() {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("bad.aic");
+        let file = dir.path().join("bad.liy");
         fs::write(
             &file,
             "intrinsic fn aic_made_up_intrinsic(x: Int) -> Int;\n",

@@ -46,7 +46,7 @@ fn compare(helpers: &str, cases: &[String], unknown: usize) {
     ));
 
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, &source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let errors = front.diagnostics.iter().filter(|it| it.is_error());

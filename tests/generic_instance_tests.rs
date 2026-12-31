@@ -19,7 +19,7 @@ use support::library::driver::{run_frontend, run_frontend_for_diagnostics, run_o
 
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
@@ -337,7 +337,7 @@ fn tagged[T: Tag](n: Int) -> Int { n }
 fn main() -> Int { tagged::[Int](3) }
 "#;
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, source).expect("write source");
     let (front, path) = run_on_compiler_stack("generic instances", move || {
         run_frontend(&path).map(|front| (front, path))
@@ -370,7 +370,7 @@ fn main() -> Int { tagged::[Int](3) }
 fn a_broken_file_keeps_partial_names_and_all_syntax_fixes() {
     use liyana::driver::FrontendOptions;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     let check = |flags: &[&str], status: i32| {
         let output = Command::new(support::liyana())
             .arg("check")
@@ -437,16 +437,16 @@ fn text_inference_uses_callers_across_modules() {
     let src = dir.path().join("src");
     std::fs::create_dir(&src).expect("src");
     std::fs::write(
-        dir.path().join("aic.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        dir.path().join("liyana.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .unwrap();
     std::fs::write(
-        src.join("util.aic"),
+        src.join("util.liy"),
         "module app.util;\npub fn show(p: _) -> String { f\"{p}\" }\n",
     )
     .unwrap();
-    let main = src.join("main.aic");
+    let main = src.join("main.liy");
     std::fs::write(&main,
         "module app.main;\nimport app.util;\nfn run() -> String { util.show(4) }\nfn main() -> Int { 0 }\n").unwrap();
     let front = run_on_compiler_stack("text-types", || run_frontend(&main))
@@ -455,5 +455,5 @@ fn text_inference_uses_callers_across_modules() {
     assert!(!has_errors(&front.diagnostics), "{:?}", front.diagnostics);
     assert_eq!(front.typecheck.holes.len(), 1);
     assert_eq!(front.typecheck.holes[0].inferred, "Int");
-    assert!(front.typecheck.holes[0].file.ends_with("util.aic"));
+    assert!(front.typecheck.holes[0].file.ends_with("util.liy"));
 }

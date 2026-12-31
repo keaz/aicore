@@ -50,7 +50,7 @@ cargo test --locked --test e8_fuzz_tests -- --ignored
 ## E8-T3: Differential roundtrip validation
 
 - Differential runner: `src/differential.rs`
-- Reference seed: `examples/e8/roundtrip_random_seed.aic`
+- Reference seed: `examples/e8/roundtrip_random_seed.liy`
 - Differential corpus path: `tests/differential/`
 - Test: `tests/e8_differential_tests.rs`
 - Randomized differential suite: deterministic seeded generator (`run_randomized_roundtrip`)
@@ -68,7 +68,7 @@ cargo test --locked --test e8_differential_tests
 
 - Matrix definition: `examples/e8/execution-matrix.json`
 - Matrix runner: `src/execution_matrix.rs`
-- Matrix program: `examples/e8/matrix_program.aic`
+- Matrix program: `examples/e8/matrix_program.liy`
 - Test: `tests/e8_matrix_tests.rs`
 - CI matrix job: `execution-matrix` in `.github/workflows/ci.yml`
 
@@ -128,11 +128,11 @@ cargo test --locked --test e8_perf_tests
 
 Coverage focus:
 
-- channels/generic channel lifecycle: `examples/io/generic_channel_types.aic`
-- mutex + task coordination: `examples/io/worker_pool.aic`
-- task race/select semantics: `examples/io/structured_concurrency.aic`
-- Selecting across 16 receivers checks each stream in order in `examples/io/select_many_receivers.aic`.
-- many threads that wait for one channel and one lock: `examples/io/many_senders_and_receivers.aic`
+- channels/generic channel lifecycle: `examples/io/generic_channel_types.liy`
+- mutex + task coordination: `examples/io/worker_pool.liy`
+- task race/select semantics: `examples/io/structured_concurrency.liy`
+- Selecting across 16 receivers checks each stream in order in `examples/io/select_many_receivers.liy`.
+- many threads that wait for one channel and one lock: `examples/io/many_senders_and_receivers.liy`
 
 Runtime budget and flaky policy:
 

@@ -32,7 +32,7 @@ fn aic(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
 /// Runs `source` with `liyana run`, passing `args` to the program.
 fn run(source: &str, args: &[&str], envs: &[(&str, &str)]) -> (bool, String, String) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write program");
     let file = file.to_string_lossy().to_string();
     let check = aic(dir.path(), &["check", &file], envs);
@@ -204,35 +204,35 @@ fn testing_failures_print_structured_reports() {
     let cases = [
         (
             "assert_eq(1 + 2, 4);",
-            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
         ),
         (
             r#"assert_eq_msg("a\"b\nc\\d", "it's", "names differ");"#,
-            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
         ),
         (
             r"assert_eq('a', '\n');",
-            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
         ),
         (
             "assert_eq(1.5, 2.25);",
-            "Liyana panic at main.aic:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
         ),
         (
             r#"assert_ne_msg(7, 7, "ids must differ\nsecond line");"#,
-            "Liyana panic at main.aic:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
         ),
         (
             "assert(false);",
-            "Liyana panic at main.aic:4:5: assertion failed: assert\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert\n",
         ),
         (
             r#"assert_msg(1 > 2, "one is not above two");"#,
-            "Liyana panic at main.aic:4:5: assertion failed: assert\n  message: one is not above two\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert\n  message: one is not above two\n",
         ),
         (
             r#"fail("unreachable branch");"#,
-            "Liyana panic at main.aic:4:5: assertion failed: fail\n  message: unreachable branch\n",
+            "Liyana panic at main.liy:4:5: assertion failed: fail\n  message: unreachable branch\n",
         ),
     ];
     for (body, expected) in cases {
@@ -247,7 +247,7 @@ fn testing_failures_print_structured_reports() {
 #[test]
 fn testing_rejects_types_without_equality() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(
         &file,
         "import std.testing;\n\nstruct P { x: Int }\n\nfn main() -> Int effects { panic } {\n    assert_eq(P { x: 1 }, P { x: 1 });\n    0\n}\n",
@@ -264,7 +264,7 @@ fn testing_rejects_types_without_equality() {
 fn attribute_tests_use_std_testing_reports() {
     let dir = tempdir().expect("tempdir");
     fs::write(
-        dir.path().join("sums.aic"),
+        dir.path().join("sums.liy"),
         r#"import std.testing;
 
 fn add(a: Int, b: Int) -> Int {
@@ -415,7 +415,7 @@ fn a_panic_inside_std_has_no_place() {
         "import std.io;\n\nfn main() -> Int effects { panic } {\n    panic(\"here\");\n    0\n}\n";
     let in_entry = run_panics(source);
     assert!(
-        in_entry.starts_with("Liyana panic at main.aic:4:11: here"),
+        in_entry.starts_with("Liyana panic at main.liy:4:11: here"),
         "{in_entry}"
     );
 }

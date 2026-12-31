@@ -39,7 +39,7 @@ the median and range of both nanoseconds per call and same-round ratios.
 
 [reductions.py](reductions.py) generates only sums over an immutable vector
 reference with a local accumulator. All three AICore programs use the same
-checked addition in `reduce.aic`. The candidates read a complete block only
+checked addition in `reduce.liy`. The candidates read a complete block only
 when `n - base >= 16`. Starting at zero and advancing by 16 keeps `base`
 in `[0, n]` and `base + 16` representable whenever it is evaluated. There
 are no user calls, observable actions or writes to the input in these loops.
@@ -64,7 +64,7 @@ checked scalar tails. Checking just the final result would miss the first
 overflow in `[MAX, 1, -1]`.
 
 There is no source rewrite, compiler option or generic inference of purity.
-[boundaries.aic](boundaries.aic) exercises early exit, writes through one
+[boundaries.liy](boundaries.liy) exercises early exit, writes through one
 of two vector copies, a failing index and output before overflow. Each must
 keep its ordinary control flow, alias behavior and panic site. Floating point,
 128-bit operations, arbitrary indexing, mutations and effectful loops are

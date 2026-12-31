@@ -76,7 +76,7 @@ fn output_with(body: &str, options: &[&str]) -> String {
     fs::create_dir(dir.join("folder")).expect("make a folder");
     write_script(&dir.join("folder/local"), "#!/bin/sh\npwd -P\n", 0o755);
     fs::write(dir.join("folder/data"), "text of data").expect("write a file");
-    let file = dir.join("main.aic");
+    let file = dir.join("main.liy");
     fs::write(&file, format!("{PRELUDE}\n{MAIN} {{\n{body}\n0\n}}\n")).expect("write a program");
     let output = Command::new(support::liyana())
         .arg("run")

@@ -2351,7 +2351,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             code: "E2101",
             mode: "package",
             description: "A file loaded through an import (a non-entry module) has no `module ...;` declaration.",
-            trigger: "Produced by `liyana check <project>` where `src/main.aic` has `import app.util;` and `src/app/util.aic` (the loader looks for `app/util.aic` or `src/app/util.aic`) exists but lacks `module app.util;`; needs a second source file. Covered by `tests/e7_cli_tests.rs::package_diagnostic_e2101_import_without_module_declaration`.",
+            trigger: "Produced by `liyana check <project>` where `src/main.liy` has `import app.util;` and `src/app/util.liy` (the loader looks for `app/util.liy` or `src/app/util.liy`) exists but lacks `module app.util;`; needs a second source file. Covered by `tests/e7_cli_tests.rs::package_diagnostic_e2101_import_without_module_declaration`.",
             fix: "Add `module app.util;` (matching the import path) as the first line of the imported file.",
         },
         DiagnosticCode {
@@ -2379,7 +2379,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             code: "E2105",
             mode: "package",
             description: "The same module name is declared by more than one source file in the project and that module is imported. Or a file of the program is there with both endings, such as `app/math.liy` and `app/math.aic`.",
-            trigger: "Produced by `liyana check main.aic` when two sibling files both declare `module app.dup;` and `main.aic` imports `app.dup`; needs multiple files. Exercised by `src/package_loader.rs::tests::duplicate_module_is_reported_once_when_imported` and `tests/source_endings_tests.rs`.",
+            trigger: "Produced by `liyana check main.liy` when two sibling files both declare `module app.dup;` and `main.liy` imports `app.dup`; needs multiple files. Exercised by `src/package_loader.rs::tests::duplicate_module_is_reported_once_when_imported` and `tests/source_endings_tests.rs`.",
             fix: "Rename or delete one of the duplicate module declarations so each module path is declared by exactly one file. Of two files with both endings, delete the one that is out of date.",
         },
         DiagnosticCode {
@@ -2532,7 +2532,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E2127",
             mode: "package",
-            description: "A `std` module of the program has not the text that this compiler was built with. Another `std` can compile and do something else. It is an error for the shared folder (`$LIYANA_HOME/toolchains/<version>/std`), which the compiler uses by itself. It is a warning for a folder that somebody named or edits: `LIYANA_STD_ROOT` or the source folder of the compiler. It is also a warning for a file such as `std/io.aic` in a project or a package: it does not replace the module of `std`, and nothing uses it. For another `std`, the message has the folder and the versions of both `std`. The version is a hash of the files, because the number of the compiler stays the same between two releases.",
+            description: "A `std` module of the program has not the text that this compiler was built with. Another `std` can compile and do something else. It is an error for the shared folder (`$LIYANA_HOME/toolchains/<version>/std`), which the compiler uses by itself. It is a warning for a folder that somebody named or edits: `LIYANA_STD_ROOT` or the source folder of the compiler. It is also a warning for a file such as `std/io.liy` in a project or a package: it does not replace the module of `std`, and nothing uses it. For another `std`, the message has the folder and the versions of both `std`. The version is a hash of the files, because the number of the compiler stays the same between two releases.",
             trigger: "Produced by every command that loads a program, for example `liyana check`, after an update of `liyana` without `liyana setup`. Exercised by `tests/installed_std_tests.rs::a_std_of_another_compiler_gets_a_message`.",
             fix: "Run `liyana setup`: it installs the `std` that belongs to the compiler. For the other folders, the help says what to change: remove `LIYANA_STD_ROOT` or give it another path, build the compiler again, or remove or rename the module of the project or package.",
         },
@@ -2547,7 +2547,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             code: "E2129",
             mode: "package",
             description: "Warning: `liyana.toml` has a key or a section that `liyana` does not know. Its value does nothing.",
-            trigger: "Produced by `liyana check` with `[dependecies]` or with `mian = \"src/main.aic\"` in `[package]`. Exercised by `tests/e7_cli_tests.rs::a_manifest_key_or_section_that_aic_does_not_know_is_a_warning`.",
+            trigger: "Produced by `liyana check` with `[dependecies]` or with `mian = \"src/main.liy\"` in `[package]`. Exercised by `tests/e7_cli_tests.rs::a_manifest_key_or_section_that_aic_does_not_know_is_a_warning`.",
             fix: "Write the name that the help gives, or remove the line. Text that is only for people goes into a comment.",
         },
         DiagnosticCode {
@@ -2561,7 +2561,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             code: "E2131",
             mode: "package",
             description: "The file or the folder that a command got is not there, or it has no program: a folder without `liyana.toml` and `src/main.liy`, or a package without the file that `main` names. For `liyana check` and `liyana diag`, a package with other files under `src`, but without `main` and `src/main.liy`, is a library and no error.",
-            trigger: "Produced by `liyana check missing.aic`, and by `liyana test missing` or `liyana symbols --project missing`. Exercised by `tests/e7_cli_tests.rs::a_path_that_is_not_there_is_an_error_with_its_name`.",
+            trigger: "Produced by `liyana check missing.liy`, and by `liyana test missing` or `liyana symbols --project missing`. Exercised by `tests/e7_cli_tests.rs::a_path_that_is_not_there_is_an_error_with_its_name`.",
             fix: "Correct the path, which is relative to the folder in which `liyana` runs, or `main` in `[package]` of `liyana.toml`. When the file is there with the other ending, the help names it.",
         },
         DiagnosticCode {
@@ -3107,7 +3107,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             code: "E5200",
             mode: "cli",
             description: "The compiler in Liyana, `liyanac`, has no such command, or the command has wrong arguments. It has only `tokens`, `syntax` and `--version` until the commands of `liyana` are ported to it.",
-            trigger: "Produced by `liyanac check file.aic`. `liyanac` is a part of the port of the compiler (`docs/selfhost/port-plan.md`) and not in a release.",
+            trigger: "Produced by `liyanac check file.liy`. `liyanac` is a part of the port of the compiler (`docs/selfhost/port-plan.md`) and not in a release.",
             fix: "Use `liyana`.",
         },
         DiagnosticCode {

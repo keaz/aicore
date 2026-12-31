@@ -100,7 +100,7 @@ class Counts(unittest.TestCase):
 
     def write(self, name: str, *places: dict, output: str = "42", end: str = "", **other):
         lines = [output, report(*places, **other), "let a = b;", "let c = d;", end]
-        (self.root / "programs" / f"{name}.aic").write_text("\n".join(lines))
+        (self.root / "programs" / f"{name}.liy").write_text("\n".join(lines))
 
     def call(self, *arguments: str, **env: str) -> tuple[int, str]:
         output = io.StringIO()
@@ -149,11 +149,11 @@ class Counts(unittest.TestCase):
         self.compiler('s/"count": 5000/"count": 6000/g')
         result, output = self.assert_warns("failed")
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "worse"})
-        two = result["comparisons"][0]["programs"]["programs/two.aic"]
+        two = result["comparisons"][0]["programs"]["programs/two.liy"]
         self.assertEqual(two["changes"], {"copy.count": {"before": 5000, "now": 6000}})
         self.assertEqual(two["above_limits"], ["copy.count"])
         self.assertEqual(two["places"][0]["positions"], ["4:1"])
-        self.assertIn("at programs/two.aic:4:1 in `main`: let c = d;", output)
+        self.assertIn("at programs/two.liy:4:1 in `main`: let c = d;", output)
         self.assertIn("copy.count 5000 -> 6000 (+20.0%)  above the limits", output)
         self.compiler()
         self.assertEqual(self.gate()[1]["status"], "passed")
@@ -191,7 +191,7 @@ class Counts(unittest.TestCase):
         self.update()
         self.compiler('s/5000/1/g;s/"local": 70/"local": 170/g')
         result, _ = self.assert_warns("failed")
-        two = result["comparisons"][0]["programs"]["programs/two.aic"]
+        two = result["comparisons"][0]["programs"]["programs/two.liy"]
         self.assertEqual((two["verdict"], two["above_limits"]), ("worse", ["retain.local"]))
 
     def test_the_same_sum_from_another_place_is_the_same(self):
@@ -199,7 +199,7 @@ class Counts(unittest.TestCase):
         self.compiler('s/"line": 4/"line": 3/')
         _, result, output = self.gate()
         self.assertEqual(self.verdicts(result)["two"], "same")
-        self.assertEqual(len(result["comparisons"][0]["programs"]["programs/two.aic"]["places"]), 2)
+        self.assertEqual(len(result["comparisons"][0]["programs"]["programs/two.liy"]["places"]), 2)
         self.assertIn("the same sum, from other places", output)
 
     def test_bytes_of_the_runtime_do_not_count(self):
@@ -209,7 +209,7 @@ class Counts(unittest.TestCase):
 
         self.write("two", counts(5000))
         self.update()
-        reviewed = json.loads(self.reviewed.read_text())["programs"]["programs/two.aic"]
+        reviewed = json.loads(self.reviewed.read_text())["programs"]["programs/two.liy"]
         expected = {"blocks.count": 2, "blocks.bytes": 100, "bookkeeping.count": 1}
         self.assertEqual(reviewed["counts"], expected)
         self.compiler('s/"bytes": 5100/"bytes": 9100/g;s/"bytes": 5000/"bytes": 9000/g')
@@ -226,14 +226,14 @@ class Counts(unittest.TestCase):
             (lambda: self.write("two", copies(1), schema_version="2.0"), "2.0"),
             (lambda: self.write("two", copies(5001)), "changed after its counts were reviewed"),
             (lambda: self.write("three", copies(1)), "no reviewed counts"),
-            (lambda: (self.root / "programs/two.aic").unlink(), "the program is gone"),
+            (lambda: (self.root / "programs/two.liy").unlink(), "the program is gone"),
         ):
             with self.subTest(reason=reason):
                 change()
                 result, output = self.assert_warns("unmeasured")
                 self.assertIn(reason, output)
                 self.assertIn("not_measured", self.verdicts(result).values())
-                (self.root / "programs/three.aic").unlink(missing_ok=True)
+                (self.root / "programs/three.liy").unlink(missing_ok=True)
                 self.write("two", copies(5000, line=4))
                 self.assertEqual(self.reviewed.read_text(), old)
                 self.assertEqual(self.gate()[1]["status"], "passed")
@@ -267,7 +267,7 @@ class Counts(unittest.TestCase):
         self.update()
         good = json.loads(self.reviewed.read_text())
         wrong = json.loads(self.reviewed.read_text())
-        wrong["programs"]["programs/one.aic"]["counts"]["copies"] = 1
+        wrong["programs"]["programs/one.liy"]["counts"]["copies"] = 1
         for text in ("{", "[]", json.dumps(good | {"format": 2}), json.dumps(wrong), None):
             with self.subTest(text=text and text[:20]):
                 self.reviewed.unlink()
@@ -282,7 +282,7 @@ class Counts(unittest.TestCase):
         self.write("two", copies(7000, line=4), output="43")
         output = self.update()
         self.assertIn("copy.count 5000 -> 7000 (+40.0%)", output)
-        self.assertIn("same         programs/one.aic", output)
+        self.assertIn("same         programs/one.liy", output)
         self.assertEqual(self.gate()[1]["status"], "passed")
         # The same counts give the same file.
         old = self.reviewed.read_text()
@@ -321,11 +321,14 @@ class Counts(unittest.TestCase):
         self.assertEqual(self.verdicts(result, 1), {"one": "same", "two": "worse"})
         self.assertRegex(output, "::warning .*::compared with commit .*: more memory operations in")
         summary = self.summary.read_text()
-        self.assertIn("| programs/two.aic | **worse** | copy.count 5000 -> 6000", summary)
-        self.assertIn("`programs/two.aic:4:1` in `main`", summary)
+        self.assertIn("| programs/two.liy | **worse** | copy.count 5000 -> 6000", summary)
+        self.assertIn("`programs/two.liy:4:1` in `main`", summary)
         self.assertRegex(summary, "Run `python3 scripts/ci/memory-counts.py --against [0-9a-f]+`")
 
     def test_a_file_with_the_old_ending_is_compared_with_the_one_that_has_the_new_ending(self):
+        for name in ("one", "two"):
+            path = self.root / f"programs/{name}.liy"
+            path.rename(path.with_suffix(".aic"))
         self.git("init", "-q", "-b", "main")
         self.update()
         self.git("add", "programs", "counts.json")
@@ -355,7 +358,7 @@ class Counts(unittest.TestCase):
             self.assertIn(f"not compared with {ref}", output)
 
     def accept(self, **changes: str) -> None:
-        entry = {"program": "programs/two.aic", "function": "main", "kind": "copy.count"}
+        entry = {"program": "programs/two.liy", "function": "main", "kind": "copy.count"}
         entry |= {"owner": "someone", "reason": "#1 removes it", "until": "2100-01-31"} | changes
         file = self.root / exemptions.FILE
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -372,7 +375,7 @@ class Counts(unittest.TestCase):
         self.assertIn(
             "copy.count in `main`: accepted until 2100-01-31 by someone: #1 removes it", output
         )
-        two = result["comparisons"][0]["programs"]["programs/two.aic"]
+        two = result["comparisons"][0]["programs"]["programs/two.liy"]
         self.assertEqual((two["above_limits"], len(two["accepted"])), ([], 1))
         # The other function counts as before.
         self.compiler("s/5070/7070/;s/5000/6000/;s/70}/1070}/")
@@ -383,7 +386,7 @@ class Counts(unittest.TestCase):
         self.accept()
         code, _, output = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual(code, 0)
-        self.assertIn("in `main` of programs/two.aic fits nothing any more", output)
+        self.assertIn("in `main` of programs/two.liy fits nothing any more", output)
         self.compiler('s/"count": 5000/"count": 6000/g')
         self.accept(until="2026-01-31")
         _, output = self.assert_warns("failed")

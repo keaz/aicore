@@ -30,7 +30,7 @@
       "signature": "fn validate_user[T](user: User[T]) -> Bool effects { io } capabilities { io } requires user.age >= 0 ensures result == true",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 14,
         "column": 1,
         "span_start": 164,

@@ -40,7 +40,7 @@ impl Program {
     }
 
     fn file(&self) -> PathBuf {
-        self.folder.path().join("main.aic")
+        self.folder.path().join("main.liy")
     }
 
     fn check(&self) -> Vec<Diagnostic> {
@@ -61,7 +61,7 @@ fn shown(diagnostic: &Diagnostic) -> String {
         let (line, column) = (span.start_line.unwrap_or(0), span.start_column.unwrap_or(0));
         let file = Path::new(&span.file).file_name().expect("a file");
         let file = match file.to_string_lossy().as_ref() {
-            "main.aic" => String::new(),
+            "main.liy" => String::new(),
             _ => format!("{} ", file.to_string_lossy()),
         };
         match file.is_empty() {
@@ -1097,7 +1097,7 @@ fn the_attribute_changes_no_code() {
         let output = emit_llvm_with_resolution_and_options(
             &front.lowered(),
             Some(&front.resolution),
-            "main.aic",
+            "main.liy",
             options,
         );
         let folder = program.folder.path().canonicalize().expect("the folder");

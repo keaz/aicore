@@ -195,7 +195,7 @@ const ITEMS: &[(&str, Answer)] = &[
 
 /// The errors of a program.
 fn errors(dir: &TempDir, source: &str) -> Vec<Diagnostic> {
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write the program");
     let out = run_frontend(&path).expect("run the frontend");
     let errors = out.diagnostics.into_iter().filter(Diagnostic::is_error);
@@ -308,7 +308,7 @@ fn a_guess_is_never_applied() {
 #[test]
 fn the_program_of_the_issue_gets_the_right_answers() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let source = "module app.main;
 import std.io;
 import std.fs;
@@ -389,8 +389,8 @@ pub fn low(a: Int) -> Int { math.min(a, 1) }
 import helper;
 pub fn two() -> Int { helper.low(2) }
 ";
-    fs::write(dir.path().join("helper.aic"), helper).expect("write a module");
-    fs::write(dir.path().join("other.aic"), other).expect("write a module");
+    fs::write(dir.path().join("helper.liy"), helper).expect("write a module");
+    fs::write(dir.path().join("other.liy"), other).expect("write a module");
     for (import, value) in [("helper", "min(7, 3)"), ("other", "low(7)")] {
         let source = printing(&format!("import {import};"), value, "v * 2");
         let source = format!("module main;\n{source}");
@@ -504,8 +504,8 @@ fn refuse_second_errors(dir: &TempDir, body: &str) {
 #[test]
 fn two_runs_make_the_example_right() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("fixable_foreign_syntax.aic");
-    let example = "examples/agent/fixable_foreign_syntax.aic";
+    let path = dir.path().join("fixable_foreign_syntax.liy");
+    let example = "examples/agent/fixable_foreign_syntax.liy";
     fs::copy(example, &path).expect("copy the example");
     run(&["diag", "apply-fixes"], &path);
     let applied = run(&["diag", "apply-fixes"], &path);

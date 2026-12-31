@@ -2877,12 +2877,12 @@ mod tests {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::create_dir_all(root.join("specs")).expect("mkdir specs");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"spec_first\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"spec_first\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             concat!(
                 "module demo.spec_first;\n",
                 "struct User {\n",
@@ -2900,8 +2900,8 @@ mod tests {
                 "}\n",
             ),
         )
-        .expect("write main.aic");
-        fs::write(root.join("specs/validate_user.aic"), spec_body).expect("write spec");
+        .expect("write main.liy");
+        fs::write(root.join("specs/validate_user.liy"), spec_body).expect("write spec");
     }
 
     fn format_stable(source: &str) -> String {
@@ -2949,7 +2949,7 @@ mod tests {
             .expect("fixture artifact");
         assert!(fixture.content.contains("#[should_panic]"));
 
-        fs::write(project.path().join("generated_tests.aic"), &fixture.content)
+        fs::write(project.path().join("generated_tests.liy"), &fixture.content)
             .expect("write generated fixture");
         let report =
             run_attribute_tests(project.path(), Some("validate_user"), 0).expect("run tests");
@@ -2987,7 +2987,7 @@ mod tests {
             let fixture = (response.artifacts.iter())
                 .find(|artifact| artifact.kind == "attribute-test-fixture")
                 .expect("fixture artifact");
-            fs::write(project.path().join("generated_tests.aic"), &fixture.content)
+            fs::write(project.path().join("generated_tests.liy"), &fixture.content)
                 .expect("write generated fixture");
             let report =
                 run_attribute_tests(project.path(), Some("validate_user"), 0).expect("run tests");
@@ -3040,7 +3040,7 @@ mod tests {
         let generated = project.path().join("tests/generated");
         fs::create_dir_all(&generated).expect("mkdir generated tests");
         fs::write(
-            generated.join("boundary_validate_user.aic"),
+            generated.join("boundary_validate_user.liy"),
             concat!(
                 "module generated.testgen.boundary.validate_user;\n\n",
                 "enum ValidationError {\n",
@@ -3076,7 +3076,7 @@ mod tests {
             .expect_err("expected parse error");
         let parse_message = parse_error.to_string();
         assert!(parse_message.contains("failed to parse synthesized runtime function from spec"));
-        assert!(parse_message.contains("specs/validate_user.aic:2:24"));
+        assert!(parse_message.contains("specs/validate_user.liy:2:24"));
         assert!(parse_message.contains("remediation: insert an expression"));
 
         write_spec_project(
@@ -3093,7 +3093,7 @@ mod tests {
         let type_message = type_error.to_string();
         assert!(type_message.contains("invalid spec type"));
         assert!(type_message.contains("unknown type `MissingUser` in parameter `user`"));
-        assert!(type_message.contains("specs/validate_user.aic:1:29"));
+        assert!(type_message.contains("specs/validate_user.liy:1:29"));
         assert!(type_message.contains("remediation:"));
     }
 

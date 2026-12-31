@@ -362,7 +362,7 @@ fn the_registry_from_before_gives_its_packages() {
 fn setup_leaves_the_folder_from_before() {
     let place = Place::new();
     let version = env!("CARGO_PKG_VERSION");
-    let old = format!("home/.aic/toolchains/{version}/std/io.aic");
+    let old = format!("home/.aic/toolchains/{version}/std/io.liy");
     place.write(&old, "module std.io;\n");
     place.write("home/.aic/notes.txt", "mine\n");
     let before = place.files("home/.aic");

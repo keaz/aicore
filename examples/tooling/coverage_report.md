@@ -38,7 +38,7 @@ calls:
   },
   "files": [
     {
-      "path": "examples/e7/agent_commands/src/users.aic",
+      "path": "examples/e7/agent_commands/src/users.liy",
       "functions_total": 3,
       "functions_covered": 2,
       "functions": [
@@ -51,4 +51,4 @@ calls:
 }
 ```
 
-The example leaves out the entry of `src/main.aic`.
+The example leaves out the entry of `src/main.liy`.

@@ -40,7 +40,7 @@ fn errors(source: &str) -> Vec<String> {
 
 fn program_errors(source: &str) -> Vec<String> {
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
         .expect("compiler thread")
@@ -984,7 +984,7 @@ fn only_the_owner_runs_drop() {
 
     // A `dyn` value needs a trait without type parameters.
     let found = labels_of(&[(
-        "src/main.aic",
+        "src/main.liy",
         "module app.main;\ntrait Drop { fn drop(self: Self) -> (); }\nfn end(x: dyn Drop) -> () { x.drop() }\nfn main() -> Int { 0 }\n",
     )]);
     assert_eq!(found, vec![vec!["E1374".to_string()]]);
@@ -1153,7 +1153,7 @@ fn the_help_for_a_changed_parameter_names_the_reference() {
     ];
     for (call, expected) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         let source =
             format!("{PRELUDE}{LEASE}fn main() -> Int {{ let l = lease(); {call}; l.uses }}");
         fs::write(
@@ -1197,7 +1197,7 @@ fn the_help_for_an_element_names_the_functions_that_take_it() {
     ];
     for (body, takes_element) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         fs::write(&path, format!("{PRELUDE}fn main() -> Int {{ {body} }}")).expect("write source");
         let front = run_on_compiler_stack("ownership", || run_frontend(&path))
             .expect("compiler thread")
@@ -1229,7 +1229,7 @@ fn the_help_for_a_moved_value_names_the_called_function_only_when_it_can_change(
     ];
     for (call, can_change) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         let source = format!(
             "{PRELUDE}fn same(m: Map[String, Int]) -> Map[String, Int] {{ m }}\nfn main() -> Int {{ let m = open(); {call}; map.size(m) }}"
         );
@@ -1273,7 +1273,7 @@ fn the_help_for_a_moved_connection_names_the_recipe() {
     ];
     for (param, body, lock) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         let source = format!(
             "import std.net;\nimport std.proc;\nstruct Client {{ conn: TcpStream }}\nfn keep(s: UdpSocket) -> Option[UdpSocket] {{ Some(s) }}\nfn f({param}) -> Int {{ {body} 0 }}\nfn main() -> Int {{ 0 }}"
         );
@@ -1569,7 +1569,7 @@ fn shared_values_are_never_reported() {
 fn data_facts(source: &str) -> Vec<String> {
     let source = format!("{DATA_PRELUDE}{source}");
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, &source).expect("write source");
     let mut front = run_on_compiler_stack("ownership", || run_frontend(&path))
         .expect("compiler thread")
@@ -2050,7 +2050,7 @@ fn a_lost_value_in_an_f_string_shows_its_place() {
         "{PRELUDE}fn main() -> String {{ let a = open(); let n = finish(a); f\"{{n}} {{ map.size(a) }}\" }}"
     );
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, &source).expect("write source");
     let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
         .expect("compiler thread")
@@ -2086,30 +2086,30 @@ impl Ending[Map[String, Int]] { fn end_it(self: Map[String, Int]) -> Int { map.c
 pub fn end_all[T: Ending](x: T) -> Int { x.end_it() }
 "#;
     let close =
-        "map.aic: m: 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over";
+        "map.liy: m: 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over";
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "in the called function itself, in the same file",
             "fn count(m: Map[String, Int]) -> Int { let f = || -> Int { map.size(m) }; f() }\nfn main() -> Int { let a = open(); let n = count(a); n + map.size(a) }",
             &[
-                "main.aic: a: value moved here, into 'count'",
-                "main.aic: || -> Int { map.size(m) }: 'count' moves 'm' into a closure here",
+                "main.liy: a: value moved here, into 'count'",
+                "main.liy: || -> Int { map.size(m) }: 'count' moves 'm' into a closure here",
             ],
         ),
         (
             "in another module",
             "fn main() -> Int { let a = open(); let k = store.keep(a); map.size(a) }",
             &[
-                "main.aic: a: value moved here, into 'keep'",
-                "store.aic: Cache { entries: m }: 'keep' returns 'm' here",
+                "main.liy: a: value moved here, into 'keep'",
+                "store.liy: Cache { entries: m }: 'keep' returns 'm' here",
             ],
         ),
         (
             "through a second function",
             "fn end(m: Map[String, Int]) -> Int { store.finish(m) }\nfn main() -> Int { let a = open(); let n = end(a); n + map.size(a) }",
             &[
-                "main.aic: a: value moved here, into 'end'",
-                "main.aic: m: 'end' passes 'm' to 'finish' here, and the last function of these calls, 'close_map', takes it over",
+                "main.liy: a: value moved here, into 'end'",
+                "main.liy: m: 'end' passes 'm' to 'finish' here, and the last function of these calls, 'close_map', takes it over",
                 close,
             ],
         ),
@@ -2117,16 +2117,16 @@ pub fn end_all[T: Ending](x: T) -> Int { x.end_it() }
             "in a generic function",
             "fn main() -> Int { let a = open(); let k = store.first(a, 1); map.size(a) + map.size(k) }",
             &[
-                "main.aic: a: value moved here, into 'first'",
-                "store.aic: x: 'first' returns 'x' here",
+                "main.liy: a: value moved here, into 'first'",
+                "store.liy: x: 'first' returns 'x' here",
             ],
         ),
         (
             "in functions that call each other",
             "fn main() -> Int { let a = open(); let n = store.ping(a, 3); n + map.size(a) }",
             &[
-                "main.aic: a: value moved here, into 'ping'",
-                "store.aic: m: 'ping' passes 'm' to 'pong' here, and the last function of these calls, 'close_map', takes it over",
+                "main.liy: a: value moved here, into 'ping'",
+                "store.liy: m: 'ping' passes 'm' to 'pong' here, and the last function of these calls, 'close_map', takes it over",
                 close,
             ],
         ),
@@ -2134,27 +2134,27 @@ pub fn end_all[T: Ending](x: T) -> Int { x.end_it() }
             "into a method of a trait, which has several implementations",
             "fn main() -> Int { let a = open(); let n = store.end_all(a); n + map.size(a) }",
             &[
-                "main.aic: a: value moved here, into 'end_all'",
-                "store.aic: x: 'end_all' passes 'x' to 'end_it' here, which takes it over",
+                "main.liy: a: value moved here, into 'end_all'",
+                "store.liy: x: 'end_all' passes 'x' to 'end_it' here, which takes it over",
             ],
         ),
         (
             "into a list literal, which names no function",
             "fn main() -> Int { let a = open(); let v = [open(), a]; map.size(a) }",
-            &["main.aic: a: value moved here, into the list"],
+            &["main.liy: a: value moved here, into the list"],
         ),
         (
             "through a function that puts it into a list",
             "fn keep(m: Map[String, Int]) -> Int { let v = [m]; 1 }\nfn main() -> Int { let a = open(); let n = keep(a); n + map.size(a) }",
             &[
-                "main.aic: a: value moved here, into 'keep'",
-                "main.aic: m: 'keep' puts 'm' into a list here",
+                "main.liy: a: value moved here, into 'keep'",
+                "main.liy: m: 'keep' puts 'm' into a list here",
             ],
         ),
         (
             "a runtime function has no such place",
             "fn main() -> Int { let a = open(); let f = |m: Map[String, Int]| -> Int { map.size(m) }; let n = f(a); n + map.size(a) }",
-            &["main.aic: a: value moved here, into 'f'"],
+            &["main.liy: a: value moved here, into 'f'"],
         ),
     ];
     for (name, body, expected) in cases {
@@ -2162,8 +2162,8 @@ pub fn end_all[T: Ending](x: T) -> Int { x.end_it() }
             "module app.main;\nimport std.map;\nimport std.vec;\nimport app.store;\nfn open() -> Map[String, Int] {{ map.new_map() }}\n{body}\n"
         );
         let found = labels_of(&[
-            ("src/main.aic", main.as_str()),
-            ("src/app/store.aic", STORE),
+            ("src/main.liy", main.as_str()),
+            ("src/app/store.liy", STORE),
         ]);
         let mut wanted = vec!["E1277".to_string()];
         wanted.extend(expected.iter().map(|label| label.to_string()));
@@ -2185,8 +2185,8 @@ fn no_share_refuses_every_second_owner() {
             "#[no_share]\nfn make(name: String) -> User { User { name: name, label: name } }\nfn main() -> Int { len(make(\"a\").name) }",
             &[&[
                 "E1372",
-                "main.aic: name: the field 'User.name' keeps it",
-                "main.aic: name: it is read again here",
+                "main.liy: name: the field 'User.name' keeps it",
+                "main.liy: name: it is read again here",
             ]],
         ),
         (
@@ -2213,7 +2213,7 @@ fn no_share_refuses_every_second_owner() {
     for (name, body, expected) in cases {
         let main = format!("import std.string;\n{USER}{body}\n");
         assert_eq!(
-            labels_of(&[("main.aic", main.as_str())]),
+            labels_of(&[("main.liy", main.as_str())]),
             expected
                 .iter()
                 .map(|error| error.iter().map(|text| text.to_string()).collect())
@@ -2284,7 +2284,7 @@ fn main() -> Int {
 }
 "#;
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
         .expect("compiler thread")
@@ -2393,7 +2393,7 @@ fn main() -> Int {
 }
 "#;
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
         .expect("compiler thread")

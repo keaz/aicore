@@ -155,7 +155,7 @@ class Runs(unittest.TestCase):
         self.call("score", code=3)
         self.assertEqual(self.results()["problem"], "broken-manifest")
         manifest.write_text(json.dumps(value))
-        (self.folder / "tools/std/new.aic").write_text("module std.new;\n")
+        (self.folder / "tools/std/new.liy").write_text("module std.new;\n")
         self.call("score", code=3)
         self.assertEqual(self.results()["problem"], "changed-compiler")
 
@@ -243,7 +243,7 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
     0
 }
 """
-        files = {**side.start, "src/main.aic": code}
+        files = {**side.start, "src/main.liy": code}
         language = pairs.languages(aic)["aic"]
         folder = pairs.write_project(self.scratch / "project", files, side.other)
         ran, program = language.build(folder, "main")

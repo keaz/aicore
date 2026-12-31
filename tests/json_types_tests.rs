@@ -22,8 +22,8 @@ fn json_errors(source: &str) -> Vec<String> {
 /// Like [`json_errors`], for a `source` that can import the module `app.items`.
 fn json_errors_beside(items: &str, source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
-    std::fs::write(dir.path().join("items.aic"), items).expect("write items");
+    let file = dir.path().join("main.liy");
+    std::fs::write(dir.path().join("items.liy"), items).expect("write items");
     std::fs::write(&file, source).expect("write source");
     let front = run_on_compiler_stack("json types", move || run_frontend(&file));
     let found = front
@@ -42,7 +42,7 @@ fn json_errors_beside(items: &str, source: &str) -> Vec<String> {
 /// Runs `source`, also with a report of leaked memory.
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])

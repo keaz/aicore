@@ -119,7 +119,7 @@ Notes on some codes. The catalog has all of them:
 - `E1301`: call to `len` from a module that does not import `std.string`.
 - `E1288`: const type/initializer mismatch, or a const without an initializer.
 - `E1313`: a std type (`Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, `JsonValue`, `Box`) is used in a type position, but its module (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`, `std.box`) is not loaded. These types are not prelude types: code generation takes their layout from the std module. The help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough, and a user struct, enum, alias, or generic parameter with the same name is accepted.
-- `E1304`: an index expression on a type that cannot be indexed, or indexing / a list literal without importing the std module that provides it. The value has no type then, so no other error is about it (`examples/agent/fixable_list_import.aic`).
+- `E1304`: an index expression on a type that cannot be indexed, or indexing / a list literal without importing the std module that provides it. The value has no type then, so no other error is about it (`examples/agent/fixable_list_import.liy`).
 - `E0002` (lexer): an unclosed block comment (`/*` without `*/`).
 - `E0003` (lexer): a digit the literal's base does not allow (`0b102`, `0o9`), or a `0x`/`0b`/`0o` prefix without digits.
 - `E1306` (parser): a loop label not followed by `:` and `while`, `loop` or `for`.
@@ -251,11 +251,11 @@ Notes on some codes. The catalog has all of them:
 - `E2124`: package signature verification/trusted-key validation failure.
 - `E2125`: workspace manifest/member metadata is invalid or inconsistent.
 - `E2126`: workspace package dependency cycle detected.
-- `E2127`: the program uses a standard library that does not belong to this compiler. It is an error for the shared one (run `liyana setup`). It is a warning for one that somebody named or edits: the one of `LIYANA_STD_ROOT` or the one in the source folder of the compiler. The message has the folder and both versions. It is also a warning when a project or a package has a file with the name of a module of `std`, such as `std/io.aic`: nothing uses the file.
+- `E2127`: the program uses a standard library that does not belong to this compiler. It is an error for the shared one (run `liyana setup`). It is a warning for one that somebody named or edits: the one of `LIYANA_STD_ROOT` or the one in the source folder of the compiler. The message has the folder and both versions. It is also a warning when a project or a package has a file with the name of a module of `std`, such as `std/io.liy`: nothing uses the file.
 - `E2128`: a line of `liyana.toml` cannot be used: a value of another form, a dependency without a `path` and a `git`, or an address, a tag or a commit of git that `liyana` does not allow.
 - `E2129`: warning: `liyana.toml` has a key or a section that `liyana` does not know; it does nothing.
 - `E2130`: the package needs another version of `liyana` (`liyana = "..."` in `[package]`, or `aic = "..."`).
-- `E2131`: the file or the folder on the command line is not there, or it has no program. `liyana check` and `liyana diag` take a package without `main` and `src/main.aic`, but with other files under `src`, as a library.
+- `E2131`: the file or the folder on the command line is not there, or it has no program. `liyana check` and `liyana diag` take a package without `main` and `src/main.liy`, but with other files under `src`, as a library.
 - `E2132`: the program needs two versions of one package. The error names both, and the way to each.
 - `E2133`: a tag of a git repository points to another commit than `liyana.lock`. The error names both commits.
 - `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `liyana.toml`, or a submodule.
@@ -307,7 +307,7 @@ Notes on some codes. The catalog has all of them:
 
 ## Check/build parity
 
-A program that passes `liyana check` must also build. `tests/check_build_parity_tests.rs` checks every `.aic` source under `examples/` and `tests/`: each one that passes the checker must lower through code generation without an `E5xxx` error. The only codegen errors that may follow a clean `liyana check` are:
+A program that passes `liyana check` must also build. `tests/check_build_parity_tests.rs` checks every `.liy` source under `examples/` and `tests/`: each one that passes the checker must lower through code generation without an `E5xxx` error. The only codegen errors that may follow a clean `liyana check` are:
 
 | Code | Why the checker cannot catch it |
 |---|---|

@@ -368,7 +368,7 @@ mod tests {
     use crate::{contracts::lower_runtime_asserts, ir_builder::build, parser::parse};
 
     fn function(src: &str) -> ir::Function {
-        let (program, diags) = parse(src, "test.aic");
+        let (program, diags) = parse(src, "test.liy");
         assert!(diags.is_empty(), "{diags:#?}");
         lower_runtime_asserts(&build(&program.expect("program")))
             .items
@@ -430,7 +430,7 @@ mod tests {
         let either = function("fn f(a: Int) -> Int requires a >= 0 || a < 9 { a }");
         assert!(requires_range_facts(&either).is_empty());
         let unlowered = {
-            let (program, _) = parse("fn f(a: Int) -> Int requires a == 1 { a }", "t.aic");
+            let (program, _) = parse("fn f(a: Int) -> Int requires a == 1 { a }", "t.liy");
             build(&program.expect("program"))
                 .items
                 .into_iter()

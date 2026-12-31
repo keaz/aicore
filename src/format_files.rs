@@ -142,54 +142,54 @@ mod tests {
 
     #[test]
     fn a_result_that_is_not_verified_leaves_the_file_as_it_is() {
-        let folder = folder(&[("a.aic", WRONG)]);
-        let file = folder.path().join("a.aic");
+        let folder = folder(&[("a.liy", WRONG)]);
+        let file = folder.path().join("a.liy");
         let error = FormatError::Verification("changes `Int`".to_string());
         let outcome = write_result(&file, WRONG, Err(error), false).expect("an outcome");
         let Outcome::NotVerified(error) = outcome else {
             panic!("{outcome:?}");
         };
         assert_eq!(fs::read_to_string(&file).expect("read"), WRONG);
-        let message = not_verified_message(Path::new("a.aic"), &error);
-        let expected = "internal error: `liyana fmt` has a defect: formatter self-check failed: changes `Int`. a.aic is unchanged";
+        let message = not_verified_message(Path::new("a.liy"), &error);
+        let expected = "internal error: `liyana fmt` has a defect: formatter self-check failed: changes `Int`. a.liy is unchanged";
         assert_eq!(message, expected);
     }
 
     #[test]
     fn a_folder_has_each_file_but_not_the_generated_ones() {
         let folder = folder(&[
-            ("src/main.aic", WRONG),
-            ("src/a/deep.aic", WRONG),
-            ("src/broken.aic", "fn f( { }"),
-            ("tests/right.aic", RIGHT),
+            ("src/main.liy", WRONG),
+            ("src/a/deep.liy", WRONG),
+            ("src/broken.liy", "fn f( { }"),
+            ("tests/right.liy", RIGHT),
             (
-                "specs/f.aic",
+                "specs/f.liy",
                 "spec fn f() -> Int {\n    ensures result > 0\n}\n",
             ),
             ("notes.txt", WRONG),
-            (".aic/session.aic", WRONG),
-            (".aic-cache/harness/x.aic", WRONG),
-            ("target/x.aic", WRONG),
+            (".aic/session.liy", WRONG),
+            (".aic-cache/harness/x.liy", WRONG),
+            ("target/x.liy", WRONG),
         ]);
         let root = folder.path();
         let expected = |changed: &str| {
             [
-                ("src/a/deep.aic", changed),
-                ("src/broken.aic", "Diagnostics"),
-                ("src/main.aic", changed),
-                ("tests/right.aic", "Formatted"),
+                ("src/a/deep.liy", changed),
+                ("src/broken.liy", "Diagnostics"),
+                ("src/main.liy", changed),
+                ("tests/right.liy", "Formatted"),
             ]
             .map(|(path, outcome)| (path.to_string(), outcome.to_string()))
         };
         let read = |path: &str| fs::read_to_string(root.join(path)).expect("read file");
         assert_eq!(outcomes(root, root, true), expected("Changed"));
-        assert_eq!(read("src/main.aic"), WRONG);
+        assert_eq!(read("src/main.liy"), WRONG);
         assert_eq!(outcomes(root, root, false), expected("Changed"));
-        assert_eq!(read("src/main.aic"), RIGHT);
-        assert_eq!(read("target/x.aic"), WRONG);
+        assert_eq!(read("src/main.liy"), RIGHT);
+        assert_eq!(read("target/x.liy"), WRONG);
         assert_eq!(outcomes(root, root, true), expected("Formatted"));
         // A spec that the user names has the errors of the parser.
-        let found = outcomes(root, &root.join("specs/f.aic"), true);
+        let found = outcomes(root, &root.join("specs/f.liy"), true);
         assert_eq!(found[0].1, "Diagnostics");
     }
 
@@ -197,8 +197,8 @@ mod tests {
     fn a_path_that_cannot_be_used_has_an_error() {
         let folder = folder(&[("empty/notes.txt", ""), ("one.txt", RIGHT)]);
         let root = folder.path();
-        fs::write(root.join("bytes.aic"), [0xff, 0xfe]).expect("write file");
-        for input in ["missing.aic", "empty", "bytes.aic"] {
+        fs::write(root.join("bytes.liy"), [0xff, 0xfe]).expect("write file");
+        for input in ["missing.liy", "empty", "bytes.liy"] {
             let found = outcomes(root, &root.join(input), true);
             assert_eq!(found, [(input.to_string(), "Unusable".to_string())]);
         }
@@ -210,7 +210,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_folder_around_it_ends() {
-        let folder = folder(&[("src/main.aic", RIGHT)]);
+        let folder = folder(&[("src/main.liy", RIGHT)]);
         let root = folder.path();
         std::os::unix::fs::symlink(root, root.join("src/again")).expect("link");
         assert_eq!(outcomes(root, root, true).len(), 1);

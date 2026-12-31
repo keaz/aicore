@@ -4,11 +4,11 @@
   "mode": "apply",
   "ok": false,
   "files_changed": [
-    "examples/agent/fixable_imports.aic"
+    "examples/agent/fixable_imports.liy"
   ],
   "applied_edits": [
     {
-      "file": "examples/agent/fixable_imports.aic",
+      "file": "examples/agent/fixable_imports.liy",
       "start": 38,
       "end": 38,
       "replacement": ";",
@@ -17,7 +17,7 @@
   ],
   "conflicts": [
     {
-      "file": "examples/agent/fixable_imports.aic",
+      "file": "examples/agent/fixable_imports.liy",
       "start": 38,
       "end": 38,
       "replacement": "",
@@ -30,7 +30,7 @@
     {
       "code": "E1033",
       "message": "expected ';' after let binding",
-      "file": "examples/agent/fixable_imports.aic",
+      "file": "examples/agent/fixable_imports.liy",
       "start": 38,
       "end": 39,
       "reason": "conflict"
@@ -43,7 +43,7 @@
       "message": "expected ';' after let binding",
       "spans": [
         {
-          "file": "examples/agent/fixable_imports.aic",
+          "file": "examples/agent/fixable_imports.liy",
           "start": 38,
           "end": 39,
           "label": null

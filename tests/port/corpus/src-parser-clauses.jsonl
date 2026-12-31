@@ -1,9 +1,9 @@
-{"files": {"main.aic": "fn f(a: Int, b: Int) { }\n"}, "id": "1190e03cd0b746cc4adb"}
-{"files": {"main.aic": "fn f(a, b) { a + b }"}, "id": "19f0eabdd31a8e615908"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) { g(); }\n"}, "id": "1ee42de3beebfda584c0"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) { if a { 1 } else { 2 } }\n"}, "id": "3b2e067a916ff9014790"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) { a + b }\n"}, "id": "a15f0a4bcbb442b65978"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) { for i in 0..3 { g(); } }\n"}, "id": "a92bebc5a27c70293f04"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) { return 1; }\n"}, "id": "cb67f98495d9583e9547"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) effects { io } capabilities { io } { g(); }\n"}, "id": "d9cfcef8617eae2a5439"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) { if a { return; } }\n"}, "id": "defd7c7c73bccb1893f9"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { }\n"}, "id": "1feeae1b47afca863021"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { if a { return; } }\n"}, "id": "43b88ca185bc7816b9d3"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { a + b }\n"}, "id": "54b0e0fbbd190eef6f29"}
+{"files": {"main.liy": "fn f(a, b) { a + b }"}, "id": "5584dcf0a0af70183a34"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) effects { io } capabilities { io } { g(); }\n"}, "id": "699b48fa515a30af0eb7"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { for i in 0..3 { g(); } }\n"}, "id": "78d083724dd49e80c883"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { return 1; }\n"}, "id": "949a8a01f0ad09ff4c12"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { if a { 1 } else { 2 } }\n"}, "id": "cda18b97aa7aa7384055"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) { g(); }\n"}, "id": "e0d428fad2f84e2d05bc"}

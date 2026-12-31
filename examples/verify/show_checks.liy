@@ -1,0 +1,57 @@
+// Places that can stop a program, and what the compiler proves about them.
+//
+//     aic check examples/verify/show_checks.liy --show-checks
+//
+// lists the places without a proof, and `--show-checks=all` also the others.
+module verify.show_checks;
+
+import std.io;
+import std.vec;
+
+fn first(values: Vec[Int]) -> Int requires values.len() > 0 {
+    values[0]
+}
+
+// The compiler knows nothing about `index`, so this place is in the list.
+fn pick(values: Vec[Int], index: Int) -> Int {
+    values[index]
+}
+
+// The condition is a proof, also for the index behind it.
+fn pick_or(values: Vec[Int], index: Int, other: Int) -> Int {
+    if index >= 0 && index < values.len() {
+        values[index]
+    } else {
+        other
+    }
+}
+
+// A sum can be too large. With a limit it is not.
+fn add_points(points: Int, more: Int) -> Int requires more >= 0 && more <= 100 {
+    if points > 1000 {
+        points
+    } else {
+        points + more
+    }
+}
+
+// `found` needs more than 100 years to overflow, and the list says so. This is no proof.
+fn count_above(values: Vec[Int], limit: Int) -> Int {
+    let mut found = 0;
+    for value in values {
+        if value > limit {
+            found += 1;
+        };
+    };
+    found
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let values = [3, 8, 5];
+    print_int(first(values));
+    print_int(pick(values, 1));
+    print_int(pick_or(values, 7, 0));
+    print_int(add_points(40, 2));
+    print_int(count_above(values, 4));
+    0
+}

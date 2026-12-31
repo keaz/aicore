@@ -47,9 +47,9 @@ fn main() -> Int effects { io } capabilities { io } {
 The name of a test says what has to be true. `let _ =` says that nobody needs the result.
 
 ## Run it
-Save the program as `eggs.aic`, and run its tests:
+Save the program as `eggs.liy`, and run its tests:
 ```bash
-liyana test eggs.aic
+liyana test eggs.liy
 ```
 
 Expected output:
@@ -57,26 +57,26 @@ Expected output:
 liyana test: total=3 passed=3 failed=0 level=debug
 categories:
 - attribute-test: 3
-ok [attribute-test] eggs.aic::a_box_without_places_stops_the_program -> panic-observed
-ok [attribute-test] eggs.aic::a_full_box_needs_no_second_one -> passed
-ok [attribute-test] eggs.aic::one_more_egg_needs_one_more_box -> passed
+ok [attribute-test] eggs.liy::a_box_without_places_stops_the_program -> panic-observed
+ok [attribute-test] eggs.liy::a_full_box_needs_no_second_one -> passed
+ok [attribute-test] eggs.liy::one_more_egg_needs_one_more_box -> passed
 ```
 
-`liyana run eggs.aic` runs `main` and not the tests. It prints `3`.
+`liyana run eggs.liy` runs `main` and not the tests. It prints `3`.
 
 ## A test that fails
 In the second test, change the last number from `3` to `2`, and run the tests again. The first line now says `passed=2 failed=1`, and the test has this message:
 ```text
-fail [attribute-test] eggs.aic::one_more_egg_needs_one_more_box -> test exited with status Some(1)
+fail [attribute-test] eggs.liy::one_more_egg_needs_one_more_box -> test exited with status Some(1)
 stdout:
 
 stderr:
-Liyana panic at eggs.aic:15:5: assertion failed: assert_eq
+Liyana panic at eggs.liy:15:5: assertion failed: assert_eq
   left: 3
   right: 2
 ```
 
-`eggs.aic:15:5` is the place of the assertion: line 15, column 5. `left` is what `boxes_for(13, 6)` returned, and `right` is the number in the test. Some versions print a `stack backtrace` below the message, the list of the functions that were running. You do not need it here.
+`eggs.liy:15:5` is the place of the assertion: line 15, column 5. `left` is what `boxes_for(13, 6)` returned, and `right` is the number in the test. Some versions print a `stack backtrace` below the message, the list of the functions that were running. You do not need it here.
 
 ## What to remember
 - `liyana test <file>` runs the tests of a file. The file can have a `main` too.

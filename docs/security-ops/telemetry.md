@@ -11,7 +11,7 @@ Set environment variables before invoking `liyana`:
 ```bash
 LIYANA_TRACE_ID=my-trace-id \
 LIYANA_TELEMETRY_PATH=target/ops/telemetry.jsonl \
-liyana check examples/ops/observability_demo/main.aic
+liyana check examples/ops/observability_demo/main.liy
 ```
 
 - `LIYANA_TRACE_ID`: optional explicit correlation identifier.

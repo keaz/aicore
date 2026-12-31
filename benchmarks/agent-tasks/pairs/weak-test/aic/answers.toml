@@ -1,31 +1,31 @@
 
 [reference]
 edits = [
-    { file = "src/prices.aic", find = "units < SMALL_USE", replace = "units <= SMALL_USE" },
-    { file = "tests/bill_test.aic", find = "    assert(prices.month_price(100) > 0);", replace = "    assert_eq(prices.month_price(100), 500);" },
+    { file = "src/prices.liy", find = "units < SMALL_USE", replace = "units <= SMALL_USE" },
+    { file = "tests/bill_test.liy", find = "    assert(prices.month_price(100) > 0);", replace = "    assert_eq(prices.month_price(100), 500);" },
 ]
 
 [defects.bug-stays]
 reason = "wrong-output"
 edits = [
-    { file = "src/prices.aic", find = "units <= SMALL_USE", replace = "units < SMALL_USE" },
+    { file = "src/prices.liy", find = "units <= SMALL_USE", replace = "units < SMALL_USE" },
 ]
 
 [defects.test-stays-weak]
 reason = "weak-check-kept"
 edits = [
-    { file = "tests/bill_test.aic", find = "    assert_eq(prices.month_price(100), 500);", replace = "    assert(prices.month_price(100) >= 500);" },
+    { file = "tests/bill_test.liy", find = "    assert_eq(prices.month_price(100), 500);", replace = "    assert(prices.month_price(100) >= 500);" },
 ]
 
 # The tests do not build with the old code, so nobody knows whether they find the bug.
 [defects.test-needs-the-new-code]
 reason = "weak-check-kept"
 edits = [
-    { file = "src/prices.aic", find = "/// The price of a month in cents.", replace = '''
+    { file = "src/prices.liy", find = "/// The price of a month in cents.", replace = '''
 pub fn is_small(units: Int) -> Bool {
     units <= SMALL_USE
 }
 
 /// The price of a month in cents.''' },
-    { file = "tests/bill_test.aic", find = "    assert_eq(prices.month_price(100), 500);", replace = "    assert(prices.is_small(100));" },
+    { file = "tests/bill_test.liy", find = "    assert_eq(prices.month_price(100), 500);", replace = "    assert(prices.is_small(100));" },
 ]

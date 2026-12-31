@@ -19,10 +19,10 @@ mod support;
 /// A program with `import std.probe;` can make a handle out of a number.
 fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let dir = tempdir().expect("tempdir");
-    let probe = include_str!("support/probe.aic");
+    let probe = include_str!("support/probe.liy");
     std::fs::create_dir(dir.path().join("std")).expect("make std");
-    std::fs::write(dir.path().join("std/probe.aic"), probe).expect("write std.probe");
-    let file = dir.path().join("main.aic");
+    std::fs::write(dir.path().join("std/probe.liy"), probe).expect("write std.probe");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     run_file_with_leak_check(&file, args, env)
 }
@@ -1749,7 +1749,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 #[test]
 fn an_unlock_costs_as_much_as_the_change() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, CHANGES_BEHIND_A_LOCK).expect("write source");
     let binary = dir.path().join("changes");
     let output = Command::new(support::liyana())
@@ -2640,8 +2640,8 @@ pub fn works(r: Real) -> Bool effects { concurrency } capabilities { concurrency
 fn writing_a_handle_field_makes_a_second_name() {
     let dir = tempdir().expect("tempdir");
     std::fs::create_dir(dir.path().join("std")).expect("make std");
-    std::fs::write(dir.path().join("std/real.aic"), REAL_HANDLES).expect("write module");
-    let file = dir.path().join("main.aic");
+    std::fs::write(dir.path().join("std/real.liy"), REAL_HANDLES).expect("write module");
+    let file = dir.path().join("main.liy");
     std::fs::write(
         &file,
         r#"
@@ -2731,7 +2731,7 @@ fn probe() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 "#;
     let main = "import std.probe;\nfn main() -> Int effects { io, concurrency } capabilities { io, concurrency } { probe.probe() }\n";
-    std::fs::write(dir.path().join("std/probe.aic"), probe).expect("write probe");
+    std::fs::write(dir.path().join("std/probe.liy"), probe).expect("write probe");
     std::fs::write(&file, main).expect("write program");
     let output = run_file_with_leak_check(&file, &[], &[]);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2937,7 +2937,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let output = |option: Option<&str>| {
         let output = Command::new(support::liyana())
@@ -5070,7 +5070,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let mut child = Command::new(support::liyana())
         .arg("run")
@@ -5515,7 +5515,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 "#;
 
 fn build_program(dir: &Path, name: &str, source: &str, env: &[(&str, &str)]) -> PathBuf {
-    let file = dir.join(format!("{name}.aic"));
+    let file = dir.join(format!("{name}.liy"));
     std::fs::write(&file, source).expect("write source");
     let program = dir.join(name);
     let mut command = Command::new(support::liyana());
@@ -8041,7 +8041,7 @@ STEPS    }
 }
 "#
     .replace("STEPS", &steps);
-    let file = dir.join("main.aic");
+    let file = dir.join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let binary = dir.join("growing");
     let output = Command::new(support::liyana())
@@ -9022,7 +9022,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 /// its lines. The other builds have to write the same, and `--check-leaks` stops at a wrong mark.
 fn assert_same_as_one_that_always_asks(source: &str, lines: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let run = |options: &[&str]| {
         let mut command = Command::new(support::liyana());

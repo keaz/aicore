@@ -46,11 +46,11 @@ mod tests {
 
     #[test]
     fn a_new_package_has_the_newest_language_from_1_0() {
-        let old = "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n";
-        assert_eq!(new_manifest("demo", "src/main.aic", "0.9.0"), old);
+        let old = "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n";
+        assert_eq!(new_manifest("demo", "src/main.liy", "0.9.0"), old);
         assert_eq!(
-            new_manifest("demo", "src/main.aic", "1.0.0"),
-            "[package]\nname = \"demo\"\nlanguage = 1\nmain = \"src/main.aic\"\n"
+            new_manifest("demo", "src/main.liy", "1.0.0"),
+            "[package]\nname = \"demo\"\nlanguage = 1\nmain = \"src/main.liy\"\n"
         );
     }
 }

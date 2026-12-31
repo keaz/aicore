@@ -1,26 +1,26 @@
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b > 0 { let c = a; c / b }"}, "id": "072b6b63d899370f516c"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires a > 0 && b != 0 { a / b }"}, "id": "15d9a22df80ab434796e"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b > 0 { let g = |b: Int| -> Int { a / b }; g(0) }"}, "id": "19f804204c6448ba4885"}
-{"files": {"main.aic": "fn f(a: Int) -> Int { a / 4 + a / 0 + a / -1 + a / -7 + a / a }"}, "id": "348ffb8b8e5b1109f307"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b != 0 { let b = 0; a / b }"}, "id": "3a673e2ca658b5090b3c"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b <= -1 { a / b }"}, "id": "5bf35c65acad088f0843"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b != 0 && b > 0 { a / b }"}, "id": "61bd6419e925cb09ac96"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b == -1 { a / b }"}, "id": "7106d9987c0f8ca15c8d"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires true { a / b }"}, "id": "80fcac9498f000e550aa"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b > 0 { a / b }"}, "id": "83c25b7d03c8a491e60b"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b == 5 { a / b }"}, "id": "87e111aa94e77354a49f"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b < -1 { a / b }"}, "id": "8a8f7dd4701c46fd944d"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires 0 != b { a / b }"}, "id": "958bf95ad05db24a0c5e"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b == 0 { a / b }"}, "id": "9848ea6a793e501f34d8"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b != 0 { a / b }"}, "id": "a4cf8f260a160b5b094e"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int { a / b }"}, "id": "a55ff00c1f4569abe63c"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b < 0 { a / b }"}, "id": "a77f1d2d60b0faaac2bc"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b <= -2 { a / b }"}, "id": "b1b97f1d0cdf3aa0db4d"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b > -2 { a / b }"}, "id": "b4e72f3a0fd934e397f3"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b != 1 { a / b }"}, "id": "b7728cd03088b2b5772c"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b != 0 || a > 0 { a / b }"}, "id": "bbad5518d888e997e7c9"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b != 0 { match a { b => a / b } }"}, "id": "c811aa46837ac69b7729"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires 0 < b { a / b }"}, "id": "df2b29b097caf7aa4f06"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b >= 1 { a / b }"}, "id": "e052308a739fb5800ff2"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b >= 0 { a / b }"}, "id": "e2e1b51c54d9c37234c7"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires b > -1 { a / b }"}, "id": "f667c81f193f6103e273"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b == -1 { a / b }"}, "id": "010a40623f988e9f4187"}
+{"files": {"main.liy": "fn f(a: Int) -> Int { a / 4 + a / 0 + a / -1 + a / -7 + a / a }"}, "id": "0b3710a7d35aea454836"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires true { a / b }"}, "id": "20a3e7ec52d91e4750ca"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b != 0 { let b = 0; a / b }"}, "id": "361d9611825da87f7674"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b != 0 { a / b }"}, "id": "453d083fb955ee95b8b1"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires 0 < b { a / b }"}, "id": "46814ec9236313545768"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires a > 0 && b != 0 { a / b }"}, "id": "56c14c8b7a43e5bc5408"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b <= -2 { a / b }"}, "id": "579398a1778326f68750"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b > -2 { a / b }"}, "id": "78f3b24ed0b8211833b8"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b != 0 && b > 0 { a / b }"}, "id": "79be392f2e1f2f24a709"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b > 0 { a / b }"}, "id": "7afe50131b17724e86b8"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b < -1 { a / b }"}, "id": "82feccf9c40f138bfcb9"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b < 0 { a / b }"}, "id": "8989da264629be03854b"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b > -1 { a / b }"}, "id": "8a87e9c744e648381cab"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b <= -1 { a / b }"}, "id": "9256b29e155aaf289b56"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b != 0 || a > 0 { a / b }"}, "id": "951e285236f6b1e48a19"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b > 0 { let c = a; c / b }"}, "id": "9c8083b8b99ce3016e4c"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b != 1 { a / b }"}, "id": "9f552f01353902d1f65e"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int { a / b }"}, "id": "adbb0d77bf33c15e1c5e"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b == 5 { a / b }"}, "id": "bf08381ef7ae4d596359"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b >= 1 { a / b }"}, "id": "d0d42e2cece578cd28fc"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b > 0 { let g = |b: Int| -> Int { a / b }; g(0) }"}, "id": "d60c5d17513878c58ee8"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b >= 0 { a / b }"}, "id": "d697bf34f416f204c0f9"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b == 0 { a / b }"}, "id": "d93884c611e3bddf8e1d"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires 0 != b { a / b }"}, "id": "dabd83c499c7b9eec037"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Int requires b != 0 { match a { b => a / b } }"}, "id": "f9e90a886621da9a6e15"}

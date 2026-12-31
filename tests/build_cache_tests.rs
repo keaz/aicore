@@ -29,7 +29,7 @@ impl Project {
         let project = Self {
             root: tempdir().expect("project"),
         };
-        project.write("main.aic", PROGRAM);
+        project.write("main.liy", PROGRAM);
         project
     }
 
@@ -49,7 +49,7 @@ impl Project {
     }
 
     fn build(&self, options: &[&str], environment: &[(&str, &str)]) -> Output {
-        let mut command = self.command(&["build", "main.aic", "-o", "program"]);
+        let mut command = self.command(&["build", "main.liy", "-o", "program"]);
         command.args(options).envs(environment.iter().copied());
         let output = command.output().expect("run aic");
         assert!(
@@ -162,7 +162,7 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
     assert_eq!(new, 2, "a header, in a release build");
 
     let before = project.entries();
-    project.write("main.aic", &PROGRAM.replace("x + y", "x - y"));
+    project.write("main.liy", &PROGRAM.replace("x + y", "x - y"));
     project.build(&[], &[]);
     assert_eq!(
         project.entries().difference(&before).count(),
@@ -229,7 +229,7 @@ fn a_warm_release_replaces_the_existing_output() {
     }
     // Even with a complete cache and a ready executable, verify the toolchain.
     let mismatch = project
-        .command(&["build", "--release", "main.aic", "-o", "program"])
+        .command(&["build", "--release", "main.liy", "-o", "program"])
         .env("LIYANA_LLVM_PIN_MAJOR", "999999")
         .output()
         .expect("build with a different pin");
@@ -328,13 +328,13 @@ fn a_failed_link_makes_all_objects_again_and_says_so() {
 
     // The error of a program that cannot be linked is the one of the linker.
     project.write(
-        "main.aic",
+        "main.liy",
         "extern \"C\" fn no_such_function() -> Int effects { };
 fn main() -> Int { unsafe { no_such_function() } }
 ",
     );
     for _ in 0..2 {
-        let mut build = project.command(&["build", "main.aic", "-o", "program"]);
+        let mut build = project.command(&["build", "main.liy", "-o", "program"]);
         let output = build.output().expect("run aic");
         let errors = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
@@ -386,7 +386,7 @@ fn a_script_as_clang_gets_no_cache() {
 fn builds_at_the_same_time_share_the_cache() {
     let project = Project::new();
     let builds = ["a", "b", "c", "d", "e", "f"].map(|name| {
-        let mut build = project.command(&["build", "main.aic", "-o", name]);
+        let mut build = project.command(&["build", "main.liy", "-o", name]);
         build.args((name > "c").then_some("--release"));
         build.spawn().expect("run aic")
     });
@@ -436,7 +436,7 @@ fn the_command_shows_and_removes_the_cache() {
 fn a_full_cache_loses_its_oldest_entries() {
     let project = Project::new();
     for number in 0..6 {
-        project.write("main.aic", &PROGRAM.replace("40", &number.to_string()));
+        project.write("main.liy", &PROGRAM.replace("40", &number.to_string()));
         project.build(&["--release"], &[("LIYANA_BUILD_CACHE_MB", "1")]);
         // Otherwise a build looks at the size once in a minute.
         let _ = fs::remove_file(project.objects().join(".size"));
@@ -551,7 +551,7 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
             assert!(text.contains(old), "{name}: {old}");
             text = text.replace(old, new);
         }
-        project.write("main.aic", &text);
+        project.write("main.liy", &text);
         let before = project.entries();
         project.build(&[], &[("LIYANA_BUILD_PARTS", "64")]);
         let new = project.entries().difference(&before).count();
@@ -638,7 +638,7 @@ fn a_changed_program_with_debug_info_in_parts_is_the_one_of_a_clean_build() {
             assert!(text.contains(old), "{name}: {old}");
             text = text.replace(old, new);
         }
-        project.write("main.aic", &text);
+        project.write("main.liy", &text);
         let before = project.entries();
         let in_parts = ("LIYANA_BUILD_PARTS", "64");
         project.build(&["--debug-info"], &[in_parts]);
@@ -776,7 +776,7 @@ fn compiler_work_separates_nested_phases_and_only_counts_real_compiles() {
 #[test]
 fn a_build_says_how_many_parts_the_program_has() {
     let project = Project::new();
-    project.write("main.aic", LARGE_PROGRAM);
+    project.write("main.liy", LARGE_PROGRAM);
     let telemetry = project.path("telemetry.jsonl");
     let path = telemetry.to_str().expect("a UTF-8 path");
     let rows: [(&[&str], &str, bool); 5] = [
@@ -846,7 +846,7 @@ fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
             assert!(text.contains(old), "{name}: {old}");
             text = text.replace(old, new);
         }
-        project.write("main.aic", &text);
+        project.write("main.liy", &text);
         let before = project.entries();
         project.build(&["--release"], &[in_parts]);
         let new = project.entries().difference(&before).count();
@@ -882,12 +882,12 @@ fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
 #[test]
 fn builds_in_parts_at_the_same_time_share_the_cache() {
     let project = Project::new();
-    project.write("main.aic", LARGE_PROGRAM);
+    project.write("main.liy", LARGE_PROGRAM);
     for option in ["--release", "--debug-info"] {
         let folders = ["a", "b", "c"].map(|name| format!("{name}{option}"));
         let builds = folders.clone().map(|folder| {
             fs::create_dir(project.path(&folder)).expect("create a folder");
-            let mut build = project.command(&["build", "main.aic", option, "-o"]);
+            let mut build = project.command(&["build", "main.liy", option, "-o"]);
             build.arg(format!("{folder}/program"));
             build
                 .env("LIYANA_BUILD_PARTS", "16")
@@ -914,13 +914,13 @@ fn each_report_plan_has_a_single_parent_lowering() {
         let source = format!(
             "{promise}\nfn price(n: Int) -> Int {{ n }}\nfn main() -> Int {{ price(42) }}\n"
         );
-        project.write("main.aic", &source);
+        project.write("main.liy", &source);
         for profile in ["program", "library"] {
             let path = project.path(profile);
             let output = project
                 .command(&[
                     "check",
-                    "main.aic",
+                    "main.liy",
                     "--report-ownership=full",
                     "--profile",
                     profile,

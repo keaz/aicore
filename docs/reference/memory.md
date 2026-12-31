@@ -89,7 +89,7 @@ let mine = try_arc_clone(shared)?;
 let task = try_spawn(|| -> Int { serve(mine) })?;
 ```
 
-`serve` takes an `Arc[TcpListener]`, and `let Ok(listener) = arc_get(mine) else { ... };` gives it a name for the listener, which closes when the last `Arc` goes away. The `Arc` keeps the handle, so a call that takes it over, such as `tcp_close` or `proc.wait`, is `E1327`. To hand a handle over for good, start the task with it: `try_spawn_with(stream, |stream| -> () { .. })` gives it to the closure as an argument, and the task owns it then. For a task that runs already, send it through a channel: `recv` returns it to the other task. [`examples/io/shared_listener.aic`](../../examples/io/shared_listener.aic) shows both.
+`serve` takes an `Arc[TcpListener]`, and `let Ok(listener) = arc_get(mine) else { ... };` gives it a name for the listener, which closes when the last `Arc` goes away. The `Arc` keeps the handle, so a call that takes it over, such as `tcp_close` or `proc.wait`, is `E1327`. To hand a handle over for good, start the task with it: `try_spawn_with(stream, |stream| -> () { .. })` gives it to the closure as an argument, and the task owns it then. For a task that runs already, send it through a channel: `recv` returns it to the other task. [`examples/io/shared_listener.liy`](../../examples/io/shared_listener.liy) shows both.
 
 **One connection in several values.** Keep it in a `Mutex[TcpStream]`. Copies of a struct with such a field share the lock, `lock` gives `guard.value` to the functions of `std.net`, and the last copy closes the connection. The recipe [Share One Connection](../agent-recipes/memory-ownership.md#share-one-connection) shows a client with an early close and one without a connection.
 
@@ -109,7 +109,7 @@ No operation can reach a resource that was opened later, also when it has the pl
 
 **A panic releases everything on its way.** `drop` methods run, handles close and memory goes back, see [Panics](#panics).
 
-[`examples/core/constant_memory.aic`](../../examples/core/constant_memory.aic) builds strings, vectors, structs and closures 200,000 times and never uses more than a few kilobytes of heap.
+[`examples/core/constant_memory.liy`](../../examples/core/constant_memory.liy) builds strings, vectors, structs and closures 200,000 times and never uses more than a few kilobytes of heap.
 
 ### Rules for copies
 
@@ -140,7 +140,7 @@ A copy on another thread is as independent as any other copy. What it costs depe
 - The reference count of marked storage changes with an atomic operation, and storage keeps its mark until it has one owner again and that owner changes it. All other counts are plain numbers of one thread. A program without threads has no atomic operation.
 - The rule for data races: two threads never use the same storage, unless it is marked, and nobody changes marked storage. `liyana run --tsan` checks that.
 
-[`examples/io/shared_values.aic`](../../examples/io/shared_values.aic) sends a list 1,000 times without a copy, reads one list from eight threads, and lets four threads append to one list.
+[`examples/io/shared_values.liy`](../../examples/io/shared_values.liy) sends a list 1,000 times without a copy, reads one list from eight threads, and lets four threads append to one list.
 
 ## Ownership of resource handles
 
@@ -182,12 +182,12 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ```text
 error[E1277]: use of moved value 'scores'
-  --> examples/core/moved_by_call_invalid.aic:21:25
-  --> examples/core/moved_by_call_invalid.aic:20:28
+  --> examples/core/moved_by_call_invalid.liy:21:25
+  --> examples/core/moved_by_call_invalid.liy:20:28
       = value moved here, into 'archive'
-  --> examples/core/moved_by_call_invalid.aic:14:12
+  --> examples/core/moved_by_call_invalid.liy:14:12
       = 'archive' passes 'scores' to 'finish' here, and the last function of these calls, 'close_map', takes it over
-  --> std/map.aic:120:29
+  --> std/map.liy:120:29
       = 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over
 ```
 
@@ -238,7 +238,7 @@ The end of a value has to see its changes: `drop` runs with the parts that the v
 - **A handle of the runtime** has its changes in the runtime: `file_write_str(file, text)` works with any name of the file.
 - **Data** has no such rule. A copy of a struct without a handle and without `drop` is a value of its own, and its changes stay in it.
 
-[`examples/core/changed_parameter.aic`](../../examples/core/changed_parameter.aic) shows each way.
+[`examples/core/changed_parameter.liy`](../../examples/core/changed_parameter.liy) shows each way.
 
 **Generic functions.** A generic function that copies a value of its type parameter (`fn twice[T](x: T) -> Vec[T] { [x, x] }`) cannot be called with a type that holds a handle: `E1328`.
 
@@ -260,7 +260,7 @@ fn main() -> Int {
 }
 ```
 
-To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `impl[T] Drop[Named[T]]` is for all types `Named`. `impl Drop[Named[Int]]` is for this one only, and a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.aic`](../../examples/core/drop_single_owner.aic).
+To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `impl[T] Drop[Named[T]]` is for all types `Named`. `impl Drop[Named[Int]]` is for this one only, and a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.liy`](../../examples/core/drop_single_owner.liy).
 
 A `Map` can have values with one owner, and `m[k]` is a name for the value in the map. See [Values with one owner](./maps-and-sets.md#values-with-one-owner). A key of a `Map` and a member of a `Set` cannot have one owner (`E1362`).
 
@@ -303,9 +303,9 @@ With `let allowed = limit(amount)?;` the way out for the error would lose `t`. T
 
 ```text
 error[E2025]: 't' is lost here: a 'Transaction' must be ended with `commit` or `rollback`
-  --> src/main.aic:20:19
+  --> src/main.liy:20:19
       = this `?` leaves 'pay' when there is an error
-  --> src/main.aic:19:5
+  --> src/main.liy:19:5
       = 't' gets its value here
       help: end 't' on this path too: `match limit(amount) { Ok(value) => value, Err(error) => { t.rollback(); return Err(error); } }`
 ```
@@ -337,7 +337,7 @@ A `Map` and a `Set` cannot store such a value (`E1362`), and functions that copy
 
 **Panics.** A panic between `begin` and `commit` calls none of the listed methods, and neither does `exit`. The parts of the value are released as always: a handle in it closes, and `drop` methods of its parts run. So a transaction that holds its connection is safe, because the server rolls back when the connection closes. A value without such a part gets no end at all. When an open end would do harm, put a part with a `drop` method into the value.
 
-The attribute changes no generated code. See [`examples/verify/must_end.aic`](../../examples/verify/must_end.aic); [`must_end_invalid.aic`](../../examples/verify/must_end_invalid.aic) and [`must_end_list_invalid.aic`](../../examples/verify/must_end_list_invalid.aic) show the errors.
+The attribute changes no generated code. See [`examples/verify/must_end.liy`](../../examples/verify/must_end.liy); [`must_end_invalid.liy`](../../examples/verify/must_end_invalid.liy) and [`must_end_list_invalid.liy`](../../examples/verify/must_end_list_invalid.liy) show the errors.
 
 ### States of a value
 
@@ -382,7 +382,7 @@ fn main() -> Int {
 
 The state is a part of the type, so the compiler has to know it: a variable cannot be open on one path and closed on the other, and a `Vec` has values of one state. A `dyn` value cannot have a duty (`E2026`). Use an enum with one variant for each state where the state is known only at run time.
 
-See [`examples/verify/conn_states.aic`](../../examples/verify/conn_states.aic). [`conn_states_invalid.aic`](../../examples/verify/conn_states_invalid.aic) has calls in the wrong state, and [`conn_protocol_invalid.aic`](../../examples/verify/conn_protocol_invalid.aic) has uses after the end and connections that nobody closes.
+See [`examples/verify/conn_states.liy`](../../examples/verify/conn_states.liy). [`conn_states_invalid.liy`](../../examples/verify/conn_states_invalid.liy) has calls in the wrong state, and [`conn_protocol_invalid.liy`](../../examples/verify/conn_protocol_invalid.liy) has uses after the end and connections that nobody closes.
 
 ## Ownership of data
 
@@ -410,7 +410,7 @@ A name that borrows costs nothing: no count changes when it gets the value or wh
 
 None of this changes what a program computes. It can show in one place: a closure or `dyn` value can hold something with a `drop` method. When a name only borrows such a value, the `drop` runs when the owner goes away. With `let d = holder.item; ... holder = other;` that is at the assignment if `d` is not used after it, and at the end of the scope of `d` otherwise.
 
-[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds, [`examples/core/update_element.aic`](../../examples/core/update_element.aic) has elements that change in place, [`examples/core/growing_text.aic`](../../examples/core/growing_text.aic) has texts that grow, and [`examples/core/loop_over_parts.aic`](../../examples/core/loop_over_parts.aic) has loops over the parts of a text.
+[`examples/core/borrowing_loops.liy`](../../examples/core/borrowing_loops.liy) has loops, names and closures of these kinds, [`examples/core/update_element.liy`](../../examples/core/update_element.liy) has elements that change in place, [`examples/core/growing_text.liy`](../../examples/core/growing_text.liy) has texts that grow, and [`examples/core/loop_over_parts.liy`](../../examples/core/loop_over_parts.liy) has loops over the parts of a text.
 
 A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
 
@@ -424,14 +424,14 @@ Comparing, formatting and hashing (`==`, `<`, `f"{x}"`, `x.debug()`, `x.hash()`)
 
 An `async fn` takes all of its arguments. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends. The functions of a program that is built as an object file or library own all their parameters, because C code can call them.
 
-[`examples/core/borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic) has functions of both kinds.
+[`examples/core/borrowed_parameters.liy`](../../examples/core/borrowed_parameters.liy) has functions of both kinds.
 
 `liyana check --report-shares` lists the shares:
 
 ```text
-$ liyana check --report-shares examples/core/ownership_shares.aic
+$ liyana check --report-shares examples/core/ownership_shares.liy
 check: ok
-examples/core/ownership_shares.aic:33:25: 'tags' gets a second owner here: 'vec.push' keeps it, and it is read again at 34:29
+examples/core/ownership_shares.liy:33:25: 'tags' gets a second owner here: 'vec.push' keeps it, and it is read again at 34:29
     type Vec[String]
 shares: 1 place
 ```
@@ -451,7 +451,7 @@ A share is not a mistake. To avoid one, make the keeping use the last one, or bu
 
 The report lists decisions about owners, and not the work that a program does:
 
-- `text = add(text, word)` in a loop has no share. When `add` is `text + word`, it still allocates a new text and copies the old one in each turn, because `add` only reads its parameter. [`examples/core/hidden_copies.aic`](../../examples/core/hidden_copies.aic) shows this, and `text += word` as the fast way.
+- `text = add(text, word)` in a loop has no share. When `add` is `text + word`, it still allocates a new text and copies the old one in each turn, because `add` only reads its parameter. [`examples/core/hidden_copies.liy`](../../examples/core/hidden_copies.liy) shows this, and `text += word` as the fast way.
 - A share can cost nothing: a handle or a closure that the code hands over (`scope_end`), or a generic function that is used with `Int`.
 - A value can also get a second owner without a share in the report, for example a closure while it is called.
 
@@ -514,11 +514,11 @@ The error stands at the place in the function. The next spans are the calls that
 
 ```text
 error[E1382]: `width` is marked `#[no_alloc]`, and it can allocate memory
-  --> main.aic:7:16
+  --> main.liy:7:16
       = this can run `label`
-  --> main.aic:3:33
+  --> main.liy:3:33
       = this can ask for memory (`aic_rt_string_format`)
-  --> main.aic:5:1
+  --> main.liy:5:1
       = this is the promise
 ```
 
@@ -529,7 +529,7 @@ error[E1382]: `width` is marked `#[no_alloc]`, and it can allocate memory
 - **What it costs.** The compiler makes the code of the whole program for the check. For a small program this is 0.02 s. A program without such an attribute has no extra work.
 - The attribute takes no arguments and stands there once (`E1386`). `liyana doc`, `liyana symbols` and the editor show it with the signature, and `liyana diff --semantic` reports a promise that is gone as a breaking change.
 
-`#[no_share]` looks at the values of one body, and it says nothing about memory. [ADR 0004](../adr/0004-cost-model.md) has the operations that count and the limits of the analysis. Examples: [`no_alloc.aic`](../../examples/core/no_alloc.aic) and [`no_alloc_invalid.aic`](../../examples/core/no_alloc_invalid.aic).
+`#[no_share]` looks at the values of one body, and it says nothing about memory. [ADR 0004](../adr/0004-cost-model.md) has the operations that count and the limits of the analysis. Examples: [`no_alloc.liy`](../../examples/core/no_alloc.liy) and [`no_alloc_invalid.liy`](../../examples/core/no_alloc_invalid.liy).
 
 ### `#[no_copy]`
 
@@ -574,7 +574,7 @@ fn is_heavy(entry: Entry, limit: Int) -> Bool {
 }
 ```
 
-A function can have all three attributes. Each one is checked alone, so a place can have several errors. Most functions that keep `#[no_alloc]` keep the other two as well. `#[no_copy]` alone is for a function that makes new values of a known size, `#[no_rc]` for one that hands data on without a count. Examples: [`cost_promises.aic`](../../examples/core/cost_promises.aic) and [`cost_promises_invalid.aic`](../../examples/core/cost_promises_invalid.aic).
+A function can have all three attributes. Each one is checked alone, so a place can have several errors. Most functions that keep `#[no_alloc]` keep the other two as well. `#[no_copy]` alone is for a function that makes new values of a known size, `#[no_rc]` for one that hands data on without a count. Examples: [`cost_promises.liy`](../../examples/core/cost_promises.liy) and [`cost_promises_invalid.liy`](../../examples/core/cost_promises_invalid.liy).
 
 ### `#[allocation_limit]`
 
@@ -605,9 +605,9 @@ When `squares` starts with `vec.new_vec()`, `liyana test` says:
 
 ```text
 error[E1388]: the test requested 224 bytes of memory, and its limit is 80
-  --> squares_test.aic:14:1
+  --> squares_test.liy:14:1
       = most of them come from:
-        224 bytes: squares_test.aic:7:15 in `squares`
+        224 bytes: squares_test.liy:7:15 in `squares`
 ```
 
 The message has at most three places, those with the most bytes.
@@ -631,7 +631,7 @@ Rules:
 - Only the tests with a limit are compiled with the counters, as a program of their own. They run a little slower. The other tests stay as they are. `LIYANA_CHECK_LEAKS`, `LIYANA_ASAN` and `LIYANA_TSAN` have no effect on a test with a limit.
 - `liyana test --json` has the numbers in [`allocations`](../cli-contract.md#allocations-of-a-test), also when the test passes. `liyana review` reports a limit that is higher or gone.
 
-Examples: [`allocation_limit.aic`](../../examples/test/allocation_limit.aic) and [`allocation_limit_exceeded.aic`](../../examples/test/allocation_limit_exceeded.aic).
+Examples: [`allocation_limit.liy`](../../examples/test/allocation_limit.liy) and [`allocation_limit_exceeded.liy`](../../examples/test/allocation_limit_exceeded.liy).
 
 ### How to see the mode of a parameter
 
@@ -698,7 +698,7 @@ fn main() -> Int { 0 }
 
 ```text
 error[E1378]: 'has_stock' changes its parameter 'stock', and its signature does not say so
-  --> shop.aic:4:16
+  --> shop.liy:4:16
       = 'insert' changes the map here
       help: when the caller should see the change, write `stock: RefMut[Map[String, Int]]` and call `has_stock(&mut stock, ..)`
       help: or return the changed value: `-> (Map[String, Int], Bool)`
@@ -721,7 +721,7 @@ Inside of a closure a captured map cannot be lent with `&mut` (`E1289`). Use a f
 
 `liyana migrate` repairs older programs: it adds `RefMut`, `&mut` and `let mut`, see [Migration](../security-ops/migration.md#hidden-changes-of-a-map-or-set-mig004). `liyana diag apply-fixes` leaves `E1378` alone, because a change that nobody meant is a fault in the program and not in its signature.
 
-Examples: [`changed_maps.aic`](../../examples/core/changed_maps.aic), [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic).
+Examples: [`changed_maps.liy`](../../examples/core/changed_maps.liy), [`changed_maps_invalid.liy`](../../examples/core/changed_maps_invalid.liy).
 
 ## Value semantics of collections
 
@@ -762,7 +762,7 @@ fn value_semantics() -> Bool {
 
 - A removal (`pop`, `remove_at`, `take_at`, `swap_remove`) that leaves less than a quarter of a large buffer in use gives the rest back: the elements move to a buffer with room for twice as many. A buffer is large from 1,024 bytes on. The elements move again only after as many pushes as there are elements, or after half of them left, so each removal still costs O(1) on average, and a queue of steady length never moves for this reason. While another value shares the buffer, the vector keeps it. Room that `reserve` or `new_vec_with_capacity` made can go too, so reserve again after a removal. `clear` gives the whole buffer back, so the capacity is 0 after it.
 - An element that `pop`, `clear` or `remove_at` removes stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`. An element that holds a channel or a lock does not stay: when another `Vec` shares the buffer, the removal copies the vector first, O(n), so the last copy of a `Sender` still closes its channel.
-- [`Deque[T]`](../../examples/data/deque_workloads.aic) is built from two `Vec[T]` values and has the same value semantics. When one side is empty, the next pop at that end takes the first element of the other side. With one owner, even alternating `pop_front` and `pop_back` after filling at just one end costs constant time per item on average. `Queue[T]` uses the same operations.
+- [`Deque[T]`](../../examples/data/deque_workloads.liy) is built from two `Vec[T]` values and has the same value semantics. When one side is empty, the next pop at that end takes the first element of the other side. With one owner, even alternating `pop_front` and `pop_back` after filling at just one end costs constant time per item on average. `Queue[T]` uses the same operations.
 - `String` and `Bytes` operations always produce new values. A text that gets longer keeps its storage when no other value has it:
   - `t = t + x`, `t += x` and an f-string that begins with the variable (`t = f"{t}{x}"`) write the new bytes behind the old ones when nothing else has the text and nothing reads the old one later. The same holds for a field, an element, the contents of a `Box` and the text behind a `RefMut`. When there is no room left, the storage gets twice the size, so n steps cost O(n) and not O(n²), and a text that grew can have up to twice the storage that it needs.
   - A second owner keeps the text that it has. The first step after `let before = t;` copies the text once, and the next ones do not.
@@ -798,7 +798,7 @@ fn close_second(maps: Vec[Map[String, Int]]) -> Vec[Map[String, Int]] {
 - When another value shares the vector, that value stays as it was: the element is shared, and `take_at` in the middle and `swap_remove` copy the vector first. A vector of handles never has a second owner.
 - A `for` loop over the vector, and a name for one of its elements, still see the values from before.
 
-[`examples/core/take_from_vec.aic`](../../examples/core/take_from_vec.aic) shows both functions.
+[`examples/core/take_from_vec.liy`](../../examples/core/take_from_vec.liy) shows both functions.
 
 ## `Box`
 
@@ -807,7 +807,7 @@ A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with 
 - `*b` and a pattern that looks through a box borrow the contents. No count changes, so a function that only reads a tree does no counting at all.
 - A part that is kept, as in `Node(left, key, right) => Node(left, key, new_right)`, moves out of the box when the box ends there and nobody shares it. It gets a second owner otherwise.
 - A change through `*b` is made in place when the box has one owner. Otherwise the cell is copied first. That copies one cell: its parts get a second owner.
-- A function that rebuilds its cells, as in `Cons(value + 1, box.new_box(add(*next)))`, makes a new box for each one and frees the old one. To keep the box, put the result back into it: `let mut rest = next; *rest = add(*rest); Cons(value + 1, rest)`. The contents move into the call, and with one owner no cell is new. For a list this needs an eighth of the instructions, for a search tree a fifth. [`examples/core/box_map_in_place.aic`](../../examples/core/box_map_in_place.aic) has both.
+- A function that rebuilds its cells, as in `Cons(value + 1, box.new_box(add(*next)))`, makes a new box for each one and frees the old one. To keep the box, put the result back into it: `let mut rest = next; *rest = add(*rest); Cons(value + 1, rest)`. The contents move into the call, and with one owner no cell is new. For a list this needs an eighth of the instructions, for a search tree a fifth. [`examples/core/box_map_in_place.liy`](../../examples/core/box_map_in_place.liy) has both.
 - `insert` on a search tree with a second owner therefore copies the cells on the way to the new key, and the two trees share all others.
 - The release of a value goes through its cells one after the other. It needs the same small amount of stack for a list with a million cells as for a short one. So does the walk through a value that crosses to another thread, and a cell that the value holds twice stays one cell there.
 - Your own recursive functions do need stack for each level. A call in [tail position](#tail-calls) does not, and neither does a loop: `while let Cons(value, rest) = list { ...; list = *rest; }`.
@@ -878,7 +878,7 @@ Memory:
   - The reference cannot get another place in between (`E1327`): the new value would go there.
   - An element of a vector does not count as such a place, and neither does a part of a type with a `drop` method. Change it with a function that gets `&mut v[i]`, or take it out with `vec.take_at`.
 
-Examples: [`references.aic`](../../examples/core/references.aic), [`change_behind_reference.aic`](../../examples/core/change_behind_reference.aic), [`element_references.aic`](../../examples/core/element_references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
+Examples: [`references.liy`](../../examples/core/references.liy), [`change_behind_reference.liy`](../../examples/core/change_behind_reference.liy), [`element_references.liy`](../../examples/core/element_references.liy), [`references_invalid.liy`](../../examples/core/references_invalid.liy).
 
 ## Semantics and Rules
 
@@ -1201,7 +1201,7 @@ It prints `close 2`, `close 1` and `the task failed`. `read` only borrowed the s
 - **Not a panic:** [no memory](#running-out-of-memory), [no stack](#running-out-of-stack) and `exit`. No `drop` method runs then.
 - **Where it does not work.** On Windows and WebAssembly (`wasm32`), and in a function of an `obj` or `lib` artifact that C code calls, a panic writes its message and ends the program at once. No `drop` method runs.
 
-Runnable example: [`examples/core/drop_on_panic.aic`](../../examples/core/drop_on_panic.aic).
+Runnable example: [`examples/core/drop_on_panic.liy`](../../examples/core/drop_on_panic.liy).
 
 ### Going on after a panic
 
@@ -1236,7 +1236,7 @@ It prints `failed: division_by_zero{op:div,type:Int}: integer division by zero` 
 
 **A server goes on after a request that panics.** Run the work for each request in `panic.catch`. After a panic, send the client an answer that says so and end its connection, because nobody knows how much of an answer went out before. The rules above hold for such a handler too: it captures no `RefMut` (`E1340`), and a lock that it held is marked. A server without `panic.catch` that has a task for each connection loses only the connection. The [cookbook](../io-cookbook.md#10-a-server-that-goes-on-after-a-panic) has a complete server.
 
-Runnable examples: [`examples/core/catch_panic.aic`](../../examples/core/catch_panic.aic), and [`examples/core/catch_many_panics.aic`](../../examples/core/catch_many_panics.aic) with 10,000 panics that leave no memory behind. [`empty_place_after_panic.aic`](../../examples/core/empty_place_after_panic.aic) gives a lock a new value after a panic took the old one. [`catch_panic_invalid.aic`](../../examples/core/catch_panic_invalid.aic) and [`catch_panic_reference_invalid.aic`](../../examples/core/catch_panic_reference_invalid.aic) show the errors.
+Runnable examples: [`examples/core/catch_panic.liy`](../../examples/core/catch_panic.liy), and [`examples/core/catch_many_panics.liy`](../../examples/core/catch_many_panics.liy) with 10,000 panics that leave no memory behind. [`empty_place_after_panic.liy`](../../examples/core/empty_place_after_panic.liy) gives a lock a new value after a panic took the old one. [`catch_panic_invalid.liy`](../../examples/core/catch_panic_invalid.liy) and [`catch_panic_reference_invalid.liy`](../../examples/core/catch_panic_reference_invalid.liy) show the errors.
 
 ## Where memory comes from
 
@@ -1289,7 +1289,7 @@ fn read_items(claimed: Int) -> Result[Vec[Int], ReserveError] {
 }
 ```
 
-A copy of the vector that the program keeps is not changed by an error. [`examples/core/try_reserve.aic`](../../examples/core/try_reserve.aic) shows this.
+A copy of the vector that the program keeps is not changed by an error. [`examples/core/try_reserve.liy`](../../examples/core/try_reserve.liy) shows this.
 
 `try_reserve` tells you what the system says. Linux and macOS promise more memory than they have, and stop a process later when it uses too much. So also set a limit of your own for sizes from outside.
 
@@ -1337,7 +1337,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 - Everything else is as for `try_spawn`: the result, a panic, a cancellation, and the message above with exit code 70 when this stack is too small, too.
 - On Windows and WebAssembly (`wasm32`) every size above zero is `Err(Io)`. A program for WebAssembly has one stack, and the build fixes its size.
 
-[`examples/core/deep_recursion.aic`](../../examples/core/deep_recursion.aic) walks through a tree with 200,000 levels.
+[`examples/core/deep_recursion.liy`](../../examples/core/deep_recursion.liy) walks through a tree with 200,000 levels.
 
 The message exists on Linux and macOS, on x86-64 and arm64. On Windows it is not tested. In other places, and for C code that uses the stack of a thread of its own, the system ends the program with a signal. In a run with `--asan` or `--tsan`, the sanitizer reports the overflow.
 
@@ -1372,7 +1372,7 @@ These limits belong to the model. No later version is planned to remove them.
 - Non-tail recursion semantics are unchanged.
 - Detailed guidance and runnable example:
   - [`docs/runtime-performance/tail-call-optimization.md`](../runtime-performance/tail-call-optimization.md)
-  - `examples/core/tail_call_optimization.aic`
+  - `examples/core/tail_call_optimization.liy`
 
 ## Diagnostic mapping
 

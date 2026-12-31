@@ -308,7 +308,7 @@ fn each_value_of_a_channel_comes_once_and_ends_once() {
     // Several senders and receivers with small and large values: they wait, try again or give
     // up after a time. The channel closes while they wait, receivers go away early, and tasks
     // panic or are cancelled with a value in their hands.
-    let source = repo_root().join("tests/runtime/channel_stress.aic");
+    let source = repo_root().join("tests/runtime/channel_stress.liy");
     let dir = tempfile::tempdir().expect("tempdir");
     let binary = dir.path().join("stress");
     for options in [&["--release"][..], &[]] {
@@ -382,7 +382,7 @@ timeout
 closed
 closed
 ";
-    assert_eq!(output_without_leaks("channel_forms.aic"), expected);
+    assert_eq!(output_without_leaks("channel_forms.liy"), expected);
 }
 
 #[test]
@@ -408,7 +408,7 @@ second after false
 cancel true
 timeout true
 ";
-    assert_eq!(output_without_leaks("channel_select.aic"), expected);
+    assert_eq!(output_without_leaks("channel_select.liy"), expected);
 }
 
 #[test]
@@ -425,7 +425,7 @@ timeout
 1 last
 closed
 ";
-    assert_eq!(output_without_leaks("channel_select_any.aic"), expected);
+    assert_eq!(output_without_leaks("channel_select_any.liy"), expected);
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn select2_ends_at_its_time_limit_in_a_sandbox_without_a_clock() {
     let binary = dir.path().join("select");
     let built = Command::new(support::liyana())
         .arg("build")
-        .arg(repo_root().join("tests/runtime/channel_select_sandbox.aic"))
+        .arg(repo_root().join("tests/runtime/channel_select_sandbox.liy"))
         .arg("-o")
         .arg(&binary)
         .output()
@@ -469,7 +469,7 @@ fn a_panic_in_a_drop_leaves_no_value_of_a_channel_behind() {
             expected += &format!("{kind} {way}: {has_panic} {ended}\n");
         }
     }
-    assert_eq!(output_without_leaks("channel_panics.aic"), expected);
+    assert_eq!(output_without_leaks("channel_panics.liy"), expected);
 }
 
 /// A wake-up that is lost would let the program wait forever, so it has a limit.

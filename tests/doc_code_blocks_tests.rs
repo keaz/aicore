@@ -304,7 +304,7 @@ fn run_aic(args: &[&str], cwd: &Path) -> (bool, String) {
 
 fn run_job(job: &Job, work_dir: &Path) -> Outcome {
     fs::create_dir_all(work_dir).expect("create block dir");
-    let file = work_dir.join("block.aic");
+    let file = work_dir.join("block.liy");
     fs::write(&file, &job.block.source).expect("write block");
     let file_arg = file.to_str().expect("utf-8 path");
     let (check_ok, check_out) = run_aic(&["check", file_arg], work_dir);
@@ -546,7 +546,7 @@ fn an_unclosed_fence_is_reported() {
 
 #[test]
 fn error_codes_are_collected_once_in_order() {
-    let output = "error[E1202]: bad\n  --> x.aic:1:1\nnote[E4003]: kept\nerror[E1230]: worse\nerror[E1202]: again\nerror[E12]: short\n";
+    let output = "error[E1202]: bad\n  --> x.liy:1:1\nnote[E4003]: kept\nerror[E1230]: worse\nerror[E1202]: again\nerror[E12]: short\n";
     assert_eq!(error_codes(output), vec!["E1202", "E1230"]);
 }
 

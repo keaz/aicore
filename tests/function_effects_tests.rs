@@ -32,7 +32,7 @@ fn main() -> Int { 0 }
 
 fn write_program(source: &str) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write program");
     (dir, file)
 }
@@ -614,10 +614,10 @@ fn an_associated_type_keeps_its_effects() {
 #[test]
 fn the_call_validator_fills_effect_variables() {
     let dir = tempdir().expect("tempdir");
-    let package = "[package]\nname = \"calls\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), package).expect("write aic.toml");
+    let package = "[package]\nname = \"calls\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), package).expect("write liyana.toml");
     std::fs::create_dir(dir.path().join("src")).expect("create src");
-    std::fs::write(dir.path().join("src/main.aic"), PRELUDE).expect("write program");
+    std::fs::write(dir.path().join("src/main.liy"), PRELUDE).expect("write program");
     let mut command = Command::new(support::liyana());
     command
         .args(["validate-call", "apply", "--project"])
@@ -667,10 +667,10 @@ fn main() -> Int { 0 }
     );
 
     std::fs::write(
-        dir.path().join("aic.toml"),
-        "[package]\nname = \"app\"\nmain = \"main.aic\"\n",
+        dir.path().join("liyana.toml"),
+        "[package]\nname = \"app\"\nmain = \"main.liy\"\n",
     )
-    .expect("write aic.toml");
+    .expect("write liyana.toml");
     let found = answer(aic(
         &[
             "validate-call",
@@ -691,9 +691,9 @@ fn main() -> Int { 0 }
 #[test]
 fn a_spec_says_what_is_wrong_with_a_function_type() {
     let dir = tempdir().expect("tempdir");
-    let package = "[package]\nname = \"app\"\nmain = \"main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), package).expect("write aic.toml");
-    std::fs::write(dir.path().join("main.aic"), "fn main() -> Int { 0 }\n").expect("write main");
+    let package = "[package]\nname = \"app\"\nmain = \"main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), package).expect("write liyana.toml");
+    std::fs::write(dir.path().join("main.liy"), "fn main() -> Int { 0 }\n").expect("write main");
     std::fs::create_dir(dir.path().join("specs")).expect("create specs");
     for (header, message) in [
         (
@@ -707,7 +707,7 @@ fn a_spec_says_what_is_wrong_with_a_function_type() {
         ("f(x: Int) -> Int effects { io }", "inside the spec body"),
     ] {
         let spec = format!("spec fn {header} {{\n    effects {{ io }}\n}}\n");
-        std::fs::write(dir.path().join("specs/f.aic"), spec).expect("write the spec");
+        std::fs::write(dir.path().join("specs/f.liy"), spec).expect("write the spec");
         let args = ["synthesize", "--from", "spec", "f", "--project"];
         let output = aic(&args, dir.path());
         assert!(!output.status.success(), "{header}");
@@ -729,11 +729,11 @@ fn make() -> Fn(Int) -> Int effects { io } capabilities { io } {
     |x| x
 }
 ";
-    let (program, errors) = support::library::parser::parse(source, "main.aic");
+    let (program, errors) = support::library::parser::parse(source, "main.liy");
     assert!(errors.is_empty(), "{errors:#?}");
     let ir = liyana::ir_builder::build(&program.expect("a program"));
     assert_eq!(liyana::formatter::format_program(&ir), source);
-    assert_eq!(format_source(source, "main.aic").expect("format"), source);
+    assert_eq!(format_source(source, "main.liy").expect("format"), source);
 }
 
 /// `cause` has one effect of its own and one of a function that it calls. Both errors have
@@ -762,7 +762,7 @@ fn main() -> Int { cause(); 0 }
 
     let (folder, file) = write_program(source);
     let fixed = Command::new(support::liyana())
-        .args(["diag", "apply-fixes", "main.aic"])
+        .args(["diag", "apply-fixes", "main.liy"])
         .current_dir(folder.path())
         .output()
         .expect("run aic");

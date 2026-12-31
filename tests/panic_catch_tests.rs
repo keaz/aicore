@@ -70,7 +70,7 @@ fn run_program(source: &str) -> Output {
 
 fn run_with(source: &str, flag: &str) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
     Command::new(support::liyana())
         .arg("run")
@@ -164,7 +164,7 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
             "body",
             "unit",
             "2",
-            "no x, main.aic, true, true",
+            "no x, main.liy, true, true",
             "panic without a message",
             "[] line 0",
         ],
@@ -851,7 +851,7 @@ async fn later(text: String, n: Int) -> Int { string.len(text) + fail(n) }
 /// The errors of a program, as `CODE message`.
 fn errors(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, format!("{PRELUDE}{source}")).expect("write source");
     let front = run_on_compiler_stack("panic_catch", move || run_frontend(&path))
         .expect("compiler thread")

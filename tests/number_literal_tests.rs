@@ -46,7 +46,7 @@ fn assert_prints(declarations: &str, cases: &[(&str, &str)]) {
         .map(|(source, _)| format!("    if true {{ {source} }};"))
         .collect();
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, program(declarations, &body.join("\n"))).expect("write source");
     let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
@@ -64,7 +64,7 @@ fn assert_prints(declarations: &str, cases: &[(&str, &str)]) {
 /// The first error of a program with the statement `source`.
 fn first_error(source: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, program("", source)).expect("write source");
     let front = run_on_compiler_stack("number literals", move || run_frontend(&file));
     let front = front.expect("start the checker").expect("run the checker");

@@ -2,7 +2,7 @@
   "operations": [
     {
       "kind": "add_field",
-      "target_file": "src/main.aic",
+      "target_file": "src/main.liy",
       "target_struct": "Config",
       "field": {
         "name": "timeout",
@@ -11,7 +11,7 @@
     },
     {
       "kind": "modify_match_arm",
-      "target_file": "src/main.aic",
+      "target_file": "src/main.liy",
       "target_function": "handle_result",
       "match_index": 0,
       "arm_pattern": "Err(e)",
@@ -19,7 +19,7 @@
     },
     {
       "kind": "add_function",
-      "target_file": "src/main.aic",
+      "target_file": "src/main.liy",
       "after_symbol": "handle_result",
       "function": {
         "name": "validate_port",

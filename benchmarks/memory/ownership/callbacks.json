@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "callbacks.aic",
+      "input": "callbacks.liy",
       "digest": "c0c3bcfd2dd0e55f763e2cdaf9d0dc009c23ff5ed70a5df590bafb919ab23a20",
       "functions": [
         {
           "key": "first_name",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 22,
           "parameters": [{"name": "all", "mode": "borrows", "value": "data"}],
           "possible": ["retain"],
@@ -31,7 +31,7 @@
                 {
                   "function": "first_name",
                   "site": "return#1",
-                  "at": {"file": "callbacks.aic", "line": 25, "column": 13},
+                  "at": {"file": "callbacks.liy", "line": 25, "column": 13},
                   "in_loop": false
                 }
               ]
@@ -75,7 +75,7 @@
         },
         {
           "key": "main",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 31,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
           "unknown": ["library"],
@@ -86,7 +86,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -96,7 +96,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "callbacks.aic", "line": 46, "column": 5},
+                  "at": {"file": "callbacks.liy", "line": 46, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -106,7 +106,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -116,7 +116,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -126,7 +126,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -136,7 +136,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -146,7 +146,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -156,7 +156,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -166,7 +166,7 @@
                 {
                   "function": "main",
                   "site": "name:vec#1",
-                  "at": {"file": "callbacks.aic", "line": 34, "column": 19},
+                  "at": {"file": "callbacks.liy", "line": 34, "column": 19},
                   "in_loop": true
                 }
               ]
@@ -181,7 +181,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "callbacks.aic", "line": 46, "column": 5},
+                    "at": {"file": "callbacks.liy", "line": 46, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -359,7 +359,7 @@
         },
         {
           "key": "main::closure#1",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 39,
           "possible": [],
           "unknown": [],
@@ -372,7 +372,7 @@
         },
         {
           "key": "main::closure#2",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 40,
           "possible": [],
           "unknown": [],
@@ -385,7 +385,7 @@
         },
         {
           "key": "main::closure#3",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 41,
           "possible": [],
           "unknown": [],
@@ -398,7 +398,7 @@
         },
         {
           "key": "rules",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 13,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
           "unknown": [],
@@ -409,7 +409,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -419,7 +419,7 @@
                 {
                   "function": "rules",
                   "site": "list#2",
-                  "at": {"file": "callbacks.aic", "line": 15, "column": 5},
+                  "at": {"file": "callbacks.liy", "line": 15, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -429,7 +429,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -439,7 +439,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -449,7 +449,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -459,7 +459,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -469,7 +469,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -479,7 +479,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -489,7 +489,7 @@
                 {
                   "function": "rules",
                   "site": "list#1",
-                  "at": {"file": "callbacks.aic", "line": 14, "column": 17},
+                  "at": {"file": "callbacks.liy", "line": 14, "column": 17},
                   "in_loop": false
                 }
               ]
@@ -612,7 +612,7 @@
         },
         {
           "key": "rules::closure#1",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 16,
           "possible": [],
           "unknown": [],
@@ -625,7 +625,7 @@
         },
         {
           "key": "rules::closure#2",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 17,
           "possible": [],
           "unknown": [],
@@ -638,7 +638,7 @@
         },
         {
           "key": "rules::closure#3",
-          "file": "callbacks.aic",
+          "file": "callbacks.liy",
           "line": 18,
           "possible": [],
           "unknown": [],

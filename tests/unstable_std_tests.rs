@@ -72,7 +72,7 @@ impl Project {
         let project = Project {
             folder: tempdir().expect("tempdir"),
         };
-        project.write("std/trial.aic", TRIAL);
+        project.write("std/trial.liy", TRIAL);
         project
     }
 
@@ -174,16 +174,16 @@ fn only_a_change_of_a_stable_part_is_breaking() {
     let changed = TRIAL
         .replace("guess(n: Int) -> Int { n + 1 }", "guess() -> Int { 1 }")
         .replace("#[unstable]\npub enum Mood { Good, Bad }\n", "");
-    project.write("std/trial.aic", &changed);
+    project.write("std/trial.liy", &changed);
     project.stdout(&check);
 
     // It becomes stable.
     let stable = TRIAL.replace("#[unstable]\npub fn guess", "pub fn guess");
-    project.write("std/trial.aic", &stable);
+    project.write("std/trial.liy", &stable);
     project.stdout(&check);
 
     let marked = TRIAL.replace("pub fn start", "#[unstable]\npub fn start");
-    project.write("std/trial.aic", &marked);
+    project.write("std/trial.liy", &marked);
     let output = project.run(&check);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
@@ -203,8 +203,8 @@ fn main() -> Int {
 #[test]
 fn the_documents_say_that_a_part_is_unstable() {
     let project = Project::new();
-    project.write("main.aic", USER);
-    project.stdout(&["doc", "main.aic", "--output", "docs"]);
+    project.write("main.liy", USER);
+    project.stdout(&["doc", "main.liy", "--output", "docs"]);
 
     let read = |name: &str| std::fs::read_to_string(project.path(name)).expect(name);
     let api: Value = serde_json::from_str(&read("docs/api.json")).expect("JSON");
@@ -232,10 +232,10 @@ fn the_documents_say_that_a_part_is_unstable() {
     assert!(read("docs/index.html").contains(&format!("<strong>Unstable.</strong> {line}")));
 }
 
-/// The answer of `liyana lsp` for the text under the position in `main.aic`.
+/// The answer of `liyana lsp` for the text under the position in `main.liy`.
 fn hover(project: &Project, line: usize, character: usize) -> String {
     let uri = |path: &Path| format!("file://{}", path.display());
-    let file = project.path("main.aic");
+    let file = project.path("main.liy");
     let messages = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                "params": {"rootUri": uri(project.folder.path()), "capabilities": {}}}),
@@ -266,7 +266,7 @@ fn hover(project: &Project, line: usize, character: usize) -> String {
 #[test]
 fn the_editor_shows_the_mark_at_a_use() {
     let project = Project::new();
-    project.write("main.aic", USER);
+    project.write("main.liy", USER);
     let answer = hover(&project, 5, 12);
     assert!(
         answer.contains("#[unstable] fn guess(n: Int) -> Int"),
@@ -361,10 +361,10 @@ fn uses_of(found: &[String]) -> Vec<(&str, &str)> {
 #[test]
 fn a_package_names_the_unstable_parts_that_it_uses() {
     let project = Project::new();
-    project.write("src/main.aic", USES);
+    project.write("src/main.liy", USES);
     let manifest = |lines: &str| {
         let text = format!("[package]\nname = \"app\"\n{lines}");
-        project.write("aic.toml", &text);
+        project.write("liyana.toml", &text);
     };
 
     // Before version 1.0 of `liyana`, the rule holds for a package with the key `language`.
@@ -393,7 +393,7 @@ fn a_package_names_the_unstable_parts_that_it_uses() {
     );
     assert_eq!(
         found[0],
-        "E6010 main.aic:13 `std.trial.Named.alias` is unstable: it can change or go away in \
+        "E6010 main.liy:13 `std.trial.Named.alias` is unstable: it can change or go away in \
          each version"
     );
 
@@ -416,13 +416,16 @@ fn a_package_names_the_unstable_parts_that_it_uses() {
 fn a_name_that_is_not_unstable_does_nothing() {
     let project = Project::new();
     let main = "module app.main;\n\nfn main() -> Int { 0 }\n";
-    project.write("src/main.aic", main);
+    project.write("src/main.liy", main);
     let lines = "language = 1\nunstable = [\n  \"std.trial.guess\",\n  \"std.trial.start\",\n  \
                  \"std.trial.gues\",\n  \"std.old\",\n  \"app.main\",\n  \"std.trial\",\n]\n";
-    project.write("aic.toml", &format!("[package]\nname = \"app\"\n{lines}"));
+    project.write(
+        "liyana.toml",
+        &format!("[package]\nname = \"app\"\n{lines}"),
+    );
     let expected = |import: &str| {
         project.write(
-            "src/main.aic",
+            "src/main.liy",
             &main.replace("\nfn", &format!("{import}\nfn")),
         );
         check(&project, ".")
@@ -434,7 +437,7 @@ fn a_name_that_is_not_unstable_does_nothing() {
         "9 `app.main`",
     ];
     let names = names.map(|name| {
-        format!("E2137 aic.toml:{name} is no unstable part of `std`: this name does nothing")
+        format!("E2137 liyana.toml:{name} is no unstable part of `std`: this name does nothing")
     });
     // It does not matter whether the program loads the module.
     assert_eq!(expected(""), names);
@@ -445,12 +448,12 @@ fn a_name_that_is_not_unstable_does_nothing() {
 fn each_package_has_a_list_of_its_own() {
     let project = Project::new();
     let manifest = |package: &str, lines: &str| {
-        let file = format!("{package}/aic.toml");
+        let file = format!("{package}/liyana.toml");
         project.write(&file, &format!("[package]\nname = \"{package}\"\n{lines}"));
     };
     let source = |package: &str, file: &str, import: &str, function: &str| {
         let module = format!("module {package}.{file};\nimport std.trial;\n{import}");
-        let file = format!("{package}/src/{file}.aic");
+        let file = format!("{package}/src/{file}.liy");
         project.write(&file, &format!("{module}{function}"));
     };
     source(
@@ -474,18 +477,18 @@ fn each_package_has_a_list_of_its_own() {
     // The list of the package does not count for its user, and not the other way.
     manifest("app", &format!("language = 1\n{uses_tools}"));
     let found = check(&project, "app");
-    assert_eq!((found.len(), &found[0][..16]), (1, "E6010 main.aic:4"));
+    assert_eq!((found.len(), &found[0][..16]), (1, "E6010 main.liy:4"));
     manifest("app", &format!("{allows}{uses_tools}"));
     manifest("tools", "language = 1\n");
     let found = check(&project, "app");
-    assert_eq!((found.len(), &found[0][..17]), (1, "E6010 twice.aic:3"));
+    assert_eq!((found.len(), &found[0][..17]), (1, "E6010 twice.liy:3"));
 
     // A package in the language of a newer `liyana` is one clear error.
     manifest("tools", "language = 2\n");
     let found = check(&project, "app");
     let version = env!("CARGO_PKG_VERSION");
     let expected = format!(
-        "E2135 aic.toml:3 the package `tools` is written in language 2, and this `liyana` {version} \
+        "E2135 liyana.toml:3 the package `tools` is written in language 2, and this `liyana` {version} \
          knows only the languages up to 1"
     );
     assert_eq!(found, [expected]);

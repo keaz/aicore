@@ -16,7 +16,7 @@ use support::library::parser::parse;
 
 fn write_main(root: &std::path::Path, source: &str) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
-    fs::write(root.join("src/main.aic"), source).expect("write main.aic");
+    fs::write(root.join("src/main.liy"), source).expect("write main.liy");
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -101,7 +101,7 @@ fn main() -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diags={:#?}",
@@ -166,7 +166,7 @@ fn main() -> Int {
 "#,
         );
 
-        let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+        let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
         assert!(
             !has_errors(&out.diagnostics),
             "diags={:#?}",
@@ -221,7 +221,7 @@ fn main() -> Int {
 "#,
         );
 
-        let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+        let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
         assert!(
             !has_errors(&out.diagnostics),
             "diags={:#?}",
@@ -245,7 +245,7 @@ fn sample(a: Int8, b: UInt16) -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(has_errors(&out.diagnostics), "diags={:#?}", out.diagnostics);
     assert!(
         out.diagnostics.iter().any(|d| {
@@ -286,7 +286,7 @@ fn main() -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(has_errors(&out.diagnostics), "diags={:#?}", out.diagnostics);
     assert!(
         out.diagnostics
@@ -321,7 +321,7 @@ fn main() -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(has_errors(&out.diagnostics), "diags={:#?}", out.diagnostics);
     assert!(
         out.diagnostics
@@ -362,7 +362,7 @@ fn sample(x: UInt8, y: Int8) -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(has_errors(&out.diagnostics), "diags={:#?}", out.diagnostics);
     assert!(
         out.diagnostics
@@ -397,7 +397,7 @@ fn sample(a: Int16, b: UInt16) -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(has_errors(&out.diagnostics), "diags={:#?}", out.diagnostics);
     let conversion_diags = out.diagnostics.iter().filter(|d| d.code == "E1204").count();
     assert!(
@@ -424,7 +424,7 @@ fn sample(a: Int64, b: UInt64, c: Int128, d: UInt128) -> Int {
 "#,
     );
 
-    let out = run_frontend(&dir.path().join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&dir.path().join("src/main.liy")).expect("frontend");
     assert!(has_errors(&out.diagnostics), "diags={:#?}", out.diagnostics);
     let conversion_diags = out.diagnostics.iter().filter(|d| d.code == "E1204").count();
     assert!(
@@ -447,7 +447,7 @@ fn next(index: USize, delta: UInt, signed: ISize) -> UInt {
     delta
 }
 "#;
-    let (program, diagnostics) = parse(src, "test.aic");
+    let (program, diagnostics) = parse(src, "test.liy");
     assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
     let program = program.expect("program");
     let f = program
@@ -496,12 +496,12 @@ fn bump(index: USize, delta: UInt, signed: ISize) -> UInt {
     }
 }
 "#;
-    let (program, diagnostics) = parse(src, "roundtrip.aic");
+    let (program, diagnostics) = parse(src, "roundtrip.liy");
     assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
     let ir = build(&program.expect("program"));
     let formatted_once = format_program(&ir);
 
-    let (reparsed, reparsed_diags) = parse(&formatted_once, "roundtrip_formatted.aic");
+    let (reparsed, reparsed_diags) = parse(&formatted_once, "roundtrip_formatted.liy");
     assert!(
         reparsed_diags.is_empty(),
         "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted_once}"
@@ -536,7 +536,7 @@ fn next(a: Float32, b: Float64, c: Float) -> Float {
     c
 }
 "#;
-    let (program, diagnostics) = parse(src, "test.aic");
+    let (program, diagnostics) = parse(src, "test.liy");
     assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
     let program = program.expect("program");
     let f = program
@@ -582,7 +582,7 @@ fn main() -> Float {
     x + y
 }
 "#;
-    let (program, diagnostics) = parse(src, "roundtrip.aic");
+    let (program, diagnostics) = parse(src, "roundtrip.liy");
     assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
     let program = program.expect("program");
     let f = program
@@ -628,7 +628,7 @@ fn main() -> Float {
         "formatted={formatted_once}"
     );
 
-    let (reparsed, reparsed_diags) = parse(&formatted_once, "roundtrip_formatted.aic");
+    let (reparsed, reparsed_diags) = parse(&formatted_once, "roundtrip_formatted.liy");
     assert!(
         reparsed_diags.is_empty(),
         "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted_once}"

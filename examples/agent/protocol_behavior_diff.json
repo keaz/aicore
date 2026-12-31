@@ -3,8 +3,8 @@
   "phase": "behavior_diff",
   "ok": true,
   "error": null,
-  "old": "old/main.aic",
-  "new": "new/main.aic",
+  "old": "old/main.liy",
+  "new": "new/main.liy",
   "max_steps": 20000,
   "solver": {
     "name": "z3",
@@ -22,7 +22,7 @@
   "functions": [
     {
       "function": "shipping",
-      "file": "new/main.aic",
+      "file": "new/main.liy",
       "line": 3,
       "changed": "shipping",
       "result": "different",
@@ -46,7 +46,7 @@
     },
     {
       "function": "doubled",
-      "file": "new/main.aic",
+      "file": "new/main.liy",
       "line": 7,
       "changed": "doubled",
       "result": "equal",
@@ -62,7 +62,7 @@
     },
     {
       "function": "share",
-      "file": "new/main.aic",
+      "file": "new/main.liy",
       "line": 11,
       "changed": "share",
       "result": "equal",
@@ -94,7 +94,7 @@
     },
     {
       "function": "main",
-      "file": "new/main.aic",
+      "file": "new/main.liy",
       "line": 15,
       "changed": "shipping",
       "result": "not_compared",

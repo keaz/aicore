@@ -1,3 +1,0 @@
-[package]
-name = "imports_per_module"
-main = "src/main.aic"

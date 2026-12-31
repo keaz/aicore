@@ -89,7 +89,7 @@ fn main() -> Int {
   - `(Red, true)`, `(Green, _)`, `(Blue, _)` is missing `(Red, false)`
   - `Some(1)` followed by `Some(_)` is reachable
 - Types with finitely many values: `Bool`, `()`, `Option[T]`, `Result[T, E]`, declared enums, tuples and structs of such types.
-- An enum without variants (`enum Never { }`) has no values. `match never { }` without arms is complete, has any type that the context needs, and is the only `match` that can have no arms. In all other places such a value is matched by `_` or a name, so a `match` on a `Result[Int, Never]` needs an `Err` arm: `Err(never) => match never { }`. See [`enum_without_variants.aic`](../../examples/core/enum_without_variants.aic).
+- An enum without variants (`enum Never { }`) has no values. `match never { }` without arms is complete, has any type that the context needs, and is the only `match` that can have no arms. In all other places such a value is matched by `_` or a name, so a `match` on a `Result[Int, Never]` needs an `Err` arm: `Err(never) => match never { }`. See [`enum_without_variants.liy`](../../examples/core/enum_without_variants.liy).
 - Integer and `Char` patterns are value ranges over the type's values: a literal (`5`, `-3`, `'a'`) is a one-value range, and `lo..=hi`, `lo..hi`, `lo..` and `..=hi` cover the values between their bounds. Arms are split at every range boundary, so ranges that together cover the type are exhaustive (`0..=127 | 128..=255` for `UInt8`, `..=-1`, `0`, `1..` for any signed type, `'\0'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}'` for `Char`), an arm inside earlier ranges is unreachable, and a missing value is reported as the uncovered range (`101..=199`; adjacent gaps are merged).
 - Range pattern rules: bounds are integer literals (an optional `-`), char literals or [constants](#constants-as-patterns), both of the same kind (`E1310` otherwise, also for `..hi` without `=`, for `..=` without an end, and for float bounds). An integer range needs an integer scrutinee (`E1234`) and a char range needs a `Char` scrutinee (`E1245`). Each bound must fit the scrutinee type (`E1234`), over the type's whole range (`9223372036854775808..=18446744073709551615` on a `UInt64`, `-9223372036854775808` on an `Int`), and a range must contain a value (`E1309` for `5..=1` or `3..3`). Ranges over floats are not supported.
 - Float literal patterns (`0.0`, `-1.5`) compare with `==` against `Float32`/`Float64` values (`E1245` for other scrutinees); NaN matches no literal. Floats are covered only by a `_` or binding arm.
@@ -107,7 +107,7 @@ fn main() -> Int {
   - guard expression must type-check as `Bool` (`E1270`)
   - guarded arms are typed, but they do not count toward exhaustiveness coverage
   - a guard can assign the matched variable or a part of it. The names of the arm, and the tests and names of the later arms, keep the value from before the guard. The variable has the new value.
-  - for a matched value with a resource handle or a `drop` method, which has one owner and is not copied, such a guard is an error (`E1265`). Change it in the body of the arm, or compute the condition before the `match`. A number, a `Bool` or another plain part can be assigned. [`match_guard_assigns.aic`](../../examples/core/match_guard_assigns.aic) shows both.
+  - for a matched value with a resource handle or a `drop` method, which has one owner and is not copied, such a guard is an error (`E1265`). Change it in the body of the arm, or compute the condition before the `match`. A number, a `Bool` or another plain part can be assigned. [`match_guard_assigns.liy`](../../examples/core/match_guard_assigns.liy) shows both.
 
   ```aic
   import std.io;
@@ -188,4 +188,4 @@ fn main() -> Int {
 - **Visibility** has the usual rules: a private constant of a type is `E2102`.
 - **A type parameter.** `T::SIZE` is no pattern, because its value is another one for each type. Compare it in a guard: `n if n == T::SIZE => ..`.
 
-[`constant_patterns.aic`](../../examples/core/constant_patterns.aic) is a runnable program, and [`constant_patterns_invalid.aic`](../../examples/core/constant_patterns_invalid.aic) shows the errors.
+[`constant_patterns.liy`](../../examples/core/constant_patterns.liy) is a runnable program, and [`constant_patterns_invalid.liy`](../../examples/core/constant_patterns_invalid.liy) shows the errors.

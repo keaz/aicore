@@ -47,7 +47,7 @@ The runtime of AICore checks the permissions, and C code calls the system withou
 - a function with `extern "C"` in the program or in one of its packages, also when nobody calls it
 - an entry in `[native]` of `liyana.toml`, because a library or an object file can run code before `main`
 
-With a policy that denies nothing, such as `profiles/dev.json`, such a program runs. The example is `examples/ops/sandbox_profiles/c_code_refused.aic`.
+With a policy that denies nothing, such as `profiles/dev.json`, such a program runs. The example is `examples/ops/sandbox_profiles/c_code_refused.liy`.
 
 ## What the Sandbox Does Not Stop
 
@@ -63,10 +63,10 @@ For hostile code, use a container or a virtual machine too.
 ## Example Commands
 
 ```bash
-liyana run examples/ops/sandbox_profiles/fs_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
-liyana run examples/ops/sandbox_profiles/net_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
-liyana run examples/ops/sandbox_profiles/proc_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
-liyana run examples/ops/sandbox_profiles/time_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
+liyana run examples/ops/sandbox_profiles/fs_blocked_demo.liy --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
+liyana run examples/ops/sandbox_profiles/net_blocked_demo.liy --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
+liyana run examples/ops/sandbox_profiles/proc_blocked_demo.liy --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
+liyana run examples/ops/sandbox_profiles/time_blocked_demo.liy --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
 ```
 
 ## Operational Guidance

@@ -597,7 +597,7 @@ impl Verdicts {
             functions.collect::<String>()
         );
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("conditions.aic");
+        let file = dir.path().join("conditions.liy");
         std::fs::write(&file, &source).expect("write source");
         let mut front = run_frontend(&file).expect("frontend");
         if with_solver {
@@ -649,7 +649,7 @@ fn runs(cases: &[&Case], wrong: &mut Vec<String>) -> BTreeMap<String, Runs> {
     source.extend(cases.iter().map(|it| format!("    all_{}();\n", it.name)));
     source += "    0\n}\n";
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("runs.aic");
+    let file = dir.path().join("runs.liy");
     std::fs::write(&file, &source).expect("write source");
     let output = Command::new(support::liyana())
         .arg("run")

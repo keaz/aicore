@@ -12,7 +12,7 @@
     "module": "api_conformance.math",
     "signature": "fn api_conformance.math.add(x: Int, y: Int) -> Int",
     "location": {
-      "file": "examples/e7/api_conformance/src/math.aic",
+      "file": "examples/e7/api_conformance/src/math.liy",
       "line": 3,
       "column": 5,
       "span_start": 22,

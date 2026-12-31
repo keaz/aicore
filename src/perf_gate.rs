@@ -532,11 +532,11 @@ mod tests {
         let root_b = PathBuf::from("/tmp/bench-b");
 
         let files_a = vec![(
-            root_a.join("pkg/main.aic"),
+            root_a.join("pkg/main.liy"),
             "fn main() -> Int { 0 }\n".to_string(),
         )];
         let files_b = vec![(
-            root_b.join("pkg/main.aic"),
+            root_b.join("pkg/main.liy"),
             "fn main() -> Int { 0 }\n".to_string(),
         )];
 

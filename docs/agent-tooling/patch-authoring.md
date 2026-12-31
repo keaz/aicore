@@ -58,10 +58,10 @@ A refused apply has conflicts of the kind `receipt`:
 {
   "operation_index": 0,
   "kind": "receipt",
-  "message": "files changed after the preview: /work/app/src/main.aic. No file is changed: make a new preview with `liyana patch --preview --protocol 1.1 --json`",
-  "file": "/work/app/src/main.aic",
+  "message": "files changed after the preview: /work/app/src/main.liy. No file is changed: make a new preview with `liyana patch --preview --protocol 1.1 --json`",
+  "file": "/work/app/src/main.liy",
   "reason": "files_changed",
-  "paths": ["/work/app/src/main.aic"],
+  "paths": ["/work/app/src/main.liy"],
   "recovery": "preview_again"
 }
 ```
@@ -181,7 +181,7 @@ Example:
 ```json
 {
   "kind": "create_file",
-  "target_file": "src/demo/limits.aic",
+  "target_file": "src/demo/limits.liy",
   "content": "module demo.limits;\n"
 }
 ```
@@ -191,7 +191,7 @@ The file can also be a [spec file](../cli-contract.md#spec-files), which has onl
 ```json
 {
   "kind": "create_file",
-  "target_file": "specs/half.aic",
+  "target_file": "specs/half.liy",
   "content": "spec fn half(x: Float64) -> Float64 {\n    ensures result >= 0.0\n}\n"
 }
 ```
@@ -214,7 +214,7 @@ The import goes after the last one, or after the `module` line. When the file ha
 Example:
 
 ```json
-{ "kind": "add_import", "target_file": "src/main.aic", "module": "demo.limits" }
+{ "kind": "add_import", "target_file": "src/main.liy", "module": "demo.limits" }
 ```
 
 ### `add_function`
@@ -242,7 +242,7 @@ Example:
 ```json
 {
   "kind": "add_function",
-  "target_file": "src/main.aic",
+  "target_file": "src/main.liy",
   "after_symbol": "handle_result",
   "function": {
     "name": "validate_port",
@@ -288,7 +288,7 @@ Example:
 ```json
 {
   "kind": "add_item",
-  "target_file": "src/demo/limits.aic",
+  "target_file": "src/demo/limits.liy",
   "source": "const LIMIT: Int = 100;"
 }
 ```
@@ -412,7 +412,7 @@ Examples:
 ```
 
 ```json
-{ "kind": "remove_item", "target_file": "src/main.aic", "import": "std.fs" }
+{ "kind": "remove_item", "target_file": "src/main.liy", "import": "std.fs" }
 ```
 
 A use that is left behind refuses the patch, and the message has its name and its place. This is also true for a test that the patch does not change ([the check](#the-check-of-a-patch)).
@@ -466,7 +466,7 @@ Example:
 ```json
 {
   "kind": "modify_match_arm",
-  "target_file": "src/main.aic",
+  "target_file": "src/main.liy",
   "target_function": "handle_result",
   "match_index": 0,
   "arm_pattern": "Err(e)",
@@ -493,7 +493,7 @@ Example:
 ```json
 {
   "kind": "add_field",
-  "target_file": "src/main.aic",
+  "target_file": "src/main.liy",
   "target_struct": "Config",
   "field": {
     "name": "timeout",

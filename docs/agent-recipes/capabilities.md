@@ -66,21 +66,21 @@ Diagnostic catalog references:
 
 ## Executable Examples
 
-- `examples/verify/capability_protocol_ok.aic`
-- `examples/verify/capability_missing_invalid.aic`
-- `examples/core/capability_clause.aic`
-- `examples/core/capability_clause_invalid.aic`
-- `examples/io/scoped_directory.aic`
-- `examples/io/scoped_directory_invalid.aic`
-- `examples/verify/fs_protocol_ok.aic`
-- `examples/verify/fs_protocol_invalid.aic`
-- `examples/verify/net_proc_protocol_ok.aic`
-- `examples/verify/net_proc_protocol_invalid.aic`
-- `examples/verify/must_end.aic`
-- `examples/verify/must_end_invalid.aic`
-- `examples/verify/conn_states.aic`
-- `examples/verify/conn_states_invalid.aic`
-- `examples/verify/conn_protocol_invalid.aic`
+- `examples/verify/capability_protocol_ok.liy`
+- `examples/verify/capability_missing_invalid.liy`
+- `examples/core/capability_clause.liy`
+- `examples/core/capability_clause_invalid.liy`
+- `examples/io/scoped_directory.liy`
+- `examples/io/scoped_directory_invalid.liy`
+- `examples/verify/fs_protocol_ok.liy`
+- `examples/verify/fs_protocol_invalid.liy`
+- `examples/verify/net_proc_protocol_ok.liy`
+- `examples/verify/net_proc_protocol_invalid.liy`
+- `examples/verify/must_end.liy`
+- `examples/verify/must_end_invalid.liy`
+- `examples/verify/conn_states.liy`
+- `examples/verify/conn_states_invalid.liy`
+- `examples/verify/conn_protocol_invalid.liy`
 
 ## One-Pass Agent Remediation
 
@@ -94,14 +94,14 @@ Use this deterministic loop:
 ## Docs Test
 
 <!-- docs-test:start -->
-liyana check examples/verify/capability_protocol_ok.aic --json
-! liyana check examples/verify/capability_missing_invalid.aic --json
-liyana check examples/core/capability_clause.aic --json
-! liyana check examples/core/capability_clause_invalid.aic --json
-liyana check examples/verify/fs_protocol_ok.aic --json
-! liyana check examples/verify/fs_protocol_invalid.aic --json
-liyana check examples/verify/net_proc_protocol_ok.aic --json
-! liyana check examples/verify/net_proc_protocol_invalid.aic --json
-! liyana suggest-effects examples/e7/suggest_effects_demo.aic
-liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
+liyana check examples/verify/capability_protocol_ok.liy --json
+! liyana check examples/verify/capability_missing_invalid.liy --json
+liyana check examples/core/capability_clause.liy --json
+! liyana check examples/core/capability_clause_invalid.liy --json
+liyana check examples/verify/fs_protocol_ok.liy --json
+! liyana check examples/verify/fs_protocol_invalid.liy --json
+liyana check examples/verify/net_proc_protocol_ok.liy --json
+! liyana check examples/verify/net_proc_protocol_invalid.liy --json
+! liyana suggest-effects examples/e7/suggest_effects_demo.liy
+liyana diag apply-fixes examples/e7/suggest_effects_demo.liy --dry-run --json
 <!-- docs-test:end -->

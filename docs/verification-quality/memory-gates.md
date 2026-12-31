@@ -170,7 +170,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 ## Soak test
 
-`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.aic` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests, and for 100 in the run with 1,000,000 requests, because macOS has only 16,384 ports for clients. The requests look like HTTP, and the server has a small reader for them on `std.net`. It reads only what the script sends.
+`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.liy` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests, and for 100 in the run with 1,000,000 requests, because macOS has only 16,384 ports for clients. The requests look like HTTP, and the server has a small reader for them on `std.net`. It reads only what the script sends.
 
 - **Every answer is checked,** and at the end the server says how many requests each route had. One of eight requests must be refused: broken JSON, a missing field, an order for nothing, an unknown customer, an unknown path. One of ten connections closes in the middle of a request.
 - **Memory of the normal build.** The script reads the memory of the process after each tenth of the requests, while no request is on its way. When the last value is more than 5% above the first one, the same server gets the same number of requests again. The gate fails when its memory grows by more than 5% of the first value in this second round too. A leak does, because it grows with the requests. On a busy Mac, the memory of a server without a leak can make one step of about 110 KiB (6 to 7%) and stay there: this was seen three times.
@@ -322,12 +322,12 @@ When the same commit gives other counts on one system only, do not update the fi
 ### When the counts change
 
 1. Look at the places. A place in `std/` or in a program that you did not change means that the compiler or the runtime does more there.
-2. `liyana run --count-memory benchmarks/memory/counts/NAME.aic` has the counts of all places of one program.
+2. `liyana run --count-memory benchmarks/memory/counts/NAME.liy` has the counts of all places of one program.
 3. When the new counts are right, or better, run `make memory-counts-update`. It prints each difference and writes `counts.json`, which has a line for each place. Commit the file together with the change, and give the reason for each count that rose in the message of the commit.
 
 `make memory-counts-update` writes nothing when one program has no counts, or prints something else than before. Then a program is wrong, and its counts say nothing. If the new output is right, change `output` in `counts.json` by hand first.
 
-A new program needs a `.aic` file in `benchmarks/memory/counts/` and an update. It has to do the same work in each run: no time, no random numbers, and no thread that is still running at the end. A change of a program needs an update too.
+A new program needs a `.liy` file in `benchmarks/memory/counts/` and an update. It has to do the same work in each run: no time, no random numbers, and no thread that is still running at the end. A change of a program needs an update too.
 
 **Going back.** `counts.json` belongs to the source of one commit, and nothing is kept outside of the repository. When a change is reverted, its counts are reverted with it.
 
@@ -425,7 +425,7 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 ```json
 [
   {
-    "program": "benchmarks/memory/counts/json.aic",
+    "program": "benchmarks/memory/counts/json.liy",
     "function": "order",
     "kind": "share_added",
     "owner": "the-login-of-a-person",

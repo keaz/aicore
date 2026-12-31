@@ -609,10 +609,10 @@ fn wave1_numeric_example_contracts_are_ci_wired() {
         .expect("read docs/fixed-width-primitives-migration.md");
 
     let expected_paths = [
-        "examples/types/int128_counter.aic",
-        "examples/types/u128_id_roundtrip.aic",
-        "examples/types/bigint_factorial.aic",
-        "examples/types/decimal_invoice_total.aic",
+        "examples/types/int128_counter.liy",
+        "examples/types/u128_id_roundtrip.liy",
+        "examples/types/bigint_factorial.liy",
+        "examples/types/decimal_invoice_total.liy",
     ];
 
     for rel in expected_paths {
@@ -638,8 +638,8 @@ fn wave2a_size_integer_example_contracts_are_ci_wired() {
         .expect("read docs/fixed-width-primitives-migration.md");
 
     let expected_paths = [
-        "examples/types/uint_counter_policy.aic",
-        "examples/types/usize_indexing.aic",
+        "examples/types/uint_counter_policy.liy",
+        "examples/types/usize_indexing.liy",
     ];
 
     for rel in expected_paths {
@@ -669,8 +669,8 @@ fn wave2b_float_example_contracts_are_ci_wired() {
         .expect("read docs/fixed-width-primitives-migration.md");
 
     let expected_paths = [
-        "examples/types/float32_float64_precision.aic",
-        "examples/types/float_ffi_contract.aic",
+        "examples/types/float32_float64_precision.liy",
+        "examples/types/float_ffi_contract.liy",
     ];
 
     for rel in expected_paths {
@@ -904,9 +904,9 @@ fn std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs(
         "<!-- std-api:docgen:end -->",
     );
     let expected_commands = vec![
-        "liyana doc examples/e4/verified_abs.aic --output target/docs-contract/module-docs"
+        "liyana doc examples/e4/verified_abs.liy --output target/docs-contract/module-docs"
             .to_string(),
-        "liyana doc std/fs.aic --output target/docs-contract/std-fs-docs".to_string(),
+        "liyana doc std/fs.liy --output target/docs-contract/std-fs-docs".to_string(),
     ];
     assert_eq!(
         commands,
@@ -977,9 +977,9 @@ fn std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs(
             );
         }
 
-        let expected_module = if command.contains("examples/e4/verified_abs.aic") {
+        let expected_module = if command.contains("examples/e4/verified_abs.liy") {
             "examples.e4.verified_abs"
-        } else if command.contains("std/fs.aic") {
+        } else if command.contains("std/fs.liy") {
             "std.fs"
         } else {
             panic!("unexpected docs command '{}'", command);
@@ -1095,7 +1095,7 @@ fn vscode_snippets_manifest_registers_expected_aic_prefixes() {
 #[test]
 fn vscode_snippets_example_is_listed_in_ci_and_checks() {
     let root = repo_root();
-    let example_rel = "examples/vscode/snippets_showcase.aic";
+    let example_rel = "examples/vscode/snippets_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1158,7 +1158,7 @@ fn vscode_status_bar_wires_lifecycle_and_diagnostics_state() {
 #[test]
 fn vscode_status_bar_example_is_listed_in_ci_and_checks() {
     let root = repo_root();
-    let example_rel = "examples/vscode/status_bar_demo.aic";
+    let example_rel = "examples/vscode/status_bar_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1258,7 +1258,7 @@ fn vscode_error_lens_configuration_and_rendering_contract() {
 #[test]
 fn vscode_error_lens_example_is_listed_in_ci_check_fail_matrix() {
     let root = repo_root();
-    let example_rel = "examples/vscode/error_lens_diagnostics.aic";
+    let example_rel = "examples/vscode/error_lens_diagnostics.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1374,7 +1374,7 @@ fn vscode_semantic_highlighting_manifest_registers_scopes_and_modifier() {
 #[test]
 fn vscode_semantic_highlighting_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/semantic_highlighting_showcase.aic";
+    let example_rel = "examples/vscode/semantic_highlighting_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1692,7 +1692,7 @@ fn vscode_marketplace_metadata_docs_and_publish_workflow_are_wired() {
 #[test]
 fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/extension_test_suite_demo.aic";
+    let example_rel = "examples/vscode/extension_test_suite_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1731,7 +1731,7 @@ fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/doc_hover_completion_showcase.aic";
+    let example_rel = "examples/vscode/doc_hover_completion_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1770,7 +1770,7 @@ fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/debugger_launch_demo.aic";
+    let example_rel = "examples/vscode/debugger_launch_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1809,7 +1809,7 @@ fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/call_hierarchy_showcase.aic";
+    let example_rel = "examples/vscode/call_hierarchy_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1848,7 +1848,7 @@ fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/marketplace_packaging_demo.aic";
+    let example_rel = "examples/vscode/marketplace_packaging_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1887,7 +1887,7 @@ fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_folding_selection_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/folding_selection_showcase.aic";
+    let example_rel = "examples/vscode/folding_selection_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1978,10 +1978,10 @@ fn intrinsics_runtime_bindings_doc_has_required_sections_and_examples() {
         "## Executable Examples",
         "make intrinsic-placeholder-guard",
         "liyana verify-intrinsics std --json",
-        "examples/core/intrinsic_declaration_demo.aic",
-        "examples/core/intrinsic_declaration_invalid_body.aic",
-        "examples/verify/intrinsics/valid_bindings.aic",
-        "examples/verify/intrinsics/invalid_bindings.aic",
+        "examples/core/intrinsic_declaration_demo.liy",
+        "examples/core/intrinsic_declaration_invalid_body.liy",
+        "examples/verify/intrinsics/valid_bindings.liy",
+        "examples/verify/intrinsics/invalid_bindings.liy",
     ] {
         assert!(
             text.contains(marker),
@@ -2023,12 +2023,12 @@ fn capability_protocols_doc_has_required_sections_and_examples() {
         "## Executable Examples",
         "E1277",
         "E2009",
-        "examples/verify/capability_protocol_ok.aic",
-        "examples/verify/capability_missing_invalid.aic",
-        "examples/verify/fs_protocol_ok.aic",
-        "examples/verify/fs_protocol_invalid.aic",
-        "examples/verify/net_proc_protocol_ok.aic",
-        "examples/verify/net_proc_protocol_invalid.aic",
+        "examples/verify/capability_protocol_ok.liy",
+        "examples/verify/capability_missing_invalid.liy",
+        "examples/verify/fs_protocol_ok.liy",
+        "examples/verify/fs_protocol_invalid.liy",
+        "examples/verify/net_proc_protocol_ok.liy",
+        "examples/verify/net_proc_protocol_invalid.liy",
     ] {
         assert!(
             text.contains(marker),
@@ -2136,8 +2136,8 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
         for marker in [
             "Wave 5D",
             "#333",
-            "examples/data/wave5_numeric_end_to_end.aic",
-            "examples/data/wave5_migration_buffer_u32.aic",
+            "examples/data/wave5_numeric_end_to_end.liy",
+            "examples/data/wave5_migration_buffer_u32.liy",
         ] {
             assert!(
                 doc.contains(marker),
@@ -2162,8 +2162,8 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
     }
 
     for example_rel in [
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         assert!(
             root.join(example_rel).exists(),
@@ -2178,8 +2178,8 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
     }
 
     for example_rel in [
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         let check = Command::new(support::liyana())
             .arg("check")

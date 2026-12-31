@@ -67,7 +67,7 @@ fn text_of(output: &Output) -> String {
 }
 
 fn build(folder: &Path, source: &str, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
-    let file = folder.join("main.aic");
+    let file = folder.join("main.liy");
     let program = folder.join("program");
     std::fs::write(&file, source).expect("write source");
     let output = Command::new(support::liyana())
@@ -150,11 +150,11 @@ fn racy() -> () { unsafe { touch() } }
         source(functions, body).replace("import std.io;", "import std.io;\nimport std.panic;");
     let folder = tempdir().expect("tempdir");
     let path = |name: &str| folder.path().join(name);
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n\
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n\
                     [native]\nobjects = [\"touch.o\"]\n";
     std::fs::create_dir(path("src")).expect("create folder");
-    std::fs::write(path("aic.toml"), manifest).expect("write manifest");
-    std::fs::write(path("src/main.aic"), source).expect("write source");
+    std::fs::write(path("liyana.toml"), manifest).expect("write manifest");
+    std::fs::write(path("src/main.liy"), source).expect("write source");
     let code = "int shared;\nvoid touch(void) { shared++; }\n";
     std::fs::write(path("touch.c"), code).expect("write C");
     let run = |command: &mut Command| {
@@ -343,7 +343,7 @@ fn started(name: String, panics: Bool) -> Task[Note] effects { io, panic, concur
 #[test]
 fn a_program_for_webassembly_gets_an_error() {
     let folder = tempdir().expect("tempdir");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     std::fs::write(&file, walk_in_a_task(LARGE, 10)).expect("write source");
     let program = folder.path().join("main.wasm");
     let output = Command::new(support::liyana())

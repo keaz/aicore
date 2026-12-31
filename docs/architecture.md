@@ -89,7 +89,7 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 
 ### 3) Backend lowering and runtime ABI
 - Edit: `src/codegen/`
-- Keep behavior aligned with std APIs in `std/*.aic`
+- Keep behavior aligned with std APIs in `std/*.liy`
 - Validate with: `tests/execution_tests.rs`, `tests/e8_matrix_tests.rs`
 
 ### 4) Package/workspace and registry behavior

@@ -15,11 +15,11 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 /// the module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"impls\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"impls\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     let source_dir = dir.path().join("src");
     for (module, source) in files {
-        let file = source_dir.join(format!("{}.aic", module.replace('.', "/")));
+        let file = source_dir.join(format!("{}.liy", module.replace('.', "/")));
         std::fs::create_dir_all(file.parent().expect("parent")).expect("create folder");
         let name = match *module {
             "main" => "impls.main",
@@ -27,7 +27,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
         };
         std::fs::write(file, format!("module {name};\n{source}")).expect("write source");
     }
-    let entry = source_dir.join("main.aic");
+    let entry = source_dir.join("main.liy");
     (dir, entry)
 }
 
@@ -861,7 +861,7 @@ fn overlaps_count_for_the_whole_program() {
         .collect();
     assert_eq!(names.len(), 2);
     assert!(
-        names.contains(&"one.aic") && names.contains(&"two.aic"),
+        names.contains(&"one.liy") && names.contains(&"two.liy"),
         "{names:?}"
     );
 }
@@ -946,7 +946,7 @@ fn the_tools_know_the_type_parameters_of_an_impl() {
     assert!(context.contains("\"name\": \"Pair\""), "{context}");
     assert!(!context.contains("\"name\": \"T\""), "{context}");
     let docs = dir.path().join("api");
-    run(&["doc", "src/main.aic", "--output", &docs.to_string_lossy()]);
+    run(&["doc", "src/main.liy", "--output", &docs.to_string_lossy()]);
     let docs = std::fs::read_to_string(docs.join("api.json")).expect("read the documentation");
     let head = "impl[T: Shape] Stack[T] { fn Stack::top[U](self: Stack[T], u: U) -> U; }";
     assert!(docs.contains(head));

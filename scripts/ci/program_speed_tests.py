@@ -53,7 +53,7 @@ class Programs(speed.Fixture):
         report = self.assert_ends("passed", "all 2 programs are less than 20% slower")
         self.assertEqual(report["rust"]["two"], {"instructions": 800_000})
         self.assertEqual(report["tools"]["rustc"], "rustc 1")
-        self.assertEqual(report["builds"]["one"]["bytes"], (self.programs / "one.aic").stat().st_size)
+        self.assertEqual(report["builds"]["one"]["bytes"], (self.programs / "one.liy").stat().st_size)
         self.assertGreaterEqual(report["builds"]["one"]["seconds"], 0)
         _, output = self.call("--aic", self.aic)
         self.assertRegex(output, r"one .* 1\.0 million instructions \( ?\+0\.0%\), 2\.00 times the instructions of Rust, 0 kB in")
@@ -136,7 +136,7 @@ class NightlyCommand(unittest.TestCase):
         self.write("tools/clang", "#!/bin/sh\necho 'clang version 1'\n")
         self.write("tools/rustc", "#!/bin/sh\necho 'rustc 1'\n")
         for name, output in (("one", "11"), ("two", "22")):
-            self.write(f"checkout/benchmarks/speed/{name}.aic", speed.program(output))
+            self.write(f"checkout/benchmarks/speed/{name}.liy", speed.program(output))
             self.write(f"checkout/benchmarks/speed/rust/bin/{name}", speed.program(output))
         self.baselines(1_000_000)
 
@@ -175,7 +175,7 @@ class NightlyCommand(unittest.TestCase):
         code, report, output = self.run_step()
         self.assertEqual((code, report["status"], report["required"]), (0, "passed", True), output)
 
-        self.write("checkout/benchmarks/speed/two.aic", speed.program("22", "==7== I   refs:      1,200,000"))
+        self.write("checkout/benchmarks/speed/two.liy", speed.program("22", "==7== I   refs:      1,200,000"))
         code, report, output = self.run_step()
         self.assertNotEqual(code, 0, output)
         self.assertEqual(report["status"], "failed", output)
@@ -212,7 +212,7 @@ class NightlyCommand(unittest.TestCase):
         code, report, output = self.run_step()
         self.assertEqual((code, report["status"]), (0, "passed"), output)
         self.assertIn(mismatch, report["reason"])
-        self.write("checkout/benchmarks/speed/two.aic", speed.program("22", "==7== I   refs:      1,300,000"))
+        self.write("checkout/benchmarks/speed/two.liy", speed.program("22", "==7== I   refs:      1,300,000"))
         code, report, output = self.run_step()
         self.assertNotEqual(code, 0, output)
         self.assertIn(mismatch, report["reason"])

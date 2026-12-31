@@ -834,7 +834,7 @@ mod tests {
 
     fn run_file(source: &str) -> HarnessReport {
         let dir = tempdir().expect("tempdir");
-        fs::write(dir.path().join("properties.aic"), source).expect("write property tests");
+        fs::write(dir.path().join("properties.liy"), source).expect("write property tests");
         run_property_tests(dir.path(), None, 7).expect("run property tests")
     }
 
@@ -1068,7 +1068,7 @@ fn prop_sum(a: Int, b: Int) -> () {
         // The report says which values make which operation of the file fail.
         let details = failure(&report, "prop_sum");
         assert!(
-            details.contains("panic at properties.aic:10:15: "),
+            details.contains("panic at properties.liy:10:15: "),
             "{details}"
         );
         assert!(details.contains("Int addition overflows"), "{details}");
@@ -1133,7 +1133,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         );
         assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
         let details = failure(&report, "prop_next");
-        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="Liyana panic at properties.aic:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
+        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="Liyana panic at properties.liy:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
         assert!(details.ends_with(end), "{details}");
         let details = failure(&report, "prop_long");
         assert!(details.contains(&"ab".repeat(401)), "{details}");
@@ -1160,7 +1160,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         let report = run_file(source);
         let details = failure(&report, "prop_one_line");
         assert!(
-            details.contains("panic at properties.aic:2:63: assert failed"),
+            details.contains("panic at properties.liy:2:63: assert failed"),
             "{details}"
         );
     }
@@ -1185,9 +1185,9 @@ fn main() -> Int { twice(21) }
 
     #[test]
     fn only_the_backtrace_of_a_panic_is_left_out() {
-        let stderr = "Liyana panic at a.aic:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
+        let stderr = "Liyana panic at a.liy:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
         let kept =
-            "Liyana panic at a.aic:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
+            "Liyana panic at a.liy:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
         assert_eq!(without_backtrace(stderr), kept);
         assert_eq!(without_backtrace("stack backtrace: unavailable\nx"), "x");
     }
@@ -1215,7 +1215,7 @@ fn prop_default(x: Int) -> () {
     assert(flag || !flag);
 }
 "#;
-        let discovered = discover_property_tests(source, std::path::Path::new("tests.aic"));
+        let discovered = discover_property_tests(source, std::path::Path::new("tests.liy"));
         assert_eq!(discovered.len(), 2);
         assert_eq!(discovered[0].test.name, "prop_default");
         assert_eq!(discovered[0].iterations, 100);
@@ -1226,7 +1226,7 @@ fn prop_default(x: Int) -> () {
     #[test]
     fn runs_property_tests_and_reports_seed_and_counterexample() {
         let dir = tempdir().expect("tempdir");
-        let test_file = dir.path().join("properties.aic");
+        let test_file = dir.path().join("properties.liy");
         fs::write(
             &test_file,
             r#"
@@ -1272,19 +1272,19 @@ fn prop_fails(x: Int) -> () {
     fn runs_property_tests_with_package_local_imports() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"sample\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"sample\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
         fs::create_dir_all(dir.path().join("src/pg")).expect("mkdir src");
         fs::create_dir_all(dir.path().join("tests")).expect("mkdir tests");
         fs::write(
-            dir.path().join("src/pg/math.aic"),
+            dir.path().join("src/pg/math.liy"),
             "module pg.math;\npub fn add_one(x: Int) -> Int { x + 1 }\n",
         )
         .expect("write module");
         fs::write(
-            dir.path().join("tests/property_tests.aic"),
+            dir.path().join("tests/property_tests.liy"),
             r#"
 import pg.math;
 

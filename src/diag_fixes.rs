@@ -547,10 +547,10 @@ mod tests {
     #[test]
     fn import_insertions_at_one_offset_merge_without_duplicates() {
         let diagnostics = vec![
-            make_diag("E1218", "a.aic", 0, 0, Some("import std.io;\n")),
-            make_diag("E1228", "a.aic", 0, 0, Some("import std.string;\n")),
-            make_diag("E1218", "a.aic", 0, 0, Some("import std.io;\n")),
-            make_diag("E1218", "a.aic", 5, 9, Some("println_str")),
+            make_diag("E1218", "a.liy", 0, 0, Some("import std.io;\n")),
+            make_diag("E1228", "a.liy", 0, 0, Some("import std.string;\n")),
+            make_diag("E1218", "a.liy", 0, 0, Some("import std.io;\n")),
+            make_diag("E1218", "a.liy", 5, 9, Some("println_str")),
         ];
         let plan = collect_safe_fix_plan(&diagnostics);
         assert!(plan.conflicts.is_empty(), "{:#?}", plan.conflicts);
@@ -561,8 +561,8 @@ mod tests {
         );
         // A non-import insertion at the same offset still conflicts.
         let diagnostics = vec![
-            make_diag("E1218", "a.aic", 0, 0, Some("import std.io;\n")),
-            make_diag("E1062", "a.aic", 0, 0, Some(";")),
+            make_diag("E1218", "a.liy", 0, 0, Some("import std.io;\n")),
+            make_diag("E1062", "a.liy", 0, 0, Some(";")),
         ];
         assert_eq!(collect_safe_fix_plan(&diagnostics).conflicts.len(), 1);
     }
@@ -570,10 +570,10 @@ mod tests {
     #[test]
     fn plan_is_deterministic_and_filters_to_safe_codes() {
         let diagnostics = vec![
-            make_diag("E2003", "a.aic", 1, 1, Some(";")),
-            make_diag("E1033", "b.aic", 4, 4, Some(";")),
-            make_diag("E1062", "a.aic", 2, 2, Some(";")),
-            make_diag("E1041", "a.aic", 0, 1, Some("0")),
+            make_diag("E2003", "a.liy", 1, 1, Some(";")),
+            make_diag("E1033", "b.liy", 4, 4, Some(";")),
+            make_diag("E1062", "a.liy", 2, 2, Some(";")),
+            make_diag("E1041", "a.liy", 0, 1, Some("0")),
         ];
 
         let first = collect_safe_fix_plan(&diagnostics);
@@ -581,16 +581,16 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.applied_edits.len(), 3);
         assert!(first.conflicts.is_empty());
-        assert_eq!(first.applied_edits[0].file, "a.aic");
-        assert_eq!(first.applied_edits[1].file, "a.aic");
-        assert_eq!(first.applied_edits[2].file, "b.aic");
+        assert_eq!(first.applied_edits[0].file, "a.liy");
+        assert_eq!(first.applied_edits[1].file, "a.liy");
+        assert_eq!(first.applied_edits[2].file, "b.liy");
     }
 
     #[test]
     fn conflict_detection_is_actionable() {
         let diagnostics = vec![
-            make_diag("E1033", "conflict.aic", 10, 12, Some("aa")),
-            make_diag("E1062", "conflict.aic", 11, 13, Some("bb")),
+            make_diag("E1033", "conflict.liy", 10, 12, Some("aa")),
+            make_diag("E1062", "conflict.liy", 11, 13, Some("bb")),
         ];
 
         let plan = collect_safe_fix_plan(&diagnostics);
@@ -602,8 +602,8 @@ mod tests {
     #[test]
     fn unused_warning_fix_codes_are_treated_as_safe() {
         let diagnostics = vec![
-            make_diag("E6004", "main.aic", 0, 12, Some("")),
-            make_diag("E6006", "main.aic", 22, 29, Some("_unused")),
+            make_diag("E6004", "main.liy", 0, 12, Some("")),
+            make_diag("E6006", "main.liy", 22, 29, Some("_unused")),
         ];
 
         let plan = collect_safe_fix_plan(&diagnostics);
@@ -614,8 +614,8 @@ mod tests {
     #[test]
     fn duplicate_effect_fixes_are_coalesced() {
         let diagnostics = vec![
-            make_diag("E2001", "main.aic", 30, 30, Some(" effects { io }")),
-            make_diag("E2005", "main.aic", 30, 30, Some(" effects { io }")),
+            make_diag("E2001", "main.liy", 30, 30, Some(" effects { io }")),
+            make_diag("E2005", "main.liy", 30, 30, Some(" effects { io }")),
         ];
 
         let plan = collect_safe_fix_plan(&diagnostics);
@@ -626,8 +626,8 @@ mod tests {
     #[test]
     fn effect_and_capability_insertions_are_merged_for_one_pass_fix() {
         let diagnostics = vec![
-            make_diag("E2001", "main.aic", 30, 30, Some(" effects { io }")),
-            make_diag("E2009", "main.aic", 30, 30, Some(" capabilities { io }")),
+            make_diag("E2001", "main.liy", 30, 30, Some(" effects { io }")),
+            make_diag("E2009", "main.liy", 30, 30, Some(" capabilities { io }")),
         ];
 
         let plan = collect_safe_fix_plan(&diagnostics);
@@ -646,14 +646,14 @@ mod tests {
     fn text_edit_application_is_stable() {
         let edits = vec![
             FixEdit {
-                file: "x.aic".to_string(),
+                file: "x.liy".to_string(),
                 start: 3,
                 end: 3,
                 replacement: "!".to_string(),
                 message: "append".to_string(),
             },
             FixEdit {
-                file: "x.aic".to_string(),
+                file: "x.liy".to_string(),
                 start: 1,
                 end: 2,
                 replacement: "Z".to_string(),
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn apply_mode_writes_when_non_conflicting() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         let source = "module m.main;\nfn main() -> Int {\n    let x = 1\n    x\n}\n";
         std::fs::write(&file, source).expect("write source");
 
@@ -705,16 +705,16 @@ mod tests {
     #[test]
     fn dry_run_counts_applied_and_skipped_diagnostics() {
         let diagnostics = vec![
-            make_diag("E1033", "main.aic", 10, 10, Some(";")),
+            make_diag("E1033", "main.liy", 10, 10, Some(";")),
             // An error without a fix, one whose code is not safe to apply,
             // and a note (never counted).
-            crate::diagnostics::Diagnostic::error("E1214", "no fix", "main.aic", Span::new(20, 25)),
-            make_diag("E2100", "main.aic", 30, 30, Some("x")),
+            crate::diagnostics::Diagnostic::error("E1214", "no fix", "main.liy", Span::new(20, 25)),
+            make_diag("E2100", "main.liy", 30, 30, Some("x")),
             {
                 let mut note = crate::diagnostics::Diagnostic::warning(
                     "E4003",
                     "residual",
-                    "main.aic",
+                    "main.liy",
                     Span::new(1, 2),
                 );
                 note.severity = crate::diagnostics::Severity::Note;
@@ -735,7 +735,7 @@ mod tests {
             vec![("E1214", SKIP_NO_FIX), ("E2100", SKIP_UNSAFE_FIX)]
         );
         assert_eq!(response.skipped[0].start, Some(20));
-        assert_eq!(response.skipped[0].file.as_deref(), Some("main.aic"));
+        assert_eq!(response.skipped[0].file.as_deref(), Some("main.liy"));
     }
 
     #[test]
@@ -743,7 +743,7 @@ mod tests {
         let diagnostics = vec![crate::diagnostics::Diagnostic::error(
             "E1214",
             "no fix",
-            "main.aic",
+            "main.liy",
             Span::new(3, 4),
         )];
         let response = apply_safe_fixes(&diagnostics, true).expect("dry run");
@@ -756,7 +756,7 @@ mod tests {
         let rangeless = vec![crate::diagnostics::Diagnostic::error(
             "E1247",
             "missing arm",
-            "main.aic",
+            "main.liy",
             Span::new(3, 4),
         )
         .with_fix(SuggestedFix {
@@ -780,7 +780,7 @@ mod tests {
         let warnings = vec![crate::diagnostics::Diagnostic::warning(
             "E6001",
             "deprecated",
-            "main.aic",
+            "main.liy",
             Span::new(0, 1),
         )];
         let response = apply_safe_fixes(&warnings, true).expect("dry run");
@@ -792,9 +792,9 @@ mod tests {
     #[test]
     fn conflict_stops_the_run_and_marks_every_diagnostic_skipped() {
         let diagnostics = vec![
-            make_diag("E1033", "main.aic", 10, 14, Some("a")),
-            make_diag("E1034", "main.aic", 12, 16, Some("b")),
-            make_diag("E1041", "main.aic", 40, 40, Some(";")),
+            make_diag("E1033", "main.liy", 10, 14, Some("a")),
+            make_diag("E1034", "main.liy", 12, 16, Some("b")),
+            make_diag("E1041", "main.liy", 40, 40, Some(";")),
         ];
         let response = apply_safe_fixes(&diagnostics, true).expect("dry run");
         assert!(!response.ok);

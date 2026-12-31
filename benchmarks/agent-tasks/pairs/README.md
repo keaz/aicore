@@ -134,7 +134,7 @@ python3 scripts/ci/agent-pairs.py report OLD NEW
 | `pair.toml` | The title and the kind. For each language: why the start is not right (`start`), the names and types for the agent (`signatures`), forbidden words (`rules`), and error codes of the hidden check that mean a broken rule (`broken_by`). `may_change` names tests that the task changes, and `new_tests` tests that it asks for. With `has_old_bug`, the tests of an answer have to fail with the code of the start. `cost_note` is for the readers of the cost |
 | `output.txt`, `check.txt` | What the program and the hidden check print, in both languages |
 | `aic/start/`, `rust/start/` | The projects |
-| `aic/check.aic`, `rust/check.rs` | The hidden checks |
+| `aic/check.liy`, `rust/check.rs` | The hidden checks |
 | `aic/answers.toml`, `rust/answers.toml` | The reference solution, planted defects with the reason that the judge has to give, and the change of the other person (`[[event]]`) |
 | `aic/another/`, `rust/another/` | The changed files of a second right answer |
 

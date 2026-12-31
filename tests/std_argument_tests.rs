@@ -132,7 +132,7 @@ fn with_limits(text: &str) -> String {
 /// Runs a program and returns its output.
 fn run(source: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write program");
     let output = Command::new(support::liyana())
         .arg("run")
@@ -180,7 +180,7 @@ fn check_finds_a_call_that_a_function_of_std_cannot_do() {
     let calls: Vec<_> = WRONG_CALLS.iter().map(|it| plain(it.1)).collect();
     let source = program(&calls, "$MOST", "");
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, &source).expect("write program");
     let front = run_frontend(&file).expect("frontend");
     let found = front.diagnostics.iter().filter(|it| it.is_error());

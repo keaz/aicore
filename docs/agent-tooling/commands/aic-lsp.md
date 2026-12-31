@@ -147,6 +147,6 @@ Use `liyana lsp` for interactive editing state, but treat one-shot CLI commands 
 liyana lsp
 
 # deterministic confirmation before commit/apply
-liyana fmt src/main.aic --check
-liyana check src/main.aic --json
+liyana fmt src/main.liy --check
+liyana check src/main.liy --json
 ```

@@ -36,10 +36,10 @@ Triage failures quickly with machine-readable diagnostics and deterministic reme
 ## Docs Test
 
 <!-- docs-test:start -->
-! liyana check examples/e7/diag_errors.aic --json
+! liyana check examples/e7/diag_errors.liy --json
 liyana explain E2001 --json
-! liyana suggest-effects examples/e7/suggest_effects_demo.aic
-liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
+! liyana suggest-effects examples/e7/suggest_effects_demo.liy
+liyana diag apply-fixes examples/e7/suggest_effects_demo.liy --dry-run --json
 liyana contract --json
-! liyana test examples/test/replay_failure.aic --seed 777 --json
+! liyana test examples/test/replay_failure.liy --seed 777 --json
 <!-- docs-test:end -->

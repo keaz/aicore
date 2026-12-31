@@ -406,10 +406,10 @@ fn project(source: &str) -> TempDir {
     let project = tempdir().expect("tempdir");
     write(
         project.path(),
-        "aic.toml",
-        "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n",
     );
-    write(project.path(), "src/main.aic", source);
+    write(project.path(), "src/main.liy", source);
     project
 }
 
@@ -503,7 +503,7 @@ fn failing(code: &str, content: &str) -> Vec<String> {
         runs.collect::<String>()
     );
     let folder = tempdir().expect("tempdir");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, source.replace("#[should_panic]\n", "")).expect("write program");
     let front = run_frontend(&file).expect("front end");
     assert!(
@@ -536,7 +536,7 @@ fn the_tests_fail_when_somebody_breaks_the_program() {
     let responses = responses.collect::<Vec<_>>();
     let contents = responses.iter().map(|response| {
         assert_eq!(only_artifact(response).kind, "module-tests");
-        assert_eq!(only_artifact(response).path_hint, "src/main.aic");
+        assert_eq!(only_artifact(response).path_hint, "src/main.liy");
         only_artifact(response).content.as_str()
     });
     let contents = contents.collect::<Vec<_>>();
@@ -626,7 +626,7 @@ fn failing_files(project: &Path) -> Vec<String> {
 #[test]
 fn each_strategy_writes_files_that_fail_when_somebody_breaks_the_program() {
     let project = project("import std.io;\nfn main() -> Int { 0 }\n");
-    write(project.path(), "src/signals.aic", SIGNALS);
+    write(project.path(), "src/signals.liy", SIGNALS);
     for (strategy, target) in [
         (TestgenStrategy::Boundary, "function emit"),
         (TestgenStrategy::ExhaustiveMatch, "function wait"),
@@ -642,7 +642,7 @@ fn each_strategy_writes_files_that_fail_when_somebody_breaks_the_program() {
             assert_eq!(artifact.written_path.as_ref(), Some(&artifact.path_hint));
             assert!(content.contains("import shop.signals;"), "{content}");
             assert!(!content.contains("assert(true)"), "{content}");
-            let formatted = format_source(content, "test.aic").expect("format");
+            let formatted = format_source(content, "test.liy").expect("format");
             assert_eq!(&formatted, content);
         }
     }
@@ -661,7 +661,7 @@ fn each_strategy_writes_files_that_fail_when_somebody_breaks_the_program() {
         assert!(source.contains(old), "{old}");
         source = source.replace(old, new);
     }
-    write(project.path(), "src/signals.aic", &source);
+    write(project.path(), "src/signals.liy", &source);
     assert_eq!(
         failing_files(project.path()),
         [
@@ -678,7 +678,7 @@ fn each_strategy_writes_files_that_fail_when_somebody_breaks_the_program() {
         .replace("Red => 30", "Red | Off => 30")
         .replace("effects { io } capabilities { io } ", "")
         .replace("    print_int(n);\n", "");
-    write(project.path(), "src/signals.aic", &source);
+    write(project.path(), "src/signals.liy", &source);
     assert_eq!(
         failing_files(project.path()),
         ["effect_emit_missing_effect", "exhaustive_light"]
@@ -705,7 +705,7 @@ pub trait Take[T] {
 }
 ";
     let shop = project(main);
-    write(shop.path(), "src/names.aic", names);
+    write(shop.path(), "src/names.liy", names);
     let wrong = error(
         shop.path(),
         TestgenStrategy::Boundary,
@@ -735,12 +735,12 @@ pub trait Take[T] {
     ] {
         assert!(content.contains(text), "{text}: {content}");
     }
-    write(shop.path(), "src/main.aic", &format!("{main}\n{content}"));
+    write(shop.path(), "src/main.liy", &format!("{main}\n{content}"));
     assert_eq!(failing_files(shop.path()), Vec::<String>::new());
     let changed = main.replace("self.sum + by", "self.sum - by");
     write(
         shop.path(),
-        "src/main.aic",
+        "src/main.liy",
         &format!("{changed}\n{content}"),
     );
     assert_eq!(failing_files(shop.path()), ["main"]);
@@ -779,7 +779,7 @@ fn hidden(n: Int) -> Int requires n > 100000 ensures result == n - 1 { n - 1 }
 fn a_property_calls_the_function_with_random_accepted_arguments() {
     use TestgenStrategy::Property;
     let shop = project("import std.vec;\nfn main() -> Int { 0 }\n");
-    write(shop.path(), "src/prices.aic", PRICES);
+    write(shop.path(), "src/prices.liy", PRICES);
     let here = Some(Path::new("."));
     for (name, types) in [
         (
@@ -803,18 +803,18 @@ type TestedLetterIsOn = Bool where !self;\n",
         assert!(content.contains(types), "{types}: {content}");
         assert!(content.contains("#[property]\nfn test_"), "{content}");
         assert_eq!(response.notes, Vec::<String>::new());
-        let formatted = format_source(content, "test.aic").expect("format");
+        let formatted = format_source(content, "test.liy").expect("format");
         assert_eq!(&formatted, content);
     }
     let response = generated(shop.path(), Property, "function hidden");
     let artifact = only_artifact(&response);
     assert_eq!(artifact.kind, "module-tests");
-    assert_eq!(artifact.path_hint, "src/prices.aic");
+    assert_eq!(artifact.path_hint, "src/prices.liy");
     let with_tests = |source: &str| {
         let source = source.replacen('\n', "\nimport std.testing;\n", 1);
         write(
             shop.path(),
-            "src/prices.aic",
+            "src/prices.liy",
             &format!("{source}\n{}", artifact.content),
         );
     };
@@ -1198,7 +1198,7 @@ fn main() -> Int { low(2, 1) - 1 }
     let content = &only_artifact(&first).content;
     write(
         project.path(),
-        "src/main.aic",
+        "src/main.liy",
         &format!("{source}\n{content}"),
     );
     let again = generated(project.path(), TestgenStrategy::Boundary, "function low");
@@ -1285,7 +1285,7 @@ fn main() -> Int { 0 }
 
     write(
         project.path(),
-        "src/main.aic",
+        "src/main.liy",
         "fn wrong(n: Int) -> Int requires n > 0 { true }\nfn main() -> Int { 0 }\n",
     );
     let error = |name| error(project.path(), Boundary, name, None);
@@ -1295,11 +1295,11 @@ fn main() -> Int { 0 }
 
     write(
         project.path(),
-        "src/main.aic",
+        "src/main.liy",
         "fn wrong(n: Int) -> Int { n \n",
     );
     let wrong = error("function wrong");
-    assert!(wrong.contains("main.aic has errors"), "{wrong}");
+    assert!(wrong.contains("main.liy has errors"), "{wrong}");
 }
 
 #[test]

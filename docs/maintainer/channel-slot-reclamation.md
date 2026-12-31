@@ -115,4 +115,4 @@ Execution tests in `tests/execution_tests.rs`:
 - `exec_channel_blocked_receiver_releases_slot_after_close`: 150 rounds of a task
   blocked in `recv_timeout` woken by `close_sender`.
 
-Example: `examples/io/channel_slot_reuse.aic` (prints `42`).
+Example: `examples/io/channel_slot_reuse.liy` (prints `42`).

@@ -339,7 +339,7 @@ mod tests {
     use crate::{contracts::lower_runtime_asserts, ir, ir_builder::build, parser::parse};
 
     fn function(src: &str, name: &str) -> ir::Function {
-        let (program, diags) = parse(src, "test.aic");
+        let (program, diags) = parse(src, "test.liy");
         assert!(diags.is_empty(), "{diags:#?}");
         let program = lower_runtime_asserts(&build(&program.expect("program")));
         program
@@ -358,7 +358,7 @@ mod tests {
     }
 
     fn unlowered_function(src: &str, name: &str) -> ir::Function {
-        let (program, diags) = parse(src, "test.aic");
+        let (program, diags) = parse(src, "test.liy");
         assert!(diags.is_empty(), "{diags:#?}");
         build(&program.expect("program"))
             .items

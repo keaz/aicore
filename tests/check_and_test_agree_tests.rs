@@ -145,11 +145,11 @@ fn check_and_test_report_the_same_errors() {
             let folder = tempdir().expect("tempdir");
             let folder = folder.path();
             let source = format!("{import}{}", case.source);
-            fs::write(folder.join("t.aic"), &source).expect("write the tests");
+            fs::write(folder.join("t.liy"), &source).expect("write the tests");
             let checks = "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n";
-            fs::write(folder.join("checks.aic"), checks).expect("write the module");
+            fs::write(folder.join("checks.liy"), checks).expect("write the module");
 
-            let (text, codes) = check(folder, "t.aic");
+            let (text, codes) = check(folder, "t.liy");
             if codes != expected {
                 wrong.push(format!("{source}{text}"));
             }
@@ -182,16 +182,16 @@ fn a_function_that_is_no_test_gets_the_import() {
         let source = format!(
             "module m;\n\nfn f(x: Int) -> () effects {{ panic }} {{\n    assert_eq(x, 1);\n    assert(x == 1);\n}}\n\n{test}\nfn main() -> Int effects {{ panic }} {{\n    f(1);\n    0\n}}\n"
         );
-        fs::write(folder.join("m.aic"), source).expect("write the program");
-        let (text, codes) = check(folder, "m.aic");
+        fs::write(folder.join("m.liy"), source).expect("write the program");
+        let (text, codes) = check(folder, "m.liy");
         assert_eq!(codes, ["E1218", "E1218"], "{text}");
         let help = "add `import std.testing;`";
         assert_eq!(text.matches(help).count(), 2, "{text}");
-        let fixed = aic(folder, &["diag", "apply-fixes", "m.aic"]);
+        let fixed = aic(folder, &["diag", "apply-fixes", "m.liy"]);
         assert!(fixed.status.success(), "{fixed:?}");
-        let (text, codes) = check(folder, "m.aic");
+        let (text, codes) = check(folder, "m.liy");
         assert_eq!(codes, [""; 0], "{text}");
-        let fixed = fs::read_to_string(folder.join("m.aic")).expect("read the program");
+        let fixed = fs::read_to_string(folder.join("m.liy")).expect("read the program");
         assert_eq!(fixed.matches("import std.testing;").count(), 1, "{fixed}");
         assert!(test_cases_pass(folder, usize::from(!test.is_empty())));
     }
@@ -216,10 +216,10 @@ import util;
 #[test] fn d_calls_c() { c_calls(); }
 #[test] fn d_passes() { assert_eq(two(), 2); }
 ";
-    fs::write(folder.join("m.aic"), source).expect("write the tests");
+    fs::write(folder.join("m.liy"), source).expect("write the tests");
     // The tests of the module fail in its own file.
     let util = "module util;\npub fn two() -> Int { 2 }\n#[test] fn e_other() { assert(3); }\n";
-    fs::write(folder.join("util.aic"), util).expect("write the module");
+    fs::write(folder.join("util.liy"), util).expect("write the module");
     let output = aic(folder, &["test", ".", "--json"]);
     let report: Value = serde_json::from_slice(&output.stdout).expect("a report");
     let cases = report["cases"].as_array().expect("cases").iter();
@@ -237,12 +237,12 @@ import util;
         })
         .collect();
     let expected: [(&str, &[&str]); 6] = [
-        ("a_syntax", &["/m.aic:4:29", "/m.aic:4:30", "/m.aic:4:32"]),
-        ("b_type", &["/m.aic:4:60"]),
-        ("c_calls", &["/m.aic:4:60"]),
-        ("d_calls_c", &["/m.aic:4:60"]),
+        ("a_syntax", &["/m.liy:4:29", "/m.liy:4:30", "/m.liy:4:32"]),
+        ("b_type", &["/m.liy:4:60"]),
+        ("c_calls", &["/m.liy:4:60"]),
+        ("d_calls_c", &["/m.liy:4:60"]),
         ("d_passes", &[]),
-        ("e_other", &["/util.aic:3:31"]),
+        ("e_other", &["/util.liy:3:31"]),
     ];
     let expected = expected.map(|(name, places)| {
         (
@@ -257,12 +257,12 @@ import util;
 fn one_run_of_the_fixes_makes_the_example_right() {
     let folder = tempdir().expect("tempdir");
     let folder = folder.path();
-    let example = "examples/agent/fixable_test_helper.aic";
+    let example = "examples/agent/fixable_test_helper.liy";
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join(example);
-    fs::copy(example, folder.join("m.aic")).expect("copy the example");
-    assert_eq!(check(folder, "m.aic").1, ["E1218"]);
-    let fixed = aic(folder, &["diag", "apply-fixes", "m.aic"]);
+    fs::copy(example, folder.join("m.liy")).expect("copy the example");
+    assert_eq!(check(folder, "m.liy").1, ["E1218"]);
+    let fixed = aic(folder, &["diag", "apply-fixes", "m.liy"]);
     assert!(fixed.status.success(), "{fixed:?}");
-    assert_eq!(check(folder, "m.aic").1, [""; 0]);
+    assert_eq!(check(folder, "m.liy").1, [""; 0]);
     assert!(test_cases_pass(folder, 1));
 }

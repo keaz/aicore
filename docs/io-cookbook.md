@@ -22,7 +22,7 @@ fn read_name() -> String effects { io } capabilities { io } {
 }
 ```
 
-Reference: `examples/io/interactive_greeter.aic`.
+Reference: `examples/io/interactive_greeter.liy`.
 
 ## 2. File Processing With Handle APIs
 
@@ -42,8 +42,8 @@ fn process() -> Int effects { fs } capabilities { fs } {
 
 References:
 
-- `examples/io/file_processor.aic`
-- `examples/io/line_reader.aic`
+- `examples/io/file_processor.liy`
+- `examples/io/line_reader.liy`
 
 ## 2b. Buffered Copy With `stream_copy`
 
@@ -64,7 +64,7 @@ fn relay(reader: Reader, writer: Writer) -> Int effects { io } capabilities { io
 }
 ```
 
-Reference: `examples/io/stream_copy.aic`.
+Reference: `examples/io/stream_copy.liy`.
 
 ## 3. Tee-Style Logging (stdout + stderr + file)
 
@@ -84,7 +84,7 @@ fn log_once(path: String) -> Int effects { io, fs } capabilities { io, fs } {
 }
 ```
 
-Reference: `examples/io/log_tee.aic`.
+Reference: `examples/io/log_tee.liy`.
 
 ## 4. Environment-Driven Config
 
@@ -102,7 +102,7 @@ fn config_token() -> String effects { env } capabilities { env } {
 }
 ```
 
-Reference: `examples/io/env_config.aic`.
+Reference: `examples/io/env_config.liy`.
 
 ## 5. Subprocess Pipelines
 
@@ -119,7 +119,7 @@ fn largest_lines(file: String) -> Result[ProcResult, ProcError] effects { proc, 
 
 `run`, `run_with` and `pipe_chain` give a text to the shell. Never put text from outside into it. See [Programs and the Shell](io-process-env-path.md#programs-and-the-shell).
 
-Reference: `examples/io/run_program.aic`, `examples/io/subprocess_pipeline.aic`.
+Reference: `examples/io/run_program.liy`, `examples/io/subprocess_pipeline.liy`.
 
 ## 6. Retry + Timeout
 
@@ -154,9 +154,9 @@ fn frame() -> Result[ByteBuffer, BufferError] {
 }
 ```
 
-Reference: `examples/data/binary_protocol.aic`.
+Reference: `examples/data/binary_protocol.liy`.
 
-`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`: an `Int` value does not narrow into a fixed-width parameter (`E1214`). A plain literal needs no suffix: `0` and `1` take the `Int32` and `UInt8` types that `buf_write_i32_be` and `buf_write_u8` declare, and a literal out of that range is rejected by `liyana check` (`E1204`). Reference: `examples/data/buffer_untyped_literals.aic`.
+`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`: an `Int` value does not narrow into a fixed-width parameter (`E1214`). A plain literal needs no suffix: `0` and `1` take the `Int32` and `UInt8` types that `buf_write_i32_be` and `buf_write_u8` declare, and a literal out of that range is rejected by `liyana check` (`E1204`). Reference: `examples/data/buffer_untyped_literals.liy`.
 
 Use `buf_close` when a frame buffer is no longer needed in long-lived workers to release memory eagerly.
 
@@ -180,7 +180,7 @@ fn scram_seed(password: String) -> Bytes {
 }
 ```
 
-Reference: `examples/crypto/pg_scram_auth.aic`.
+Reference: `examples/crypto/pg_scram_auth.liy`.
 
 ## 9. Platform Caveat Patterns
 
@@ -246,7 +246,7 @@ fn serve(listener: TcpListener) -> ()
 }
 ```
 
-Reference: `examples/core/catch_panic.aic` and `examples/io/sockets_close_themselves.aic`.
+Reference: `examples/core/catch_panic.liy` and `examples/io/sockets_close_themselves.liy`.
 
 ## 11. TLS Client Handshake + Typed Fallback
 
@@ -277,7 +277,7 @@ fn tls_probe(addr: String, host: String) -> Int effects { net } capabilities { n
 }
 ```
 
-Reference: `examples/io/tls_connect.aic`.
+Reference: `examples/io/tls_connect.liy`.
 Policy: `docs/security-ops/tls-policy.v1.json`.
 
 ## 12. One Error Type for Several Modules
@@ -304,7 +304,7 @@ fn first_byte(frame: ByteBuffer) -> Result[UInt8, FlowError] {
 }
 ```
 
-Reference: `examples/io/postgres_tls_scram_reference.aic`.
+Reference: `examples/io/postgres_tls_scram_reference.liy`.
 
 ## 13. Postgres TLS/SCRAM Canonical Replay
 
@@ -318,5 +318,5 @@ What this flow covers:
 - a second try after an error that can go away, and a time limit (`std.time`)
 - one error type for all steps, also for a pool without a free connection
 
-Reference example: `examples/io/postgres_tls_scram_reference.aic`.
+Reference example: `examples/io/postgres_tls_scram_reference.liy`.
 Replay artifact: `docs/security-ops/postgres-tls-scram-replay.v1.json`.

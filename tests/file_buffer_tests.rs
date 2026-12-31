@@ -19,7 +19,7 @@ const BUFFER: usize = 8192;
 const MANIFEST: &str = r#"[package]
 name = "buffers"
 version = "0.1.0"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [native]
 libs = ["room"]
@@ -256,8 +256,8 @@ fn program() -> &'static Path {
             for folder in ["src", "native"] {
                 fs::create_dir(dir.path().join(folder)).expect("make a folder");
             }
-            fs::write(dir.path().join("aic.toml"), MANIFEST).expect("write the manifest");
-            fs::write(dir.path().join("src/main.aic"), PROGRAM).expect("write the program");
+            fs::write(dir.path().join("liyana.toml"), MANIFEST).expect("write the manifest");
+            fs::write(dir.path().join("src/main.liy"), PROGRAM).expect("write the program");
             fs::write(dir.path().join("native/room.c"), MAKE_ROOM).expect("write the C code");
             for tool in ["clang -c room.c -o room.o", "ar rcs libroom.a room.o"] {
                 let mut words = tool.split(' ');
@@ -269,7 +269,7 @@ fn program() -> &'static Path {
                 assert!(made.expect("run the tool").success(), "{tool}");
             }
             let out = Command::new(support::liyana())
-                .args(["build", "src/main.aic", "-o", "program"])
+                .args(["build", "src/main.liy", "-o", "program"])
                 .current_dir(dir.path())
                 .output()
                 .expect("run aic");
@@ -415,7 +415,7 @@ fn the_reports_about_memory_do_not_lose_the_rest() {
         let (dir, path) = file();
         let report = dir.path().join("report.json");
         let mut command = Command::new(support::liyana());
-        command.args(["run", "src/main.aic", option]);
+        command.args(["run", "src/main.liy", option]);
         if option == "--count-memory" {
             command.arg("--count-memory-output").arg(&report);
         }

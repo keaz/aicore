@@ -358,17 +358,17 @@ pub static REMOVED_ITEMS: &[(&str, &[&str], &str)] = &[
     (
         "std.net",
         &["tcp_stream_frame_len_be_u32", "tcp_stream_frame_len_be", "tcp_stream_recv_framed_payload_u32", "tcp_stream_recv_framed_payload", "tcp_stream_recv_framed_deadline_u32", "tcp_stream_recv_framed_u32", "tcp_stream_recv_framed_deadline", "tcp_stream_recv_framed", "FrameLengthU32"],
-        "read the length with `tcp_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+        "read the length with `tcp_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
     ),
     (
         "std.tls",
         &["tls_frame_len_be_u32", "tls_frame_len_be", "tls_recv_framed_payload_u32", "tls_recv_framed_payload", "tls_recv_framed_deadline", "tls_recv_framed_deadline_u32", "tls_recv_framed", "tls_recv_framed_u32", "TlsFrameLengthU32"],
-        "read the length with `tls_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+        "read the length with `tls_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
     ),
     (
         "std.tls",
         &["byte_stream_recv_framed_deadline", "byte_stream_recv_framed_deadline_u32", "byte_stream_recv_framed", "byte_stream_recv_framed_u32"],
-        "read the length with `byte_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+        "read the length with `byte_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
     ),
 ];
 
@@ -1293,7 +1293,7 @@ mod tests {
     fn collects_snapshot_from_std_dir() {
         let dir = tempdir().expect("tempdir");
         std::fs::write(
-            dir.path().join("time.aic"),
+            dir.path().join("time.liy"),
             r#"module std.time;
 fn now_ms() -> Int effects { time } { 0 }
 const LIMIT: Int = 3;

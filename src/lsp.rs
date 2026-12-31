@@ -5792,9 +5792,9 @@ mod tests {
     #[test]
     fn an_address_has_the_letters_of_the_path() {
         for (path, uri) in [
-            ("/a/b.aic", "file:///a/b.aic"),
-            ("/my files/ü.aic", "file:///my%20files/%C3%BC.aic"),
-            ("/100%/%20#?.aic", "file:///100%25/%2520%23%3F.aic"),
+            ("/a/b.liy", "file:///a/b.liy"),
+            ("/my files/ü.liy", "file:///my%20files/%C3%BC.liy"),
+            ("/100%/%20#?.liy", "file:///100%25/%2520%23%3F.liy"),
         ] {
             assert_eq!(path_to_uri(Path::new(path)), uri);
             assert_eq!(uri_to_path(uri), Some(PathBuf::from(path)));
@@ -5877,8 +5877,8 @@ mod tests {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let net_path = src_dir.join("net.aic");
+        let main_path = src_dir.join("main.liy");
+        let net_path = src_dir.join("net.liy");
 
         let main_source = r#"module sample.main;
 import std.io;
@@ -5949,8 +5949,8 @@ fn tcp_connect() -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let net_path = src_dir.join("net.aic");
+        let main_path = src_dir.join("main.liy");
+        let net_path = src_dir.join("net.liy");
 
         let main_source = r#"module sample.main;
 import std.io;
@@ -6016,7 +6016,7 @@ fn tcp_connect() -> Int {
         let workspace = temp_workspace("hover_completion_docs");
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
-        let main_path = src_dir.join("main.aic");
+        let main_path = src_dir.join("main.liy");
         let main_source = r#"module sample.docs;
 
 /// Connect to a TCP server at the given address.
@@ -6229,8 +6229,8 @@ fn main() -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let worker_path = src_dir.join("worker.aic");
+        let main_path = src_dir.join("main.liy");
+        let worker_path = src_dir.join("worker.liy");
         let main_source = r#"module sample.main;
 import std.io;
 
@@ -6341,9 +6341,9 @@ fn worker_task() -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let runner_path = src_dir.join("runner.aic");
-        let math_path = src_dir.join("math.aic");
+        let main_path = src_dir.join("main.liy");
+        let runner_path = src_dir.join("runner.liy");
+        let math_path = src_dir.join("math.liy");
 
         let main_source = r#"module sample.main;
 import std.io;
@@ -6528,7 +6528,7 @@ fn classify(x: Int) -> Int {
     }
 }
 "#;
-        let uri = "file:///folding_demo.aic".to_string();
+        let uri = "file:///folding_demo.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
 
@@ -6589,7 +6589,7 @@ fn compute(x: Int) -> Int {
     value
 }
 "#;
-        let uri = "file:///selection_demo.aic".to_string();
+        let uri = "file:///selection_demo.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
 
@@ -6661,7 +6661,7 @@ fn compute(x: Int) -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
+        let main_path = src_dir.join("main.liy");
         let source = r#"module sample.attrs;
 
 #[derive(
@@ -6838,7 +6838,7 @@ fn test_payload_panics() -> () {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
+        let main_path = src_dir.join("main.liy");
         let main_source = r#"module sample.inlay;
 import std.io;
 
@@ -6958,7 +6958,7 @@ fn main() -> Int effects { io } {
 
     /// The answer of a server that has only the file `source` open.
     fn answer(source: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
-        let uri = "file:///one_file.aic".to_string();
+        let uri = "file:///one_file.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
         let mut params = params;
@@ -7048,7 +7048,7 @@ fn main() -> Int effects { io, time } {
                 .map(|diag| format!("{} {}", diag.code, diag.message))
                 .collect::<Vec<_>>()
         );
-        let uri = "file:///semantic_tokens_demo.aic".to_string();
+        let uri = "file:///semantic_tokens_demo.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
 

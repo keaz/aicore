@@ -11,7 +11,7 @@ use super::support;
 
 pub fn program(text: &str) -> TempDir {
     let folder = tempdir().expect("a folder");
-    fs::write(folder.path().join("main.aic"), text).expect("write the program");
+    fs::write(folder.path().join("main.liy"), text).expect("write the program");
     folder
 }
 
@@ -35,7 +35,7 @@ pub fn stdout(out: &Output) -> String {
 
 /// The functions of the program with their places.
 pub fn functions(folder: &TempDir) -> Vec<(String, Vec<Value>)> {
-    let args = ["check", "main.aic", "--show-checks=all", "--json"];
+    let args = ["check", "main.liy", "--show-checks=all", "--json"];
     let out = aic(folder, &args, None);
     let report: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
     let functions = report["programs"][0]["functions"].as_array();
@@ -79,7 +79,7 @@ pub fn assert_answers(text: &str) {
 pub fn assert_right_in_a_run(text: &str) -> String {
     let folder = program(text);
     let [normal, checked] = [None, Some("1")].map(|mode| {
-        let out = aic(&folder, &["run", "main.aic"], mode);
+        let out = aic(&folder, &["run", "main.liy"], mode);
         let errors = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{mode:?}: {errors}");
         stdout(&out)

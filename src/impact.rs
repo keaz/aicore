@@ -141,7 +141,7 @@ pub fn analyze(
 
 /// Functions by the name that the report shows: `app.math.area`,
 /// `app.shapes.Sq::area`, `main` in the input without a `module` line, and
-/// `tests/math_test.aic::doubles` in another file without one.
+/// `tests/math_test.liy::doubles` in another file without one.
 #[derive(Default)]
 pub(crate) struct Graph {
     functions: BTreeMap<String, FunctionNode>,

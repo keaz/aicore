@@ -159,16 +159,16 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         fs::create_dir(root.join("src")).unwrap();
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
         )
         .unwrap();
-        let main = root.join("src/main.aic");
-        let lib = root.join("src/lib.aic");
+        let main = root.join("src/main.liy");
+        let lib = root.join("src/lib.liy");
         fs::write(&main, MAIN).unwrap();
         fs::write(&lib, LIB).unwrap();
         fs::write(
-            root.join("src/helper.aic"),
+            root.join("src/helper.liy"),
             "module app.helper;\npub fn wrap(n: Int) -> Int { n }\n",
         )
         .unwrap();

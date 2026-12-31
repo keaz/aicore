@@ -9,15 +9,15 @@ use tempfile::tempdir;
 
 mod support;
 
-const WORKLOAD: &str = include_str!("../benchmarks/memory/streams/copy.aic");
+const WORKLOAD: &str = include_str!("../benchmarks/memory/streams/copy.liy");
 
 fn build(dir: &Path, name: &str, source: &str, counted: bool) -> PathBuf {
-    fs::write(dir.join("main.aic"), source).expect("source");
+    fs::write(dir.join("main.liy"), source).expect("source");
     let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let mut command = Command::new(support::liyana());
     command
         .current_dir(dir)
-        .args(["build", "--release", "main.aic", "-o"])
+        .args(["build", "--release", "main.liy", "-o"])
         .arg(&binary);
     if counted {
         command.arg("--count-memory");

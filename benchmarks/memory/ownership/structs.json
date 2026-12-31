@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "structs.aic",
+      "input": "structs.liy",
       "digest": "5ff0564349636b7a615b62995c3d8f9475b1e558c36c469a934bd6be8f3ce84a",
       "functions": [
         {
           "key": "main",
-          "file": "structs.aic",
+          "file": "structs.liy",
           "line": 21,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
           "unknown": ["library"],
@@ -30,7 +30,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "structs.aic", "line": 27, "column": 5},
+                  "at": {"file": "structs.liy", "line": 27, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "structs.aic", "line": 27, "column": 5},
+                  "at": {"file": "structs.liy", "line": 27, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -50,13 +50,13 @@
                 {
                   "function": "main",
                   "site": "call:make_row#1",
-                  "at": {"file": "structs.aic", "line": 24, "column": 19},
+                  "at": {"file": "structs.liy", "line": 24, "column": 19},
                   "in_loop": true
                 },
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -66,7 +66,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "structs.aic", "line": 27, "column": 5},
+                  "at": {"file": "structs.liy", "line": 27, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -76,13 +76,13 @@
                 {
                   "function": "main",
                   "site": "call:make_row#1",
-                  "at": {"file": "structs.aic", "line": 24, "column": 19},
+                  "at": {"file": "structs.liy", "line": 24, "column": 19},
                   "in_loop": true
                 },
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -92,7 +92,7 @@
                 {
                   "function": "main",
                   "site": "assign:total#1",
-                  "at": {"file": "structs.aic", "line": 25, "column": 9},
+                  "at": {"file": "structs.liy", "line": 25, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -102,13 +102,13 @@
                 {
                   "function": "main",
                   "site": "call:make_row#1",
-                  "at": {"file": "structs.aic", "line": 24, "column": 19},
+                  "at": {"file": "structs.liy", "line": 24, "column": 19},
                   "in_loop": true
                 },
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -118,7 +118,7 @@
                 {
                   "function": "main",
                   "site": "assign:total#1",
-                  "at": {"file": "structs.aic", "line": 25, "column": 9},
+                  "at": {"file": "structs.liy", "line": 25, "column": 9},
                   "in_loop": true
                 }
               ]
@@ -128,13 +128,13 @@
                 {
                   "function": "main",
                   "site": "call:make_row#1",
-                  "at": {"file": "structs.aic", "line": 24, "column": 19},
+                  "at": {"file": "structs.liy", "line": 24, "column": 19},
                   "in_loop": true
                 },
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -149,7 +149,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "structs.aic", "line": 27, "column": 5},
+                    "at": {"file": "structs.liy", "line": 27, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -200,7 +200,7 @@
         },
         {
           "key": "make_row",
-          "file": "structs.aic",
+          "file": "structs.liy",
           "line": 13,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique"],
           "unknown": [],
@@ -211,7 +211,7 @@
                 {
                   "function": "make_row",
                   "site": "template#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 24},
+                  "at": {"file": "structs.liy", "line": 14, "column": 24},
                   "in_loop": false
                 }
               ]
@@ -221,7 +221,7 @@
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -231,7 +231,7 @@
                 {
                   "function": "make_row",
                   "site": "template#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 24},
+                  "at": {"file": "structs.liy", "line": 14, "column": 24},
                   "in_loop": false
                 }
               ]
@@ -241,7 +241,7 @@
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -251,7 +251,7 @@
                 {
                   "function": "make_row",
                   "site": "template#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 24},
+                  "at": {"file": "structs.liy", "line": 14, "column": 24},
                   "in_loop": false
                 }
               ]
@@ -261,7 +261,7 @@
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -271,7 +271,7 @@
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -281,7 +281,7 @@
                 {
                   "function": "make_row",
                   "site": "list#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 42},
+                  "at": {"file": "structs.liy", "line": 14, "column": 42},
                   "in_loop": false
                 }
               ]
@@ -328,7 +328,7 @@
         },
         {
           "key": "weight",
-          "file": "structs.aic",
+          "file": "structs.liy",
           "line": 17,
           "parameters": [{"name": "row", "mode": "borrows", "value": "data"}],
           "possible": [],

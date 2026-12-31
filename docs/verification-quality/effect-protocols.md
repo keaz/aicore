@@ -61,26 +61,26 @@ A handle of `std` has no such duty, because its owner closes it at the end of th
 Valid transitions:
 
 ```bash
-liyana check examples/verify/file_protocol.aic --json
-liyana check examples/verify/generic_channel_protocol_ok.aic --json
-liyana check examples/verify/used_up_values.aic --json
-liyana check examples/verify/must_end.aic --json
-liyana check examples/verify/conn_states.aic --json
-liyana check examples/verify/capability_protocol_ok.aic --json
+liyana check examples/verify/file_protocol.liy --json
+liyana check examples/verify/generic_channel_protocol_ok.liy --json
+liyana check examples/verify/used_up_values.liy --json
+liyana check examples/verify/must_end.liy --json
+liyana check examples/verify/conn_states.liy --json
+liyana check examples/verify/capability_protocol_ok.liy --json
 ```
 
 Invalid transitions (`E1214`, `E1277`, `E2009`, `E2025`-`E2027`):
 
 ```bash
-liyana check examples/verify/file_protocol_invalid.aic --json
-liyana check examples/verify/generic_channel_protocol_invalid.aic --json
-liyana check examples/verify/net_proc_protocol_invalid.aic --json
-liyana check examples/verify/used_up_values_invalid.aic --json
-liyana check examples/verify/must_end_invalid.aic --json
-liyana check examples/verify/must_end_list_invalid.aic --json
-liyana check examples/verify/conn_states_invalid.aic --json
-liyana check examples/verify/conn_protocol_invalid.aic --json
-liyana check examples/verify/capability_missing_invalid.aic --json
+liyana check examples/verify/file_protocol_invalid.liy --json
+liyana check examples/verify/generic_channel_protocol_invalid.liy --json
+liyana check examples/verify/net_proc_protocol_invalid.liy --json
+liyana check examples/verify/used_up_values_invalid.liy --json
+liyana check examples/verify/must_end_invalid.liy --json
+liyana check examples/verify/must_end_list_invalid.liy --json
+liyana check examples/verify/conn_states_invalid.liy --json
+liyana check examples/verify/conn_protocol_invalid.liy --json
+liyana check examples/verify/capability_missing_invalid.liy --json
 ```
 
 ## Verifier-Friendly Pattern

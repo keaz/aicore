@@ -1,0 +1,22 @@
+// The first version of a program with two closures on one line. In the second one,
+// `ownership_diff_closures_v2.liy`, their bodies changed places, so a text is made on
+// every turn of the loop. `ownership_diff_closures.txt` has what `aic diff --ownership`
+// says about the two.
+module examples.e7.ownership_diff_closures;
+
+import std.io;
+import std.string;
+
+fn weigh(count: Int, often: Fn(Int) -> Int, once: Fn(Int) -> Int) -> Int {
+    let mut total = once(count);
+    for i in 0..count {
+        total += often(i % 7);
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let total = weigh(1000, |n| n % 1 + 4, |n| f"abc{n % 10}".len());
+    println_int(total);
+    0
+}

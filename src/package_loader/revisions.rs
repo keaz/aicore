@@ -65,18 +65,18 @@ mod tests {
                 names_collections: false,
             })
         };
-        let path = Path::new("a.aic");
+        let path = Path::new("a.liy");
         let one = cache.parse(path, "one", tree);
         let hit = cache.parse(path, "one", tree);
         assert!(Rc::ptr_eq(&one, &hit));
         let two = cache.parse(path, "two", tree);
         assert!(!Rc::ptr_eq(&one, &two));
         assert_eq!(cache.source_bytes, 3);
-        let other = cache.parse(Path::new("b.aic"), "two", tree);
+        let other = cache.parse(Path::new("b.liy"), "two", tree);
         assert!(!Rc::ptr_eq(&two, &other));
         assert_eq!(cache.hits, 1);
         for n in 0..2 * MAX_FILES {
-            cache.parse(&PathBuf::from(format!("file{n}.aic")), "tree", tree);
+            cache.parse(&PathBuf::from(format!("file{n}.liy")), "tree", tree);
             assert!(cache.files.len() <= MAX_FILES);
         }
         cache.parse(path, &"x".repeat(MAX_SOURCE_BYTES), tree);

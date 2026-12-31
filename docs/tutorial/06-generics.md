@@ -32,7 +32,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-liyana run examples/e5/generic_pair.aic
+liyana run examples/e5/generic_pair.liy
 ```
 
 Expected output:

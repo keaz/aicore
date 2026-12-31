@@ -86,10 +86,10 @@ fn the_old_name_gives_the_same_answers_and_exit_codes() {
     let cases: [(&[&str], i32); 8] = [
         (&["--version"], 0),
         (&["contract", "--json"], 0),
-        (&["check", "examples/e5/hello_int.aic", "--json"], 0),
-        (&["run", "examples/e5/hello_int.aic"], 0),
+        (&["check", "examples/e5/hello_int.liy", "--json"], 0),
+        (&["run", "examples/e5/hello_int.liy"], 0),
         (
-            &["check", "examples/e4/contracts_all_returns.aic", "--json"],
+            &["check", "examples/e4/contracts_all_returns.liy", "--json"],
             1,
         ),
         (&["check", "examples/no_such_file.aic"], 1),

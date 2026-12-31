@@ -56,7 +56,7 @@ fn run(file: &Path, options: &[&str]) -> Output {
 #[track_caller]
 fn assert_prints(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("make a folder");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{START}{source}")).expect("write the program");
     for options in GENERATED.into_iter().chain(IN_RUNTIME) {
         let output = run(&file, options);

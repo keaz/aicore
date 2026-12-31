@@ -108,8 +108,8 @@ fn wait_retry(base: Int, attempt: Int) -> () effects { time, rand } capabilities
 
 ## Negative Example (CI)
 
-- `examples/io/effect_misuse_fs.aic` intentionally triggers `E2001` to validate effect enforcement.
-- `examples/verify/file_protocol_invalid.aic` intentionally triggers `E1277` for a file handle after `file_close`.
-- `examples/verify/generic_channel_protocol_invalid.aic` intentionally triggers `E1277` for a sender and a receiver after their close.
-- `examples/verify/capability_missing_invalid.aic` intentionally triggers `E2009` to validate capability enforcement.
-- `examples/e5/panic_line_map.aic` validates runtime panic surfacing and panic-location diagnostics.
+- `examples/io/effect_misuse_fs.liy` intentionally triggers `E2001` to validate effect enforcement.
+- `examples/verify/file_protocol_invalid.liy` intentionally triggers `E1277` for a file handle after `file_close`.
+- `examples/verify/generic_channel_protocol_invalid.liy` intentionally triggers `E1277` for a sender and a receiver after their close.
+- `examples/verify/capability_missing_invalid.liy` intentionally triggers `E2009` to validate capability enforcement.
+- `examples/e5/panic_line_map.liy` validates runtime panic surfacing and panic-location diagnostics.

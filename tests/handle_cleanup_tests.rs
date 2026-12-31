@@ -63,7 +63,7 @@ fn assert_output(source: &str, expected: &str) {
 }
 
 /// The module `std.probe` of the programs, for ids that are stale and for second names.
-const PROBE: &str = include_str!("support/probe.aic");
+const PROBE: &str = include_str!("support/probe.liy");
 
 /// Functions for sockets and processes. A handle `0` is none.
 const NET_PRELUDE: &str = r#"
@@ -123,8 +123,8 @@ fn assert_net_output(source: &str, expected: &str) {
 fn write_program(dir: &Path, source: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("std")).expect("make std");
     let probe = format!("{PROBE}{}", tls_files(dir));
-    std::fs::write(dir.join("std/probe.aic"), probe).expect("write probe");
-    let file = dir.join("main.aic");
+    std::fs::write(dir.join("std/probe.liy"), probe).expect("write probe");
+    let file = dir.join("main.liy");
     std::fs::write(&file, source).expect("write source");
     file
 }
@@ -1866,7 +1866,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 
 /// The way to share a connection without a second handle for it, for both transports of
-/// `std.tls`: examples/io/shared_connection.aic shows it for TCP.
+/// `std.tls`: examples/io/shared_connection.liy shows it for TCP.
 /// The system resets a connection that is closed with unread bytes, and the other side loses
 /// what it did not read yet.
 #[test]

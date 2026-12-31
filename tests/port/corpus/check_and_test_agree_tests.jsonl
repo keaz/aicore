@@ -1,108 +1,108 @@
-{"files": {"main.aic": "#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "022b0a5d5bad94c5c505"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "0546c2eb690e14b812e4"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "06709f20ac6e86cadcfb"}
-{"files": {"main.aic": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "08637faf336f77a07f1b"}
-{"files": {"main.aic": "import std.testing;\nstruct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "094c3802d334d072ddc6"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() { assert(true) \n"}, "id": "0964d46bb9b86554a28b"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "09a2cf69c90f3ea80ca1"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t[T]() { assert(true); }\n"}, "id": "10779c140180012634a4"}
-{"files": {"main.aic": "fn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "10c75c2f46b5e2513844"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "1303c181f20bd43c8304"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nfn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "1d7c26ced52c6df7e3fc"}
-{"files": {"main.aic": "import std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "20fd6f324a63f655c8ac"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "21d8f0a71770dc5a1102"}
-{"files": {"main.aic": "#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "24f5d50f9a7161dabbcc"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "25502b596e805c60ba7c"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "fn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "25dfbde5d892fddce2cd"}
-{"files": {"main.aic": "fn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "27577b0624ea37608d91"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "2942132e66df32805c09"}
-{"files": {"main.aic": "#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "2d244c2d2a9ed0338401"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nfn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "30bb7ceaccfdbc968ae6"}
-{"files": {"main.aic": "#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "32aff32340d20f5996ae"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "fn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "33b62660e86f38dd9454"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t[T]() { assert(true); }\n"}, "id": "372f0c741f06b1bd4caf"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "37ec3620a0a9c0cab4a1"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "389ed920a4a96c209a1e"}
-{"files": {"main.aic": "import std.testing;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "3dbead8f3aec4715e5b3"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "419b4dd6de14cb278bdc"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t[T]() { assert(true); }\n"}, "id": "45339b476edbba9bfa95"}
-{"files": {"main.aic": "#[test]\nfn t[T]() { assert(true); }\n"}, "id": "472b87490734a4974316"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "48125e859e553348d9d4"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "4c3ec69cdf7a8a6a9864"}
-{"files": {"main.aic": "#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "4cc69c12487176361fb7"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "5061a65d493efede133b"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "51449bb2b52a273dba6e"}
-{"files": {"main.aic": "import std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "5413347da8991082a095"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "56887a49f964790d82e5"}
-{"files": {"main.aic": "module examples.agent.fixable_test_helper;\nimport std.testing;\n\n// Only the tests have `assert` without an import. One run of `aic diag apply-fixes` adds\n// `import std.testing;` for the helper. Then `aic check` and `aic test` pass.\n\n/// The price in cents with a discount in percent.\nfn discounted(price: Int, percent: Int) -> Int requires 0 <= percent && percent <= 100 {\n    price - price * percent / 100\n}\n\nfn assert_not_higher(price: Int, percent: Int) -> () effects { panic } {\n    assert(discounted(price, percent) <= price);\n}\n\n#[test]\nfn test_discounts() -> () {\n    assert_not_higher(1999, 25);\n    assert_eq(discounted(200, 50), 100);\n}\n"}, "id": "570a9d2d5090d415e214"}
-{"files": {"main.aic": "import std.testing;\nfn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "57571fb745b0dacdfb81"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "582db4238408adae91a1"}
-{"files": {"main.aic": "#[test]\nfn t() { assert(true) \n"}, "id": "58c87d6bc7718ae1ac41"}
-{"files": {"main.aic": "module m;\nimport std.testing;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n#[test]\nfn t() { f(1); assert_ne(1, 2); }\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "5d427eb902e1c2d814f0"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "6093ef66f4bf4818ae6f"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "67ce644f5eece998f19c"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "6a3b5c3712c65e89a1ec"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "6a61dd3e059b395c3af7"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "6bad79b769a7a1e4b1a9"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "6d93616f629a1b41bde7"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "struct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "700c23596d2f2382fa6e"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "struct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "70532c38fe3511083e0b"}
-{"files": {"main.aic": "import std.testing;\nimport std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "74a381d5b1fccda2a76b"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "799a2fff1001f31fc42f"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nimport std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "7fecd31a2356a990a77a"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import checks;\n#[test]\nfn t() { assert_eq(1, 1, 1); }\n"}, "id": "826ae3d326e452cbbb2f"}
-{"files": {"main.aic": "import std.testing;\nfn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "85645fdea72c1ccec36b"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "86a036120c8ad01a5acb"}
-{"files": {"main.aic": "#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "8732329e1328e895878e"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "87b7de0a8f1a7b52b123"}
-{"files": {"main.aic": "#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "8b2b90483eb46a1769c0"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "8cccca68b038817224e5"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "8d7b1c37fe585b04747a"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "962c8a8d8afd96f80398"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nimport std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "970d88ce0e3526367847"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "984b787793a5187865bf"}
-{"files": {"main.aic": "#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "98ae2da29f24d8955e66"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "9d88a169ad0d9a8de2fc"}
-{"files": {"main.aic": "fn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "a16ae61ff691faefb5ad"}
-{"files": {"main.aic": "module m;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "a1c017c154e693335c46"}
-{"files": {"main.aic": "import std.testing;\nimport std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "a76d3dcc57347daf2753"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "a8917bfe95df006528c0"}
-{"files": {"main.aic": "import std.testing;\n#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "a8f51b12d620377f10a5"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nfn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "ad89becde8be610a2f66"}
-{"files": {"m.aic": "module m;\nimport util;\n\n#[test] fn a_syntax() { let äö = ; } #[test] fn b_type() { let n: Int = \"ü\"; }\n#[test] fn c_calls() { b_type(); }\n#[test] fn d_calls_c() { c_calls(); }\n#[test] fn d_passes() { assert_eq(two(), 2); }\n", "util.aic": "module util;\npub fn two() -> Int { 2 }\n#[test] fn e_other() { assert(3); }\n"}, "id": "adb1514149aeaf67d9ac"}
-{"files": {"main.aic": "module m;\nimport std.testing;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "ae3234fd850165362a70"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "afcddfc43574933de7b8"}
-{"files": {"main.aic": "import std.testing;\nimport std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "b1fd489c7fca9ef6643c"}
-{"files": {"main.aic": "struct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "b3328081e5e1cbaa7b72"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nstruct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "ba83fbca9dadbc3bbe0a"}
-{"files": {"main.aic": "#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "bb4b86ab9e4449800edd"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "bb568bebd2824952ed23"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "bdf756edf95f3853a7f5"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "c11f36ddcad2502c845e"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nimport std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "c3cf4de7e61b1e6be35b"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "cadfae8fc99b8c2d9099"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "d3a64d157ed767df9019"}
-{"files": {"main.aic": "#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "d8447bf456aa96aec489"}
-{"files": {"main.aic": "#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "d8c2c69f038707a87c97"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "d9bb3d5431c751f00a49"}
-{"files": {"main.aic": "import std.testing;\nfn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "dd05c97ee0d8b4a1684d"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "dd725595e1deefa99f42"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() { assert(true) \n"}, "id": "dff4fc464a655caf5d50"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "e0c88c0eaf1c0320489a"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nstruct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "e24bfd110ea91733a913"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "fn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "e279c6bbe3d7f4b828dc"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "e3212f902971e347fe70"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\n#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "e420df60229715daad92"}
-{"files": {"main.aic": "struct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "e5f5e991ddf7e6adf8ae"}
-{"files": {"main.aic": "import std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "e99c66438b88bd290e19"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "eaff9b1e1f1aac2d22fd"}
-{"files": {"main.aic": "#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "ec929015d817f365b764"}
-{"files": {"main.aic": "#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "ef3f54f6f450a090abe2"}
-{"files": {"main.aic": "#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "eff0feac71b94922c60c"}
-{"files": {"main.aic": "import std.testing;\n#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "f09cf5141063ab322b38"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "#[test]\nfn t() { assert(true) \n"}, "id": "f3d2b6a8084049706a0d"}
-{"files": {"main.aic": "#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "f565f4a49c426caba501"}
-{"files": {"checks.aic": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.aic": "import std.testing;\nimport checks;\n#[test]\nfn t() { assert_eq(1, 1, 1); }\n"}, "id": "f618989a6dfae0ea8412"}
-{"files": {"main.aic": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "f75c40a047360f19fc98"}
-{"files": {"main.aic": "module m;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n#[test]\nfn t() { f(1); assert_ne(1, 2); }\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "fa70ff4e64beabd3c4f0"}
-{"files": {"main.aic": "import std.testing;\nstruct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "fd0c088de99240446db0"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "01a3957d37c00550ccc8"}
+{"files": {"main.liy": "#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "02097756c76a8559e410"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "06c3f53d2574133a6675"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import checks;\n#[test]\nfn t() { assert_eq(1, 1, 1); }\n"}, "id": "0989e16444359040e32c"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nstruct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "0b3c5d06442bfa7d919d"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "0c2f749e0dac7fd78622"}
+{"files": {"main.liy": "#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "0e54840127008228e704"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nimport std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "10d627a079f9ace65314"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nimport checks;\n#[test]\nfn t() { assert_eq(1, 1, 1); }\n"}, "id": "1113071a968ea8fdbf85"}
+{"files": {"main.liy": "#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "13cc183aa896e165f0e4"}
+{"files": {"main.liy": "import std.testing;\nimport std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "1445fc7631125863f708"}
+{"files": {"main.liy": "#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "19dfd6ed548cd7c185dc"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "fn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "1ad7c55d82dffbca1c3e"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "2040882b7bfbbb2030ff"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nfn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "206683b1f9b3f2a3b7e8"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "22bcfe57f1a57c558407"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "22e2aaa5af205a81ba4f"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "2324e2572a0f022db776"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "fn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "2331baa5fe54ffbad899"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "2433f32c54e6d2d3bcf9"}
+{"files": {"main.liy": "#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "2551786c1f259d01d0cd"}
+{"files": {"main.liy": "import std.testing;\n#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "28ebc98e30a29fb2c4df"}
+{"files": {"main.liy": "import std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "2cc1d9c50db56af1e87c"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "2f3823715aaa2e59eb22"}
+{"files": {"main.liy": "import std.testing;\nfn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "302de4a069122d474539"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "33d3072d313649b3d782"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() { assert(true) \n"}, "id": "36ebca63985f25284b13"}
+{"files": {"main.liy": "#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "37ccff917618bc54c24e"}
+{"files": {"main.liy": "import std.testing;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "3eabb21531236d68bef9"}
+{"files": {"main.liy": "#[test]\nfn t() { assert(true) \n"}, "id": "439ec0870112de9cdc74"}
+{"files": {"main.liy": "fn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "477c8b96e12ed6eb00a4"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "47f34a7db23ff31b3a16"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nfn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "490fc641ad8f0dbea50e"}
+{"files": {"main.liy": "#[test]\nfn t[T]() { assert(true); }\n"}, "id": "4c291d6b244c16d79725"}
+{"files": {"main.liy": "import std.testing;\nfn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "4c3c39f1bb7c50e0b778"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "4cad199046e228f20e56"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "5725c8390f3e078cb9cb"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "5a1c22311e22f1a819a7"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "5c7547cce1307d155496"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "struct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "5feafef0d5ef7ee72d07"}
+{"files": {"main.liy": "import std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "63365a47eb21e45d51c2"}
+{"files": {"m.liy": "module m;\nimport util;\n\n#[test] fn a_syntax() { let äö = ; } #[test] fn b_type() { let n: Int = \"ü\"; }\n#[test] fn c_calls() { b_type(); }\n#[test] fn d_calls_c() { c_calls(); }\n#[test] fn d_passes() { assert_eq(two(), 2); }\n", "util.liy": "module util;\npub fn two() -> Int { 2 }\n#[test] fn e_other() { assert(3); }\n"}, "id": "6578105c0a229376c825"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "663ffd6d87770ec876b7"}
+{"files": {"main.liy": "import std.testing;\nstruct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "667f33c77d6d485ea371"}
+{"files": {"main.liy": "module m;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n#[test]\nfn t() { f(1); assert_ne(1, 2); }\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "6ab760f064a6d2f5791e"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "6bcb135d81861de25b3f"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nstruct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "6d321641a13f8cbdce79"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() { assert(true) \n"}, "id": "7196cb5afda70b9500d3"}
+{"files": {"main.liy": "#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "73917d155a00b061c3ea"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "struct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "75868e7e544071857044"}
+{"files": {"main.liy": "import std.testing;\nstruct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "79c5c97f09ec7a303825"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "7a2c43592e8b83da3b14"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "7aaa4d37d71d07ed295b"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "7adce455f916abf066d5"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t[T]() { assert(true); }\n"}, "id": "7de9acdc4464394d599e"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "7fa0e94b7d540bb92c9d"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "82f378433776b3859fce"}
+{"files": {"main.liy": "#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "84f410102596a8aefb4e"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "88ba1d1f263ca7cee818"}
+{"files": {"main.liy": "#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "8a762859f033814fe40e"}
+{"files": {"main.liy": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "8a7f4f4347b60c1665b0"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() effects { fs } capabilities { fs } { assert(true); }\n"}, "id": "90a8a8a828d42f1037fd"}
+{"files": {"main.liy": "#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "9292254168917259031d"}
+{"files": {"main.liy": "#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "99ea196b0d217586347e"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[property(iterations = 2)]\nfn p(a: Int) { assert_eq(a, a); }\n"}, "id": "a0173865a6be4a459988"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "a08615bbb536391fe444"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nfn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "a546908a1ca8b3ac1ff0"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nimport std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "a6edf37e022426dc5587"}
+{"files": {"main.liy": "import std.testing;\nimport std.io;\n#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "ab2ebbfe4300e7f2f25f"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() -> () effects { panic } { let n: Int = \"a\"; }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "acf55c170c4d96b7e2c2"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "ae9980ab31bc6fb8c139"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() { assert_eq(1, \"x\"); }\n"}, "id": "b3302fa328eee4780885"}
+{"files": {"main.liy": "fn h(x: Int) -> () effects { panic } { assert(x == 1); }\n#[test]\nfn t() { h(1); assert(true); }\n"}, "id": "b8df0a96f3a65a6ccf9b"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "bae8cba3dfc4b7de14d8"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "bddf3d2577beb0b680cc"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "c0e0f7b540cbc1dc38da"}
+{"files": {"main.liy": "import std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "c1c112ab4da5308ba6c8"}
+{"files": {"main.liy": "#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "c24706093630cd4c31d4"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "c2705c3ea8bb28eb37f4"}
+{"files": {"main.liy": "module m;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "c2b7bd3dc9f2ab1c11c5"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t(a: Int) { assert(a == a); }\n"}, "id": "c473afc484fd4b086bb2"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t[T]() { assert(true); }\n"}, "id": "c481d28349e119debbae"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() -> () {\n    let a: Int32 = 5i32;\n    let b = 5;\n    assert(a == b);\n}\n"}, "id": "cc476a81bf432b433f78"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() { assert_ne(1, 2); }\n"}, "id": "d3a90f57689605d34fc0"}
+{"files": {"main.liy": "fn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "d5b38b8e9dbfc72bbf11"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "d65d68e72d8eedc7a519"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\nimport std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "d6909811dd32e736e01c"}
+{"files": {"main.liy": "import std.testing;\nfn h() -> () effects { io } capabilities { io } { print_str(\"x\") }\nfn main() -> Int { 0 }\n#[test]\nfn t() { assert(main() == 0); }\n"}, "id": "d8f6a7ef13dc51f4cf9b"}
+{"files": {"main.liy": "#[test]\n#[should_panic]\nfn t() -> () { panic(\"x\"); }\n"}, "id": "d9923a6e4358c8612eb9"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() -> () effects { panic } { assert(true); }\nfn h() -> () effects { panic } { t(); }\n"}, "id": "df23ac1ab82a94d2e978"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "e14d8580cb24b4e36b80"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() -> () { assert(1 == 1); }\n"}, "id": "e4b4a4493317d8815bd8"}
+{"files": {"main.liy": "#[test]\nfn t() { asserts(1 + \"a\"); }\n"}, "id": "e63cbedd51e1de5550e8"}
+{"files": {"main.liy": "module examples.agent.fixable_test_helper;\nimport std.testing;\n\n// Only the tests have `assert` without an import. One run of `aic diag apply-fixes` adds\n// `import std.testing;` for the helper. Then `aic check` and `aic test` pass.\n\n/// The price in cents with a discount in percent.\nfn discounted(price: Int, percent: Int) -> Int requires 0 <= percent && percent <= 100 {\n    price - price * percent / 100\n}\n\nfn assert_not_higher(price: Int, percent: Int) -> () effects { panic } {\n    assert(discounted(price, percent) <= price);\n}\n\n#[test]\nfn test_discounts() -> () {\n    assert_not_higher(1999, 25);\n    assert_eq(discounted(200, 50), 100);\n}\n"}, "id": "e8d8a35ccacc688c84b9"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() { assert(true) \n"}, "id": "e8f07009488be7698e3b"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "ebdb3d141d94aa9ea89e"}
+{"files": {"main.liy": "struct P { a: Int }\n#[test]\nfn t() { assert_eq(P { a: 1 }, P { a: 1 }); }\n"}, "id": "ec133049d5595ed51af8"}
+{"files": {"main.liy": "import std.testing;\n#[property(iterations = 2)]\nfn p(a: Int) -> Bool { a == a }\n"}, "id": "ecac1b2cc38d7b59902a"}
+{"files": {"main.liy": "struct Opaque { a: Int }\n#[property]\nfn p(a: Opaque) { assert(a.a == a.a); }\n"}, "id": "f0ee3a5c050bc6b13804"}
+{"files": {"main.liy": "module m;\nimport std.testing;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "f39d7a151b056ea5fba7"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "f3ecb20c1c7de6d16d7a"}
+{"files": {"main.liy": "module m;\nimport std.testing;\n\nfn f(x: Int) -> () effects { panic } {\n    assert_eq(x, 1);\n    assert(x == 1);\n}\n\n#[test]\nfn t() { f(1); assert_ne(1, 2); }\n\nfn main() -> Int effects { panic } {\n    f(1);\n    0\n}\n"}, "id": "f47eb307cd8a2b486585"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.testing;\n#[test]\nfn t[T]() { assert(true); }\n"}, "id": "f60e0f8d0c7ddafdee46"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "fn assert(x: Int) -> () { () }\n#[test]\nfn t() { assert(1); assert_eq(1, 1); }\n"}, "id": "fa65eb61bb0f20bcba2c"}
+{"files": {"main.liy": "import std.testing;\nimport std.fs;\n#[test]\nfn t() { assert(!exists(\"no file\")); }\n"}, "id": "fb97b1440f5f0b435684"}
+{"files": {"checks.liy": "module checks;\npub fn assert_eq(a: Int, b: Int, c: Int) -> () { () }\n", "t.liy": "import std.io;\n#[test]\nfn t() { println_str(\"x\"); assert(true); }\n"}, "id": "fd39cf7a9012a0a0354f"}
+{"files": {"main.liy": "#[property]\nfn p[T](a: T) { assert(true); }\n"}, "id": "fedad336c0304e1b6864"}
+{"files": {"main.liy": "import std.testing;\n#[test]\nfn t() -> Int { assert_eq(1, 1); 0 }\n"}, "id": "ff55d770aefcb1c8094b"}

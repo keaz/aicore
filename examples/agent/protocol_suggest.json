@@ -17,7 +17,7 @@
       "distance": 0,
       "score": 1000,
       "location": {
-        "file": "examples/e7/api_conformance/src/math.aic",
+        "file": "examples/e7/api_conformance/src/math.liy",
         "line": 3,
         "column": 5,
         "span_start": 22,

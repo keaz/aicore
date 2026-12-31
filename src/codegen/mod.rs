@@ -6493,12 +6493,12 @@ fn main() -> Int {
     consume_i8(a) + consume_u16(b) + consume_i32(c) + consume_u64(d)
 }
 "#;
-        let (program, parse_diags) = parse(src, "fixed_width_codegen.aic");
+        let (program, parse_diags) = parse(src, "fixed_width_codegen.liy");
         assert!(parse_diags.is_empty(), "parse diagnostics={parse_diags:#?}");
 
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
-        match emit_llvm(&lowered, "fixed_width_codegen.aic") {
+        match emit_llvm(&lowered, "fixed_width_codegen.liy") {
             Ok(output) => {
                 assert!(output.llvm_ir.contains("define internal i64 @aic_main()"));
                 assert!(output
@@ -6535,12 +6535,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, parse_diags) = parse(src, "size_integer_codegen.aic");
+        let (program, parse_diags) = parse(src, "size_integer_codegen.liy");
         assert!(parse_diags.is_empty(), "parse diagnostics={parse_diags:#?}");
 
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
-        match emit_llvm(&lowered, "size_integer_codegen.aic") {
+        match emit_llvm(&lowered, "size_integer_codegen.liy") {
             Ok(output) => {
                 assert!(output.llvm_ir.contains("define internal i64 @aic_main()"));
                 assert!(output

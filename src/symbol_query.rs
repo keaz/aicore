@@ -1495,7 +1495,7 @@ mod tests {
         fs::create_dir_all(&src).expect("mkdir src");
 
         fs::write(
-            src.join("main.aic"),
+            src.join("main.liy"),
             r#"module demo.main;
 struct User {
     age: Int,
@@ -1532,7 +1532,7 @@ fn helper() -> Int {
         assert_eq!(report.matched_symbols, 1);
         assert_eq!(report.symbols[0].name, "validate_user");
         assert_eq!(report.symbols[0].kind, SymbolKind::Function);
-        let expected = crate::machine_paths::canonical_machine_path(&src.join("main.aic"));
+        let expected = crate::machine_paths::canonical_machine_path(&src.join("main.liy"));
         assert_eq!(report.symbols[0].location.file, expected);
     }
 
@@ -1545,7 +1545,7 @@ fn helper() -> Int {
         fs::create_dir_all(&generated).expect("mkdir generated tests");
 
         fs::write(
-            src.join("main.aic"),
+            src.join("main.liy"),
             r#"module demo.main;
 fn validate_user(age: Int) -> Bool requires age >= 0 {
     true
@@ -1554,7 +1554,7 @@ fn validate_user(age: Int) -> Bool requires age >= 0 {
         )
         .expect("write source");
         fs::write(
-            generated.join("boundary_validate_user.aic"),
+            generated.join("boundary_validate_user.liy"),
             r#"module generated.testgen.boundary.validate_user;
 fn validate_user(age: Int) -> Bool requires age >= 0 {
     true
@@ -1599,7 +1599,7 @@ fn test_validate_user_boundary_accepts_age_ge_0() -> () {
         fs::create_dir_all(&src).expect("mkdir src");
 
         fs::write(
-            src.join("main.aic"),
+            src.join("main.liy"),
             r#"module demo.main;
 struct User {
     age: Int,
@@ -1663,14 +1663,14 @@ struct Empty {
         fs::create_dir_all(&src).expect("mkdir src");
 
         fs::write(
-            src.join("main.aic"),
+            src.join("main.liy"),
             r#"module demo.main;
 fn main() -> Int { 0 }
 "#,
         )
         .expect("write source");
         fs::write(
-            src.join("broken.aic"),
+            src.join("broken.liy"),
             "module demo.broken;\nfn broken( -> Int { 0 }\n",
         )
         .expect("write broken source");
@@ -1696,7 +1696,7 @@ fn main() -> Int { 0 }
         assert_eq!(report.files_indexed, 1);
         assert_eq!(report.files_skipped, 1);
         assert_eq!(report.skipped_files.len(), 1);
-        assert!(report.skipped_files[0].file.ends_with("broken.aic"));
+        assert!(report.skipped_files[0].file.ends_with("broken.liy"));
         assert!(!report.skipped_files[0].summary.is_empty());
     }
 
@@ -1707,14 +1707,14 @@ fn main() -> Int { 0 }
         fs::create_dir_all(&src).expect("mkdir src");
 
         fs::write(
-            src.join("main.aic"),
+            src.join("main.liy"),
             r#"module demo.main;
 fn main() -> Int { 0 }
 "#,
         )
         .expect("write source");
         fs::write(
-            src.join("broken.aic"),
+            src.join("broken.liy"),
             "module demo.broken;\nfn broken( -> Int { 0 }\n",
         )
         .expect("write broken source");

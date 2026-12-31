@@ -132,8 +132,8 @@ fn stop_and_wait(task: Task[Int]) -> () effects { concurrency } capabilities { c
 
 Use these examples as canonical templates:
 
-- CLI app baseline: `examples/io/cli_file_pipeline.aic`
-- TCP loopback service: `examples/io/tcp_echo.aic`
-- Worker orchestration: `examples/io/worker_pool.aic`
+- CLI app baseline: `examples/io/cli_file_pipeline.liy`
+- TCP loopback service: `examples/io/tcp_echo.liy`
+- Worker orchestration: `examples/io/worker_pool.liy`
 
 Each is included in CI examples-check/examples-run gates.

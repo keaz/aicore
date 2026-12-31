@@ -1,133 +1,133 @@
-{"files": {"main.aic": "loop"}, "id": "024b3d227622c40f798e"}
-{"files": {"main.aic": "capabilities"}, "id": "04b95d461763a0c9e19e"}
-{"files": {"main.aic": "unsafe"}, "id": "05752697a6978589480c"}
-{"files": {"main.aic": "impl P { fn f(self) -> Int { 0 } fn g(&mut self, x: Int) -> Int { x } }"}, "id": "06a3ae8c3f17b85f4e2c"}
-{"files": {"main.aic": "!="}, "id": "06c23b0b908cddd84f5f"}
-{"files": {"main.aic": "..="}, "id": "08bbf265d0c33558c67b"}
-{"files": {"main.aic": ">="}, "id": "0a98731794109921d143"}
-{"files": {"main.aic": "fn f(v: Vec[Int]) -> () { v[{0] = 2; }"}, "id": "0aafd1fd616dc30af090"}
-{"files": {"main.aic": "trait T[A] { fn f(&self x: Int) -> Int; }"}, "id": "0b1a309a979f9a39d578"}
-{"files": {"main.aic": "impl P { fn f(self x: Int) -> Int { x } }"}, "id": "112f2a867c790544dd67"}
-{"files": {"main.aic": "true"}, "id": "139e517951fa952e3325"}
-{"files": {"main.aic": ">"}, "id": "15a2398a61bbff91c292"}
-{"files": {"main.aic": "!"}, "id": "15a8ecc542729625547d"}
-{"files": {"main.aic": "import"}, "id": "15c2cb107e45532931ae"}
-{"files": {"main.aic": "self"}, "id": "1abde917b7d829dea129"}
-{"files": {"main.aic": "invariant"}, "id": "1dc44add2b6f5b664eff"}
-{"files": {"main.aic": "fn f(v: Vec[Int]) -> () { v[{0}] = 2; v[{ let i = 0; i }].x[{0}] += 1; }"}, "id": "1dd1bec238acb30cca35"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int { if x {} else if x {} while x {} match x {} 0 }"}, "id": "1ec5bab96950fcb84e36"}
-{"files": {"main.aic": "||"}, "id": "23b1a7d7187e6d67ee75"}
-{"files": {"main.aic": "|="}, "id": "240f7f0f2264a0b07beb"}
-{"files": {"main.aic": ">>="}, "id": "293d278a1b2b4c41ed8e"}
-{"files": {"main.aic": "-="}, "id": "29f75c66fdccba4e75a6"}
-{"files": {"main.aic": "^"}, "id": "2c546c592213051a47f8"}
-{"files": {"main.aic": "=="}, "id": "2c7efca37955e71c4f2b"}
-{"files": {"main.aic": "#"}, "id": "2d742101b9f93e28159a"}
-{"files": {"main.aic": "pub"}, "id": "2d7e4a32c53058529cb7"}
-{"files": {"main.aic": "::"}, "id": "2fca3d7f0bbcd4e7dc91"}
-{"files": {"main.aic": "extern"}, "id": "31d404587cfd81f6d82c"}
-{"files": {"main.aic": ")"}, "id": "32433c5964468284eb1c"}
-{"files": {"main.aic": "."}, "id": "3680a5a2b5582ec3ecaa"}
-{"files": {"main.aic": "match"}, "id": "37e50bb4e9535f9e6cea"}
-{"files": {"main.aic": "^="}, "id": "3af08e2f26cc670d2015"}
-{"files": {"main.aic": "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }"}, "id": "3b05bfb7db5324af7de8"}
-{"files": {"main.aic": "%"}, "id": "3d70145174a0c41b45c0"}
-{"files": {"main.aic": "while"}, "id": "3f3a2583072799a5b951"}
-{"files": {"main.aic": "fn main() -> Int { let _ = 1; let _: Int = 2; 0 }"}, "id": "41c0ff1c061f3cfc2348"}
-{"files": {"main.aic": "<<"}, "id": "4537521f055015fdab56"}
-{"files": {"main.aic": "*="}, "id": "45c99c01cc5ff1bf74d1"}
-{"files": {"main.aic": "mut"}, "id": "47b913bba35b61b447ae"}
-{"files": {"main.aic": "{"}, "id": "48952ebc37e544e3b10d"}
-{"files": {"main.aic": "("}, "id": "4c1c6e5e9cbc242fc3f1"}
-{"files": {"main.aic": "effects"}, "id": "4ce6fe184fff8965f55a"}
-{"files": {"main.aic": "trait T { total fn f(self) -> Int; }"}, "id": "4d2f900f492517c9100d"}
-{"files": {"main.aic": "else"}, "id": "4e2ef4a3b6203565747f"}
-{"files": {"main.aic": "requires"}, "id": "4fa87c616597e011f973"}
-{"files": {"main.aic": "|"}, "id": "4fc51b3bbaff7ab948ac"}
-{"files": {"main.aic": "fn main() -> Int { let c = true; if c {} [1, 2]; 0 }"}, "id": "565bfb3b2ab6f49dd561"}
-{"files": {"main.aic": "-"}, "id": "574a93157d991ffdabb3"}
-{"files": {"main.aic": "&&"}, "id": "5b9e31a5480807b4ff18"}
-{"files": {"main.aic": "exists"}, "id": "5d90af49a7bc4bf24792"}
-{"files": {"main.aic": "?"}, "id": "5dd3776620c16d0b8b32"}
-{"files": {"main.aic": "}"}, "id": "692c136862026f2655fc"}
-{"files": {"main.aic": "&"}, "id": "6947fe9bf81606260e7f"}
-{"files": {"main.aic": ">>>"}, "id": "69c6956e14fb39b911cb"}
-{"files": {"main.aic": ";"}, "id": "6c51f7a946a46bbf0040"}
-{"files": {"main.aic": ":"}, "id": "6d7e507f9d4fa8b3b325"}
-{"files": {"main.aic": "/="}, "id": "6d926888403f00f06399"}
-{"files": {"main.aic": "fn f(a: Int) -> Int { if a > 1 { a } else { 0 } }"}, "id": "714b983eb40c31b7c820"}
-{"files": {"main.aic": "="}, "id": "71b2bf25fb2b0836c62f"}
-{"files": {"main.aic": "newtype"}, "id": "74b50078a196d5a70aa4"}
-{"files": {"main.aic": "continue"}, "id": "754e10c74a3b3341c8be"}
-{"files": {"main.aic": "%="}, "id": "77e9bbb64976b5b7ebf2"}
-{"files": {"main.aic": "fn main() -> Vec[Int] { let v = [1]; v[break] }"}, "id": "7e51915afb6259792e5b"}
-{"files": {"main.aic": "<"}, "id": "7f58b11fdd9b5f1294e8"}
-{"files": {"main.aic": "impl"}, "id": "80e62b97ceb89393ca27"}
-{"files": {"main.aic": "->"}, "id": "8180f16b266372457931"}
-{"files": {"main.aic": ">>>="}, "id": "8349867f7ec8d3e97822"}
-{"files": {"main.aic": "/"}, "id": "885b23aaf2dba2295c85"}
-{"files": {"main.aic": "forall"}, "id": "88e1d12aece9673ad097"}
-{"files": {"main.aic": "type"}, "id": "890570680dfd740266ab"}
-{"files": {"main.aic": "fn main() -> Int { loop { break 'a: loop {} } }"}, "id": "8b63ba8c155bdf0caebd"}
-{"files": {"main.aic": "intrinsic"}, "id": "8c3fb28ddc918b52c5fc"}
-{"files": {"main.aic": ","}, "id": "8e8ef4a7a4844679acde"}
-{"files": {"main.aic": "total"}, "id": "94188b7b54b126418886"}
-{"files": {"main.aic": "+"}, "id": "988ee4adae30fa87236a"}
-{"files": {"main.aic": "null"}, "id": "9c961f5d910b89776ee5"}
-{"files": {"main.aic": "=>"}, "id": "9e117ffb562ed551d783"}
-{"files": {"main.aic": "break"}, "id": "9f3509c82de0ffeefedf"}
-{"files": {"main.aic": "@"}, "id": "9f46195b89792c64e55c"}
-{"files": {"main.aic": "fn main() -> Int { for _ in 0..3 {}; 0 }"}, "id": "a09a76203c99cf6e1328"}
-{"files": {"main.aic": "fn g() -> Int { let s = f\"{1 + 2}\"; 0 }"}, "id": "a138483a6bafbcc8fa44"}
-{"files": {"main.aic": "return"}, "id": "a35e5aa4f81bd757e555"}
-{"files": {"main.aic": "enum"}, "id": "a4c8ade4ac857556c7f4"}
-{"files": {"main.aic": "async"}, "id": "a4ded9c73a414e61c8a0"}
-{"files": {"main.aic": "fn main() -> Int { let mut _ = 1; 0 }"}, "id": "a503bee152cc5d26026d"}
-{"files": {"main.aic": "ensures"}, "id": "a9977e709fa39b17da8c"}
-{"files": {"main.aic": "fn main() -> Int { let x = _; 0 }"}, "id": "a9d0a765c64cb1c6735b"}
-{"files": {"main.aic": "fn f(a: Int) -> String { f\"{g(a)}\" }"}, "id": "af94d79d83cea13a6c46"}
-{"files": {"main.aic": "fn main() -> Int { 0 "}, "id": "b125fd15a81f57d2faa2"}
-{"files": {"main.aic": "decreases"}, "id": "b3120c2401610f9b0dba"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int requires match x { _ => x } && x ensures if x { true } else { x } {}"}, "id": "b506387d06521fabd606"}
-{"files": {"main.aic": "fn main() -> Int { let f = || { 1 }.x; 0 }"}, "id": "b7540d07021f7a0f9ab5"}
-{"files": {"main.aic": "<="}, "id": "b86af9d6eac880afd241"}
-{"files": {"main.aic": "in"}, "id": "ba8230aa0e7180d135cc"}
-{"files": {"main.aic": "priv"}, "id": "bb58d76bebe8f59d2864"}
-{"files": {"main.aic": "&="}, "id": "bbb4b0132c0b3c2a67d5"}
-{"files": {"main.aic": "as"}, "id": "bc04e3a73380c2e47000"}
-{"files": {"main.aic": "fn main() -> Int { for mut _ in 0..3 {}; 0 }"}, "id": "bd4aa9e3d4d7c60f0de4"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int { if match x { _ => x } { 1 } else { 2 } for i in unsafe { x } {} match if x { 1 } else { 2 } { _ => 0 } }"}, "id": "be56854d9ad6e47ba5ce"}
-{"files": {"main.aic": "*"}, "id": "beb3dfa9ee89dabb3439"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int requires { x } { 0 }"}, "id": "c08da297bb924785139e"}
-{"files": {"main.aic": ".."}, "id": "c1678cc72bc367cf7a8e"}
-{"files": {"main.aic": "<<="}, "id": "c28ca50ce49b78a95962"}
-{"files": {"main.aic": ">>"}, "id": "c542c4f080a3729af03d"}
-{"files": {"main.aic": "false"}, "id": "c6cce07eede24112cfdd"}
-{"files": {"main.aic": "where"}, "id": "c90af0c38bbeac445a0f"}
-{"files": {"main.aic": "struct"}, "id": "ca8617263aaca336aae7"}
-{"files": {"main.aic": "fn main() -> Int { if P {}.on { 1 } else { 0 } }"}, "id": "cde24732bc554c9e61bf"}
-{"files": {"main.aic": "fn g() -> Int { let s = f\"{let}\"; 0 }"}, "id": "d101ee1b6e808b1031ff"}
-{"files": {"main.aic": "dyn"}, "id": "d1341323f7e7fec077da"}
-{"files": {"main.aic": "effect"}, "id": "d5416375650dbf9ae660"}
-{"files": {"main.aic": "fn f(x: P) -> Int { if (P {}) == x {} for i in x {} if let P { .. } = x {} 0 }"}, "id": "d707689a69e15404e63d"}
-{"files": {"main.aic": "fn f(x: Int) -> Int { match x { 1 => { 1 } -5..=-2 => { 2 } ..=0 if x < 0 => { x } (2) => { x }(1), _ => { 0 } - 1 } }"}, "id": "d70bf8c817677d18ecd6"}
-{"files": {"main.aic": "const"}, "id": "d8d3ace00ec39d87d004"}
-{"files": {"main.aic": "struct S { x: Bool } invariant match x { true => true, _ => false }"}, "id": "d8d95bb6808254ed110a"}
-{"files": {"main.aic": "if"}, "id": "d9a74133893505f755f2"}
-{"files": {"main.aic": "trait"}, "id": "d9eb88dd5e64b46372bc"}
-{"files": {"main.aic": "fn f(x: Int) -> Int { if x > 0 { x } else { 0 - x } }"}, "id": "e02bf1f5fe5f90726ff3"}
-{"files": {"main.aic": "Fn"}, "id": "e2e5554b546913b75797"}
-{"files": {"main.aic": "extern \"C\" fn puts(s: String) -> Int;"}, "id": "e3613d5d059994635f59"}
-{"files": {"main.aic": "["}, "id": "e51717b24d46a297c624"}
-{"files": {"main.aic": "+="}, "id": "e56a1f7e59b341d5bc6c"}
-{"files": {"main.aic": "await"}, "id": "e6f0530e4e17311564dc"}
-{"files": {"main.aic": "fn main() -> Int { let = 1; 0 }"}, "id": "e741e877155966b5cd56"}
-{"files": {"main.aic": "~"}, "id": "eeb0f952ae3ec360cee0"}
-{"files": {"main.aic": "let"}, "id": "ef9b736a26509c6d0463"}
-{"files": {"main.aic": "]"}, "id": "efe41014a3cfd453b322"}
-{"files": {"main.aic": "module"}, "id": "f2052801e918f3b712cc"}
-{"files": {"main.aic": "crate"}, "id": "f88d64e779c4e222d6cb"}
-{"files": {"main.aic": "_"}, "id": "fa24206769a9bccfbb50"}
-{"files": {"main.aic": "struct S(pub (Int, Int), pub(crate) (Int, Int), pub (), pub (Int), pub Int);"}, "id": "fadeb24640d7790c57f5"}
-{"files": {"main.aic": "for"}, "id": "fd0c885a1d4a71012e16"}
-{"files": {"main.aic": "fn main() -> Int { match 1 { 1 => 2 (2) => 3, _ => 0 } }"}, "id": "fd384df90a0964e1edfa"}
+{"files": {"main.liy": "fn main() -> Int { match 1 { 1 => 2 (2) => 3, _ => 0 } }"}, "id": "097702fd500c05c40ea8"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int requires match x { _ => x } && x ensures if x { true } else { x } {}"}, "id": "0a03ead66f14c4543449"}
+{"files": {"main.liy": "fn f(v: Vec[Int]) -> () { v[{0}] = 2; v[{ let i = 0; i }].x[{0}] += 1; }"}, "id": "0d7c74b8cd02d7ac54f0"}
+{"files": {"main.liy": "fn main() -> Int { let mut _ = 1; 0 }"}, "id": "11a02ec77a17c44e499b"}
+{"files": {"main.liy": "+"}, "id": "14748a54ba1bef737e3a"}
+{"files": {"main.liy": "_"}, "id": "15f10a67be393928c1cb"}
+{"files": {"main.liy": "|"}, "id": "196db7d6b51d7f5b2433"}
+{"files": {"main.liy": "enum"}, "id": "1a779837a8b41b58eedb"}
+{"files": {"main.liy": "fn main() -> Vec[Int] { let v = [1]; v[break] }"}, "id": "1bec86884a77ee7e9268"}
+{"files": {"main.liy": "fn f(v: Vec[Int]) -> () { v[{0] = 2; }"}, "id": "1d4badba6fc90199b983"}
+{"files": {"main.liy": "null"}, "id": "1dd9a5de5f72eab0da92"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int requires { x } { 0 }"}, "id": "1eb2dc67ed321e184a60"}
+{"files": {"main.liy": "/"}, "id": "1ff23e136a4723e8f535"}
+{"files": {"main.liy": "("}, "id": "206f4735861f676ef5f1"}
+{"files": {"main.liy": "fn main() -> Int { for mut _ in 0..3 {}; 0 }"}, "id": "2442430c528369579c60"}
+{"files": {"main.liy": ")"}, "id": "2503b04beac94dbfc9a9"}
+{"files": {"main.liy": "{"}, "id": "267ae150d8b60b74ff61"}
+{"files": {"main.liy": "trait T[A] { fn f(&self x: Int) -> Int; }"}, "id": "2800d19888eb77d3469f"}
+{"files": {"main.liy": "*="}, "id": "28ce973c8503dc06b2a8"}
+{"files": {"main.liy": "priv"}, "id": "2baf189f4ad24068c218"}
+{"files": {"main.liy": "fn main() -> Int { let x = _; 0 }"}, "id": "2bbb245d45ed58ea9dcd"}
+{"files": {"main.liy": "#"}, "id": "2db82ba3b99655bb1596"}
+{"files": {"main.liy": ">>>"}, "id": "2dd07c60765e4ccd1703"}
+{"files": {"main.liy": "."}, "id": "2df7b2bac5a6cd976e5a"}
+{"files": {"main.liy": "impl P { fn f(self x: Int) -> Int { x } }"}, "id": "2e0d6b576c2b0fc1a0f1"}
+{"files": {"main.liy": "self"}, "id": "2fec9f4c1acc655a4c51"}
+{"files": {"main.liy": "::"}, "id": "30ba3015c74ed82512ba"}
+{"files": {"main.liy": "fn main() -> Int { let c = true; if c {} [1, 2]; 0 }"}, "id": "31b2934db69a432d12ae"}
+{"files": {"main.liy": "ensures"}, "id": "31b4430a73ecb997e453"}
+{"files": {"main.liy": "decreases"}, "id": "365074ca13fd0e3530e5"}
+{"files": {"main.liy": "~"}, "id": "379147908da553520ab9"}
+{"files": {"main.liy": "effect"}, "id": "41cb2711d76194700110"}
+{"files": {"main.liy": "intrinsic"}, "id": "45f647dd8f479550fe37"}
+{"files": {"main.liy": "effects"}, "id": "4d4f7da664bac860fba9"}
+{"files": {"main.liy": "requires"}, "id": "4e423516404603f72790"}
+{"files": {"main.liy": "forall"}, "id": "4f9d2942cf988f2c970c"}
+{"files": {"main.liy": "fn g() -> Int { let s = f\"{let}\"; 0 }"}, "id": "51226299b4cd9720efcd"}
+{"files": {"main.liy": "-"}, "id": "552f7baab03673c0bded"}
+{"files": {"main.liy": "||"}, "id": "553620dc48c0d767bd27"}
+{"files": {"main.liy": "loop"}, "id": "5a6d39fcfcf0f83053ef"}
+{"files": {"main.liy": "..="}, "id": "5a853fbe510c46c5e17a"}
+{"files": {"main.liy": "break"}, "id": "5bb5acdc2bb511151406"}
+{"files": {"main.liy": "fn f(x: Int) -> Int { if x > 0 { x } else { 0 - x } }"}, "id": "5bcad8edf09013c7e513"}
+{"files": {"main.liy": "|="}, "id": "5d455e0e45810bbfb989"}
+{"files": {"main.liy": "for"}, "id": "5e1bd3aa9c23c14b3821"}
+{"files": {"main.liy": "dyn"}, "id": "5ec19e57ca111edd840b"}
+{"files": {"main.liy": "^="}, "id": "60d9793ebc232eedf740"}
+{"files": {"main.liy": "fn main() -> Int { let _ = 1; let _: Int = 2; 0 }"}, "id": "6a46a9045de95bb82153"}
+{"files": {"main.liy": "crate"}, "id": "6b2e522df2b99eac3146"}
+{"files": {"main.liy": "where"}, "id": "6b33921af64bdbd96e2f"}
+{"files": {"main.liy": "return"}, "id": "6c07e2e19867839caf6a"}
+{"files": {"main.liy": "fn f(a: Int) -> String { f\"{g(a)}\" }"}, "id": "6d9aadfbff92cf0e6f29"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int { if match x { _ => x } { 1 } else { 2 } for i in unsafe { x } {} match if x { 1 } else { 2 } { _ => 0 } }"}, "id": "6e7fac25dc53c1340e73"}
+{"files": {"main.liy": "="}, "id": "6f5b5aca0e8772d38ffa"}
+{"files": {"main.liy": "continue"}, "id": "6f604fdde368e5c77f8d"}
+{"files": {"main.liy": "fn f(x: Int) -> Int { match x { 1 => { 1 } -5..=-2 => { 2 } ..=0 if x < 0 => { x } (2) => { x }(1), _ => { 0 } - 1 } }"}, "id": "7118ca9bdb13dec27b12"}
+{"files": {"main.liy": "exists"}, "id": "7680e3cb57e986bd329a"}
+{"files": {"main.liy": "!"}, "id": "784900a15cc65b69dc78"}
+{"files": {"main.liy": "%"}, "id": "7918ebf9dda941a8b7ea"}
+{"files": {"main.liy": "fn main() -> Int { if P {}.on { 1 } else { 0 } }"}, "id": "7982de03165985a4caf6"}
+{"files": {"main.liy": "fn main() -> Int { loop { break 'a: loop {} } }"}, "id": "7a22bb70c94dde587d54"}
+{"files": {"main.liy": ">>"}, "id": "7c74fa44b991cfa11401"}
+{"files": {"main.liy": "trait"}, "id": "7d381818381a3072ad73"}
+{"files": {"main.liy": "%="}, "id": "8109005af82a8a949bcf"}
+{"files": {"main.liy": "/="}, "id": "83744b9bc97067ebc411"}
+{"files": {"main.liy": ">>="}, "id": "83831fbd170f598ba2d4"}
+{"files": {"main.liy": "struct"}, "id": "850342722f9946e2a56f"}
+{"files": {"main.liy": "fn main() -> Int { 0 "}, "id": "8637749ed030f066cae6"}
+{"files": {"main.liy": "const"}, "id": "86a243094ec706c00357"}
+{"files": {"main.liy": "while"}, "id": "87880649e7c3590a9c21"}
+{"files": {"main.liy": "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }"}, "id": "88a22845c2836ce4b7b5"}
+{"files": {"main.liy": "type"}, "id": "88a643c16416bdadc895"}
+{"files": {"main.liy": ":"}, "id": "89ae26c500b65e94e417"}
+{"files": {"main.liy": "^"}, "id": "8c6b3cabc15a558dcdf6"}
+{"files": {"main.liy": "&"}, "id": "90884dd13f57493ae481"}
+{"files": {"main.liy": "=>"}, "id": "93fde5b6ff6bd1163e39"}
+{"files": {"main.liy": "<<"}, "id": "94e71869763194c97bc6"}
+{"files": {"main.liy": "import"}, "id": "9668099ba121c01d6573"}
+{"files": {"main.liy": "mut"}, "id": "9868622ceaa1ed13d4de"}
+{"files": {"main.liy": "let"}, "id": "9d1112567977c5ee857f"}
+{"files": {"main.liy": "if"}, "id": "a401bef6247da46464e5"}
+{"files": {"main.liy": "async"}, "id": "a5cd0f8cc278292b341b"}
+{"files": {"main.liy": "*"}, "id": "a5cf31008c836be8e2fd"}
+{"files": {"main.liy": "unsafe"}, "id": "a5d6209182609ee0d75f"}
+{"files": {"main.liy": ";"}, "id": "a708251635d7c0b27aa2"}
+{"files": {"main.liy": ">>>="}, "id": "a95443bdda0544f71ad8"}
+{"files": {"main.liy": ","}, "id": "a9a73d6322d2eba8555b"}
+{"files": {"main.liy": "<<="}, "id": "ab2a1a6817234779dd8d"}
+{"files": {"main.liy": "impl P { fn f(self) -> Int { 0 } fn g(&mut self, x: Int) -> Int { x } }"}, "id": "ac3a9d0baac98d0716e9"}
+{"files": {"main.liy": "total"}, "id": "adbc9d0f4a5022c52c65"}
+{"files": {"main.liy": "<="}, "id": "ae1e3fd009ba83838c5c"}
+{"files": {"main.liy": ">="}, "id": "b0097e48630f2e4a5bcc"}
+{"files": {"main.liy": "true"}, "id": "b2617e3420548a4f08fa"}
+{"files": {"main.liy": "]"}, "id": "b2f31de3d0b4a04340a5"}
+{"files": {"main.liy": "->"}, "id": "bad999d814989f0665fe"}
+{"files": {"main.liy": "impl"}, "id": "baeef7d4f3564af6d9e1"}
+{"files": {"main.liy": "=="}, "id": "bba588f1482d7c8765c9"}
+{"files": {"main.liy": "invariant"}, "id": "bffffd81403467aa6fe4"}
+{"files": {"main.liy": "&&"}, "id": "c283e93a4b914e9229e5"}
+{"files": {"main.liy": ".."}, "id": "c2ac25ffd8055c6f480b"}
+{"files": {"main.liy": "-="}, "id": "c328751897c2b61c4946"}
+{"files": {"main.liy": "fn g() -> Int { let s = f\"{1 + 2}\"; 0 }"}, "id": "c6dac93b5c75e2abb71c"}
+{"files": {"main.liy": "match"}, "id": "c6e7e2c057747c0ce899"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int { if x {} else if x {} while x {} match x {} 0 }"}, "id": "c72c6eb1dc760658027b"}
+{"files": {"main.liy": "?"}, "id": "caafa99c139f2b883c4b"}
+{"files": {"main.liy": "<"}, "id": "cb7f12c37611095ae997"}
+{"files": {"main.liy": "struct S { x: Bool } invariant match x { true => true, _ => false }"}, "id": "ce765152d50e54d6417d"}
+{"files": {"main.liy": "+="}, "id": "d60c3cf7392b12c2c00a"}
+{"files": {"main.liy": "["}, "id": "d7e6cda934ec85f7a44a"}
+{"files": {"main.liy": "struct S(pub (Int, Int), pub(crate) (Int, Int), pub (), pub (Int), pub Int);"}, "id": "da37fce995c69b941f98"}
+{"files": {"main.liy": "fn f(x: P) -> Int { if (P {}) == x {} for i in x {} if let P { .. } = x {} 0 }"}, "id": "db2329206183a126b29d"}
+{"files": {"main.liy": "false"}, "id": "dccd5346de9b292d7add"}
+{"files": {"main.liy": "!="}, "id": "dcf72cc3aca7f642a13f"}
+{"files": {"main.liy": "fn main() -> Int { let f = || { 1 }.x; 0 }"}, "id": "de0c487fec346a762a43"}
+{"files": {"main.liy": "pub"}, "id": "ded0298756e25489fb60"}
+{"files": {"main.liy": "fn main() -> Int { for _ in 0..3 {}; 0 }"}, "id": "e238062f2931529308a2"}
+{"files": {"main.liy": "as"}, "id": "e27efe84e7b7825ea78c"}
+{"files": {"main.liy": ">"}, "id": "e3423a6fd50f1382696c"}
+{"files": {"main.liy": "capabilities"}, "id": "e415ce9ce5c858e12a18"}
+{"files": {"main.liy": "newtype"}, "id": "e43c8068c3f2d0b648d5"}
+{"files": {"main.liy": "fn main() -> Int { let = 1; 0 }"}, "id": "e4c099d59f26931d6889"}
+{"files": {"main.liy": "&="}, "id": "e57acefee06b8c5be22b"}
+{"files": {"main.liy": "extern \"C\" fn puts(s: String) -> Int;"}, "id": "e69b23463ded2c514c49"}
+{"files": {"main.liy": "else"}, "id": "e74bad171f636ba011db"}
+{"files": {"main.liy": "fn f(a: Int) -> Int { if a > 1 { a } else { 0 } }"}, "id": "e7ea8380bd45efe27766"}
+{"files": {"main.liy": "trait T { total fn f(self) -> Int; }"}, "id": "eb46dcf218ad09a6fcad"}
+{"files": {"main.liy": "extern"}, "id": "eb900da241b8c7b46a1d"}
+{"files": {"main.liy": "Fn"}, "id": "ebce09c3e418f954cc80"}
+{"files": {"main.liy": "await"}, "id": "f7b42d10b6de86335e51"}
+{"files": {"main.liy": "@"}, "id": "f8d62db1eab65e7456c6"}
+{"files": {"main.liy": "}"}, "id": "f92687fcf2f5e537f4b0"}
+{"files": {"main.liy": "in"}, "id": "f93ac0a60bec77f551f6"}
+{"files": {"main.liy": "module"}, "id": "fae86fd09fe9ffd94b94"}

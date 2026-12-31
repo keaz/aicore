@@ -170,7 +170,7 @@ fn frontend_for_source(
     source: &str,
 ) -> (liyana::driver::FrontendOutput, PathBuf, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_frontend(&path).expect("frontend");
     (front, path, dir)
@@ -201,7 +201,7 @@ fn codegen_error_codes(front: &liyana::driver::FrontendOutput, path: &Path) -> V
 #[test]
 fn an_error_of_a_build_names_the_file_of_the_function() {
     // `E5037` is an error that only a build finds. Each file has it on another line. An
-    // instance of a function in `main.aic` is made while `loops.aic` is generated.
+    // instance of a function in `main.liy` is made while `loops.liy` is generated.
     let looping = |name: &str| {
         format!(
             "pub fn {name}[T](x: T, n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ {name}_next(Some(x), n - 1) }} }}\nfn {name}_next[T](x: T, n: Int) -> Int {{ {name}(x, n) }}\n"
@@ -212,18 +212,18 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
     fs::create_dir_all(&src).expect("create src");
     let files = [
         (
-            "aic.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n".to_string(),
+            "liyana.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n".to_string(),
         ),
         (
-            "src/loops.aic",
+            "src/loops.liy",
             format!(
                 "module app.loops;\n\n// This file is longer.\n{}\npub trait Step[S] {{ fn step(self: S) -> Int; }}\npub fn run[S: Step](s: S) -> Int {{ s.step() }}\n",
                 looping("far")
             ),
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             format!(
                 "module app.main;\nimport app.loops;\n{}struct One[T] {{ value: T }}\nimpl[T] Step[One[T]] {{ fn step(self: One[T]) -> Int {{ near(self.value, 1) }} }}\nfn main() -> Int {{ far(1, 1) + run(One {{ value: 1 }}) }}\n",
                 looping("near")
@@ -233,7 +233,7 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
     for (name, text) in &files {
         fs::write(dir.path().join(name), text).expect("write file");
     }
-    let main = src.join("main.aic");
+    let main = src.join("main.liy");
     for input in [main.as_path(), dir.path()] {
         let front = run_frontend(input).expect("frontend");
         assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
@@ -259,8 +259,8 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
         assert_eq!(
             found,
             [
-                ("E5037", "loops.aic".into(), "far_next".to_string()),
-                ("E5037", "main.aic".into(), "near_next".to_string())
+                ("E5037", "loops.liy".into(), "far_next".to_string()),
+                ("E5037", "main.liy".into(), "near_next".to_string())
             ],
             "{errors:#?}"
         );
@@ -1584,19 +1584,19 @@ fn imports_sharing_a_last_segment_build_through_full_paths() {
     let dir = tempfile::tempdir().expect("tempdir");
     let files = [
         (
-            "main.aic",
+            "main.liy",
             "import std.vec;\nimport app.vec;\nimport a.util;\nimport b.util;\n\nfn main() -> Int {\n    let v: Vec[Int] = std.vec.new_vec();\n    let w = std.vec.push(v, a.util.same());\n    std.vec.vec_len(w) + app.vec.extra() + b.util.same()\n}\n",
         ),
-        ("a/util.aic", "module a.util;\n\npub fn same() -> Int {\n    1\n}\n"),
-        ("b/util.aic", "module b.util;\n\npub fn same() -> Int {\n    2\n}\n"),
-        ("app/vec.aic", "module app.vec;\n\npub fn extra() -> Int {\n    39\n}\n"),
+        ("a/util.liy", "module a.util;\n\npub fn same() -> Int {\n    1\n}\n"),
+        ("b/util.liy", "module b.util;\n\npub fn same() -> Int {\n    2\n}\n"),
+        ("app/vec.liy", "module app.vec;\n\npub fn extra() -> Int {\n    39\n}\n"),
     ];
     for (path, text) in files {
         let file = dir.path().join(path);
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         fs::write(&file, text).expect("write module");
     }
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let front = run_frontend(&path).expect("frontend");
     assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
     assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
@@ -1617,8 +1617,8 @@ fn a_path_that_names_no_function_value_is_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
     let module = "module a.util;\n\npub fn one() -> Int { 1 }\nfn hidden() -> Int { 1 }\npub fn same[T](x: T) -> T { x }\n";
     fs::create_dir_all(dir.path().join("a")).expect("mkdir");
-    fs::write(dir.path().join("a/util.aic"), module).expect("write module");
-    let path = dir.path().join("main.aic");
+    fs::write(dir.path().join("a/util.liy"), module).expect("write module");
+    let path = dir.path().join("main.liy");
     let cases = [
         ("a.util.on", "E1208", "unknown symbol 'a.util.on'"),
         ("a.util", "E1208", "'a.util' is a module, not a value"),

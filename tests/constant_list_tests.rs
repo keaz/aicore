@@ -11,10 +11,10 @@ use tempfile::tempdir;
 mod support;
 
 fn aic(folder: &Path, source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
-    std::fs::write(folder.join("main.aic"), source).expect("write the program");
+    std::fs::write(folder.join("main.liy"), source).expect("write the program");
     Command::new(support::liyana())
         .args(args)
-        .arg("main.aic")
+        .arg("main.liy")
         .current_dir(folder)
         .envs(env.iter().copied())
         .output()

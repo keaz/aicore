@@ -5,7 +5,7 @@ Use this workflow to produce deterministic, agent-readable unused-symbol warning
 ## 1) Inspect warnings
 
 ```bash
-liyana check examples/e7/unused_warnings.aic --warn-unused --json
+liyana check examples/e7/unused_warnings.liy --warn-unused --json
 ```
 
 Expected warning codes in output:
@@ -14,7 +14,7 @@ Expected warning codes in output:
 - `E6005` function, method, constant or type that no code can reach
 - `E6006` unused variable (also without the flag)
 
-A package has the warnings for all of its modules. In `examples/e7/unused_items`, all five are in the file that `main.aic` imports:
+A package has the warnings for all of its modules. In `examples/e7/unused_items`, all five are in the file that `main.liy` imports:
 
 ```bash
 liyana check examples/e7/unused_items --warn-unused
@@ -23,7 +23,7 @@ liyana check examples/e7/unused_items --warn-unused
 ## 2) Preview safe fixes
 
 ```bash
-liyana diag apply-fixes examples/e7/unused_warnings.aic --warn-unused --dry-run --json
+liyana diag apply-fixes examples/e7/unused_warnings.liy --warn-unused --dry-run --json
 ```
 
 This emits deterministic edit plans without writing files.
@@ -31,7 +31,7 @@ This emits deterministic edit plans without writing files.
 ## 3) Apply safe fixes
 
 ```bash
-liyana diag apply-fixes examples/e7/unused_warnings.aic --warn-unused --json
+liyana diag apply-fixes examples/e7/unused_warnings.liy --warn-unused --json
 ```
 
 Safe unused-symbol autofixes currently include:

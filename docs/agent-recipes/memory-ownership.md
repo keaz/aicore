@@ -362,7 +362,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Make a box with `box.new_box(value)`. `Box::new(..)` and `Box { .. }` do not exist.
 - `*b` reads or moves the contents. Write `(*b).field`, not `b.field`.
 - In a pattern, write the pattern of the contents. `Cons(value, rest)` gives `rest` the type `Box[List]`.
-- `box.new_box(insert(*left, key))` makes a new box and frees the old one. In code that runs often, keep the box: `let mut side = left; *side = insert(*side, key); Node(side, found, right)`. A cell with a second owner is copied first, so nobody else sees the change. See [`box_map_in_place.aic`](../../examples/core/box_map_in_place.aic).
+- `box.new_box(insert(*left, key))` makes a new box and frees the old one. In code that runs often, keep the box: `let mut side = left; *side = insert(*side, key); Node(side, found, right)`. A cell with a second owner is copied first, so nobody else sees the change. See [`box_map_in_place.liy`](../../examples/core/box_map_in_place.liy).
 - An empty variant is a call in an expression (`Nil()`) and a plain name in a pattern (`Nil`).
 - Any number of children: `struct Folder { name: String, folders: Vec[Folder] }` needs no `Box`.
 - No `Rc`, no `Option::take`, no `mem::replace`: use a part by name, and the compiler moves it when nothing reads it later.
@@ -587,7 +587,7 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
 - Hold the lock for a request and its answer. Then the requests of two tasks do not mix.
 - `Mutex[TcpStream]` is enough when each client has a connection: pass `guard.value` to the calls. `tcp_close(guard.value)` closes it for every copy, and the next `lock` returns `Err(Closed)`. A `ByteStream` of `std.tls` in the lock takes TCP and TLS.
 
-[`examples/io/shared_connection.aic`](../../examples/io/shared_connection.aic) has the complete client with a server and an error in the middle. To give a listener to several tasks, use an `Arc`, see [Memory](../reference/memory.md#what-is-freed-and-when).
+[`examples/io/shared_connection.liy`](../../examples/io/shared_connection.liy) has the complete client with a server and an error in the middle. To give a listener to several tasks, use an `Arc`, see [Memory](../reference/memory.md#what-is-freed-and-when).
 
 ## Rust Habits That Are Not Needed
 
@@ -682,7 +682,7 @@ A build can be green and the program slower, or a promise gone. For a function w
 
 Follow a hint only when the program still does the same in the same order. Moving `let before = list[i];` up is fine. Do not move a call that writes, can panic, waits for a lock or ends a value with `drop`: accept the copy, or build a new value.
 
-[`check_costs_of_patch.py`](../../examples/agent/check_costs_of_patch.py) does these steps with [a small project](../../examples/e7/ownership_patch/src/main.aic). It reads only fields, and never a text for people.
+[`check_costs_of_patch.py`](../../examples/agent/check_costs_of_patch.py) does these steps with [a small project](../../examples/e7/ownership_patch/src/main.liy). It reads only fields, and never a text for people.
 
 ## Promise That a Function Never Allocates
 
@@ -719,4 +719,4 @@ fn main() -> Int { width(label(1)) }
 - A generic function that nothing uses gets the warning `E1385`. Call it in a `#[test]` function.
 - `#[no_copy]` (`E1383`) allows new values and forbids copies of a text or of elements. `#[no_rc]` (`E1384`) forbids each second owner and each value that ends in the function. Add them only where the counts or copies are the problem: `#[no_alloc]` finds the same places in most functions.
 
-Examples to run: [`no_alloc.aic`](../../examples/core/no_alloc.aic), [`cost_promises.aic`](../../examples/core/cost_promises.aic), [`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic), [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic), [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic), [`no_alloc_invalid.aic`](../../examples/core/no_alloc_invalid.aic).
+Examples to run: [`no_alloc.liy`](../../examples/core/no_alloc.liy), [`cost_promises.liy`](../../examples/core/cost_promises.liy), [`box_list.liy`](../../examples/core/box_list.liy), [`box_tree.liy`](../../examples/core/box_tree.liy), [`box_expression_ast.liy`](../../examples/core/box_expression_ast.liy), [`no_share.liy`](../../examples/core/no_share.liy), [`borrowed_parameters.liy`](../../examples/core/borrowed_parameters.liy), [`handle_ownership.liy`](../../examples/core/handle_ownership.liy), [`drop_single_owner.liy`](../../examples/core/drop_single_owner.liy). Values out of a vector: [`take_from_vec.liy`](../../examples/core/take_from_vec.liy). Errors: [`explicit_drop_invalid.liy`](../../examples/core/explicit_drop_invalid.liy), [`moved_by_call_invalid.liy`](../../examples/core/moved_by_call_invalid.liy), [`no_share_invalid.liy`](../../examples/core/no_share_invalid.liy), [`no_alloc_invalid.liy`](../../examples/core/no_alloc_invalid.liy).

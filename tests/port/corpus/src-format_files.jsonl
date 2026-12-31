@@ -1,4 +1,4 @@
-{"files": {"main.aic": "spec fn f() -> Int {\n    ensures result > 0\n}\n"}, "id": "3555d140186dfc0311f2"}
-{"files": {"main.aic": "fn f() -> Int { 1 }\n"}, "id": "6ca7d39d46101c807906"}
-{"files": {"main.aic": "fn f() -> Int {\n    1\n}\n"}, "id": "95a329b3c64ad051e3bc"}
-{"files": {"main.aic": "fn f( { }"}, "id": "be56f41228d50b1e7832"}
+{"files": {"main.liy": "fn f() -> Int { 1 }\n"}, "id": "208c6e2e9762fb83cd69"}
+{"files": {"main.liy": "fn f() -> Int {\n    1\n}\n"}, "id": "22463234b70fb5c8158e"}
+{"files": {"main.liy": "fn f( { }"}, "id": "c133693467aec62c89e6"}
+{"files": {"main.liy": "spec fn f() -> Int {\n    ensures result > 0\n}\n"}, "id": "db4c296bcb6eda9632d5"}

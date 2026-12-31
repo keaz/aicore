@@ -16,7 +16,7 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 fn errors(source: &str) -> Vec<Diagnostic> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("std_fields", move || run_frontend(&path))
         .expect("compiler thread")
@@ -310,14 +310,14 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
     assert!(help.contains("`return 1`"), "{help}");
 
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, source).expect("write source");
-    let fixed = aic(&["diag", "apply-fixes", "main.aic"], dir.path());
+    let fixed = aic(&["diag", "apply-fixes", "main.liy"], dir.path());
     assert!(fixed.status.success(), "{fixed:?}");
     let text = std::fs::read_to_string(&path).expect("read source");
     assert!(text.contains("Err(_) => return 1,"), "{text}");
     assert!(errors(&text).is_empty(), "{text}");
-    let output = aic(&["run", "--check-leaks", "main.aic"], dir.path());
+    let output = aic(&["run", "--check-leaks", "main.liy"], dir.path());
     assert_eq!(output.status.code(), Some(1), "{output:?}");
 
     // In another function, in a closure and outside of a failed arm the program decides.
@@ -385,8 +385,8 @@ async fn main() -> Int effects { io, net, concurrency, time } capabilities { io,
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("main.aic"), source).expect("write source");
-    let output = aic(&["run", "--check-leaks", "main.aic"], dir.path());
+    std::fs::write(dir.path().join("main.liy"), source).expect("write source");
+    let output = aic(&["run", "--check-leaks", "main.liy"], dir.path());
     let lines: Vec<String> = (1..=11).map(|n| n.to_string()).collect();
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);

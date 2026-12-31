@@ -114,7 +114,7 @@ With `LIYANA_RECORD_CORPUS=<folder>`, each test writes what it compiles into tha
 - Parts of a source, such as the signature or the expression that a unit test gives to a function inside the compiler.
 - `std` as a part of an entry. A program is compiled with the `std` of this repository, also when its test changed a copy.
 - Packages from git or from a registry that a test makes. The entry has the project, and its commands can fail without them.
-- Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.aic`.
+- Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.liy`.
 
 ## The Workspace Of The Candidate
 
@@ -215,7 +215,7 @@ The tool names the pair, the first different line on both sides, and a command t
 `check --json` for 000525b05853589f098a: standard output, line 3
     reference: '    "code": "E1214",\n'
     candidate: '    "code": "E1215",\n'
-    cd target/port-equal/entries/000525b05853589f098a && liyanac check --json main.aic
+    cd target/port-equal/entries/000525b05853589f098a && liyanac check --json main.liy
 ```
 
 It prints the first ten pairs. `target/port-equal/report.json` has all of them.

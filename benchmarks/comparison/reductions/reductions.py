@@ -117,9 +117,9 @@ def build(aic: Path, out: Path, cpu: str, mode: str, trace=False, system=None) -
                 HERE / "checked.rs", "-o", obj]
     else:
         program = source(mode, trace)
-        path = out / "reduce.aic"
+        path = out / "reduce.liy"
         path.write_text(program)
-        (out / f"{stem}.aic").write_text(program)
+        (out / f"{stem}.liy").write_text(program)
         args = [aic, "build", "--release", "-O3", "--artifact", "obj", "--target", target,
                 path, "-o", obj]
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -197,7 +197,7 @@ def verify(out: Path) -> None:
                         assert len(lines) == len(steps)
                     else:
                         # Each checked update lives at a fixed source location in all three programs.
-                        message = (f"Liyana panic at reduce.aic:{6 + 5*index}:5: "
+                        message = (f"Liyana panic at reduce.liy:{6 + 5*index}:5: "
                                    f"integer_overflow{{op:add,type:{name(ty)}}}: {name(ty)} addition overflows")
                         assert result.returncode == 1 and not result.stdout and lines[-1] == message, result
                         assert len(lines) == len(steps) + 1
@@ -209,14 +209,14 @@ def verify(out: Path) -> None:
 
 
 def check_edges(aic: Path, out: Path) -> None:
-    source_file = HERE / "boundaries.aic"
+    source_file = HERE / "boundaries.liy"
     exe = out / "boundaries"
     command(aic, "build", "--release", "-O3", source_file, "-o", exe)
     assert command(exe, capture_output=True).stdout == "42\n"
     results = {}
     for mode, line, text in (
-        ("bounds", "", "boundaries.aic:44:20: index_out_of_bounds{op:index}"),
-        ("effects", "0\n1\n", "boundaries.aic:52:13: integer_overflow{op:add,type:Int8}"),
+        ("bounds", "", "boundaries.liy:44:20: index_out_of_bounds{op:index}"),
+        ("effects", "0\n1\n", "boundaries.liy:52:13: integer_overflow{op:add,type:Int8}"),
     ):
         result = subprocess.run([exe, mode], capture_output=True, text=True, timeout=10)
         assert result.returncode != 0 and result.stdout == line and text in result.stderr, result
@@ -359,7 +359,7 @@ def main() -> None:
         "sha256": {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()
             for path in [aic, Path(__file__), HERE / "checked.rs", HERE / "driver.rs",
-                         HERE / "clock.c", HERE / "boundaries.aic"]
+                         HERE / "clock.c", HERE / "boundaries.liy"]
         },
         "native": native,
         "host": platform.platform(),

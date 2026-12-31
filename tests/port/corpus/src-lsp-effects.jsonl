@@ -1,1 +1,1 @@
-{"files": {"main.aic": "fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E } { f(x) }"}, "id": "4f28db57a9e5c10623fc"}
+{"files": {"main.liy": "fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E } { f(x) }"}, "id": "98a8ac039d586aceddbb"}

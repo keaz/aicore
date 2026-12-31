@@ -1,1 +1,1 @@
-{"files": {"main.aic": "module std.time;\nfn now_ms() -> Int effects { time } { 0 }\nconst LIMIT: Int = 3;\ntype Stamp = Int;\ntype Pairs[T] = Vec[T];\n"}, "id": "ed7c9ef5ea59f51e9dfa"}
+{"files": {"main.liy": "module std.time;\nfn now_ms() -> Int effects { time } { 0 }\nconst LIMIT: Int = 3;\ntype Stamp = Int;\ntype Pairs[T] = Vec[T];\n"}, "id": "5fa00334a3038469b183"}

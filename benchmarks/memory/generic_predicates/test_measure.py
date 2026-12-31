@@ -46,7 +46,7 @@ class Comparison(unittest.TestCase):
         alone = measure.source("alone")
         mixed = measure.source("mixed")
         split = measure.source("split")
-        self.assertEqual(mixed, (measure.HERE / "predicate.aic").read_text())
+        self.assertEqual(mixed, (measure.HERE / "predicate.liy").read_text())
         for name in measure.GENERICS:
             self.assertIn(f"fn {name}_packet(", alone)
             self.assertNotIn(f"{name}_packet(", mixed)

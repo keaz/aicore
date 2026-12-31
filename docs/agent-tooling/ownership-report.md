@@ -108,7 +108,7 @@ fn squares(n: Int) -> Vec[Int] {
 ```
 
 ```text
-squares.aic:3: squares: allocate, reallocate, copy, detach, retain, release, free, check_unique
+squares.liy:3: squares: allocate, reallocate, copy, detach, retain, release, free, check_unique
   5:5 a loop fills 'all' with exactly n; before the loop: all = vec.reserve(all, n);
 ```
 
@@ -124,7 +124,7 @@ squares.aic:3: squares: allocate, reallocate, copy, detach, retain, release, fre
 
 `bound` is an expression for the place directly before the loop. A value that is not above 0 stands for a loop without a turn, and `reserve` then does nothing. `elements` has the number when both ends of the range are numbers or constants. When an `Int` cannot have the number, `bound` is `null` and `elements` still has it.
 
-`suggestion` compiles as it is. It has the form of the `push`: `all.push(x)` gives `all = all.reserve(n);`, and `vec.push(all, x)` gives `all = vec.reserve(all, n);`. When `reserve` can mean something else, such as a method of a trait in the program, it has the whole path: `all = std.vec.reserve(all, n);`. It is `null` when a reason says that there is no statement or that it is of no use. The compiler never adds the statement itself. [`examples/core/reserve_before_loop.aic`](../../examples/core/reserve_before_loop.aic) has a loop without and with it.
+`suggestion` compiles as it is. It has the form of the `push`: `all.push(x)` gives `all = all.reserve(n);`, and `vec.push(all, x)` gives `all = vec.reserve(all, n);`. When `reserve` can mean something else, such as a method of a trait in the program, it has the whole path: `all = std.vec.reserve(all, n);`. It is `null` when a reason says that there is no statement or that it is of no use. The compiler never adds the statement itself. [`examples/core/reserve_before_loop.liy`](../../examples/core/reserve_before_loop.liy) has a loop without and with it.
 
 | Reason | What the compiler found |
 |---|---|
@@ -178,13 +178,13 @@ liyana diff --ownership --before before.json --after after.json
 ```
 
 ```text
-src/main.aic:19: shop.main::total: worse
-  new second owner: 'now', because 'raise' keeps it, and it is read again at 24:23, on every turn of a loop: call:raise#1 src/main.aic:23:29
-src/main.aic:31: shop.main::title: worse
-  more: copy, allocate: template#1 src/main.aic:32:17
-src/main.aic:35: shop.main::receipt: worse
+src/main.liy:19: shop.main::total: worse
+  new second owner: 'now', because 'raise' keeps it, and it is read again at 24:23, on every turn of a loop: call:raise#1 src/main.liy:23:29
+src/main.liy:31: shop.main::title: worse
+  more: copy, allocate: template#1 src/main.liy:32:17
+src/main.liy:35: shop.main::receipt: worse
   because of shop.main::title
-  new: copy, allocate: call:title#1 src/main.aic:36:5 > template#1 src/main.aic:32:17
+  new: copy, allocate: call:title#1 src/main.liy:36:5 > template#1 src/main.liy:32:17
 ownership: 3 worse, 4 equal
 ```
 

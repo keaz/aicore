@@ -34,10 +34,10 @@ Each part of the compiler has its own page. Write about a change on the page of 
 - Docs/examples CI wiring guard reference: `tests/agent_recipe_tests.rs` (`wave5d_numeric_docs_examples_and_ci_policy_are_consistent`).
 
 ```bash
-cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.aic
-cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.aic
+cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.liy
 cargo test --locked --test unit_tests unit_wave5d_docs_examples_and_command_policy_markers_are_present
 cargo test --locked --test agent_recipe_tests wave5d_numeric_docs_examples_and_ci_policy_are_consistent
 ```
@@ -53,7 +53,7 @@ The rules of the language are in [the reference](../reference/syntax.md). For se
 - Temporary folders: `src/work_dir.rs`. Never build a path from `std::env::temp_dir()` for a command; create a `WorkDir` and keep it as long as the files are used. Dropping it removes the folder. For the case that a signal ends `liyana`, a small shell in a process group of its own waits for the end of a pipe that only `liyana` holds, and removes the folder then (not on Windows). `tests/work_dir_tests.rs` counts the folders that are left after `run`, `build`, `test` and interrupted commands.
 - Package loading and imports: `src/package_loader.rs`
 - The programs that `liyana check <folder>` checks for a package: `src/package_check.rs`. It calls the frontend for `main` and then for each file under `src` that no checked program has (`module_files`), files that others import last. `liyana check`, `liyana diag` and the daemon use it. Tests: `tests/check_package_tests.rs`
-- Searches for `.aic` files in a folder: each one asks `is_hidden` in `src/package_workflow.rs` for each entry and skips a name that begins with a point, also `src/build.rs`, which embeds `std`. The path that the user named is not asked. `is_part_of_package` is the rule for what a package has (checksum, publish, install, git). Tests: `tests/hidden_files_tests.rs`
+- Searches for source files in a folder: each one asks `is_hidden` in `src/package_workflow.rs` for each entry and skips a name that begins with a point, also `src/build.rs`, which embeds `std`. The path that the user named is not asked. `is_part_of_package` is the rule for what a package has (checksum, publish, install, git). Tests: `tests/hidden_files_tests.rs`
 - Project root search for every path argument: `src/project_root.rs`
 - Manifest/lock/checksum/cache: `src/package_workflow.rs`; packages from git: `src/package_git.rs`
 - One name for each type: `src/type_names.rs` (see [Equal Type Names](implementation/types.md#equal-type-names))

@@ -240,7 +240,7 @@ mod tests {
             "frontend.resolve",
             "ok",
             Duration::from_millis(12),
-            BTreeMap::from([("input".to_string(), serde_json::json!("src/main.aic"))]),
+            BTreeMap::from([("input".to_string(), serde_json::json!("src/main.liy"))]),
         )
         .expect("emit phase");
 

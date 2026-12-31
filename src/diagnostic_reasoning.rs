@@ -729,7 +729,7 @@ mod tests {
     use super::derive_reasoning;
 
     fn diag(code: &str, message: &str) -> Diagnostic {
-        Diagnostic::error(code, message, "main.aic", Span::new(10, 20))
+        Diagnostic::error(code, message, "main.liy", Span::new(10, 20))
     }
 
     #[test]

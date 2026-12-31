@@ -84,7 +84,7 @@ And verify no obvious placeholder markers were introduced in touched files:
 
 For changes of the parts of `std` for input and output:
 
-- All public API methods in `std/fs.aic` must have real behavior, not placeholders.
+- All public API methods in `std/fs.liy` must have real behavior, not placeholders.
 - Cross-platform limitations must be explicit and documented.
 - Error paths must be intentional and test-covered.
 

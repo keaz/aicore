@@ -55,7 +55,7 @@ fn run(work: Fn() -> Int effects { io, concurrency }) -> () effects { io, concur
 
 fn run_program(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
     Command::new(support::liyana())
         .arg("run")

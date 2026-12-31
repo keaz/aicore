@@ -126,7 +126,7 @@ Each file handle has a buffer of 8 KiB for its writes. Many short texts then nee
 - `file_flush` gives the data to the system. It does not wait until the data is on the disk: `file_sync` does.
 - **A handle that reads and writes** (`open_with`) sees its own texts: each read, `file_length` and `file_set_length` give the waiting ones to the system first. `file_write_at` does that too, and then writes its bytes at once.
 
-[`examples/io/file_flush.aic`](../examples/io/file_flush.aic) shows a log that others read while the program runs.
+[`examples/io/file_flush.liy`](../examples/io/file_flush.liy) shows a log that others read while the program runs.
 
 ## Open a file with options
 
@@ -175,7 +175,7 @@ fn file_set_length(file: FileHandle, length: Int) -> Result[Bool, FsError] effec
 - A handle from `open_append`, or with `AppendOnly`, has no `file_write_at`: the system adds to the end of such a file only. The result is `InvalidInput`.
 - `file_write_at` can stop in the middle, for example when the disk is full or the machine loses its power. A program that must not lose data writes the change to a second file first, calls `file_sync`, and then changes the main file. After a start it does the changes in the second file again.
 
-[`examples/io/file_pages.aic`](../examples/io/file_pages.aic) keeps records of a fixed size in a file.
+[`examples/io/file_pages.liy`](../examples/io/file_pages.liy) keeps records of a fixed size in a file.
 
 ## Locks
 
@@ -218,7 +218,7 @@ fs.move(new, old)?;     // 3. the new file has the old name
 fs.sync_dir(folder)?;   // 4. the name is on the disk
 ```
 
-Both files have to be in the same directory. Without step 1, the file can be empty after a loss of power, and without step 4 it can have the old content. [`examples/io/replace_file_safely.aic`](../examples/io/replace_file_safely.aic) is the whole program.
+Both files have to be in the same directory. Without step 1, the file can be empty after a loss of power, and without step 4 it can have the old content. [`examples/io/replace_file_safely.liy`](../examples/io/replace_file_safely.liy) is the whole program.
 
 **After an error**, the system does not say which data it lost, and it forgets the error. So:
 
@@ -274,7 +274,7 @@ impl Dir {
 - In `liyana test`, `scratch_dir` and the files in it work. `open_dir` and the functions with a path stay refused.
 - Windows has no such check of a name, so both functions return `Io` there.
 
-`examples/io/scoped_directory.aic` shows all of it.
+`examples/io/scoped_directory.liy` shows all of it.
 
 ## Effect Enforcement
 
@@ -330,7 +330,7 @@ These are implemented in the C runtime that the code generator links (`src/codeg
 
 Reference example:
 
-- `examples/io/fs_backup.aic`
+- `examples/io/fs_backup.liy`
 
 It exercises:
 

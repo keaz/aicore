@@ -250,7 +250,7 @@ mod tests {
 
     /// The program after all fixes, and the errors.
     fn fixed(source: &str) -> (String, Vec<Diagnostic>) {
-        let (_, errors) = parse(source, "test.aic");
+        let (_, errors) = parse(source, "test.liy");
         let mut text = source.to_string();
         let mut fixes: Vec<_> = errors.iter().flat_map(|it| &it.suggested_fixes).collect();
         fixes.sort_by_key(|fix| std::cmp::Reverse(fix.start));
@@ -310,7 +310,7 @@ mod tests {
             "json!({ })",
             "assert!(a, \"text\")",
         ] {
-            let (_, errors) = parse(&format!("fn main() -> Int {{ {call}; 0 }}"), "test.aic");
+            let (_, errors) = parse(&format!("fn main() -> Int {{ {call}; 0 }}"), "test.liy");
             assert_eq!(errors[0].code, "E1322", "{call}");
             let mut fixes = errors[0].suggested_fixes.iter();
             assert!(fixes.all(|it| it.confidence == Confidence::Guess), "{call}");

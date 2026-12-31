@@ -14,12 +14,12 @@ mod support;
 
 use support::library::driver::run_frontend;
 
-const PROGRAM: &str = include_str!("../examples/verify/says_nothing.aic");
+const PROGRAM: &str = include_str!("../examples/verify/says_nothing.liy");
 
 /// The warnings of `liyana check`, as `E4019 test_empty`: the code, and the text at the place.
 fn warnings(source: &str) -> Vec<String> {
     let folder = tempdir().expect("tempdir");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     let source = match source.contains("fn main()") {
         true => source.to_string(),
         false => format!("{source}\nfn main() -> Int {{ 0 }}\n"),
@@ -86,8 +86,8 @@ fn aic(args: &[&str], folder: &Path) -> Output {
 /// The result of `liyana test` for `source`: whether it succeeds, and its report.
 fn report(source: &str, options: &[&str]) -> (bool, Value) {
     let folder = tempdir().expect("tempdir");
-    fs::write(folder.path().join("main.aic"), source).expect("write source");
-    let args = [&["test", "main.aic", "--json"], options].concat();
+    fs::write(folder.path().join("main.liy"), source).expect("write source");
+    let args = [&["test", "main.liy", "--json"], options].concat();
     let output = aic(&args, folder.path());
     let report = serde_json::from_slice(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -102,7 +102,7 @@ fn places(report: &Value) -> Vec<String> {
         let span = &it["spans"][0];
         assert_eq!(it["severity"], "warning");
         assert!(
-            span["file"].as_str().expect("file").ends_with("main.aic"),
+            span["file"].as_str().expect("file").ends_with("main.liy"),
             "{span}"
         );
         let code = it["code"].as_str().expect("code");
@@ -429,18 +429,18 @@ fn the_warnings_of_a_project_name_its_files() {
         fs::write(path, text).expect("write a file");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
-    write("src/main.aic", "module app.main;\nfn main() -> Int { 0 }\n");
+    write("src/main.liy", "module app.main;\nfn main() -> Int { 0 }\n");
     write(
-        "src/half.aic",
+        "src/half.liy",
         "module app.half;\npub fn half(n: Int) -> Int ensures true { n / 2 }\n",
     );
     let test = "import app.half;\n#[test] fn test_half() -> () { assert_eq(half.half(4), 2); }\n";
-    write("tests/one.aic", test);
+    write("tests/one.liy", test);
     let empty = format!("{test}#[test] fn test_nothing() -> () {{ assert(true); }}\n");
-    write("tests/two.aic", &empty);
+    write("tests/two.liy", &empty);
     let whole = folder.path().to_string_lossy().into_owned();
     for project in [".", whole.as_str()] {
         let output = aic(&["test", project, "--json"], folder.path());
@@ -455,7 +455,7 @@ fn the_warnings_of_a_project_name_its_files() {
         };
         let mut places = warnings.iter().map(place).collect::<Vec<_>>();
         places.sort();
-        assert_eq!(places, ["E4018 half.aic:2", "E4020 two.aic:3"], "{project}");
+        assert_eq!(places, ["E4018 half.liy:2", "E4020 two.liy:3"], "{project}");
     }
 }
 
@@ -463,12 +463,12 @@ fn the_warnings_of_a_project_name_its_files() {
 fn the_text_of_aic_test_shows_the_warnings() {
     let folder = tempdir().expect("tempdir");
     let source = "#[test] fn test_nothing() -> () { }\n";
-    fs::write(folder.path().join("main.aic"), source).expect("write source");
-    let output = aic(&["test", "main.aic"], folder.path());
+    fs::write(folder.path().join("main.liy"), source).expect("write source");
+    let output = aic(&["test", "main.liy"], folder.path());
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("warning[E4019]"), "{text}");
-    assert!(text.contains("main.aic:1:9"), "{text}");
+    assert!(text.contains("main.liy:1:9"), "{text}");
 }
 
 #[test]

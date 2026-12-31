@@ -91,7 +91,7 @@ fn operations() -> Vec<(&'static str, Value)> {
     vec![
         (
             "create_file",
-            json!({ "kind": "create_file", "target_file": "src/demo/other.aic", "content": "module demo.other;\n// Why.\nfn one()->Int{1}" }),
+            json!({ "kind": "create_file", "target_file": "src/demo/other.liy", "content": "module demo.other;\n// Why.\nfn one()->Int{1}" }),
         ),
         (
             "add_import",

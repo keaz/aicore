@@ -8989,7 +8989,7 @@ mod specialization_tests {
     fn resolved_instances_use_the_index_regardless_of_definition_order() {
         crate::driver::run_on_compiler_stack("index", || {
             let folder = tempfile::tempdir().unwrap();
-            let input = folder.path().join("main.aic");
+            let input = folder.path().join("main.liy");
             let identity = "fn identity[T](x: T) -> T { x }\n";
             let filler = (0..256)
                 .map(|i| format!("fn f{i}() -> Int {{ {i} }}\n"))

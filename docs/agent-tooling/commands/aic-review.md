@@ -65,7 +65,7 @@ Notes do not change the verdict. They say what is normal in a good change, and g
 4. It runs the tests of the candidate.
 5. It reads the files of the checkout again. When they changed during the review, the verdict is `incomplete`.
 
-The review leaves out symbolic links and submodules, and says so. It also leaves out the folders `.aic` and `.liyana-cache`: they have answers of earlier runs, and a commit could bring wrong ones.
+The review leaves out symbolic links and submodules, and says so. It also leaves out the folders `.liyana` and `.liyana-cache`: they have answers of earlier runs, and a commit could bring wrong ones.
 
 ## Reasons
 
@@ -249,7 +249,7 @@ A report for `--evidence` is a JSON file:
   "candidate": "sha256:…",
   "status": "findings",
   "findings": [
-    { "reason": "crash", "message": "it stops for an empty list", "file": "src/price.aic", "line": 12 }
+    { "reason": "crash", "message": "it stops for an empty list", "file": "src/price.liy", "line": 12 }
   ]
 }
 ```
@@ -273,7 +273,7 @@ A report for `--evidence` is a JSON file:
 
 - The review compares the text of conditions. `x > 5` in place of `x > 3` is `requires_changed` or `ensures_changed`, not "stronger" or "weaker". For a type with one number, it knows the values.
 - It compares assertions as text, with their conditions and the values that they name. A function that only tests use is one of these values. A changed function of the program is not; `behavior` shows it.
-- In a file outside of a folder `tests`, a function is an assertion only when its name starts with `assert` or is `fail`, or when the file has tests. A weaker `must_be_paid` in `src/checks.aic` shows only as a changed function.
+- In a file outside of a folder `tests`, a function is an assertion only when its name starts with `assert` or is `fail`, or when the file has tests. A weaker `must_be_paid` in `src/checks.liy` shows only as a changed function.
 - It does not run the tests of the base. A test that failed before is a finding too. `--bug-fix` runs the new tests of the candidate there.
 - It does not run or compare the packages outside of the project. For those in the repository it looks at C code and dependencies only. A package with a `path` outside of the repository is not in the copies, so the project does not compile there.
 - A test with random input or a race can pass once. `liyana review` runs each test once, and with `--bug-fix` the new ones twice more on each side.

@@ -8328,7 +8328,7 @@ mod tests {
         use crate::lexer::{recorded::lex, TokenKind};
 
         let source = "module app.main; import a.b; // λ\nfn f(value: Int) -> Int { value }";
-        let (tokens, errors) = lex(source, "test.aic");
+        let (tokens, errors) = lex(source, "test.liy");
         assert!(errors.is_empty());
         let names = tokens
             .iter()
@@ -8337,7 +8337,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let mut parser = super::Parser::new("test.aic", tokens);
+        let mut parser = super::Parser::new("test.liy", tokens);
         parser.source = source;
         let program = parser.parse_program().expect("program");
         assert!(parser.diagnostics.is_empty());
@@ -8363,8 +8363,8 @@ mod tests {
 
     #[test]
     fn failed_name_reads_leave_literals_and_the_step_budget_intact() {
-        let (tokens, _) = crate::lexer::recorded::lex("12_345u64", "test.aic");
-        let mut parser = super::Parser::new("test.aic", tokens.clone());
+        let (tokens, _) = crate::lexer::recorded::lex("12_345u64", "test.liy");
+        let mut parser = super::Parser::new("test.liy", tokens.clone());
         assert!(parser.expect_ident("E1049", "expected name").is_none());
         assert_eq!(parser.tokens, tokens);
         assert_eq!(parser.stats().steps, 1);
@@ -8375,7 +8375,7 @@ mod tests {
     }
 
     fn body_stmts(src: &str) -> Vec<Stmt> {
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -8493,7 +8493,7 @@ mod tests {
             ]
         );
         // `x + = 1` is not an assignment operator.
-        let (_, diagnostics) = parse("fn f() -> () { x + = 1; }", "test.aic");
+        let (_, diagnostics) = parse("fn f() -> () { x + = 1; }", "test.liy");
         assert!(!diagnostics.is_empty());
     }
 
@@ -8510,7 +8510,7 @@ mod tests {
     #[test]
     fn nested_tuple_index_reads_parse() {
         let (program, diagnostics) =
-            parse("fn f(t: (Int, (Int, Int))) -> Int { t.1.0 }", "test.aic");
+            parse("fn f(t: (Int, (Int, Int))) -> Int { t.1.0 }", "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -8528,7 +8528,7 @@ mod tests {
     fn mutable_self_receiver_is_recorded() {
         let (program, diagnostics) = parse(
             "struct C { n: Int } impl C { fn a(&mut self) -> () { } fn b(&self) -> () { } fn c(self) -> () { } }",
-            "test.aic",
+            "test.liy",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
@@ -8584,12 +8584,12 @@ mod tests {
 
     #[test]
     fn non_block_expressions_still_need_semicolons() {
-        let (_, diagnostics) = parse("fn f() -> Int { g() h() }", "test.aic");
+        let (_, diagnostics) = parse("fn f() -> Int { g() h() }", "test.liy");
         assert!(!diagnostics.is_empty());
         // A match arm whose body is not a block still needs its comma.
         let (_, diagnostics) = parse(
             "fn f(x: Int) -> Int { match x { 1 => 2 _ => 3 } }",
-            "test.aic",
+            "test.liy",
         );
         assert!(!diagnostics.is_empty());
     }
@@ -8597,7 +8597,7 @@ mod tests {
     #[test]
     fn parses_qualified_variant_patterns_and_values() {
         let src = "fn f(c: Color) -> Int { let d = Color::Red; match c { Color::Red => 1, Color::Blue(n) => n, Green => 2, other => 3 } }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -8684,7 +8684,7 @@ mod tests {
             "fn f(o: Option[Int]) -> Int { let (Some(1), x) = o; x }",
             "fn f(t: (Int, Int)) -> Int { let (1, y) = t; y }",
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             assert!(
                 diagnostics.iter().any(|d| d.code == "E1110"),
                 "{src}: {diagnostics:#?}"
@@ -8725,7 +8725,7 @@ mod tests {
         // The checker knows whether the pattern matches every value.
         let (_, diagnostics) = parse(
             "fn f(o: Option[Int]) -> Int { let Some(x) = o; x }",
-            "test.aic",
+            "test.liy",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         // An arm that a program writes is never such a `let`.
@@ -8741,7 +8741,7 @@ mod tests {
         use crate::ast::Visibility;
         let src = "pub newtype Id[T: Show] = pub(crate) Vec[T];\nnewtype newtype = Int;\n\
                    fn newtype(newtype: Int) -> Int { newtype }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let [Item::Struct(id), Item::Struct(second), Item::Function(function)] =
@@ -8767,7 +8767,7 @@ mod tests {
             ("E1076", "newtype Id(Int);"),
             ("E1077", "newtype Id = Int fn f() -> Int { 1 }"),
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
             assert_eq!(codes, [code], "{src}: {diagnostics:#?}");
         }
@@ -8777,7 +8777,7 @@ mod tests {
     fn a_type_with_a_condition_is_a_type_of_its_own() {
         let src = "type Port = Int where 1 <= self && self <= 9;\n\
                    pub newtype Id = pub Int where self > 0;\ntype Count = Int;";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let [Item::Struct(port), Item::Struct(id), Item::Function(alias)] =
@@ -8804,7 +8804,7 @@ mod tests {
             ("E1358", "#[derive(Eq)] type Port = Int where self > 0;"),
             ("E2027", "#[must_end(end)] type Port = Int where self > 0;"),
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
             assert_eq!(codes, [code], "{src}: {diagnostics:#?}");
         }
@@ -8840,7 +8840,7 @@ mod tests {
                 "fn f(p: P) -> Int { let P { x: a, x: b, .. } = p; a }",
             ),
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let codes: Vec<_> = diagnostics.iter().map(|d| d.code.as_str()).collect();
             assert_eq!(codes, [code], "{src}: {diagnostics:#?}");
         }
@@ -8849,7 +8849,7 @@ mod tests {
             "fn f[T](a: T) -> T { a }\nfn g[T](a: T) -> T { let h = |a: T| a; h(a) }",
             "fn f(t: (Int, (Int, Int))) -> Int { let (a, (b, _)) = t; a + b }",
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             assert!(diagnostics.is_empty(), "{src}: {diagnostics:#?}");
         }
     }
@@ -8857,7 +8857,7 @@ mod tests {
     #[test]
     fn parses_multi_field_and_struct_like_variants() {
         let src = "enum Shape[T] { Rect(Int, T), Move { x: Int, y: T }, Empty } fn f(s: Shape[Int]) -> Int { match s { Rect(w, h) => w, Shape::Move { x, .. } => x, Empty => 0 } }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Enum(shape) = &program.items[0] else {
@@ -8904,7 +8904,7 @@ mod tests {
     fn parses_index_expressions_and_list_literals() {
         let (program, diagnostics) = parse(
             "fn f(v: Vec[Vec[Int]]) -> Int { let w = [1, 2, 3]; let e = []; v[0][1] }",
-            "test.aic",
+            "test.liy",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
@@ -8950,7 +8950,7 @@ mod tests {
     fn parses_casts_between_unary_and_binary_operators() {
         let (program, diagnostics) = parse(
             "fn f(x: Int32, as: Int) -> Int64 { let a = -x as Int64; let b = as * x as Int; a }",
-            "test.aic",
+            "test.liy",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
@@ -8987,7 +8987,7 @@ mod tests {
             format!("{}Int", crate::ast::CAST_BUILTIN_PREFIX)
         );
 
-        let (_, diagnostics) = parse("fn f(x: Int) -> Int { x as }", "test.aic");
+        let (_, diagnostics) = parse("fn f(x: Int) -> Int { x as }", "test.liy");
         assert!(!diagnostics.is_empty(), "a cast needs a target type");
     }
 
@@ -9000,7 +9000,7 @@ fn add(x: Int, y: Int) -> Int {
     x + y
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let program = program.expect("program");
         assert_eq!(program.items.len(), 1);
@@ -9023,7 +9023,7 @@ fn f(x: Option[Int]) -> Int {
     }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -9037,7 +9037,7 @@ fn f(x: Option[Int]) -> Int {
     /// The number of arms of the `match` in a function with this text, without an error.
     fn arms_of(arms: &str) -> usize {
         let source = format!("fn f(p: P, b: Bool) -> Int {{ match p {{ {arms} }} }}");
-        let (program, diagnostics) = parse(&source, "test.aic");
+        let (program, diagnostics) = parse(&source, "test.liy");
         assert!(diagnostics.is_empty(), "{arms}: {diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(function) = &program.items[0] else {
@@ -9103,7 +9103,7 @@ fn f(x: Option[Int]) -> Int {
         }
         // Without a block the comma is needed.
         let source = "fn f(p: P) -> Int { match p { 0 => g (1, 2) => 2, _ => 3 } }";
-        assert_eq!(parse(source, "test.aic").1[0].code, "E1045");
+        assert_eq!(parse(source, "test.liy").1[0].code, "E1045");
     }
 
     #[test]
@@ -9116,7 +9116,7 @@ fn f(x: Option[Int], ready: Bool) -> Int {
     }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -9155,7 +9155,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[1] {
@@ -9210,7 +9210,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn parses_tuple_and_unit_structs() {
         let src = "struct Meters(Int);\npub struct Pair[T](T, pub T) invariant 0 == 0;\nstruct Origin;\nstruct Named { x: Int }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let shapes: Vec<(String, StructShape, Vec<String>)> = program
@@ -9247,7 +9247,7 @@ fn f(method: String, c: Char, u: User) -> Int {
             ]
         );
         for bad in ["struct S();", "struct S(Int)", "struct S"] {
-            let (_, diagnostics) = parse(bad, "test.aic");
+            let (_, diagnostics) = parse(bad, "test.liy");
             assert!(!diagnostics.is_empty(), "{bad} should not parse");
         }
     }
@@ -9255,7 +9255,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn parses_explicit_type_arguments_on_calls() {
         let src = "fn f() -> Int { let a = make::[Int](); let b = pair::[Int, Vec[Bool]](1, v); let c = x.m::[Int](2); let d = Box::Full::[Int](3); 0 }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -9286,7 +9286,7 @@ fn f(method: String, c: Char, u: User) -> Int {
             "fn f() -> Int { make::[Int] }",
             "fn f() -> Int { make::[]() }",
         ] {
-            let (_, diagnostics) = parse(bad, "test.aic");
+            let (_, diagnostics) = parse(bad, "test.liy");
             assert!(
                 diagnostics.iter().any(|d| d.code == "E1312"),
                 "{bad}: {diagnostics:#?}"
@@ -9297,7 +9297,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn parses_closures_with_and_without_return_annotations() {
         let src = "fn f() -> Int { let a = |x: Int| -> Int { x }; let b = |x| { x }; let c = |x, y| x + y; let d = || 1; 0 }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -9324,7 +9324,7 @@ fn f(method: String, c: Char, u: User) -> Int {
         assert_eq!(closure(2), (2, false, 0, true));
         assert_eq!(closure(3), (0, false, 0, true));
 
-        let (_, diagnostics) = parse("fn f() -> Int { let a = |x: Int| -> Int x; 0 }", "test.aic");
+        let (_, diagnostics) = parse("fn f() -> Int { let a = |x: Int| -> Int x; 0 }", "test.liy");
         assert!(
             diagnostics.iter().any(|d| d.code == "E1074"),
             "{diagnostics:#?}"
@@ -9342,7 +9342,7 @@ fn f(method: String, c: Char, u: User) -> Int {
                    + match m { -9223372036854775808 => 1, _ => 0 }\n\
                    + match w { 340282366920938463463374607431768211455 => 1, _ => 0 }\n\
                    }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -9402,7 +9402,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     fn attribute_integer_arguments_must_fit_int() {
         let (_, diagnostics) = parse(
             "#[limit(order = -9223372036854775808)] struct A {}",
-            "test.aic",
+            "test.liy",
         );
         let codes = diagnostics.iter().map(|diag| diag.code.as_str());
         assert_eq!(codes.collect::<Vec<_>>(), ["E1376"], "{diagnostics:#?}");
@@ -9410,7 +9410,7 @@ fn f(method: String, c: Char, u: User) -> Int {
             "#[limit(order = 9223372036854775808)] struct A {}",
             "#[limit(order = -9223372036854775809)] struct A {}",
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             assert!(
                 diagnostics.iter().any(|d| d.code == "E0004"
                     && d.message.contains("out of range for an attribute argument")),
@@ -9422,7 +9422,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn parses_range_float_negative_and_binding_patterns() {
         let src = "fn f(n: Int) -> Int { match n { -5..=-1 => 1, 0..10 => 2, 100.. => 3, ..=-6 => 4, x @ 10..=99 => x, -7 => 5, _ => 0 } }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -9465,7 +9465,7 @@ fn f(method: String, c: Char, u: User) -> Int {
 
         let (program, diagnostics) = parse(
             "fn g(c: Char, x: Float64) -> Int { match c { 'a'..='z' => 1, _ => 0 } + match x { -0.5 => 1, 2.5 => 2, _ => 0 } }",
-            "test.aic",
+            "test.liy",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         assert!(program.is_some());
@@ -9476,7 +9476,7 @@ fn f(method: String, c: Char, u: User) -> Int {
             "fn f(n: Int) -> Int { match n { 1..='z' => 1, _ => 0 } }",
             "fn f(n: Int) -> Int { match n { 1.5..2.5 => 1, _ => 0 } }",
         ] {
-            let (_, diagnostics) = parse(bad, "test.aic");
+            let (_, diagnostics) = parse(bad, "test.liy");
             assert!(
                 diagnostics.iter().any(|d| d.code == "E1310"),
                 "{bad}: {diagnostics:#?}"
@@ -9487,7 +9487,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn parses_range_expressions_with_lowest_precedence() {
         let src = "fn f(a: Int, v: Vec[Int]) -> Int { let r = a + 1..a * 2; let s = v[2..]; let t = v[..=3]; let u = v[..]; let w = ..a; for i in 0..=a { }; 0 }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -9545,7 +9545,7 @@ fn f(method: String, c: Char, u: User) -> Int {
         };
         assert_eq!(then_block.stmts.len(), 3, "start, end and done bindings");
 
-        let (_, diagnostics) = parse("fn f() -> Int { let r = 1..=; 0 }", "test.aic");
+        let (_, diagnostics) = parse("fn f() -> Int { let r = 1..=; 0 }", "test.liy");
         assert!(
             diagnostics.iter().any(|d| d.code == "E1310"),
             "{diagnostics:#?}"
@@ -9555,7 +9555,7 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn parses_loop_labels_on_while_loop_and_for() {
         let src = "fn f() -> Int { 'a: while true { continue 'a; } 'b: for i in 0..3 { break 'b; } 'c: loop { break 'c 1; } }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -9595,7 +9595,7 @@ fn f(method: String, c: Char, u: User) -> Int {
             "fn f() -> () { 'a: if true { } }",
             "fn f() -> () { 'a while true { } }",
         ] {
-            let (_, diagnostics) = parse(bad, "test.aic");
+            let (_, diagnostics) = parse(bad, "test.liy");
             assert!(
                 diagnostics.iter().any(|d| d.code == "E1306"),
                 "{bad}: {diagnostics:#?}"
@@ -9622,7 +9622,7 @@ fn f(mut_n: Int) -> Int {
     }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -9679,7 +9679,7 @@ fn f(v: Vec[Int], n: Int) -> Int {
     acc
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -9706,7 +9706,7 @@ fn f(v: Vec[Int], n: Int) -> Int {
         let src = r#"
     intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
     "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let intrinsic_fn = match &program.items[0] {
@@ -9727,7 +9727,7 @@ fn f(v: Vec[Int], n: Int) -> Int {
         0
     }
     "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let func = match &program.items[0] {
@@ -9745,7 +9745,7 @@ fn f(v: Vec[Int], n: Int) -> Int {
         1
     }
     "#;
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(
             diagnostics.iter().any(|d| d.code == "E1093"),
             "diags={diagnostics:#?}"
@@ -9755,7 +9755,7 @@ fn f(v: Vec[Int], n: Int) -> Int {
     #[test]
     fn reports_missing_arrow() {
         let src = "fn bad(x: Int) Int { x }";
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.iter().any(|d| d.code == "E1006"));
     }
 
@@ -9771,7 +9771,7 @@ fn bad() -> Int {
 
 fn ok() -> Int { 1 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(program.is_some(), "program should still be produced");
         assert!(
             diagnostics.len() >= 3,
@@ -9792,7 +9792,7 @@ async fn main() -> Int {
     await ping() + 1
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         match &program.items[0] {
@@ -9813,7 +9813,7 @@ fn main() -> Int {
     apply(inc, 41)
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let main_fn = match &program.items[1] {
@@ -9838,7 +9838,7 @@ fn main() -> Int {
     apply(one)
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let main_fn = match &program.items[1] {
@@ -9874,7 +9874,7 @@ async fn show_user(
 }
 "#;
         // No attribute here is known. The parser keeps them all the same.
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         let codes = diagnostics.iter().map(|diag| diag.code.as_str());
         assert_eq!(codes.collect::<Vec<_>>(), ["E1376"; 6], "{diagnostics:#?}");
         let program = program.expect("program");
@@ -9916,7 +9916,7 @@ async fn show_user(
             #[unstable] type I = Int where self > 0;
             #[unstable] newtype J = Int;
             impl D { #[unstable] pub fn d(self) -> Int { 0 } }";
-        let (_, diagnostics) = parse(good, "new.aic");
+        let (_, diagnostics) = parse(good, "new.liy");
         assert_eq!(diagnostics, []);
 
         let trait_impl = "trait T[A] { fn f(self: A) -> Int; } struct A { n: Int }";
@@ -9964,7 +9964,7 @@ async fn show_user(
             ),
         ];
         for (src, message) in cases {
-            let (_, diagnostics) = parse(src, "new.aic");
+            let (_, diagnostics) = parse(src, "new.liy");
             let [found] = &diagnostics[..] else {
                 panic!("{src}: {diagnostics:#?}");
             };
@@ -9990,7 +9990,7 @@ async fn show_user(
             ("struct A { #[validate(min = 1)] n: Int }", "validate"),
         ];
         for (src, name) in cases {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let [found] = &diagnostics[..] else {
                 panic!("{src}: {diagnostics:#?}");
             };
@@ -10045,7 +10045,7 @@ async fn show_user(
             ),
         ];
         for (src, message) in cases {
-            let (_, diagnostics) = parse(&src, "test.aic");
+            let (_, diagnostics) = parse(&src, "test.liy");
             let [found] = &diagnostics[..] else {
                 panic!("{src}: {diagnostics:#?}");
             };
@@ -10117,7 +10117,7 @@ async fn show_user(
             ),
         ];
         for (src, help) in cases {
-            let (program, diagnostics) = parse(src, "test.aic");
+            let (program, diagnostics) = parse(src, "test.liy");
             assert_eq!(diagnostics.len(), 1, "{src}: {diagnostics:#?}");
             assert_eq!(diagnostics[0].code, "E1376", "{src}");
             let found = diagnostics[0].help.join(" ");
@@ -10127,7 +10127,7 @@ async fn show_user(
                 src.matches("impl").count() + 1
             );
         }
-        let (_, diagnostics) = parse(cases[0].0, "test.aic");
+        let (_, diagnostics) = parse(cases[0].0, "test.liy");
         let fix = &diagnostics[0].suggested_fixes[0];
         assert_eq!(fix.replacement.as_deref(), Some("#[test]"));
         assert_eq!((fix.start, fix.end), (Some(0), Some(7)));
@@ -10137,7 +10137,7 @@ async fn show_user(
             "#[property] fn a(n: Int) -> () { }",
             "#[property(iterations = 5)] fn a(n: Int) -> () { }",
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             assert!(diagnostics.is_empty(), "{src}: {diagnostics:#?}");
         }
     }
@@ -10211,7 +10211,7 @@ async fn show_user(
             ),
         ];
         for (src, message, help) in cases {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let [found] = &diagnostics[..] else {
                 panic!("{src}: {diagnostics:#?}");
             };
@@ -10219,12 +10219,12 @@ async fn show_user(
             assert!(found.message.contains(message), "{src}: {found:#?}");
             assert!(found.help.join(" ").contains(help), "{src}: {found:#?}");
         }
-        let (_, diagnostics) = parse(cases[4].0, "test.aic");
+        let (_, diagnostics) = parse(cases[4].0, "test.liy");
         let fix = &diagnostics[0].suggested_fixes[0];
         assert_eq!(fix.replacement.as_deref(), Some("Debug"));
         assert_eq!((fix.start, fix.end), (Some(9), Some(13)));
         let src = "#[derive(Eq, Ord, Hash)] #[derive(Display, Debug, Clone)] struct A(Int);";
-        let (_, diagnostics) = parse(src, "test.aic");
+        let (_, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     }
 
@@ -10237,7 +10237,7 @@ async fn show_user(
             "#[derive(-, Debg)] struct A { n: Int }",
         ];
         for src in cases {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
             assert_eq!(codes, ["E1095", "E1358"], "{src}: {diagnostics:#?}");
         }
@@ -10246,7 +10246,7 @@ async fn show_user(
     #[test]
     fn reports_async_without_fn_keyword() {
         let src = "async struct Bad { x: Int }";
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.iter().any(|d| d.code == "E1052"));
     }
 
@@ -10259,7 +10259,7 @@ fn wrap(x: Int) -> Int {
     unsafe { c_abs(x) }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         assert_eq!(program.items.len(), 2);
@@ -10282,7 +10282,7 @@ fn wrap(x: Int) -> Int {
     #[test]
     fn parses_extern_effects_clause() {
         let src = r#"extern "C" fn puts(s: String) -> Int32 effects { io };"#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(extern_fn) = &program.items[0] else {
@@ -10306,7 +10306,7 @@ impl Point {
 }
 struct Point { x: Int }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let functions = program
@@ -10371,7 +10371,7 @@ struct Point { x: Int }
                 "trait method signatures",
             ),
         ] {
-            let (program, diagnostics) = parse(src, "test.aic");
+            let (program, diagnostics) = parse(src, "test.liy");
             let total_diags = diagnostics
                 .iter()
                 .filter(|d| d.code == "E1371")
@@ -10400,7 +10400,7 @@ struct Point { x: Int }
     #[test]
     fn reports_extern_without_effects_clause() {
         let src = r#"extern "C" fn puts(s: String) -> Int32;"#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         let diag = diagnostics
             .iter()
             .find(|d| d.code == "E2010")
@@ -10416,7 +10416,7 @@ struct Point { x: Int }
     fn reads_the_contract_of_an_extern_function() {
         let clauses = "effects { } requires x > 0 requires x < 9 ensures result == old(x)";
         let src = format!(r#"extern "C" fn f(x: Int) -> Int {clauses};"#);
-        let (program, diagnostics) = parse(&src, "test.aic");
+        let (program, diagnostics) = parse(&src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("a program");
         let Item::Function(func) = &program.items[0] else {
@@ -10433,7 +10433,7 @@ struct Point { x: Int }
             "effects { io } effects { fs }",
         ] {
             let src = format!(r#"extern "C" fn f(x: Int) -> Int {clause};"#);
-            let (_program, diagnostics) = parse(&src, "test.aic");
+            let (_program, diagnostics) = parse(&src, "test.liy");
             assert!(
                 diagnostics.iter().any(|d| d.code == "E1066"),
                 "clause={clause} diags={diagnostics:#?}"
@@ -10448,14 +10448,14 @@ struct Point { x: Int }
     #[test]
     fn reports_unsafe_item_without_fn() {
         let src = "unsafe struct Bad { x: Int }";
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.iter().any(|d| d.code == "E1068"));
     }
 
     #[test]
     fn reports_extern_without_abi_string() {
         let src = "extern fn c_abs(x: Int) -> Int;";
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.iter().any(|d| d.code == "E1063"));
     }
 
@@ -10469,7 +10469,7 @@ fn pick[T: Order](a: T, b: T) -> T {
     a
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         assert_eq!(program.items.len(), 3);
@@ -10485,7 +10485,7 @@ fn pick[T](x: T) -> T where T: A + B {
     x
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[2] {
@@ -10512,7 +10512,7 @@ fn bump(x: Int) -> Result[Int, Int] {
     Ok(v + 1)
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[1] {
@@ -10543,7 +10543,7 @@ fn main() -> Int {
     x
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -10569,7 +10569,7 @@ fn main() -> Int {
     x
 }
 "#;
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.iter().any(|d| d.code == "E1062"));
     }
 
@@ -10580,7 +10580,7 @@ fn main() -> Float {
     3.125f32 + 2.5e-3f64
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -10634,7 +10634,7 @@ fn widen(
     h
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -10663,7 +10663,7 @@ fn widths(a: ISize, b: USize, c: UInt) -> UInt {
     c
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -10693,7 +10693,7 @@ fn widths(a: Float32, b: Float64, c: Float) -> Float {
     c
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -10735,7 +10735,7 @@ fn main() -> Int {
     }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let f = match &program.items[0] {
@@ -10791,7 +10791,7 @@ fn main() -> Int {
 fn bad_int() -> Int { 1i33 }
 fn bad_float() -> Float { 1.5u8 }
 "#;
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(
             diagnostics
                 .iter()
@@ -10813,7 +10813,7 @@ fn main() -> Char {
     '\u{1F600}'
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -10832,7 +10832,7 @@ fn main() -> String {
     f"Hello, {name} {int_to_string(20 + 22)}"
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -10869,7 +10869,7 @@ fn main() -> String {
     #[test]
     fn expressions_in_a_template_literal_have_their_place_in_the_file() {
         let src = "fn main() -> String {\n    f\"é {size(names)} \\{ {  left + right }\"\n}\n";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(function) = &program.items[0] else {
@@ -10904,7 +10904,7 @@ fn main() -> String {
     #[test]
     fn the_digits_of_a_number_in_a_template_literal_have_their_place_in_the_file() {
         let src = "fn main() -> String {\n    f\"é {12u8} {1.5f32} {f\"{7i64}\"}\"\n}\n";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(function) = &program.items[0] else {
@@ -10936,7 +10936,7 @@ fn main() -> String {
             ("  left + `", "E0001", "`"),
         ] {
             let src = format!("fn main() -> String {{\n    f\"é {{{expression}}}\"\n}}\n");
-            let (_, diagnostics) = parse(&src, "test.aic");
+            let (_, diagnostics) = parse(&src, "test.liy");
             let error = diagnostics
                 .iter()
                 .find(|d| d.code == code)
@@ -10970,7 +10970,7 @@ fn main() -> String {
             ("x:#x", ":#x", "`string.float_to_fixed(x, 2)`"),
         ] {
             let src = format!("fn text(x: Float) -> String {{\n    f\"é {{{inside}}} m\"\n}}\n");
-            let (_, diagnostics) = parse(&src, "test.aic");
+            let (_, diagnostics) = parse(&src, "test.liy");
             let [error] = diagnostics.as_slice() else {
                 panic!("{inside}: {diagnostics:#?}");
             };
@@ -10989,7 +10989,7 @@ fn main() -> String {
     f"left \{mid\} right"
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -11010,7 +11010,7 @@ fn main() -> String {
     f"left {{mid}} right"
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -11026,7 +11026,7 @@ fn main() -> String {
 
     #[test]
     fn a_wrong_escape_in_a_template_literal_is_shown_as_in_the_source() {
-        let (_, diagnostics) = parse(r#"fn main() -> Int { f"\q"; 0 }"#, "test.aic");
+        let (_, diagnostics) = parse(r#"fn main() -> Int { f"\q"; 0 }"#, "test.liy");
         assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
         assert_eq!(diagnostics[0].code, "E0005");
         assert_eq!(diagnostics[0].message, r"unsupported escape sequence '\q'");
@@ -11039,7 +11039,7 @@ fn main() -> String {
     f"oops }"
 }
 "#;
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(
             diagnostics
                 .iter()
@@ -11059,7 +11059,7 @@ fn passthrough(x: _) -> _ {
     y
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         assert_eq!(program.items.len(), 2);
@@ -11092,7 +11092,7 @@ fn main() -> Int {
     1 | 2 ^ 3 & 4 << 1
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -11141,7 +11141,7 @@ fn main() -> Int {
     x
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[0] {
@@ -11176,7 +11176,7 @@ struct Config {
     retries: Int,
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let strukt = match &program.items[0] {
@@ -11211,7 +11211,7 @@ fn main() -> Int {
     connect(timeout_ms: 30, retry: true, host: 10, port: 2)
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         let program = program.expect("program");
         let function = match &program.items[1] {
@@ -11248,7 +11248,7 @@ fn main() -> Int {
     connect(host: 10, 2, timeout_ms: 30, retry: true)
 }
 "#;
-        let (_, diagnostics) = parse(src, "test.aic");
+        let (_, diagnostics) = parse(src, "test.liy");
         assert!(
             diagnostics.iter().any(|d| d.code == "E1092"),
             "diags={diagnostics:#?}"
@@ -11256,7 +11256,7 @@ fn main() -> Int {
     }
 
     fn parse_terminating(src: &str) -> (Option<crate::ast::Program>, Vec<String>) {
-        let (program, diagnostics, stats) = super::parse_with_stats(src, "test.aic");
+        let (program, diagnostics, stats) = super::parse_with_stats(src, "test.liy");
         assert!(
             !stats.budget_exhausted,
             "parser exhausted its step budget: {stats:?} diags={diagnostics:#?}"
@@ -11580,7 +11580,7 @@ fn main() -> Int { 0 }
     fn exhausted_step_budget_stops_parser_with_e1099() {
         let src = "struct S { x: Int }\nfn main() -> Int { let a = 1; let b = 2; a + b }\n";
         let (_program, diagnostics, stats) =
-            super::parse_with_step_budget(src, "test.aic", Some(12));
+            super::parse_with_step_budget(src, "test.liy", Some(12));
         assert!(stats.budget_exhausted, "stats={stats:?}");
         assert_eq!(stats.budget, 12);
         let e1099: Vec<_> = diagnostics.iter().filter(|d| d.code == "E1099").collect();
@@ -11600,7 +11600,7 @@ fn main() -> Int { 0 }
         assert_eq!(super::parser_step_budget(usize::MAX), usize::MAX);
 
         let src = "fn main() -> Int { 0 }\n".repeat(200);
-        let (_program, diagnostics, stats) = super::parse_with_stats(&src, "test.aic");
+        let (_program, diagnostics, stats) = super::parse_with_stats(&src, "test.liy");
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         assert!(!stats.budget_exhausted);
         assert_eq!(stats.budget, super::parser_step_budget(stats.tokens));
@@ -11622,7 +11622,7 @@ fn g() -> () {
     if true { return } else { () }
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Function(f) = &program.items[0] else {
@@ -11661,7 +11661,7 @@ fn g() -> () {
     #[test]
     fn return_statement_without_semicolon_mid_block_still_reports_e1034() {
         let src = "fn f() -> Int {\n    return 1\n    let x = 2;\n    x\n}\n";
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         assert!(
             diagnostics.iter().any(|d| d.code == "E1034"),
             "{diagnostics:#?}"
@@ -11700,7 +11700,7 @@ fn g() -> () {
             ("for (_ in 0..3) { }", "E1326"),
         ] {
             let src = format!("fn main() -> Int {{ {body} 0 }}\n");
-            let (_program, diagnostics) = parse(&src, "test.aic");
+            let (_program, diagnostics) = parse(&src, "test.liy");
             let codes = diagnostics
                 .iter()
                 .map(|d| d.code.as_str())
@@ -11709,7 +11709,7 @@ fn g() -> () {
         }
 
         let src = "fn main() -> Int { let mut _ = 1; 0 }\n";
-        let (_program, diagnostics) = parse(src, "test.aic");
+        let (_program, diagnostics) = parse(src, "test.liy");
         let fix = &diagnostics[0].suggested_fixes[0];
         let (start, end) = (fix.start.expect("start"), fix.end.expect("end"));
         let replacement = fix.replacement.as_deref().expect("replacement");
@@ -11751,7 +11751,7 @@ fn g() -> () {
             ("#[__a] fn f() -> Int { 1 }", "__a"),
             ("#[derive(__D)] struct P { x: Int }", "__D"),
         ] {
-            let (_, diagnostics) = parse(src, "test.aic");
+            let (_, diagnostics) = parse(src, "test.liy");
             let [found] = &diagnostics[..] else {
                 panic!("{src}: {diagnostics:#?}");
             };
@@ -11795,7 +11795,7 @@ fn g() -> () {
     }
 
     fn error_codes(src: &str) -> Vec<String> {
-        let (_, diagnostics) = parse(src, "test.aic");
+        let (_, diagnostics) = parse(src, "test.liy");
         diagnostics.iter().map(|d| d.code.clone()).collect()
     }
 
@@ -11812,7 +11812,7 @@ fn g() -> () {
                 ] {
                     let src =
                         format!("{container} {{ fn g({receiver} {rest}) -> Int{end} }} fn h() -> Int {{ 0 }}");
-                    let (program, mut diagnostics) = parse(&src, "test.aic");
+                    let (program, mut diagnostics) = parse(&src, "test.liy");
                     diagnostics.sort_by(|a, b| a.code.cmp(&b.code));
                     assert_eq!(
                         diagnostics.len(),
@@ -11854,7 +11854,7 @@ fn g() -> () {
     #[test]
     fn pub_tuple_fields_take_parenthesized_types() {
         let src = "struct S(pub (Int, Int), pub(crate) Int, pub(crate) (Int, Int), pub (Int), pub (), pub ((Int, Int), Int), pub (Fn(Int) -> Int), pub Int, priv (Int, Int), (Int, Int),);";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let program = program.expect("program");
         let Item::Struct(s) = &program.items[0] else {
@@ -11989,7 +11989,7 @@ fn g() -> () {
             "fn f(x: Bool) -> () requires x ensures x {} fn g() -> Int { 0 }",
         ] {
             assert_eq!(error_codes(src), Vec::<String>::new(), "{src}");
-            let (program, _) = parse(src, "test.aic");
+            let (program, _) = parse(src, "test.liy");
             assert!(!format!("{program:?}").contains("StructInit"), "{src}");
         }
     }
@@ -11997,7 +11997,7 @@ fn g() -> () {
     #[test]
     fn struct_literals_in_and_around_heads() {
         let literals = |src: &str| {
-            let (program, diagnostics) = parse(src, "test.aic");
+            let (program, diagnostics) = parse(src, "test.liy");
             assert!(diagnostics.is_empty(), "{src}\n{diagnostics:#?}");
             format!("{program:?}").matches("StructInit").count()
         };
@@ -12051,7 +12051,7 @@ fn g() -> () {
             ("match E::V { a: 1 } { _ => 1 }", "E::V { a: 1 }"),
         ] {
             let src = format!("fn f() -> Int {{ {src}; 0 }}\n");
-            let (_, diagnostics) = parse(&src, "test.aic");
+            let (_, diagnostics) = parse(&src, "test.liy");
             let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
             assert_eq!(codes, ["E1377"], "{src}\n{diagnostics:#?}");
             let mut fixed = src.clone();

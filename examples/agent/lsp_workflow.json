@@ -10,7 +10,7 @@
         "method": "textDocument/completion",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic"
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.liy"
           },
           "position": {
             "line": 6,
@@ -38,7 +38,7 @@
         "method": "textDocument/definition",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic"
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.liy"
           },
           "position": {
             "line": 6,
@@ -51,7 +51,7 @@
         "id": 7,
         "result": [
           {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.aic",
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.liy",
             "range": {
               "start": {
                 "line": 2,
@@ -74,7 +74,7 @@
         "method": "textDocument/references",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.aic"
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.liy"
           },
           "position": {
             "line": 2,
@@ -90,7 +90,7 @@
         "id": 11,
         "result": [
           {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic",
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.liy",
             "range": {
               "start": {
                 "line": 6,
@@ -103,7 +103,7 @@
             }
           },
           {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.aic",
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.liy",
             "range": {
               "start": {
                 "line": 2,
@@ -126,7 +126,7 @@
         "method": "textDocument/signatureHelp",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic"
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.liy"
           },
           "position": {
             "line": 6,
@@ -161,7 +161,7 @@
         "method": "textDocument/rename",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic"
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.liy"
           },
           "position": {
             "line": 6,
@@ -175,8 +175,8 @@
         "id": 8,
         "result": {
           "changes": {
-            "file:///workspace/examples/agent/lsp_workspace/src/main.aic": [],
-            "file:///workspace/examples/agent/lsp_workspace/src/ops.aic": []
+            "file:///workspace/examples/agent/lsp_workspace/src/main.liy": [],
+            "file:///workspace/examples/agent/lsp_workspace/src/ops.liy": []
           }
         }
       }
@@ -189,7 +189,7 @@
         "method": "textDocument/codeAction",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/fixable_imports.aic"
+            "uri": "file:///workspace/examples/agent/fixable_imports.liy"
           },
           "range": {
             "start": {
@@ -225,7 +225,7 @@
         "method": "textDocument/semanticTokens/full",
         "params": {
           "textDocument": {
-            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic"
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.liy"
           }
         }
       },

@@ -1,2 +1,2 @@
-{"files": {"main.aic": "trait Shape[T] { fn area(self: T) -> Int { 42 } }"}, "id": "86739f529532a067b675"}
-{"files": {"main.aic": "trait Shape[T] { fn area(self: T) -> Int; fn twice(self: T) -> Int { self.area() * 2 } }\nstruct Tile { side: Int }\nimpl Shape[Tile] { fn area(self: Tile) -> Int { self.side } }\nimpl Shape[Int] { fn area(self: Int) -> Int { self } fn twice(self: Int) -> Int { 0 } }\n"}, "id": "b9b27cf9c9175adbafaf"}
+{"files": {"main.liy": "trait Shape[T] { fn area(self: T) -> Int; fn twice(self: T) -> Int { self.area() * 2 } }\nstruct Tile { side: Int }\nimpl Shape[Tile] { fn area(self: Tile) -> Int { self.side } }\nimpl Shape[Int] { fn area(self: Int) -> Int { self } fn twice(self: Int) -> Int { 0 } }\n"}, "id": "56a59f57813640e8ba92"}
+{"files": {"main.liy": "trait Shape[T] { fn area(self: T) -> Int { 42 } }"}, "id": "6c878c463a5bb331042f"}
