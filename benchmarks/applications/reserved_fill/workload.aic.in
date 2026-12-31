@@ -1,0 +1,215 @@
+import std.env;
+import std.io;
+import std.option;
+import std.string;
+import std.time;
+import std.vec;
+
+// A deterministic second input. It is signed and neither sorted nor consecutive.
+fn element(i: Int, scattered: Bool) -> Int {
+    if scattered {
+        (i * 48271 + 13) % 1000003 - 500001
+    } else {
+        i
+    }
+}
+
+fn fill(initial: Vec[Int], n: Int, scattered: Bool, method: String) -> Vec[Int] {
+    let mut out = initial;
+    if method == "push" {
+        for i in 0..n {
+            out = vec.push(out, element(i, scattered));
+        };
+    } else if method == "block" {
+        // Reuse one page of initialized slots. Append only complete pages.
+        // Tail elements never read an uninitialized slot.
+        let mut block: Vec[Int] = [];
+        let mut start = 0;
+        if n >= 512 {
+            block = vec.reserve(block, 512);
+            for _ in 0..512 {
+                block = vec.push(block, 0);
+            };
+        };
+        while n - start >= 512 {
+            for j in 0..512 {
+                block[j] = element(start + j, scattered);
+            };
+            out = vec.append(out, block);
+            start += 512;
+        };
+        for i in start..n {
+            out = vec.push(out, element(i, scattered));
+        };
+    } else {
+        // Eight checked pushes per loop. No second buffer.
+        let mut at = 0;
+        while n - at >= 8 {
+            out = vec.push(out, element(at, scattered));
+            out = vec.push(out, element(at + 1, scattered));
+            out = vec.push(out, element(at + 2, scattered));
+            out = vec.push(out, element(at + 3, scattered));
+            out = vec.push(out, element(at + 4, scattered));
+            out = vec.push(out, element(at + 5, scattered));
+            out = vec.push(out, element(at + 6, scattered));
+            out = vec.push(out, element(at + 7, scattered));
+            at += 8;
+        };
+        for i in at..n {
+            out = vec.push(out, element(i, scattered));
+        };
+    };
+    out
+}
+
+fn matches(xs: Vec[Int], n: Int, scattered: Bool, edited: Bool) -> Bool {
+    if xs.len != n {
+        return false;
+    };
+    for i in 0..n {
+        let expected = if edited && i == 0 {
+            123
+        } else {
+            element(i, scattered)
+        };
+        if xs[i] != expected {
+            return false;
+        };
+    };
+    true
+}
+
+fn exercise(
+    n: Int,
+    reserved: Bool,
+    shared: Bool,
+    scattered: Bool,
+    method: String,
+    operation: String,
+) -> Option[Int] {
+    if operation == "reserve" {
+        let v: Vec[Int] = if reserved {
+            vec.reserve([], n)
+        } else {
+            []
+        };
+        return Some(vec.vec_cap(v));
+    };
+    let initial: Vec[Int] = if reserved {
+        vec.reserve([], n)
+    } else {
+        []
+    };
+    let mut items = fill(initial, n, scattered, method);
+    let verify = operation == "verify";
+    if verify && !matches(items, n, scattered, false) {
+        return None;
+    };
+    if n == 0 {
+        return Some(0);
+    };
+    if operation == "fill" {
+        return Some(items.len + items[0] + items[n - 1]);
+    };
+    if shared {
+        let kept = items;
+        items[0] = 123;
+        if verify && (!matches(kept, n, scattered, false) || !matches(items, n, scattered, true)) {
+            return None;
+        };
+        Some(kept[0] + items[0] + items[items.len - 1])
+    } else {
+        let kept = items[0];
+        items[0] = 123;
+        if verify && !matches(items, n, scattered, true) {
+            return None;
+        };
+        Some(kept + items[0] + items[items.len - 1])
+    }
+}
+
+// Keep the coarse clock out of the headline measurements. Average
+// repeated phases and report the raw millisecond totals as well.
+fn phases(n: Int, reserved: Bool, shared: Bool, scattered: Bool, method: String) -> Int
+    effects { io, time }
+    capabilities { io, time }
+{
+    if n < 1 {
+        return 2;
+    };
+    let mut reservation = 0;
+    let mut filling = 0;
+    let mut writing = 0;
+    let mut checksum = 0;
+    for _ in 0..16 {
+        let t0 = time.monotonic_ms();
+        let initial: Vec[Int] = if reserved {
+            vec.reserve([], n)
+        } else {
+            []
+        };
+        let t1 = time.monotonic_ms();
+        let mut items = fill(initial, n, scattered, method);
+        let t2 = time.monotonic_ms();
+        if shared {
+            let kept = items;
+            items[0] = 123;
+            writing += time.monotonic_ms() - t2;
+            checksum += kept[0] + items[0] + items[n - 1];
+        } else {
+            let kept = items[0];
+            items[0] = 123;
+            writing += time.monotonic_ms() - t2;
+            checksum += kept + items[0] + items[n - 1];
+        };
+        reservation += t1 - t0;
+        filling += t2 - t1;
+    };
+    println_int(checksum);
+    println_int(reservation);
+    println_int(filling);
+    println_int(writing);
+    0
+}
+
+fn main() -> Int effects { env, io, time } capabilities { env, io, time } {
+    let method = env.arg_at(1).unwrap_or("push");
+    let case = env.arg_at(2).unwrap_or("preone");
+    let n = string.parse_int(env.arg_at(3).unwrap_or("4000000")).unwrap_or(-1);
+    let pattern = env.arg_at(4).unwrap_or("sequence");
+    let operation = env.arg_at(5).unwrap_or("edit");
+    if method != "push" && method != "block" && method != "eight" {
+        return 2;
+    };
+    if case != "preone" && case != "pretwo" && case != "one" && case != "two" {
+        return 2;
+    };
+    if n < 0 || (pattern != "sequence" && pattern != "scattered") {
+        return 2;
+    };
+    if operation != "phases"
+        && operation != "verify"
+        && operation != "edit"
+        && operation != "reserve"
+        && operation != "fill"
+    {
+        return 2;
+    };
+    let reserved = case == "preone" || case == "pretwo";
+    let shared = case == "two" || case == "pretwo";
+    if operation == "phases" {
+        return phases(n, reserved, shared, pattern == "scattered", method);
+    };
+    let Some(result) = exercise(
+        n,
+        reserved,
+        shared,
+        pattern == "scattered",
+        method,
+        operation,
+    ) else {
+        return 1;
+    };
+    println_int(result);
+    0
+}

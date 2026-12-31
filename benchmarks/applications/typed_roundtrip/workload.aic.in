@@ -1,0 +1,311 @@
+import std.env;
+import std.io;
+import std.json;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+#[derive(Serialize, Deserialize)]
+struct Item {
+    id: Int,
+    name: String,
+    price: Float,
+    tags: Vec[String],
+}
+
+fn data(n: Int) -> Vec[Item] {
+    let mut items: Vec[Item] = [];
+    for i in 0..n {
+        let item = Item {id: i, name: f"name {i}", price: 1.5, tags: ["a", "bb", "ccc"]};
+        items = vec.push(items, item);
+    };
+    items
+}
+
+// A type marker never supplies a previously decoded value.
+fn typed(value: JsonValue) -> Result[Vec[Item], JsonError] {
+    let marker: Option[Vec[Item]] = None;
+    json.decode_with(value, marker)
+}
+
+// Keep the output vector across batches. Replace every element even if the
+// input repeats. On an error, ask the ordinary decoder for the original
+// diagnostic with the array index and full field path.
+fn refill(value: JsonValue, previous: Vec[Item]) -> Result[Vec[Item], JsonError] {
+    let Ok(parts) = json.array_items(value) else {
+        return typed(value);
+    };
+    let mut out = previous;
+    if parts.len > out.len {
+        out = vec.reserve(out, parts.len - out.len);
+    };
+    for i in 0..parts.len {
+        let Ok(record) = Item::from_json(parts[i]) else {
+            return typed(value);
+        };
+        if i < out.len {
+            out[i] = record;
+        } else {
+            out = vec.push(out, record);
+        };
+    };
+    while out.len > parts.len {
+        out = vec.pop(out);
+    };
+    Ok(out)
+}
+
+fn same(a: Vec[Item], b: Vec[Item]) -> Bool {
+    if a.len != b.len {
+        return false;
+    };
+    for i in 0..a.len {
+        let x = a[i];
+        let y = b[i];
+        if x.id != y.id || x.name != y.name || x.price != y.price || x.tags.len != y.tags.len {
+            return false;
+        };
+        for j in 0..x.tags.len {
+            if x.tags[j] != y.tags[j] {
+                return false;
+            };
+        };
+    };
+    true
+}
+
+fn problem(error: JsonError) -> String {
+    match error {
+        InvalidJson => "json",
+        InvalidType(path) => f"type {path}",
+        MissingField(path) => f"missing {path}",
+        InvalidNumber(path) => f"number {path}",
+        InvalidString(path) => f"string {path}",
+        InvalidInput(path) => f"input {path}",
+        Internal => "internal",
+        UnknownVariant(path, text) => f"variant {path} {text}",
+    }
+}
+
+fn read(text: String, previous: Vec[Item], mode: String) -> Result[Vec[Item], JsonError] {
+    match json.parse(text) {
+        Err(error) => Err(error),
+        Ok(value) => if mode == "reuse" {
+            refill(value, previous)
+        } else if mode == "marker" {
+            typed(value)
+        } else {
+            json.decode_with(value, Some(previous))
+        },
+    }
+}
+
+fn compare(text: String, good: Bool, mode: String) -> Bool {
+    let initial = data(4);
+    let actual = read(text, initial, mode);
+    match read(text, initial, "control") {
+        Ok(left) => {
+            let Ok(right) = actual else {
+                return false;
+            };
+            let Ok(before) = left.to_json() else {
+                return false;
+            };
+            let Ok(after) = right.to_json() else {
+                return false;
+            };
+            good && same(left, right) && before.raw == after.raw
+        },
+        Err(error) => {
+            let Err(found) = actual else {
+                return false;
+            };
+            !good && problem(found) == problem(error)
+        },
+    }
+}
+
+fn verify(n: Int, mode: String, rounds: Int) -> Int {
+    let valid = [
+        "[]",
+        "[{\"tags\":[],\"price\":-0.5,\"name\":\"r\",\"id\":-1}]",
+        "[{\"extra\":true,\"id\":7,\"name\":\"fox\",\"price\":2.25,\"tags\":[\"one\"]}]",
+        "[{\"id\":2,\"name\":\"a\\\"b\\\\c\\n\\u0000\",\"tags\":[\"東京\",\"\\uD83E\\uDD8A\"],\"price\":1.25e2}]",
+    ];
+    let invalid = [
+        "[{\"name\":\"missing id\",\"tags\":[],\"price\":0.0}]",
+        "[{\"id\":1,\"id\":2,\"name\":\"bad\",\"tags\":[],\"price\":1.0}]",
+        "[{\"id\":\"wrong\",\"name\":\"n\",\"price\":1.0,\"tags\":[]}]",
+        "[{\"id\":0,\"name\":\"x\",\"price\":1.0,\"tags\":[]},{\"id\":2,\"name\":\"y\",\"price\":2.0,\"tags\":[\"x\",3]}]",
+        "[{\"id\":1,\"name\":\"n\",\"price\":1e9999,\"tags\":[]}]",
+        "[{\"id\":9223372036854775808,\"name\":\"n\",\"price\":0.0,\"tags\":[]}]",
+        "[{\"id\":01}]",
+        "[{\"name\":\"\\q\"}]",
+        "[",
+        "[{},]",
+        "{}",
+        "null",
+        "[true] trailing",
+    ];
+    for text in valid {
+        if !compare(text, true, mode) {
+            return 1;
+        };
+    };
+    for text in invalid {
+        if !compare(text, false, mode) {
+            return 2;
+        };
+    };
+    // Vary a field in successive same-size batches as well as shrinking and
+    // regrowing the output. Reusing an old decoded record must fail this test.
+    let mut previous = data(3);
+    for round in 0..rounds {
+        let mut input = data(n);
+        let index = round % n;
+        input[index] = Item {id: -round, name: f"新 {round}", price: -0.5, tags: ["", "a\0b"]};
+        let Ok(text) = input.to_json() else {
+            return 8;
+        };
+        let Ok(actual) = read(text.raw, previous, mode) else {
+            return 9;
+        };
+        if !same(input, actual) {
+            return 10;
+        };
+        let Ok(encoded) = actual.to_json() else {
+            return 11;
+        };
+        if encoded.raw != text.raw {
+            return 12;
+        };
+        previous = actual;
+    };
+    for size in [n, n, 1, 0, 5, n] {
+        let input = data(size);
+        let Ok(wire) = input.to_json() else {
+            return 3;
+        };
+        let Ok(records) = read(wire.raw, previous, mode) else {
+            return 4;
+        };
+        if !same(input, records) {
+            return 5;
+        };
+        let Ok(roundtrip) = records.to_json() else {
+            return 6;
+        };
+        if wire.raw != roundtrip.raw {
+            return 7;
+        };
+        previous = records;
+    };
+    0
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let stage = env.arg_at(1).unwrap_or("roundtrip");
+    let mode = env.arg_at(2).unwrap_or("control");
+    let n = string.parse_int(env.arg_at(3).unwrap_or("200")).unwrap_or(0);
+    let rounds = string.parse_int(env.arg_at(4).unwrap_or("300")).unwrap_or(0);
+    if n < 1 || rounds < 1 {
+        return 2;
+    };
+    if mode != "control" && mode != "marker" && mode != "reuse" {
+        return 2;
+    };
+    if stage == "verify" {
+        return verify(n, mode, rounds);
+    };
+    let items = data(n);
+    if stage == "wire" {
+        let Ok(text) = items.to_json() else {
+            return 1;
+        };
+        let Ok(again) = read(text.raw, [], mode) else {
+            return 1;
+        };
+        let Ok(encoded) = again.to_json() else {
+            return 1;
+        };
+        println_str(encoded.raw);
+        return 0;
+    };
+    let mut previous: Vec[Item] = [];
+    let mut total = 0;
+    if stage == "encode" {
+        for _ in 0..rounds {
+            let Ok(text) = items.to_json() else {
+                return 1;
+            };
+            total += string.byte_length(text.raw);
+        };
+    } else if stage == "parse" {
+        let Ok(text) = items.to_json() else {
+            return 1;
+        };
+        for _ in 0..rounds {
+            let Ok(value) = json.parse(text.raw) else {
+                return 1;
+            };
+            total += string.byte_length(value.raw);
+        };
+    } else if stage == "decode" {
+        let Ok(text) = items.to_json() else {
+            return 1;
+        };
+        let Ok(value) = json.parse(text.raw) else {
+            return 1;
+        };
+        for _ in 0..rounds {
+            if mode == "reuse" {
+                let Ok(next) = refill(value, previous) else {
+                    return 1;
+                };
+                previous = next;
+                total += previous.len;
+            } else {
+                let result = if mode == "control" {
+                    json.decode_with(value, Some(items))
+                } else {
+                    typed(value)
+                };
+                let Ok(again) = result else {
+                    return 1;
+                };
+                total += again.len;
+            };
+        };
+    } else if stage == "roundtrip" {
+        for _ in 0..rounds {
+            let Ok(text) = items.to_json() else {
+                return 1;
+            };
+            let Ok(value) = json.parse(text.raw) else {
+                return 1;
+            };
+            if mode == "reuse" {
+                let Ok(next) = refill(value, previous) else {
+                    return 1;
+                };
+                previous = next;
+                total += previous.len;
+            } else {
+                let result = if mode == "control" {
+                    json.decode_with(value, Some(items))
+                } else {
+                    typed(value)
+                };
+                let Ok(again) = result else {
+                    return 1;
+                };
+                total += again.len;
+            };
+        };
+    } else {
+        return 2;
+    };
+    println_int(total);
+    0
+}
