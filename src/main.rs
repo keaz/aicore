@@ -55,7 +55,7 @@ use liyana::ir::migrate_json_to_current;
 use liyana::lsp;
 use liyana::machine_paths::canonical_machine_path;
 use liyana::metrics::{self, MetricsThresholdOverrides};
-use liyana::migration::{run_migration, write_report as write_migration_report};
+use liyana::migration::{run_migration, write_report as write_migration_report, MigrationOptions};
 use liyana::ownership::{render_share_report, ShareEntry};
 use liyana::package_check::{check_package_entries, packages_of};
 use liyana::package_loader::{check_input, ON_DISK};
@@ -460,8 +460,12 @@ enum Command {
     Migrate {
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Show what the command would do, and write nothing
         #[arg(long)]
         dry_run: bool,
+        /// Do not rename files, for a project that older versions have to read too
+        #[arg(long)]
+        keep_names: bool,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -2621,10 +2625,15 @@ fn run_cli() -> anyhow::Result<i32> {
         Command::Migrate {
             path,
             dry_run,
+            keep_names,
             json,
             report,
         } => {
-            let migration = run_migration(&path, dry_run)?;
+            let options = MigrationOptions {
+                dry_run,
+                keep_names,
+            };
+            let migration = run_migration(&path, options)?;
             if let Some(report_path) = report {
                 write_migration_report(&report_path, &migration)?;
                 if !json {
@@ -2636,11 +2645,12 @@ fn run_cli() -> anyhow::Result<i32> {
                 println!("{}", serde_json::to_string_pretty(&migration)?);
             } else {
                 println!(
-                    "migration: scanned={} changed={} edits={} high-risk={} dry-run={}",
+                    "migration: scanned={} changed={} edits={} high-risk={} moves={} dry-run={}",
                     migration.files_scanned,
                     migration.files_changed,
                     migration.edits_planned,
                     migration.high_risk_edits,
+                    migration.moves.len(),
                     migration.dry_run
                 );
                 for file in migration.files.iter().filter(|file| file.changed) {
@@ -2669,11 +2679,30 @@ fn run_cli() -> anyhow::Result<i32> {
                         println!("  - {}", warning);
                     }
                 }
+                for item in &migration.moves {
+                    println!("  {} -> {}", item.from, item.to);
+                }
+                for (title, notes) in [
+                    ("left alone:", &migration.left_alone),
+                    ("to do by hand:", &migration.manual_steps),
+                    ("conflicts, so nothing is changed:", &migration.conflicts),
+                ] {
+                    if !notes.is_empty() {
+                        println!("{title}");
+                    }
+                    for note in notes {
+                        println!("  - {}: {}", note.path, note.message);
+                    }
+                }
                 if migration.high_risk_edits > 0 {
                     println!("note: high-risk migrations detected; review report before release.");
                 }
             }
-            EXIT_OK
+            if migration.conflicts.is_empty() {
+                EXIT_OK
+            } else {
+                EXIT_DIAGNOSTIC_ERROR
+            }
         }
         Command::Lock { path, offline } => {
             // A workspace root needs no `liyana.toml` of its own; do not move on

@@ -380,13 +380,16 @@ fn migrate_lends_the_maps_and_reports_what_it_cannot_lend() {
     assert_eq!(fixes["skipped"][0]["reason"], "unsafe-fix", "{fixes:#}");
     assert_eq!(read("src/stock.aic"), LIBRARY);
 
-    let (code, stdout, stderr) = aic(&["migrate", ".", "--dry-run", "--json"], dir.path());
+    let (code, stdout, stderr) = aic(
+        &["migrate", ".", "--keep-names", "--dry-run", "--json"],
+        dir.path(),
+    );
     assert_eq!(code, Some(0), "{stderr}");
     let report: Value = serde_json::from_str(&stdout).expect("JSON");
     assert_eq!(report["files_changed"], 2, "{report:#}");
     assert_eq!(read("src/stock.aic"), LIBRARY);
 
-    let (code, stdout, stderr) = aic(&["migrate", ".", "--json"], dir.path());
+    let (code, stdout, stderr) = aic(&["migrate", ".", "--keep-names", "--json"], dir.path());
     assert_eq!(code, Some(0), "{stderr}");
     let report: Value = serde_json::from_str(&stdout).expect("JSON");
     let files = report["files"].as_array().expect("files");
@@ -431,7 +434,7 @@ fn migrate_lends_the_maps_and_reports_what_it_cannot_lend() {
     std::fs::write(dir.path().join("src/stock.aic"), by_hand).expect("write file");
     let (code, stdout, stderr) = aic(&["run", "--check-leaks", "src/main.aic"], dir.path());
     assert_eq!((code, stdout.as_str()), (Some(0), "2\n5\n"), "{stderr}");
-    let (_, again, _) = aic(&["migrate", "."], dir.path());
+    let (_, again, _) = aic(&["migrate", ".", "--keep-names"], dir.path());
     assert!(again.contains("changed=0 edits=0"), "{again}");
 }
 
@@ -491,7 +494,10 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
     let (dir, file) = write_program(before);
-    let (code, stdout, stderr) = aic(&["migrate", "main.aic", "--json"], dir.path());
+    let (code, stdout, stderr) = aic(
+        &["migrate", "main.aic", "--keep-names", "--json"],
+        dir.path(),
+    );
     assert_eq!(code, Some(0), "{stderr}");
     let report: Value = serde_json::from_str(&stdout).expect("JSON");
     let warnings = report["warnings"].as_array().expect("warnings");

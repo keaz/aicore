@@ -125,7 +125,7 @@ Reasoning metadata notes:
 | `liyana patch --preview|--apply <patch.json>` | Structured edits by symbol intent: add, replace and remove items, change signatures and bodies; request schema lives in `docs/agent-tooling/patch-authoring.md` | Text/JSON patch response |
 | `liyana metrics <input> [--check]` | Complexity/perf guardrails in CI | JSON metrics/check status |
 | `liyana ir-migrate <ir.json>` | Upgrading legacy IR snapshots | Migrated IR JSON |
-| `liyana migrate [path] [--json]` | Source/IR migration planning | Migration summary/JSON |
+| `liyana migrate [path] [--dry-run] [--keep-names] [--json]` | Moving a project to the present names, source and IR migration | Migration summary/JSON; exit code 1 for a conflict |
 | `liyana lock [path]` | Deterministic dependency lock materialization | Lockfile generation status |
 | `liyana pkg publish/search/install ...` | Package registry lifecycle | Text/JSON results |
 | `liyana build [input] ...` | Producing executable/object/library artifacts | Artifact + optional manifest/hash checks |

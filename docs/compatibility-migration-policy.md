@@ -142,13 +142,13 @@ A patch, a checkpoint or a replay can have a path from before a file got its new
 - **Old and new packages in one program**: this works. Each package has its own names. Both endings can also be in one package, for files with different names.
 - **`main = "src/main.aic"` when only `src/main.liy` is there**: an error that shows the line to write. The tools do not guess.
 
-A project with `aic.toml` keeps `aic.lock`, so older versions of the tool can still work in it. `liyana migrate` moves the sources, the manifest and the lock file together.
+A project with `aic.toml` keeps `aic.lock`, so older versions of the tool can still work in it. `liyana migrate` moves the sources, the manifest and the lock file together, or changes nothing ([rules](security-ops/migration.md#the-new-names-mig005)).
 
 ### Folders
 
 - `LIYANA_HOME` names the folder of the user, and `AIC_HOME` when only that one is set. Without both it is `~/.liyana`. The standard library is installed there again.
 - Nothing in `~/.aic` is changed or removed. A package from git or a registry that is only there is read from there.
-- In a project, the folders for sessions, checkpoints and replays are used under their old name as long as the new one is not there. Results of builds and caches are made again. `liyana migrate` moves what belongs to the user.
+- In a project, the folders for sessions and checkpoints are used under their old name as long as the new one is not there. Results of builds and caches are made again. `liyana migrate` moves what belongs to the user.
 
 ### When the old names go away
 
@@ -179,6 +179,7 @@ Each part comes with its line for the change log, in the same commit:
 ### How the upgrade is tested
 
 - `tests/upgrade_tests.rs` works with a workspace of version 0.1.0 (`tests/upgrade/workspace-0.1`) and compares the command line contract with the one from before the rename.
+- `tests/migrate_names_tests.rs` moves that workspace with `liyana migrate`: the programs print the same, the lock file is right, and a second run has nothing to do.
 - `last_release.py` checks the examples and packages of the last release with their old names.
 - `python3 scripts/release/rename_baseline.py compare` finds a source that got lost in a move, or that has both endings.
 - The numbers from before the rename, and the failures that were there already, are in the [baseline](maintainer/liyana-baseline.md).

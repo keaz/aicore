@@ -42,7 +42,7 @@ const SECTIONS: [(&str, &[&str]); 5] = [
 ];
 
 /// The keys for the version of `liyana` that a package needs, the present one first.
-const TOOL_KEYS: [&str; 2] = ["liyana", "aic"];
+pub(crate) const TOOL_KEYS: [&str; 2] = ["liyana", "aic"];
 
 const DEPENDENCY_KEYS: [&str; 6] = [
     "path",

@@ -83,7 +83,7 @@ Apply known migrations and persist a report:
 liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
 ```
 
-`liyana migrate` changes only files of the project. The folders that `liyana` writes, such as `.liyana-checkpoints/` and `.liyana-cache/`, and the programs that `liyana build` wrote stay as they are. So `liyana checkpoint create` before a migration gives you a way back.
+`liyana migrate` changes only files of the project, and gives them their present names ([rules](../security-ops/migration.md#the-new-names-mig005)). What is in the folders that `liyana` writes, such as `.liyana-checkpoints/` and `.liyana-cache/`, and the programs that `liyana build` wrote stay as they are. So `liyana checkpoint create` before a migration gives you a way back.
 
 ## Sandbox Profiles
 

@@ -823,7 +823,8 @@ fn collect_checkpointable_paths_from(
 fn should_capture_file(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
     let kind = ProjectFile::of(name);
-    matches!(kind, Some(ProjectFile::Manifest | ProjectFile::Lock)) || is_source(path)
+    // The settings of a registry are not a part of the program.
+    kind.is_some_and(|kind| kind != ProjectFile::Registry) || is_source(path)
 }
 
 fn next_checkpoint_id(project_root: &Path) -> anyhow::Result<String> {

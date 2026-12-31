@@ -694,7 +694,7 @@ liyana run --count-memory <file> # Count allocations and copies of a run
 liyana test <dir> [--json]     # Run built-in test harness (--timeout <SECONDS> per test)
 liyana ir <file> --emit json   # Emit canonical IR
 liyana ir-migrate <ir.json>    # Migrate legacy IR to current schema
-liyana migrate <path>          # Source + IR migration planning
+liyana migrate <path>          # Move an older project to the present names and rules
 liyana doc <file> -o <dir>     # Generate API documentation
 liyana lsp                     # Start LSP server
 liyana daemon                  # Start incremental check/build daemon

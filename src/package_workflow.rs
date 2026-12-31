@@ -1272,9 +1272,38 @@ pub(crate) struct PackageRevision {
 }
 
 pub(crate) fn package_revision(root: &Path) -> anyhow::Result<PackageRevision> {
-    checksum_of(root, |name| {
-        ProjectFile::Manifest.has_name(name) || is_source(Path::new(name))
-    })
+    checksum_of(root, is_in_checksum)
+}
+
+fn is_in_checksum(name: &str) -> bool {
+    ProjectFile::Manifest.has_name(name) || is_source(Path::new(name))
+}
+
+/// The checksum that the package in `root` gets when some of its files change. `change` gives
+/// the new path and the new text of a file, if it has them.
+pub(crate) fn checksum_after_changes(
+    root: &Path,
+    change: impl Fn(&Path) -> (Option<PathBuf>, Option<String>),
+) -> anyhow::Result<String> {
+    let mut names = Vec::new();
+    collect_checksum_files(root, root, &is_in_checksum, &mut names)?;
+    let files = names.into_iter().map(|name| {
+        let path = root.join(&name);
+        let (new, text) = change(&path);
+        let content = match text {
+            Some(text) => text.into_bytes(),
+            None => fs::read(&path)?,
+        };
+        let new = new.as_deref().and_then(Path::file_name);
+        let name = new.map_or(name.clone(), |new| {
+            let name = Path::new(&name).with_file_name(new);
+            name.to_string_lossy().replace('\\', "/")
+        });
+        Ok((name, content))
+    });
+    let mut files = files.collect::<anyhow::Result<Vec<_>>>()?;
+    files.sort();
+    checksum_of_files(files.into_iter().map(Ok))
 }
 
 /// A package from git is always the same, so its checksum is over each file, for example over
@@ -1288,12 +1317,25 @@ fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<Pa
     let mut files = Vec::new();
     let reusable = collect_checksum_files(root, root, &is_part, &mut files)?;
     files.sort();
+    let files = files.into_iter().map(|name| {
+        let content = fs::read(root.join(&name))?;
+        Ok((name, content))
+    });
+    Ok(PackageRevision {
+        checksum: checksum_of_files(files)?,
+        reusable,
+    })
+}
 
+/// The names have `/` between their parts and are in order.
+fn checksum_of_files(
+    files: impl Iterator<Item = anyhow::Result<(String, Vec<u8>)>>,
+) -> anyhow::Result<String> {
     let mut hasher = Sha256::new();
-    for rel in files {
-        hasher.update(rel.as_bytes());
+    for file in files {
+        let (name, content) = file?;
+        hasher.update(name.as_bytes());
         hasher.update([0]);
-        let content = fs::read(root.join(&rel))?;
         hasher.update(content);
         hasher.update([0]);
     }
@@ -1304,10 +1346,7 @@ fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<Pa
         let _ = write!(hex, "{:02x}", byte);
     }
 
-    Ok(PackageRevision {
-        checksum: format!("sha256:{hex}"),
-        reusable,
-    })
+    Ok(format!("sha256:{hex}"))
 }
 
 pub fn compute_package_checksum_for_path(root: &Path) -> anyhow::Result<String> {

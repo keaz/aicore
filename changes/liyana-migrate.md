@@ -1,0 +1,2 @@
+- `liyana migrate` gives a project its present names: `.liy` sources, `liyana.toml`, `liyana.lock` and the texts in them that name these files. It changes nothing when a new name is taken, and lists what is left to do by hand. `--keep-names` leaves the names as they are ([rules](../docs/security-ops/migration.md#the-new-names-mig005)).
+- `liyana checkpoint create` also keeps `liyana.workspace.toml`, so that a checkpoint is the way back from a migration of a workspace.

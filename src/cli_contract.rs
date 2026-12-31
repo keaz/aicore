@@ -261,7 +261,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "migrate",
         description: "Guided source/IR migration with deterministic report output",
-        stable_flags: &["--dry-run", "--json", "--report"],
+        stable_flags: &["--dry-run", "--json", "--keep-names", "--report"],
         output_modes: &["text", "json"],
     },
     CommandContract {

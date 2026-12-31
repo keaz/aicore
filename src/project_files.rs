@@ -24,7 +24,7 @@ pub enum ProjectFile {
 }
 
 impl ProjectFile {
-    const ALL: [Self; 4] = [Self::Manifest, Self::Workspace, Self::Lock, Self::Registry];
+    pub const ALL: [Self; 4] = [Self::Manifest, Self::Workspace, Self::Lock, Self::Registry];
 
     /// The present name and the one from before.
     pub const fn names(self) -> [&'static str; 2] {
@@ -129,7 +129,14 @@ pub fn folder_of_user(root: &Path, [present, old]: [&str; 2]) -> PathBuf {
 }
 
 /// The endings of the names in a project that begin with `.liyana`, or with `.aic` from before.
-const FOLDER_ENDINGS: [&str; 5] = ["", "-cache", "-checkpoints", "-replay", "-sessions"];
+const FOLDER_ENDINGS: [&str; 6] = [
+    "",
+    "-cache",
+    "-checkpoints",
+    "-migration",
+    "-replay",
+    "-sessions",
+];
 
 /// Whether a file or folder with this name belongs to `liyana`, and is no part of a package.
 pub fn is_of_tool(name: &str) -> bool {

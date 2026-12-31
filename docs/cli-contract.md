@@ -1019,7 +1019,7 @@ JSON payloads:
 
 Checkpoint behavior:
 
-- snapshots include deterministic project inputs under the resolved project root: `liyana.toml`, `liyana.lock`, and all sources, each with the name that it has
+- snapshots include deterministic project inputs under the resolved project root: `liyana.toml`, `liyana.workspace.toml`, `liyana.lock`, and all sources, each with the name that it has
 - metadata is versioned with `schema_version = 1`; readers reject unknown future versions
 - snapshot manifests and per-file SHA256 hashes are validated before diff/restore proceeds
 - restore uses staged temp files plus rollback of backed-up originals so validation failures never partially rewrite the workspace

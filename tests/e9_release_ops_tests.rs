@@ -381,7 +381,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
     );
     assert!(report_path.is_file(), "expected migration report file");
 
-    let rewritten_source = fs::read_to_string(project.join("src/main.aic")).expect("read source");
+    let rewritten_source = fs::read_to_string(project.join("src/main.liy")).expect("read source");
     assert!(rewritten_source.contains("std.time.now_ms()"));
     assert!(rewritten_source.contains("None"));
     assert!(!rewritten_source.contains("null"));
@@ -396,7 +396,10 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
     assert_eq!(report["dry_run"], false);
     assert_eq!(report["files_changed"], 2);
 
-    let checked = run_aic_in_dir(&project, &["check", "src/main.aic"]);
+    let moves = serde_json::json!([{ "from": "src/main.aic", "to": "src/main.liy" }]);
+    assert_eq!(report["moves"], moves);
+
+    let checked = run_aic_in_dir(&project, &["check", "src/main.liy"]);
     assert_eq!(
         checked.status.code(),
         Some(0),
@@ -430,9 +433,12 @@ fn migrate_changes_no_file_that_aic_wrote() {
     let files = report["files"].as_array().expect("files");
     let paths: Vec<_> = files.iter().map(|file| file["path"].clone()).collect();
     assert_eq!(paths, ["src/main.aic"]);
-    assert_eq!(fs::read_to_string(&source).expect("read source"), new);
+    let migrated = source.with_extension("liy");
+    assert_eq!(fs::read_to_string(&migrated).expect("read source"), new);
+    assert!(!source.exists() && project.join("tool.aic").is_file());
 
     run(&["checkpoint", "restore", "ckpt-0001"]);
+    assert!(!migrated.exists() && !project.join("liyana.toml").exists());
     assert_eq!(fs::read_to_string(&source).expect("read source"), old);
 }
 
