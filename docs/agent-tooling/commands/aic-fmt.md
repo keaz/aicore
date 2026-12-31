@@ -14,9 +14,9 @@ only compares: it exits `0` when the file is already canonical and `1` (with
 `format check failed: <file>` on stderr) when it is not. The file is never written in
 `--check` mode.
 
-`liyana fmt <folder>` does the same for each `.aic` file below the folder, in the order of
-the paths. It leaves out files and folders whose name starts with a dot (`.aic`,
-`.liyana-cache`, `.git`, `._main.aic`), `target` and `node_modules`, and it does not follow
+`liyana fmt <folder>` does the same for each source (`.liy`, or `.aic` from before) below the
+folder, in the order of the paths. It leaves out files and folders whose name starts with a dot
+(`.liyana`, `.liyana-cache`, `.git`, `._main.liy`), `target` and `node_modules`, and it does not follow
 links to folders. It also leaves out a [spec file](../../cli-contract.md#spec-files), which
 is for `liyana synthesize` and no program. With `--check` it names each file that would change, one
 line for each. A file with a syntax error does not stop the others.
@@ -165,7 +165,7 @@ unchanged``. Report it with the input file.
 |---|---|
 | `0` | Formatted (or already canonical with `--check`) |
 | `1` | Input has parse errors (diagnostics on stdout), or `--check` found a difference |
-| `2` | A path does not exist, cannot be read or written, or is not UTF-8; or a folder has no `.aic` file. `cannot format <path>: <reason>` on stderr |
+| `2` | A path does not exist, cannot be read or written, or is not UTF-8; or a folder has no source. `cannot format <path>: <reason>` on stderr |
 | `3` | Formatter self-check failed; that file is not written |
 
 For a folder, the exit code is the highest one of its files.

@@ -9,6 +9,7 @@ use crate::ir::{migrate_json_to_current, CURRENT_IR_SCHEMA_VERSION};
 use crate::lexer::{self, TokenKind};
 use crate::machine_paths;
 use crate::package_workflow::{is_hidden, is_part_of_package};
+use crate::source_files::{is_source, ENDINGS};
 
 mod hidden_changes;
 
@@ -77,8 +78,9 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
 
     if path.is_file() && !is_supported_file(path) {
         anyhow::bail!(
-            "unsupported migration input file `{}`; expected .aic or .json",
-            path.display()
+            "unsupported migration input file `{}`; expected .{} or .json",
+            path.display(),
+            ENDINGS[0]
         );
     }
 
@@ -97,7 +99,7 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
 
     for file in files {
         let rel = stable_rel_path(&root, &file);
-        if file.extension().and_then(|ext| ext.to_str()) == Some("aic") {
+        if is_source(&file) {
             let source = fs::read_to_string(&file)
                 .with_context(|| format!("failed to read source {}", file.display()))?;
             let (text, edits) = migrate_source_text(&source);
@@ -252,10 +254,7 @@ fn collect_candidates_recursive(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::
 }
 
 fn is_supported_file(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|ext| ext.to_str()),
-        Some("aic" | "json")
-    )
+    is_source(path) || path.extension() == Some(OsStr::new("json"))
 }
 
 fn is_ir_candidate_json(path: &Path) -> bool {

@@ -1460,11 +1460,11 @@ fn lsp_finds_all_references_in_the_files_of_a_project() {
                    other.area(3) + s.scaled(2, text) + s.side\n}\n";
     editor.open("src/main.aic", changed);
     let new = "module app.new;\nimport app.shapes;\npub fn four() -> Int { shapes.area(2, 2) }\n";
-    editor.open("src/new.aic", new);
+    editor.open("src/new.liy", new);
 
     let uses = [
         "src/main.aic:5",
-        "src/new.aic:3",
+        "src/new.liy:3",
         "src/shapes.aic:7",
         "src/shapes.aic:8",
         "tests/check.aic:5",

@@ -18,7 +18,7 @@ use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
 use crate::settings;
 use crate::test_functions::{TestFile, TestFunction, TestKind};
-use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_sources, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings};
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
@@ -119,7 +119,7 @@ pub fn run_property_tests_with_settings(
     settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
-    collect_aic_files(root, &mut files)?;
+    collect_sources(root, &mut files)?;
     files.sort();
 
     let mut discovered = Vec::new();

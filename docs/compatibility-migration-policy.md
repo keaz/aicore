@@ -118,6 +118,7 @@ These names stay, because programs read them and people do not:
 ### When both are there
 
 - **One source with both endings**, such as `app/math.aic` and `app/math.liy`: an error that names both files, when the program uses one of them. This includes `src/main.aic` next to `src/main.liy`, and two files that declare different modules. Delete the old one, or give one of them another name.
+- **A generated file next to one with the other ending**: `liyana testgen` and `liyana synthesize` write a file with the ending of the file that it is for. They refuse to write it when the same name is there with the other ending, because each test would run twice.
 - **One module in two files with different endings**, `app/math.aic` and `src/app/math.liy`: the same error.
 - **Two manifests, workspace files, lock files or registry settings in one folder**: an error that names both files. The search for a project stops at the nearest folder with one of the two names.
 - **`aic` and `liyana` in one `[package]`**: an error.

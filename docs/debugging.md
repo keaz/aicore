@@ -49,7 +49,7 @@ LIYANA_BACKTRACE=1 target/debug/panic_line_map_dbg
 
 `LIYANA_BACKTRACE` follows `RUST_BACKTRACE`-style semantics: `0/false` disables, any other non-empty value enables.
 
-With `--debug-info`, each call in a `.aic` file has a line with its place, in the same
+With `--debug-info`, each call in a source has a line with its place, in the same
 form as the place of the message:
 
 ```text
@@ -213,7 +213,7 @@ Notes:
 
 ## 4. Fast sanity checks
 
-- Confirm build used `--debug-info` (without it, the program has no lines of `.aic` files).
+- Confirm build used `--debug-info` (without it, the program has no lines of sources).
 - On macOS, `dwarfdump --uuid <program> <program>.dSYM` shows the same UUID twice. A
   debugger ignores a `.dSYM` with another UUID.
 - Keep the source tree at the same paths used during build so debugger source lookup works.

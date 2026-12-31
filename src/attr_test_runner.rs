@@ -8,7 +8,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::diagnostics_pretty;
 use crate::settings;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
-use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_sources, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::RunSettings;
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
@@ -68,7 +68,7 @@ pub fn run_attribute_tests_with_settings(
     settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
-    collect_aic_files(root, &mut files)?;
+    collect_sources(root, &mut files)?;
     files.sort();
 
     let mut discovered = Vec::new();

@@ -146,7 +146,7 @@ fn fmt_cli_has_an_error_for_a_path_that_it_cannot_use() {
     for (name, reason) in [
         ("missing.aic", "No such file"),
         ("bytes.aic", "UTF-8"),
-        ("empty", "the folder has no `.aic` file"),
+        ("empty", "the folder has no `.liy` file"),
     ] {
         let path = dir.path().join(name).to_string_lossy().to_string();
         for args in [vec!["fmt", &path], vec!["fmt", "--check", &path]] {

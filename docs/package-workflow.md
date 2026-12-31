@@ -113,7 +113,7 @@ The package is at the root of its repository, with its `liyana.toml`. After a ch
 
 - The files come from the objects of the repository. `liyana` makes no checkout, so no hook, no filter and no `.gitattributes` changes them.
 - `liyana` gets no submodules: a repository with one is an error (`E2134`).
-- A symbolic link is left out, because it can lead out of the package. If it is `liyana.toml` or an `.aic` file, it is an error.
+- A symbolic link is left out, because it can lead out of the package. If it is `liyana.toml` or a source, it is an error.
 - A package can use other packages with `git`, and folders of its own repository with `path`. It cannot use a folder outside of its repository.
 
 Version ranges are only for packages of a [registry](#registry-cli-pkg-t1).

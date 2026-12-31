@@ -132,7 +132,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 - `liyana check`
 - `liyana diag`
 - `liyana explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `remediation`, `spec_refs`, `examples`)
-- `liyana fmt [file or folder] [--check]` (a folder means each `.aic` file below it, without `.aic`, `.liyana-cache`, `target` and other generated folders; `--check` writes `format check failed: <path>` to stderr for each file that would change and exits `1`; a path that cannot be used gives `cannot format <path>: <reason>` and exit code `2`)
+- `liyana fmt [file or folder] [--check]` (a folder means each source below it, without `.liyana`, `.liyana-cache`, `target` and other generated folders; `--check` writes `format check failed: <path>` to stderr for each file that would change and exits `1`; a path that cannot be used gives `cannot format <path>: <reason>` and exit code `2`)
 - `liyana ir`
 - `liyana impact`
 - `liyana suggest-effects`
@@ -471,7 +471,7 @@ Output keys:
 (`app.math.area`, `app.shapes.Sq::area`). A name that several modules declare is an error that lists
 the full names, except `main`, which is the one of the input.
 
-The report covers the input, its imports and all other `.aic` files of the package, so also test
+The report covers the input, its imports and all other sources of the package, so also test
 files. Names carry their module; a function in a file without a `module` line is `path::name`, as in
 `liyana test`. Calls in closures, contracts and struct invariants count, and so do implicit calls such as
 `==` for a type with `Eq`. A call through a trait counts for every implementation.
@@ -707,7 +707,7 @@ A declared effect of the target is a dependency with the relation `effect`, and 
 
 When the project has no such function, the target is looked up in `std`: `map.close_map` and `std.map.close_map` both work, also without a project.
 
-`--project` is a folder or a file. A folder without `liyana.toml` works too: the report then uses the `.aic` files in it.
+`--project` is a folder or a file. A folder without `liyana.toml` works too: the report then uses the sources in it.
 
 Functions of two modules can have one name, and each has its own dependencies and callers. For the program of the project, the type checker says which function a call means. For a file that the program does not load, the name of the call and the imports of the file say it, with these limits:
 
@@ -803,7 +803,7 @@ liyana synthesize --from spec validate_user --project . --emit-dir .
 
 Spec discovery and current scope:
 
-- reads restricted `spec fn` declarations from project `.aic` files, typically under `specs/`. A file with nothing else is a [spec file](#spec-files)
+- reads restricted `spec fn` declarations from the sources of the project, typically under `specs/`. A file with nothing else is a [spec file](#spec-files)
 - supports body clauses on separate lines:
   - `requires <expr>`
   - `ensures <expr>`
@@ -877,7 +877,7 @@ JSON payload:
 - `artifacts[]`
   - `kind` (`attribute-test-fixture`, `module-tests`, `run-pass-fixture`, `compile-fail-fixture`)
   - `name`
-  - `path_hint`: the path of a new file, or for `module-tests` the file that gets the test functions
+  - `path_hint`: the path of a new file, with the ending of the file of the target, or for `module-tests` the file that gets the test functions
   - `content`
   - optional `written_path` when `--emit-dir` materializes the artifact
   - optional `reason`
@@ -1021,7 +1021,7 @@ Checkpoint behavior:
 - snapshot manifests and per-file SHA256 hashes are validated before diff/restore proceeds
 - restore uses staged temp files plus rollback of backed-up originals so validation failures never partially rewrite the workspace
 - `diff` defaults to `checkpoint -> current workspace`; `--to` switches to checkpoint-to-checkpoint comparison
-- semantic summaries are produced for changed `.aic` files using the same semantic engine as `liyana diff --semantic`
+- semantic summaries are produced for changed sources using the same semantic engine as `liyana diff --semantic`
 
 ## `liyana session` output modes
 

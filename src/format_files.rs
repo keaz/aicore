@@ -1,4 +1,4 @@
-//! `liyana fmt` for a file, or for each `.aic` file below a folder.
+//! `liyana fmt` for a file, or for each source below a folder.
 
 use std::fs;
 use std::io;
@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::diagnostics::Diagnostic;
 use crate::formatter::{format_source, FormatError};
 use crate::package_workflow::is_hidden;
+use crate::source_files::{is_source, ENDINGS};
 use crate::spec_files::is_spec_file;
 
 /// What [`format_path`] did with a file.
@@ -20,11 +21,11 @@ pub enum Outcome {
     Diagnostics(Vec<Diagnostic>),
     /// The formatter did not verify its own result, so the file stays as it is.
     NotVerified(FormatError),
-    /// The path cannot be read or written, or a folder has no `.aic` file.
+    /// The path cannot be read or written, or a folder has no source.
     Unusable(io::Error),
 }
 
-/// Formats `input`, or each `.aic` file below it. With `is_check`, no file changes. A spec
+/// Formats `input`, or each source below it. With `is_check`, no file changes. A spec
 /// file below a folder is for `liyana synthesize` and no program, so it is not in the result.
 pub fn format_path(input: &Path, is_check: bool) -> Vec<(PathBuf, Outcome)> {
     if !input.is_dir() {
@@ -34,7 +35,8 @@ pub fn format_path(input: &Path, is_check: bool) -> Vec<(PathBuf, Outcome)> {
     let mut files = Vec::new();
     find_files(input, &mut files);
     if files.is_empty() {
-        let error = io::Error::other("the folder has no `.aic` file");
+        let error = format!("the folder has no `.{}` file", ENDINGS[0]);
+        let error = io::Error::other(error);
         files.push((input.to_path_buf(), Some(error)));
     }
     let outcomes = files.into_iter().filter_map(|(file, error)| {
@@ -81,7 +83,7 @@ fn write_result(
     }
 }
 
-/// Adds the `.aic` files below `folder` in the order of their paths, and the folders that
+/// Adds the sources below `folder` in the order of their paths, and the folders that
 /// cannot be read.
 fn find_files(folder: &Path, files: &mut Vec<(PathBuf, Option<io::Error>)>) {
     let entries = fs::read_dir(folder).and_then(|it| it.collect::<io::Result<Vec<_>>>());
@@ -102,7 +104,7 @@ fn find_files(folder: &Path, files: &mut Vec<(PathBuf, Option<io::Error>)>) {
             if !matches!(name.to_str(), Some("target" | "node_modules")) {
                 find_files(&path, files);
             }
-        } else if path.extension().is_some_and(|it| it == "aic") && path.is_file() {
+        } else if is_source(&path) && path.is_file() {
             files.push((path, None));
         }
     }

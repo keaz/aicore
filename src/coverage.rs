@@ -9,6 +9,7 @@ use liyana::package_workflow::{is_hidden, is_part_of_package};
 use liyana::parser;
 use liyana::project_root::{find_manifest_root, project_dir};
 use liyana::property_test_runner::run_property_tests_with_settings;
+use liyana::source_files::{is_source, ENDINGS};
 use liyana::spec_files::is_spec_file;
 use liyana::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
 use liyana::test_program::{
@@ -193,17 +194,21 @@ pub fn write_report(path: &Path, report: &CoverageReport) -> anyhow::Result<()> 
 fn collect_source_files(input: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     if input.is_dir() {
-        collect_aic_files_recursive(input, &mut files)?;
+        collect_sources_below(input, &mut files)?;
         files.retain(|file| !fs::read_to_string(file).is_ok_and(|text| is_spec_file(&text)));
-    } else if input.is_file() && is_aic_file(input) {
+    } else if input.is_file() && is_source(input) {
         files.push(input.to_path_buf());
     } else {
-        anyhow::bail!("'{}' is no .aic file and no folder", input.display());
+        anyhow::bail!(
+            "'{}' is no folder and no source file, which ends in `.{}`",
+            input.display(),
+            ENDINGS[0]
+        );
     }
     Ok(files)
 }
 
-fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+fn collect_sources_below(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|a| a.path());
 
@@ -217,8 +222,8 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
             if is_test_dir(&path) {
                 continue;
             }
-            collect_aic_files_recursive(&path, out)?;
-        } else if file_type.is_file() && is_aic_file(&path) {
+            collect_sources_below(&path, out)?;
+        } else if file_type.is_file() && is_source(&path) {
             out.push(path);
         }
     }
@@ -229,10 +234,6 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
 fn is_test_dir(path: &Path) -> bool {
     let name = path.file_name().and_then(|part| part.to_str());
     matches!(name, Some("tests" | "run-pass" | "compile-fail" | "golden"))
-}
-
-fn is_aic_file(path: &Path) -> bool {
-    path.extension().and_then(|part| part.to_str()) == Some("aic")
 }
 
 fn render_path(path: &Path) -> String {

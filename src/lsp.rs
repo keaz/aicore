@@ -28,6 +28,7 @@ use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::quantifiers::{EXISTS, FORALL};
+use crate::source_files::is_source;
 use crate::span::Span;
 use crate::std_policy;
 use crate::unstable;

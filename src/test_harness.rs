@@ -180,7 +180,7 @@ pub fn run_harness_with_settings(
 ) -> anyhow::Result<HarnessReport> {
     let root = root.to_path_buf();
     let mut files = Vec::new();
-    collect_aic_files(&root, &mut files)?;
+    collect_sources(&root, &mut files)?;
     files.sort();
 
     let mut report = HarnessReport {
@@ -451,8 +451,8 @@ fn normalize_source(source: &str) -> String {
     normalized
 }
 
-/// Adds the `.aic` files of the folder `root`, or `root` when it is a file.
-pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+/// Adds the sources of the folder `root`, or `root` when it is a file.
+pub(crate) fn collect_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if !root.exists() {
         return Ok(());
     }

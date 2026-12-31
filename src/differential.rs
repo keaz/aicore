@@ -12,6 +12,7 @@ use crate::ir_builder;
 use crate::package_workflow::is_hidden;
 use crate::parser;
 use crate::resolver;
+use crate::source_files::is_source;
 use crate::typecheck;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +46,7 @@ struct SemanticDiagnostic {
 }
 
 pub fn run_roundtrip_corpus(path: &Path) -> anyhow::Result<DifferentialReport> {
-    let mut files = collect_aic_files(path)?;
+    let mut files = collect_sources(path)?;
     files.sort();
 
     let mut report = DifferentialReport {
@@ -456,7 +457,7 @@ fn first_diff_line(left: &str, right: &str) -> Option<usize> {
     }
 }
 
-fn collect_aic_files(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
+fn collect_sources(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if path.is_file() {
         out.push(path.to_path_buf());
@@ -476,10 +477,10 @@ fn collect_aic_files(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
             continue;
         }
         if next.is_dir() {
-            out.extend(collect_aic_files(&next)?);
+            out.extend(collect_sources(&next)?);
             continue;
         }
-        if next.extension().and_then(|s| s.to_str()) == Some("aic") {
+        if is_source(&next) {
             out.push(next);
         }
     }
@@ -489,8 +490,24 @@ fn collect_aic_files(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_diff_line, generate_random_program, minimize_source_for_divergence, DifferentialLcg,
+        first_diff_line, generate_random_program, minimize_source_for_divergence,
+        run_roundtrip_corpus, DifferentialLcg,
     };
+
+    #[test]
+    fn a_corpus_has_the_sources_with_each_ending() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let deep = folder.path().join("deep");
+        std::fs::create_dir(&deep).expect("folder");
+        for file in ["a.liy", "b.aic", "c.txt", "deep/d.liy", ".e.liy"] {
+            std::fs::write(folder.path().join(file), "fn main() -> Int { 0 }\n").expect("write");
+        }
+        let report = run_roundtrip_corpus(folder.path()).expect("a report");
+        let cases = report.cases.iter().map(|case| case.file.as_str());
+        let names = cases.map(|file| file.rsplit('/').next().unwrap_or(file));
+        assert_eq!(names.collect::<Vec<_>>(), ["a.liy", "b.aic", "d.liy"]);
+        assert_eq!((report.matched, report.diverged), (3, 0));
+    }
 
     #[test]
     fn reports_first_diff_line() {

@@ -14,6 +14,7 @@ use crate::ownership;
 use crate::package_workflow::is_hidden;
 use crate::parser;
 use crate::resolver;
+use crate::source_files::is_source;
 use crate::typecheck;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -456,7 +457,7 @@ fn collect_dataset_files(root: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> 
             out.extend(collect_dataset_files(&path)?);
             continue;
         }
-        if path.extension().and_then(|s| s.to_str()) == Some("aic") {
+        if is_source(&path) {
             let source = fs::read_to_string(&path)?;
             out.push((path, source));
         }
@@ -495,8 +496,21 @@ mod tests {
 
     use super::{
         baseline_from_report, build_trend_report, check_budget_max, check_regression,
-        dataset_fingerprint, PerfBaseline, PerfBudget, PerfMetrics, PerfReport,
+        collect_dataset_files, dataset_fingerprint, PerfBaseline, PerfBudget, PerfMetrics,
+        PerfReport,
     };
+
+    #[test]
+    fn a_dataset_has_the_sources_with_each_ending() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(folder.path().join("deep")).expect("folder");
+        for file in ["b.aic", "a.liy", "c.txt", "deep/d.liy", ".e.liy"] {
+            std::fs::write(folder.path().join(file), file).expect("write");
+        }
+        let files = collect_dataset_files(folder.path()).expect("the files");
+        let texts = files.iter().map(|(_, text)| text.as_str());
+        assert_eq!(texts.collect::<Vec<_>>(), ["a.liy", "b.aic", "deep/d.liy"]);
+    }
 
     #[test]
     fn reports_budget_violation_when_metric_exceeds_cap() {

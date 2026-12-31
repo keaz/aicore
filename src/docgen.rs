@@ -18,6 +18,7 @@ use crate::package_workflow::is_hidden;
 use crate::program_tests;
 use crate::project_root::project_dir;
 use crate::quantifiers::quantifier;
+use crate::source_files::is_source;
 use crate::std_policy::find_deprecated_api;
 use crate::type_names::{shown, shown_in, written};
 use crate::unstable;
@@ -578,7 +579,7 @@ fn collect_source_doc_meta(
 ) -> anyhow::Result<BTreeMap<(String, String, String), SourceDocMeta>> {
     let mut files = Vec::new();
     let root = doc_source_root(input_path);
-    collect_aic_files(&root, &mut files)?;
+    collect_sources(&root, &mut files)?;
     files.sort();
 
     let mut meta = BTreeMap::<(String, String, String), SourceDocMeta>::new();
@@ -656,9 +657,9 @@ fn doc_source_root(input_path: &Path) -> PathBuf {
     }
 }
 
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+fn collect_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if root.is_file() {
-        if root.extension().and_then(|ext| ext.to_str()) == Some("aic") {
+        if is_source(root) {
             out.push(root.to_path_buf());
         }
         return Ok(());
@@ -670,10 +671,10 @@ fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
             continue;
         }
         if path.is_dir() {
-            collect_aic_files(&path, out)?;
+            collect_sources(&path, out)?;
             continue;
         }
-        if path.extension().and_then(|ext| ext.to_str()) == Some("aic") {
+        if is_source(&path) {
             out.push(path);
         }
     }

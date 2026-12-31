@@ -20,6 +20,7 @@ use crate::package_loader::{Sources, ON_DISK};
 use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
+use crate::source_files::{with_ending_of, ENDINGS};
 use crate::span::Span;
 use crate::spec_files::is_spec_file;
 use crate::std_names::type_named;
@@ -490,11 +491,12 @@ pub fn synthesize_from_spec(
     };
 
     let base_name = sanitize_identifier(&spec.function.name);
+    let path = |stem: String| with_ending_of(&spec.file, &stem);
     let mut artifacts = vec![
         SynthesizeArtifact {
             kind: "function".to_string(),
             name: spec.function.name.clone(),
-            path_hint: format!("src/generated/{base_name}.aic"),
+            path_hint: path(format!("src/generated/{base_name}")),
             content: function_content,
             form: None,
             written_path: None,
@@ -506,7 +508,7 @@ pub fn synthesize_from_spec(
         SynthesizeArtifact {
             kind: "attribute-test-fixture".to_string(),
             name: format!("{}_spec_tests", spec.function.name),
-            path_hint: format!("tests/generated/{base_name}_spec_tests.aic"),
+            path_hint: path(format!("tests/generated/{base_name}_spec_tests")),
             content,
             form: Some(form),
             written_path: None,
@@ -595,8 +597,9 @@ fn load_spec(project_root: &Path, target: &str) -> anyhow::Result<ParsedSpec> {
 
     match selected.len() {
         0 => bail!(
-            "no `spec fn {target}` found under {}; place specs in `specs/*.aic` or any non-generated `.aic` file outside the compile path",
-            project_root.display()
+            "no `spec fn {target}` found under {}; place specs in `specs/*.{}` or in another file that no program imports",
+            project_root.display(),
+            ENDINGS[0]
         ),
         1 => Ok(selected.remove(0)),
         _ => {

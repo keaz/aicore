@@ -1,4 +1,3 @@
-{"files": {"main.aic": "fn main() -> Int { 0 }\n"}, "id": "0370a23268d3fcc3782e"}
 {"files": {"main.aic": "import app.__m;\nfn main() -> Int { 0 }\n"}, "id": "0acd16d401acc055cfe2"}
 {"files": {"src/app/util.aic": "module app.util;\npub fn one() -> Int { 1 }\n", "src/app/util.liy": "module app.util;\npub fn one() -> Int { 1 }\n", "src/main.liy": "module app.main;\nimport app.util;\nfn main() -> Int { util.one() }\n"}, "id": "1ce252651b21dd1574db"}
 {"files": {"app/aic.toml": "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n", "app/src/main.aic": "module app.main;\nimport std.math;\nfn main() -> Int { math.abs(1) }\n", "app/std/math.aic": "module std.math;\n", "lib/aic.toml": "[package]\nname = \"lib\"\nmain = \"src/main.aic\"\n", "lib/src/main.aic": "module lib.main;\n", "lib/std/math.aic": "module std.math;\n"}, "id": "30aa696397582cc711ad"}

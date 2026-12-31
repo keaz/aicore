@@ -2,7 +2,6 @@
 {"files": {"main.aic": "fn f() -> () {\n    match x {\n        4 => 9,\n    }\n}\n"}, "id": "017d267d2d7b2fa18db3"}
 {"files": {"main.aic": "fn f() -> () {\nmatch x {\nm => 5\n}\n}\n"}, "id": "01aa01d96f2da258c2d1"}
 {"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "027444aa738b47266bd2"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n}\n"}, "id": "02aa3bab56c192d899e3"}
 {"files": {"main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one()\n}\n"}, "id": "05672d131e3d7c604ec1"}
 {"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "05b74f87fee51886ef2a"}
 {"files": {"main.aic": "fn f() -> () {\nmatch x {\n4 => 9\n}\n}\n"}, "id": "05bf1c83bde08c6de0a6"}

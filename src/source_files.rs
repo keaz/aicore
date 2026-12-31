@@ -34,16 +34,18 @@ pub fn names_of(stem: &str) -> [String; 2] {
     ENDINGS.map(|ending| format!("{stem}.{ending}"))
 }
 
+/// The file `stem` with the ending of the source `file`, or with the present one when `file` is
+/// no source.
+pub fn with_ending_of(file: &Path, stem: &str) -> String {
+    let ending = file.extension().filter(|_| is_source(file));
+    let ending = ending.and_then(|ending| ending.to_str());
+    format!("{stem}.{}", ending.unwrap_or(ENDINGS[0]))
+}
+
 /// The name of `file` that its module gives it, with the ending that it has: `std/map.liy`
 /// for `std.map`. It does not depend on the folder that the file is in.
 pub fn name_of_module(module: &str, file: &Path) -> String {
-    let ending = file.extension().filter(|_| is_source(file));
-    let ending = ending.and_then(|ending| ending.to_str());
-    format!(
-        "{}.{}",
-        module.replace('.', "/"),
-        ending.unwrap_or(ENDINGS[0])
-    )
+    with_ending_of(file, &module.replace('.', "/"))
 }
 
 /// The path of the same file with the other ending. `None` when `path` is no source.
@@ -111,6 +113,8 @@ mod tests {
             let file = format!("/home/x/std/map.{ending}");
             let name = name_of_module("std.map", Path::new(&file));
             assert_eq!(name, format!("std/map.{ending}"));
+            let test = with_ending_of(Path::new(&file), "tests/a");
+            assert_eq!(test, format!("tests/a.{ending}"));
         }
     }
 

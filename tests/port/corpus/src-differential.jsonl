@@ -1,2 +1,4 @@
+{"files": {"main.aic": "fn main() -> Int {\n    0\n}\n"}, "id": "02aa3bab56c192d899e3"}
+{"files": {"main.aic": "fn main() -> Int { 0 }\n"}, "id": "0370a23268d3fcc3782e"}
 {"files": {"main.aic": "fn main() -> Int {\n    42\n}\n"}, "id": "0e2e05aafdb2c225f944"}
 {"files": {"main.aic": "fn main() -> Int { 42 }"}, "id": "b71bc5931733522815cd"}

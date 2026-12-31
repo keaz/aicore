@@ -11,6 +11,7 @@ use super::{MigrationEdit, PendingEdit, SourceFile};
 use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::ownership::{self, HiddenChange, Limits, Obstacle};
 use crate::package_loader::Sources;
+use crate::source_files::without_ending;
 
 const HIDDEN_CHANGE: &str = "E1378";
 
@@ -127,9 +128,9 @@ fn errors_of(front: &FrontendOutput) -> Errors {
 impl Migration<'_> {
     /// Finds the programs with a file that has a hidden change.
     fn find_programs(&mut self, warnings: &mut Vec<String>) {
-        // A `main.aic` imports most of the other files.
+        // The file `main` imports most of the other files.
         let mut order: Vec<_> = self.files.iter().collect();
-        order.sort_by_key(|file| !file.key.ends_with("/main.aic"));
+        order.sort_by_key(|file| !without_ending(&file.key).ends_with("/main"));
         let mut seen = BTreeSet::new();
         let mut with_change = BTreeSet::new();
         let mut programs = Vec::new();
