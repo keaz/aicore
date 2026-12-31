@@ -5500,6 +5500,14 @@ static void aic_rt_tls_signal_drop(AicTlsSignalHold* hold) {
     (void)signal_hold
 #endif
 
+/* SSL_OP_CLEANSE_PLAINTEXT covers the record buffer, not scratch space on the stack.
+ * Even a short read can process a whole record. Allow for that in addition to the
+ * scratch space used for a hash. Keep this frame separate from the call to SSL_read. */
+static __attribute__((noinline)) void aic_rt_tls_erase_stack(void) {
+    char left[AIC_RT_EXACT_READ_MAX + 4096];
+    aic_rt_erase(left, sizeof(left));
+}
+
 /* One SSL_read or SSL_write. Returns the result of the call. `*out_error` is 0
  * when the call has to be repeated after the socket is ready for reading or
  * writing (`*out_want_read`), and an error code when the stream failed. The
@@ -5548,14 +5556,15 @@ static int aic_rt_tls_io_locked(
     } else if (is_write) {
         slot->write_waits = 0;
     } else {
-        /* SSL_OP_CLEANSE_PLAINTEXT clears the record buffer. Also overwrite scratch
-         * space from SSL_read, which can decrypt a whole record for a short read. */
-        aic_rt_erase_stack();
         slot->kept.next_pos += rc;
         if (SSL_pending(slot->ssl) > 0) {
             /* The socket is empty, so another reader would wait for these bytes. */
             aic_rt_net_tell(&slot->news);
         }
+    }
+    if (!is_write) {
+        /* Finish SSL_get_error first. A retry or a timeout can also leave scratch data. */
+        aic_rt_tls_erase_stack();
     }
     return rc;
 }

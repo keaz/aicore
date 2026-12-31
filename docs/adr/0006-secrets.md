@@ -56,8 +56,9 @@ this decision: it has a small limit on most systems, and a program that reaches 
 
 After a timeout, an exact read keeps the bytes already received so the caller can retry. A shorter retry erases
 the part it takes immediately, even while the unread suffix stays in the stream. Closing the stream erases the rest.
-For TLS the runtime asks OpenSSL to clear delivered plaintext from its record buffer. It also overwrites 4 KiB of
-stack scratch space after a successful read. This covers the tested builds. The size of a third-party library's
+For TLS the runtime asks OpenSSL to clear delivered plaintext from its record buffer. After each read attempt,
+including a retry, it overwrites stack scratch space for one 16 KiB record plus 4 KiB for working storage.
+This covers the tested builds. The size of a third-party library's
 stack frames can vary with the platform and version.
 
 ## Other ways that we did not take

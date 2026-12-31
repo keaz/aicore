@@ -325,7 +325,10 @@ fn no_byte_of_a_secret_stays_in_the_memory() {
                     .output()
                     .expect("run aic");
                 assert!(built.status.success(), "{level}: {built:?}");
-                assert_eq!(run(dir, &program), WANTED, "{level}");
+                // Each fresh process can have a different stack alignment.
+                for attempt in 1..=5 {
+                    assert_eq!(run(dir, &program), WANTED, "{level}, run {attempt}");
+                }
             }));
         }
     });
