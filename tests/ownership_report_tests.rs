@@ -64,7 +64,7 @@ fn function<'r>(report: &'r Value, key: &str) -> &'r Value {
 }
 
 /// The report without the version of the compiler and without the hash, which also covers
-/// `std`. `AIC_BLESS=1` writes the expected file.
+/// `std`. `LIYANA_BLESS=1` writes the expected file.
 fn compare(name: &str, mut report: Value) {
     // Reports with no drain hints have the exact same fields as the 2.0 fixtures.
     assert_eq!(report["schema_version"], "2.1");
@@ -76,7 +76,7 @@ fn compare(name: &str, mut report: Value) {
     }
     let text = serde_json::to_string_pretty(&report).expect("JSON") + "\n";
     let path = Path::new("tests/golden/ownership").join(format!("{name}.json"));
-    if std::env::var_os("AIC_BLESS").is_some() {
+    if std::env::var_os("LIYANA_BLESS").is_some() {
         write(Path::new("."), path.to_str().expect("UTF-8"), &text);
     }
     let expected = fs::read_to_string(&path).unwrap_or_default();

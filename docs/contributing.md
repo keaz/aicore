@@ -74,7 +74,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 
 ### Examples
 
-- `make examples-check` checks each `*.aic` file under `examples/`. An example that fails on purpose needs a line in `scripts/ci/example-check-failures.txt`, with its codes and the reason.
+- `make examples-check` checks each source file under `examples/`, with the ending `.liy` or `.aic`. An example that fails on purpose needs a line in `scripts/ci/example-check-failures.txt`, with its codes and the reason.
 - An example that runs gets a line with its output in `scripts/ci/example-results.txt`, such as `examples/core/associated_types.aic prints 42`, at its place in alphabetical order. The head of that file has the other kinds of lines. The example must not write a file, or listen on a port, that another example uses. `make examples-run` runs all of them.
 - It must close the handles that it opens: `liyana run <file> --check-leaks`.
 
@@ -107,7 +107,7 @@ Every fenced code block whose info string starts with `aic` in a Markdown file t
 
 Any other word after `aic` fails the test, so a misspelled marker cannot skip a block. Prefer a whole program over `fragment`: wrap statements in a function so the example stays checked. Code in other languages (`text`, `bash`, `json`, `ebnf`) is not compiled.
 
-Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, for example `AIC_DOC_TEST_FILTER=docs/reference cargo test --locked --test doc_code_blocks_tests`.
+Run the test for some files only with `LIYANA_DOC_TEST_FILTER=<path substring>`, for example `LIYANA_DOC_TEST_FILTER=docs/reference cargo test --locked --test doc_code_blocks_tests`.
 
 ## Send A Pull Request
 
@@ -225,7 +225,7 @@ purpose needs an entry with a reason; an entry whose file now passes, reports
 other codes, or no longer exists fails the gate.
 
 `make examples-check` and `make examples-run` run up to 8 checks at the same
-time, all with one copy of the compiler. `AIC_GATE_JOBS` sets another number,
+time, all with one copy of the compiler. `LIYANA_GATE_JOBS` sets another number,
 also for the memory gates. `scripts/ci/examples.sh` starts a check for each line
 of `scripts/ci/example-results.txt`, and `finish_jobs` waits for all of them and
 prints what failed. A line in the wrong order, a second line of one kind for one
@@ -236,16 +236,16 @@ file, or listen on a port, that another example uses.
 `make solver-check` runs the tests of `liyana check --solver` that need the program
 `z3` in the version that `src/contracts/solver/z3.rs` names. Without it, the last
 line of the output (and of `make ci`) says `NOT RUN`. The Linux workflow installs
-`z3` and sets `AIC_REQUIRE_Z3=1`, which makes a missing `z3` an error.
+`z3` and sets `LIYANA_REQUIRE_Z3=1`, which makes a missing `z3` an error.
 
 `make debugger-check` runs the tests that need lldb (macOS) or gdb or lldb (Linux). When
 there is none, or when it cannot start a program, the last line says `NOT RUN`. The Linux
-workflow installs gdb and sets `AIC_REQUIRE_DEBUGGER=1`, which makes this an error. On
+workflow installs gdb and sets `LIYANA_REQUIRE_DEBUGGER=1`, which makes this an error. On
 macOS, `DevToolsSecurity -enable` allows lldb to start programs without a question.
 
 `make memory-speed` ends with `PASSED`, `FAILED`, `SKIPPED` or `UNMEASURED` and
 the reason. The last two mean that your machine has no baseline or cannot count,
-and are no error. The Linux workflows set `AIC_REQUIRE_SPEED_VERDICT=1`, which
+and are no error. The Linux workflows set `LIYANA_REQUIRE_SPEED_VERDICT=1`, which
 makes them one. See [Speed gate](verification-quality/memory-gates.md#speed-gate).
 
 `make program-speed` measures ten whole programs in the same way and shows how

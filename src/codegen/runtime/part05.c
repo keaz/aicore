@@ -2822,7 +2822,7 @@ void aic_rt_panic(
 }
 
 #ifdef AIC_RT_CHECK_PROOFS
-/* A panic of a build with AIC_CHECK_PROOFS. `source` and `source_line` say where the check
+/* A panic of a build with LIYANA_CHECK_PROOFS. `source` and `source_line` say where the check
  * is, also in `std`. When the compiler has proved the place, `proved` is not 0. Then the
  * fault is in the compiler, and no `catch` can hide it. */
 void aic_rt_checked_panic(

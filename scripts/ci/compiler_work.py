@@ -1,6 +1,6 @@
 """Read the optional compiler log and run the deterministic size series.
 
-python3 scripts/ci/compiler_work.py --aic target/release/liyana --json work.json
+python3 scripts/ci/compiler_work.py --liyana target/release/liyana --json work.json
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def verify_counts(counts: dict, expected: dict) -> None:
 def write_fixture(root: Path, size: int, edit: str, seed: bool) -> tuple[Path, int]:
     files = root / "src" / "parts"
     files.mkdir(parents=True, exist_ok=True)
-    (root / "aic.toml").write_text('[package]\nname = "series"\nmain = "src/main.aic"\n')
+    (root / "liyana.toml").write_text('[package]\nname = "series"\nmain = "src/main.liy"\n')
     imports, calls = [], []
     for index in range(size + int(seed)):
         name = f"m{index}"
@@ -90,11 +90,11 @@ def write_fixture(root: Path, size: int, edit: str, seed: bool) -> tuple[Path, i
         value = "x" if changed else "2" if edit == "body" and index == 0 else "1"
         if index == size:
             value = "0"
-        (files / f"{name}.aic").write_text(
+        (files / f"{name}.liy").write_text(
             f"module parts.{name};\npub fn f{index}({param}) -> Int {{ {value} }}\n"
         )
         calls.append(f"{name}.f{index}({arg})")
-    entry = root / "src/main.aic"
+    entry = root / "src/main.liy"
     entry.write_text("module series.main;\n" + "\n".join(imports) +
                      "\nfn main() -> Int { " + " + ".join(calls) + " }\n")
     return entry, size + {"body": 1, "interface": 2}.get(edit, 0)
@@ -106,7 +106,7 @@ def series(aic: str, sizes: list[int], seed: bool = False) -> list[dict]:
     for size in sizes:
         if not 1 <= size <= 128:
             raise ValueError("select between 1 and 128 modules")
-        with tempfile.TemporaryDirectory(prefix="aic-work-") as directory:
+        with tempfile.TemporaryDirectory(prefix="liyana-work-") as directory:
             root = Path(directory)
             program = root / "program"
             cache = str(root / "cache")
@@ -127,7 +127,8 @@ def series(aic: str, sizes: list[int], seed: bool = False) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aic", type=Path, default=Path("target/release/liyana"))
+    parser.add_argument("--liyana", "--aic", dest="aic", type=Path,
+                        default=Path("target/release/liyana"))
     parser.add_argument("--sizes", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--seed-extra-parse", action="store_true",
                         help="add an extra module to a body edit to exercise the failure path")

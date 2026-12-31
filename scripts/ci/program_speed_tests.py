@@ -115,13 +115,14 @@ class NightlyCommand(unittest.TestCase):
     """The command of `nightly-speed.yml`, in a small copy of the repository."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-speed-command.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-speed-command.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.tools = self.root / "tools"
         self.checkout = self.root / "checkout"
         (self.checkout / "scripts/ci").mkdir(parents=True)
-        for name in ("program-speed", "speed_gate", "gate_report", "example_programs", "memory_limit"):
+        scripts = ("program-speed", "speed_gate", "gate_report", "example_programs", "memory_limit")
+        for name in (*scripts, "liyana_names"):
             script = f"scripts/ci/{name}.py"
             shutil.copy2(examples.ROOT / script, self.checkout / script)
         shutil.copy2(examples.ROOT / "Makefile", self.checkout / "Makefile")
@@ -160,7 +161,7 @@ class NightlyCommand(unittest.TestCase):
         path = f"{self.tools}{os.pathsep}{self.root / 'python3'}{os.pathsep}/usr/bin{os.pathsep}/bin"
         self.write("python3/python3", f'#!/bin/sh\nexec "{speed.sys.executable}" "$@"\n')
         env = {"PATH": path, "HOME": str(self.root), "PYTHONPATH": str(self.root / "python")}
-        env["AIC_REQUIRE_SPEED_VERDICT"] = required
+        env["LIYANA_REQUIRE_SPEED_VERDICT"] = required
         result = subprocess.run(
             ["/bin/sh", "-ec", command], cwd=self.checkout, env=env, capture_output=True, text=True
         )
@@ -188,7 +189,7 @@ class NightlyCommand(unittest.TestCase):
             self.assertNotEqual(code, 0, output)
             self.assertEqual(report["status"], status, output)
             self.assertIn(reason, report["reason"])
-            self.assertIn("AIC_REQUIRE_SPEED_VERDICT=1 needs a result", output)
+            self.assertIn("LIYANA_REQUIRE_SPEED_VERDICT=1 needs a result", output)
             code, report, output = self.run_step(required="0")
             self.assertEqual((code, report["status"]), (0, status), output)
 

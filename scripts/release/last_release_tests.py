@@ -55,7 +55,7 @@ HELP = '    (\n        "std.time",\n        &["now", "Clock"],\n        "use `no
 
 class LastRelease(unittest.TestCase):
     def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory(prefix="aic-last-release-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-last-release-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.git("init", "--quiet")
@@ -165,7 +165,7 @@ class LastRelease(unittest.TestCase):
         options = mock.Mock(aic=str(self.root / "aic"), jobs=2)
         text = io.StringIO()
         programs = last_release.programs
-        wrapper = {"AIC_CLANG": "true"}
+        wrapper = {"LIYANA_CLANG": "true"}
         with (
             mock.patch.object(programs, "ROOT", programs.ROOT),
             mock.patch.object(programs, "CHECK_FAILURES", programs.CHECK_FAILURES),

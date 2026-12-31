@@ -4187,7 +4187,7 @@ LL
       ;;
   esac
 done
-exec "${AIC_REAL_CLANG:-clang}" "$@"
+exec "${LIYANA_REAL_CLANG:-clang}" "$@"
 "##;
 
 /// Runs `source` with [`DROPS_AT_EACH_STOP`]. Returns what each round printed.

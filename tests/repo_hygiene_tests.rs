@@ -300,7 +300,7 @@ fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
     let makefile = std::fs::read_to_string(root.join("Makefile")).expect("read Makefile");
     assert!(
         !makefile.contains("target/debug/liyana "),
-        "use $(COPY_AIC) and \"$$aic\" in the Makefile"
+        "use $(COPY_LIYANA) and \"$$liyana\" in the Makefile"
     );
 }
 

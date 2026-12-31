@@ -8327,7 +8327,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
                     "      \"trust\": {{\n",
                     "        \"default\": \"allow\",\n",
                     "        \"require_signed\": true,\n",
-                    "        \"trusted_keys\": {{ \"corp\": \"AIC_TRUSTED_CORP_KEY\" }}\n",
+                    "        \"trusted_keys\": {{ \"corp\": \"LIYANA_TRUSTED_CORP_KEY\" }}\n",
                     "      }}\n",
                     "    }}\n",
                     "  }}\n",
@@ -8348,7 +8348,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
             consumer_ok.path().to_str().expect("consumer ok"),
             "--json",
         ],
-        &[("AIC_TRUSTED_CORP_KEY", "pkg-secret")],
+        &[("LIYANA_TRUSTED_CORP_KEY", "pkg-secret")],
     );
     assert_eq!(
         install_ok.status.code(),
@@ -8371,7 +8371,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
             consumer_bad.path().to_str().expect("consumer bad"),
             "--json",
         ],
-        &[("AIC_TRUSTED_CORP_KEY", "wrong-secret")],
+        &[("LIYANA_TRUSTED_CORP_KEY", "wrong-secret")],
     );
     assert_eq!(install_bad.status.code(), Some(1));
     let diags: serde_json::Value = serde_json::from_slice(&install_bad.stdout).expect("diag json");
@@ -8651,7 +8651,7 @@ fn pkg_private_registry_auth_and_scope_workflow() {
                 "    \"private\": {{\n",
                 "      \"path\": \"{}\",\n",
                 "      \"private\": true,\n",
-                "      \"token_env\": \"AIC_PRIVATE_TOKEN\",\n",
+                "      \"token_env\": \"LIYANA_PRIVATE_TOKEN\",\n",
                 "      \"token_file\": \"{}\"\n",
                 "    }}\n",
                 "  }},\n",
@@ -8688,7 +8688,7 @@ fn pkg_private_registry_auth_and_scope_workflow() {
             consumer.path().to_str().expect("consumer"),
             "--json",
         ],
-        &[("AIC_PRIVATE_TOKEN", "super-secret")],
+        &[("LIYANA_PRIVATE_TOKEN", "super-secret")],
     );
     assert_eq!(install.status.code(), Some(0));
     assert!(consumer.path().join("deps/utilpkg/aic.toml").exists());

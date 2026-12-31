@@ -59,7 +59,7 @@ class Fixture(unittest.TestCase):
     """Two programs, and a baseline that they meet."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-speed-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-speed-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.programs = self.root / "programs"
@@ -112,7 +112,7 @@ class Fixture(unittest.TestCase):
 
     def call(self, *arguments: str, env: dict[str, str] | None = None) -> tuple[int, str]:
         output = io.StringIO()
-        variables = {"AIC_REQUIRE_SPEED_VERDICT": "0", "GITHUB_ACTIONS": "", **(env or {})}
+        variables = {"LIYANA_REQUIRE_SPEED_VERDICT": "0", "GITHUB_ACTIONS": "", **(env or {})}
         with (
             mock.patch.dict(os.environ, variables),
             mock.patch("sys.argv", ["test-speed.py", *arguments]),
@@ -151,7 +151,7 @@ class Fixture(unittest.TestCase):
         self.assertEqual((report["status"], report["required"]), (status, False), report)
         self.assertIn(reason, report["reason"])
         self.assertEqual(code, int(status == "failed"))
-        code, again = self.gate(AIC_REQUIRE_SPEED_VERDICT="1")
+        code, again = self.gate(LIYANA_REQUIRE_SPEED_VERDICT="1")
         self.assertEqual((again["status"], again["required"]), (status, True), again)
         self.assertEqual(code, int(status != "passed"))
         return report
@@ -324,7 +324,7 @@ class Gate(Fixture):
 
 class Inputs(unittest.TestCase):
     def test_the_inputs_of_a_commit_are_the_ones_that_git_has(self):
-        with tempfile.TemporaryDirectory(prefix="aic-speed-inputs.") as folder:
+        with tempfile.TemporaryDirectory(prefix="liyana-speed-inputs.") as folder:
             root = Path(folder).resolve()
             env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
 
@@ -361,8 +361,8 @@ class Files(unittest.TestCase):
 
     def test_linux_on_github_needs_a_result(self):
         workflows = examples.ROOT / ".github/workflows"
-        required = 'AIC_REQUIRE_SPEED_VERDICT: "1"'
-        nightly = "AIC_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}"
+        required = 'LIYANA_REQUIRE_SPEED_VERDICT: "1"'
+        nightly = "LIYANA_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}"
         for name, step, wanted in (
             ("ci.yml", "- name: Memory speed\n", required),
             ("nightly-fuzz.yml", "- name: Speed of the memory programs\n", nightly),

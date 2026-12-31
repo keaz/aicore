@@ -374,7 +374,7 @@ fn modules_of_std() -> BTreeMap<String, PathBuf> {
 
 /// The checker cannot see what an intrinsic does, so in `std` the author writes the
 /// clause. The file has the decision for each function: `-` when it works on a value that
-/// the caller has, or reads the clock only for its own deadline. `AIC_BLESS=1` rewrites it.
+/// the caller has, or reads the clock only for its own deadline. `LIYANA_BLESS=1` rewrites it.
 #[test]
 fn the_functions_of_std_have_the_clauses_of_the_list() {
     let mut found = String::new();
@@ -395,7 +395,7 @@ fn the_functions_of_std_have_the_clauses_of_the_list() {
         }
     }
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std_capabilities.txt");
-    if std::env::var_os("AIC_BLESS").is_some() {
+    if std::env::var_os("LIYANA_BLESS").is_some() {
         std::fs::write(&list, &found).expect("write the list");
     }
     let expected = std::fs::read_to_string(&list).expect("read the list");

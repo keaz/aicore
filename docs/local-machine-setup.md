@@ -107,7 +107,7 @@ Optional overrides:
 - `LIYANA_STD_ROOT`: sets an explicit std directory
 - `liyana setup --std-root /absolute/path/to/std`
 
-Until version 1.0, each setting also has the name `AIC_*` that it had before, such as `AIC_HOME`. The new name counts when both are set. Without a setting, `liyana` leaves `~/.aic` as it is, and older versions can go on with it. Delete that folder when no older version and no project needs it any more.
+Until version 1.0, each setting also has the name `AIC_*` that it had before, such as `LIYANA_HOME`. The new name counts when both are set. Without a setting, `liyana` leaves `~/.aic` as it is, and older versions can go on with it. Delete that folder when no older version and no project needs it any more.
 
 An installed `liyana` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/liyana`) is not installed: it needs its source folder, and says so when the folder is gone.
 

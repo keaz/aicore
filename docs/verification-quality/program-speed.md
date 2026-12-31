@@ -32,7 +32,7 @@ The numbers are from an Apple M4 Max with clang 23.1.7 and Rust 1.100.1 with `-C
 
 ## Results
 
-The test works as the speed gate: it has the same four results, the same exit codes and options, and `AIC_REQUIRE_SPEED_VERDICT=1` has the same meaning. `scripts/ci/speed_gate.py` has what both share.
+The test works as the speed gate: it has the same four results, the same exit codes and options, and `LIYANA_REQUIRE_SPEED_VERDICT=1` has the same meaning. `scripts/ci/speed_gate.py` has what both share.
 
 - **It fails** when a program needs 20% more instructions or, on macOS, cycles than the baseline in `benchmarks/speed.json`, or more than that. A loss of exactly 20% fails here, and passes in `make memory-speed`. It fails also when one of the two programs of a pair prints something else than `outputs` in that file, or does not compile or run.
 - **It only shows** the factors to Rust, the size of each program and the time of its build. A new version of Rust changes the factors, and other work on the machine changes the time. On Linux, Cachegrind counts instructions only, so there the factor is one of instructions and says nothing about the time. The first build is slower, because it compiles the C runtime for all of them.
@@ -64,7 +64,7 @@ Linux takes its baseline only from three reports of GitHub, as [the speed gate d
 
 The script measures nothing and only writes the file. It refuses reports with different versions of clang or `rustc`, with changed files, without all counts, or with counts that are more than 2% apart. Reports of two commits count together only when both have the same `src/`, `std/`, `Cargo.lock`, `Cargo.toml`, `speed_gate.py` and programs.
 
-After that, give the step in `nightly-speed.yml` the variable `AIC_REQUIRE_SPEED_VERDICT`, as the step for `make memory-speed` in `nightly-fuzz.yml` has it.
+After that, give the step in `nightly-speed.yml` the variable `LIYANA_REQUIRE_SPEED_VERDICT`, as the step for `make memory-speed` in `nightly-fuzz.yml` has it.
 
 ## A new program
 

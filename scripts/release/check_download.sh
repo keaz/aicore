@@ -31,7 +31,7 @@ if [[ "$TARGET" == windows-* ]]; then
   PROGRAMS=(liyana.exe aic.exe)
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/aic-download.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/liyana-download.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 cp "$FOLDER/$ARCHIVE" "$FOLDER/SHA256SUMS" "$WORK/"
 if [[ "$ATTESTATION" == 1 ]]; then
@@ -76,7 +76,7 @@ for file in LICENSE-MIT LICENSE-APACHE COPYRIGHT.md \
 done
 # A computer that never had `liyana`: an empty home folder, and no `liyana` in PATH.
 export HOME="$WORK/home"
-unset AIC_HOME AIC_STD_ROOT
+unset LIYANA_HOME LIYANA_STD_ROOT AIC_HOME AIC_STD_ROOT
 mkdir -p "$HOME/.local/bin"
 for program in "${PROGRAMS[@]}"; do
   cp "$NAME/$program" "$HOME/.local/bin/"

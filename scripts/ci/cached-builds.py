@@ -88,7 +88,7 @@ DEBUG_SECONDS, RELEASE_SECONDS = 30, 60
 # Then each of the builds of the compiler ends, also one that hangs.
 COMPILER_TIMEOUT_SECONDS = 300
 
-IN_PARTS = {"AIC_BUILD_PARTS": "8"}
+IN_PARTS = {"LIYANA_BUILD_PARTS": "8"}
 
 
 def build(
@@ -102,7 +102,7 @@ def build(
     """The program, and what the build says about its objects."""
     output, telemetry = scratch / "program", scratch / "telemetry.jsonl"
     telemetry.unlink(missing_ok=True)
-    env = {**env, "AIC_TELEMETRY_PATH": str(telemetry)}
+    env = {**env, "LIYANA_TELEMETRY_PATH": str(telemetry)}
     command = ["build", target, "-o", str(output), *options]
     result = examples.run_aic(aic, *command, scratch=scratch, env=env, timeout=timeout)
     if result.returncode != 0:
@@ -123,7 +123,7 @@ def differs_from_whole(
 ) -> str | None:
     """Compares the program in parts, which is there now, with the one in one part."""
     in_parts = run(scratch)
-    whole = {"AIC_BUILD_PARTS": "1", "AIC_BUILD_CACHE": str(scratch / "cache")}
+    whole = {"LIYANA_BUILD_PARTS": "1", "LIYANA_BUILD_CACHE": str(scratch / "cache")}
     build(aic, target, scratch, whole, options)
     expected = run(scratch)
     # Some programs print a time or a number of their process.
@@ -136,8 +136,8 @@ def check(aic: str, program: str, options: list[str]) -> tuple[str, str, str]:
     """Returns the program, its status and what is wrong."""
     with examples.example(program) as (target, scratch):
         try:
-            cache = {**IN_PARTS, "AIC_BUILD_CACHE": str(scratch / "cache")}
-            no_cache = {**IN_PARTS, "AIC_BUILD_CACHE": "off"}
+            cache = {**IN_PARTS, "LIYANA_BUILD_CACHE": str(scratch / "cache")}
+            no_cache = {**IN_PARTS, "LIYANA_BUILD_CACHE": "off"}
             clean, about = build(aic, target, scratch, no_cache, options)
             # The C runtime is an object too.
             if about["objects"] < 3:
@@ -173,7 +173,7 @@ class ChangedCompiler:
         self.clean = b""
 
     def build(self, cache: str) -> tuple[bytes, dict[str, int]]:
-        env = {**IN_PARTS, "AIC_BUILD_CACHE": cache}
+        env = {**IN_PARTS, "LIYANA_BUILD_CACHE": cache}
         target = str(self.workspace / "tools/aicc")
         timeout = COMPILER_TIMEOUT_SECONDS
         return build(self.aic, target, self.scratch, env, self.options, timeout)
@@ -243,7 +243,7 @@ def main() -> int:
     if not options.programs:
         selected = [COMPILER, *selected]
 
-    with examples.scratch_folder("aic-change.") as scratch:
+    with examples.scratch_folder("liyana-change.") as scratch:
         return check_all(options, selected, failures, scratch)
 
 

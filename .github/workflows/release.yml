@@ -75,8 +75,8 @@ jobs:
       # missing, and says so only in its output.
       - name: Full CI gate
         env:
-          AIC_REQUIRE_Z3: "1"
-          AIC_REQUIRE_SPEED_VERDICT: "1"
+          LIYANA_REQUIRE_Z3: "1"
+          LIYANA_REQUIRE_SPEED_VERDICT: "1"
         run: make ci
 
       - name: Release policy gate

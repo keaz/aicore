@@ -35,7 +35,7 @@ grep -q 'does not build' "$2" && { echo "error[E1000]: wrong" >&2; exit 1; }
 cat > "$6" <<END
 #!/bin/sh
 sed -n 1p '$2'
-sed -n 2p '$2' | sed -e 's/__/$(basename "$2")/g' -f '${0%/*}/change.sed' > "\$AIC_COUNT_MEMORY_OUTPUT"
+sed -n 2p '$2' | sed -e 's/__/$(basename "$2")/g' -f '${0%/*}/change.sed' > "\$LIYANA_COUNT_MEMORY_OUTPUT"
 exit $(sed -n 's/^ends with //p' "$2")
 END
 chmod +x "$6"
@@ -66,7 +66,7 @@ def copies(count: int, line: int = 3) -> dict:
 
 class Counts(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-counts-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-counts-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         (self.root / "programs").mkdir()
@@ -134,13 +134,13 @@ class Counts(unittest.TestCase):
         """The result is a warning, and an error when a verdict is required."""
         code, result, _ = self.gate()
         self.assertEqual((code, result["status"]), (0, status))
-        code, result, output = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual((code, result["status"]), (1, status))
         return result, output
 
     def test_the_same_counts_pass(self):
         self.update()
-        code, result, _ = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        code, result, _ = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual((code, result["status"]), (0, "passed"))
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "same"})
 
@@ -161,7 +161,7 @@ class Counts(unittest.TestCase):
     def test_fewer_operations_are_better_and_pass(self):
         self.update()
         self.compiler('s/"count": 5000/"count": 4000/g')
-        code, result, output = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual((code, result["status"]), (0, "passed"))
         self.assertEqual(self.verdicts(result)["two"], "better")
         self.assertIn("--update", output)
@@ -183,7 +183,7 @@ class Counts(unittest.TestCase):
     def test_a_small_rise_is_worse_but_passes(self):
         self.update()
         self.compiler('s/"count": 5000/"count": 5001/g')
-        code, result, _ = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        code, result, _ = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual((code, self.verdicts(result)["two"]), (0, "worse"))
 
     def test_a_rise_is_not_hidden_by_a_fall(self):
@@ -315,7 +315,7 @@ class Counts(unittest.TestCase):
         self.update()
         self.git("commit", "-q", "-a", "-m", "two")
         env = {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(self.summary)}
-        code, result, output = self.gate("--against", "main", AIC_REQUIRE_MEMORY_COUNTS="1", **env)
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_MEMORY_COUNTS="1", **env)
         self.assertEqual((code, result["status"]), (0, "passed"))
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "same"})
         self.assertEqual(self.verdicts(result, 1), {"one": "same", "two": "worse"})
@@ -324,6 +324,26 @@ class Counts(unittest.TestCase):
         self.assertIn("| programs/two.aic | **worse** | copy.count 5000 -> 6000", summary)
         self.assertIn("`programs/two.aic:4:1` in `main`", summary)
         self.assertRegex(summary, "Run `python3 scripts/ci/memory-counts.py --against [0-9a-f]+`")
+
+    def test_a_file_with_the_old_ending_is_compared_with_the_one_that_has_the_new_ending(self):
+        self.git("init", "-q", "-b", "main")
+        self.update()
+        self.git("add", "programs", "counts.json")
+        self.git("commit", "-q", "-m", "one")
+        self.git("checkout", "-q", "-b", "change")
+        for name in ("one", "two"):
+            self.git("mv", f"programs/{name}.aic", f"programs/{name}.liy")
+        self.update()
+        self.git("commit", "-q", "-a", "-m", "two")
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_MEMORY_COUNTS="1")
+        self.assertEqual((code, result["status"]), (0, "passed"), output)
+        self.assertEqual(self.verdicts(result, 1), {"one": "same", "two": "same"})
+        # A loss of the same program is still one.
+        self.compiler('s/"count": 5000/"count": 6000/g')
+        self.update()
+        _, result, output = self.gate("--against", "main")
+        self.assertEqual(self.verdicts(result, 1), {"one": "same", "two": "worse"}, output)
+        self.assertIn("programs/two.liy", result["comparisons"][1]["programs"])
 
     def test_an_older_commit_without_counts_is_said(self):
         self.git("init", "-q", "-b", "main")
@@ -347,7 +367,7 @@ class Counts(unittest.TestCase):
         self.update()
         self.compiler("s/5070/6070/;s/5000/6000/")
         self.accept()
-        code, result, output = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual((code, self.verdicts(result)["two"]), (0, "worse"), output)
         self.assertIn(
             "copy.count in `main`: accepted until 2100-01-31 by someone: #1 removes it", output
@@ -361,7 +381,7 @@ class Counts(unittest.TestCase):
     def test_an_exception_that_ended_or_is_not_needed_is_said(self):
         self.update()
         self.accept()
-        code, _, output = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        code, _, output = self.gate(LIYANA_REQUIRE_MEMORY_COUNTS="1")
         self.assertEqual(code, 0)
         self.assertIn("in `main` of programs/two.aic fits nothing any more", output)
         self.compiler('s/"count": 5000/"count": 6000/g')
@@ -370,10 +390,11 @@ class Counts(unittest.TestCase):
         self.assertIn("ended on 2026-01-31, so the loss counts again", output)
 
     def test_variables_for_programs_are_not_passed_on(self):
-        with mock.patch.dict(os.environ, {"AIC_TEST_MODE": "1", "AIC_CLANG": "clang"}):
+        with mock.patch.dict(os.environ, {"LIYANA_TEST_MODE": "1", "AIC_TEST_SEED": "1", "LIYANA_CLANG": "clang"}):
             gate_report.set_environment()
-            self.assertNotIn("AIC_TEST_MODE", os.environ)
-            self.assertEqual(os.environ["AIC_CLANG"], "clang")
+            self.assertNotIn("LIYANA_TEST_MODE", os.environ)
+            self.assertNotIn("AIC_TEST_SEED", os.environ)
+            self.assertEqual(os.environ["LIYANA_CLANG"], "clang")
 
 
 if __name__ == "__main__":

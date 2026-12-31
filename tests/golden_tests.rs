@@ -219,7 +219,7 @@ fn golden_case37_strings() {
 /// Parse diagnostics for common mistakes (`tests/golden/diagnostics/*.aic`).
 /// Each case has a `.expected` file with the code, position, message, help
 /// and fixes of every diagnostic. Applying the fixes must give a program
-/// that parses without diagnostics. Set `AIC_BLESS=1` to rewrite the
+/// that parses without diagnostics. Set `LIYANA_BLESS=1` to rewrite the
 /// expected files.
 #[test]
 fn golden_parse_diagnostics_for_common_mistakes() {
@@ -231,7 +231,7 @@ fn golden_parse_diagnostics_for_common_mistakes() {
         .collect::<Vec<_>>();
     cases.sort();
     assert!(!cases.is_empty());
-    let bless = std::env::var_os("AIC_BLESS").is_some();
+    let bless = std::env::var_os("LIYANA_BLESS").is_some();
     for case in cases {
         let source = fs::read_to_string(&case).expect("read case");
         let file = case.file_name().unwrap().to_string_lossy().to_string();

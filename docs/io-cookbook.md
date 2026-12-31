@@ -94,7 +94,7 @@ Use `std.env.get` for optional values and keep defaults local.
 import std.env;
 
 fn config_token() -> String effects { env } capabilities { env } {
-    match get("AIC_TOKEN") {
+    match get("LIYANA_TOKEN") {
         Ok(value) => value,
         Err(NotFound) => "default-token",
         Err(_) => "default-token",

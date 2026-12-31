@@ -143,7 +143,7 @@ Replay example:
 
 ```bash
 cat target/e8/concurrency-stress-replay.txt
-AIC_CONC_STRESS_REPLAY='<seed>:<round>:<case_id>' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
+LIYANA_CONC_STRESS_REPLAY='<seed>:<round>:<case_id>' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
 ```
 
 ## Unified command

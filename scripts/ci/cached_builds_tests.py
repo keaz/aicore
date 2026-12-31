@@ -32,7 +32,7 @@ COMPILER = """#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
 
-target, output, cache = Path(sys.argv[2]), Path(sys.argv[4]), os.environ["AIC_BUILD_CACHE"]
+target, output, cache = Path(sys.argv[2]), Path(sys.argv[4]), os.environ["LIYANA_BUILD_CACHE"]
 file = target / "src/main.aic"
 is_changed = file.is_file() and "EXIT_USAGE_ERROR: Int = 3;" in file.read_text()
 found = 0
@@ -50,7 +50,7 @@ if is_measured:
 output.write_text(f"#!/bin/sh\\n# {text}\\nexit {3 if is_changed else 0}\\n")
 output.chmod(0o755)
 event = {"attrs": {"objects": 3, "objects_from_cache": found}}
-Path(os.environ["AIC_TELEMETRY_PATH"]).write_text(json.dumps(event) + "\\n")
+Path(os.environ["LIYANA_TELEMETRY_PATH"]).write_text(json.dumps(event) + "\\n")
 with open(os.environ["TEST_LOG"], "a") as log:
     log.write(json.dumps([is_measured, start, time.monotonic()]) + "\\n")
 """

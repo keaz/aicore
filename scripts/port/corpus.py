@@ -10,7 +10,7 @@
 that are not files of this repository, also one line for each entry. So git merges two
 branches that both add entries. `docs/selfhost/port-plan.md` describes the form.
 
-The tests write what they compile with `tests/support/corpus.rs`, when `AIC_RECORD_CORPUS`
+The tests write what they compile with `tests/support/corpus.rs`, when `LIYANA_RECORD_CORPUS`
 names a folder.
 """
 
@@ -32,20 +32,18 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+from liyana_names import ENDINGS, LOCKFILE, MANIFEST, WORKSPACE  # noqa: E402
+
 CORPUS = Path("tests/port")
 INDEX = "corpus.json"
 TEXTS = "corpus"
 RECORDS = Path("target/port-corpus")
-VARIABLE = "AIC_RECORD_CORPUS"
+VARIABLE = "LIYANA_RECORD_CORPUS"
 VERSION = 1
 # The value of `--test` when only files of the repository came or went.
 NO_TEST = "none"
-# The names of a project file, the present one first.
-MANIFEST = ("liyana.toml", "aic.toml")
-WORKSPACE = ("liyana.workspace.toml", "aic.workspace.toml")
-LOCKFILE = ("liyana.lock", "aic.lock")
-# The endings of a source, the present one first.
-ENDINGS = (".liy", ".aic")
 SOURCES = (
     *(f"*{ending}" for ending in ENDINGS),
     *(f":(glob)**/{name}" for name in (*MANIFEST, *WORKSPACE, *LOCKFILE)),

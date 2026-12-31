@@ -120,7 +120,7 @@ fn verification_quality_docs_cover_qv_gates() {
     let concurrency =
         fs::read_to_string(root.join("docs/verification-quality/concurrency-stress-replay.md"))
             .expect("read concurrency stress runbook");
-    assert!(concurrency.contains("AIC_CONC_STRESS_REPLAY"));
+    assert!(concurrency.contains("LIYANA_CONC_STRESS_REPLAY"));
     assert!(concurrency.contains("concurrency-stress-report.json"));
 
     let incident =
@@ -349,7 +349,7 @@ fn integration_harness_contract_and_wiring_are_enforced() {
         "Integration harness offline replay gate",
         "make integration-harness-offline",
         "Integration harness live smoke (opt-in)",
-        "AIC_ENABLE_INTEGRATION_LIVE",
+        "LIYANA_ENABLE_INTEGRATION_LIVE",
         "integration-harness-linux",
         "target/e8/integration-harness-report.json",
     ] {
@@ -361,7 +361,7 @@ fn integration_harness_contract_and_wiring_are_enforced() {
     for token in [
         "offline_cases",
         "live_cases",
-        "AIC_INTEGRATION_LIVE=1",
+        "LIYANA_INTEGRATION_LIVE=1",
         "protocol-harness.matrix.json",
         "External Client Library Plug-In Path",
     ] {
@@ -391,7 +391,7 @@ fn integration_harness_live_mode_requires_explicit_opt_in() {
                 .expect("integration harness report path utf-8"),
         )
         .current_dir(&root)
-        .env_remove("AIC_INTEGRATION_LIVE")
+        .env_remove("LIYANA_INTEGRATION_LIVE")
         .output()
         .expect("run integration harness live mode without opt-in");
 
@@ -409,7 +409,7 @@ fn integration_harness_live_mode_requires_explicit_opt_in() {
     );
     assert_eq!(
         report.get("reason").and_then(|value| value.as_str()),
-        Some("set AIC_INTEGRATION_LIVE=1 to enable live container integration runs")
+        Some("set LIYANA_INTEGRATION_LIVE=1 to enable live container integration runs")
     );
 
     let _ = fs::remove_file(report_path);

@@ -2,7 +2,7 @@
 """Proofs gate: runs every example program with the checks that are proved.
 
 `liyana check --show-checks` says that some places cannot stop a program. With
-`AIC_CHECK_PROOFS=1`, a program keeps the checks at these places, also in `std`. When one of
+`LIYANA_CHECK_PROOFS=1`, a program keeps the checks at these places, also in `std`. When one of
 them fails, the proof is wrong, and the program ends with "Liyana compiler error: a proof is
 wrong at ...". This gate builds and runs each example like this, and fails for that message.
 
@@ -40,7 +40,7 @@ def run_program(aic: str, program: str, compares: bool) -> tuple[str, str, str]:
             return examples.run_aic(aic, "run", target, scratch=scratch, env=env)
 
         try:
-            checked = run(AIC_CHECK_PROOFS="1")
+            checked = run(LIYANA_CHECK_PROOFS="1")
             stderr = checked.stderr.decode("utf-8", "replace")
             for line in stderr.splitlines():
                 if WRONG_PROOF in line:

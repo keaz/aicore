@@ -28,7 +28,7 @@ TRIPLES = {
 }
 # The accepted licenses, and words of each text. When a package offers a choice,
 # the first one of this list is taken. All of them allow `MIT OR Apache-2.0` for
-# AICore, and ask only for their text.
+# Liyana, and ask only for their text.
 ACCEPTED = {
     "MIT": "Permission is hereby granted, free of charge",
     "Apache-2.0": "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",

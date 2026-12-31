@@ -55,8 +55,8 @@ fn emit_llvm_with_resolution_and_options(
 
 /// `make test-exec-levels` runs these tests for more than one level.
 fn level_of_tests() -> OptimizationLevel {
-    match std::env::var("AIC_EXEC_TEST_OPT_LEVEL") {
-        Ok(level) => level.parse().expect("AIC_EXEC_TEST_OPT_LEVEL"),
+    match std::env::var("LIYANA_EXEC_TEST_OPT_LEVEL") {
+        Ok(level) => level.parse().expect("LIYANA_EXEC_TEST_OPT_LEVEL"),
         Err(_) => OptimizationLevel::Debug,
     }
 }
@@ -7347,13 +7347,13 @@ fn main() -> Int effects { io, env, fs } capabilities { io, env, fs  } {
         Ok(path) => path,
         Err(_) => "",
     };
-    let set_ok = ok_bool(env.set("AIC_EXEC_ENV_KEY", "value-xyz"));
-    let got_len = match env.get("AIC_EXEC_ENV_KEY") {
+    let set_ok = ok_bool(env.set("LIYANA_EXEC_ENV_KEY", "value-xyz"));
+    let got_len = match env.get("LIYANA_EXEC_ENV_KEY") {
         Ok(value) => len(value),
         Err(_) => 0,
     };
-    let rm_ok = ok_bool(env.remove("AIC_EXEC_ENV_KEY"));
-    let missing_ok = match env.get("AIC_EXEC_ENV_KEY") {
+    let rm_ok = ok_bool(env.remove("LIYANA_EXEC_ENV_KEY"));
+    let missing_ok = match env.get("LIYANA_EXEC_ENV_KEY") {
         Ok(_) => 0,
         Err(err) => match err {
             NotFound => 1,
@@ -10881,10 +10881,10 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     let opts = RunOptions {
         stdin: "from-stdin",
         cwd: "workdir",
-        env: vec.vec_of("AIC_PROC_ENV=from-env"),
+        env: vec.vec_of("LIYANA_PROC_ENV=from-env"),
         timeout_ms: 0,
     };
-    let out = match run_with("cat input.txt; printf '|'; printf \"$AIC_PROC_ENV\"; printf '|'; cat", opts) {
+    let out = match run_with("cat input.txt; printf '|'; printf \"$LIYANA_PROC_ENV\"; printf '|'; cat", opts) {
         Ok(value) => value,
         Err(_) => ProcResult { status: proc_nonnegative_int_to_i32(99), stdout: "", stderr: "" },
     };
@@ -10952,10 +10952,10 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     let opts = RunOptions {
         stdin: "from-stdin",
         cwd: "workdir",
-        env: vec.vec_of("AIC_PROC_ENV=from-env"),
+        env: vec.vec_of("LIYANA_PROC_ENV=from-env"),
         timeout_ms: 0,
     };
-    let out = match run_with("type input.txt & set /p =\"|\" <NUL & set /p =\"%AIC_PROC_ENV%|\" <NUL & findstr \"^\"", opts) {
+    let out = match run_with("type input.txt & set /p =\"|\" <NUL & set /p =\"%LIYANA_PROC_ENV%|\" <NUL & findstr \"^\"", opts) {
         Ok(value) => value,
         Err(_) => ProcResult { status: proc_nonnegative_int_to_i32(99), stdout: "", stderr: "" },
     };
@@ -19294,8 +19294,8 @@ fn score_connected(stream: TlsStream, addr: String, secure: TlsConfig) -> Int ef
 }
 
 fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
-    let ca_pem = read_file_or(read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem"), "");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
+    let ca_pem = read_file_or(read_env_or("LIYANA_TLS_CA_PATH", "tls_cert.pem"), "");
 
     let insecure = TlsConfig {
         verify_server: false,
@@ -19329,8 +19329,8 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     let addr_env = format!("127.0.0.1:{port}");
     let cert_env = "tls_cert.pem".to_string();
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_TLS_CA_PATH", cert_env.as_str()),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_TLS_CA_PATH", cert_env.as_str()),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -19608,7 +19608,7 @@ fn connects(host: String, port: String, config: TlsConfig) -> () effects { io, n
 }
 
 fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
-    let Ok(port) = env.get("AIC_TLS_PORT") else { return 2 };
+    let Ok(port) = env.get("LIYANA_TLS_PORT") else { return 2 };
     connects("localhost", port, client(true, None()));
     connects("127.0.0.1", port, client(true, None()));
     connects("127.0.0.1", port, client(true, Some("localhost")));
@@ -19644,7 +19644,7 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
         program,
         &[],
         "",
-        &[("AIC_TLS_PORT", &port.to_string())],
+        &[("LIYANA_TLS_PORT", &port.to_string())],
         |_| {},
     );
     assert_eq!(code, 0, "stderr={stderr}");
@@ -19722,8 +19722,8 @@ fn connect_code(addr: String, verify: Bool, ca_pem: String, host: String) -> Int
 }
 
 fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
-    let ca_pem = read_file_or(read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem"), "");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
+    let ca_pem = read_file_or(read_env_or("LIYANA_TLS_CA_PATH", "tls_cert.pem"), "");
     let a = connect_code(addr, true, ca_pem, "localhost");
     let b = connect_code(addr, true, ca_pem, "other.invalid");
     let c = connect_code(addr, false, ca_pem, "localhost");
@@ -19738,8 +19738,8 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_TLS_CA_PATH", "tls_cert.pem"),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_TLS_CA_PATH", "tls_cert.pem"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -19844,7 +19844,7 @@ fn score_connected(stream: TlsStream) -> Int effects { net } capabilities { net 
 }
 
 fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
         ca_cert_pem: none_string(),
@@ -19868,7 +19868,7 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
     drop(listener);
 
     let addr_env = format!("127.0.0.1:{port}");
-    let envs = [("AIC_TLS_ADDR", addr_env.as_str())];
+    let envs = [("LIYANA_TLS_ADDR", addr_env.as_str())];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
             generate_local_tls_cert(root);
@@ -19929,7 +19929,7 @@ fn tls_code(err: TlsError) -> Int {
 }
 
 fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, net, env, concurrency, time } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
         ca_cert_pem: none_string(),
@@ -19990,7 +19990,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     drop(listener);
 
     let addr_env = format!("127.0.0.1:{port}");
-    let envs = [("AIC_TLS_ADDR", addr_env.as_str())];
+    let envs = [("LIYANA_TLS_ADDR", addr_env.as_str())];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
             generate_local_tls_cert(root);
@@ -20048,7 +20048,7 @@ fn tls_cfg() -> TlsConfig {
 }
 
 fn connect_tls() -> Result[TlsStream, TlsError] effects { net, env } capabilities { net, env } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     tls_connect_addr(addr, tls_cfg(), 5000)
 }
 
@@ -20173,7 +20173,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     drop(listener);
 
     let addr_env = format!("127.0.0.1:{port}");
-    let envs = [("AIC_TLS_ADDR", addr_env.as_str())];
+    let envs = [("LIYANA_TLS_ADDR", addr_env.as_str())];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
             generate_local_tls_cert(root);
@@ -20256,7 +20256,7 @@ fn pressure_u32_ok(value: AsyncRuntimePressureU32, active: UInt32, depth: UInt32
 }
 
 fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, net, env, concurrency, time } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
         ca_cert_pem: none_string(),
@@ -20340,7 +20340,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
         ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "1"),
         ("LIYANA_RT_LIMIT_TLS_HANDLES", "4"),
         ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
@@ -21274,7 +21274,7 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
     let mut ok = 0;
     let mut i = 0;
     while i < 24 {
-        let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+        let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
         let cfg = TlsConfig {
             verify_server: false,
             ca_cert_pem: none_string(),
@@ -21336,7 +21336,7 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
         ("LIYANA_RT_LIMIT_TLS_HANDLES", "4"),
         ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "4"),
         ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),

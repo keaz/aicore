@@ -50,7 +50,7 @@ Run the smallest check for your change, in the folder of this repository:
 
 | You change | Check |
 |---|---|
-| A page in `docs/` | `AIC_DOC_TEST_FILTER=docs/tutorial cargo test --locked --test doc_code_blocks_tests`, with the path of your page |
+| A page in `docs/` | `LIYANA_DOC_TEST_FILTER=docs/tutorial cargo test --locked --test doc_code_blocks_tests`, with the path of your page |
 | A comment in `std/` | `cargo test --locked --test std_doc_examples_tests` and `make std-doc-check` |
 | An example | `cargo run -- run <file>` |
 

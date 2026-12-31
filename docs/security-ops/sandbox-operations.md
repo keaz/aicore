@@ -35,7 +35,7 @@ Disallowed operations emit machine-readable JSON on stderr:
 
 The runtime reads the policy from the variables `LIYANA_SANDBOX_*` one time, before `main` starts. When the policy denies something, nobody inside the program can change these variables:
 
-- `env.set` and `env.remove` return `PermissionDenied` for each name that begins with `AIC_SANDBOX_`.
+- `env.set` and `env.remove` return `PermissionDenied` for each name that begins with `LIYANA_SANDBOX_`.
 - Each function of `std.proc` that takes `RunOptions`, such as `run_with` and `run_program_with`, returns `PermissionDenied` when `env` has such a name. So an AICore program that this program starts has the same limits.
 
 The same is true for `LIYANA_TEST_NO_REAL_IO` in `liyana test`. To let tests use real files, sockets and processes, set the variable outside: `LIYANA_TEST_NO_REAL_IO=0 liyana test`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run `liyana check` on every example file and compare with the expectations.
 
-Every `*.aic` file under `examples/` must pass `liyana check`, unless
+Every source file under `examples/` must pass `liyana check`, unless
 `scripts/ci/example-check-failures.txt` lists it. A listed file must fail
 `liyana check` and report exactly the listed diagnostic codes. The gate also fails
 when the list names a file that no longer exists, names a file twice, or has
@@ -28,6 +28,8 @@ import sys
 import tempfile
 
 from example_results import PASSING, RESULTS, read_results
+
+import liyana_names
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EXPECTATIONS = ROOT / "scripts" / "ci" / "example-check-failures.txt"
@@ -76,7 +78,7 @@ def parse_arguments() -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("aic", help="path of the compiler")
-    jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 1)
+    jobs = liyana_names.setting("GATE_JOBS") or min(8, os.cpu_count() or 1)
     parser.add_argument("--jobs", type=int, default=jobs)
     return parser.parse_args()
 
@@ -91,19 +93,19 @@ def main() -> int:
     generated = {".liyana-cache", ".aic-cache"}
     files = sorted(
         str(path.relative_to(ROOT))
-        for path in (ROOT / "examples").rglob("*.aic")
+        for path in liyana_names.sources(ROOT / "examples")
         if generated.isdisjoint(path.relative_to(ROOT).parts)
     )
     listed = [(it.path, True) for it in results_of_list if it.kind in PASSING]
     listed += [(it.path, False) for it in results_of_list if it.kind == "fails"]
     projects = sorted({path for path, _ in listed}.difference(files))
     with (
-        tempfile.TemporaryDirectory(prefix="aic-compiler.") as folder,
+        tempfile.TemporaryDirectory(prefix="liyana-compiler.") as folder,
         concurrent.futures.ThreadPoolExecutor(max_workers=max(1, options.jobs)) as pool,
     ):
         aic = shutil.copy2(options.aic, folder)
         # Not the `std` of an installed compiler, see example_programs.py.
-        os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+        liyana_names.set_default("STD_ROOT", str(ROOT / "std"))
         results = list(pool.map(lambda path: check(aic, path), files + projects))
 
     outcomes = {path: (passed, output) for path, passed, _, output in results}

@@ -11,7 +11,7 @@ python3 scripts/ci/rust-comparison.py list
 python3 scripts/ci/rust-comparison.py run --set lists --profile checked
 ```
 
-The report goes to `target/e8/rust-comparison/lists-checked.json`, or to the file of `--output`. `--aic FILE --std FOLDER` measures another compiler with its own `std`. The commit in the report is then the one of the script, and `compiler` has the checksum of the compiler.
+The report goes to `target/e8/rust-comparison/lists-checked.json`, or to the file of `--output`. `--liyana FILE --std FOLDER` measures another compiler with its own `std`. The commit in the report is then the one of the script, and `compiler` has the checksum of the compiler.
 
 ## Which question do you ask?
 
@@ -87,7 +87,7 @@ python3 scripts/ci/rust-comparison.py check-work --set original-2efa4857
 python3 scripts/ci/rust-comparison.py run --set original-2efa4857 --profile checked-o2
 ```
 
-This works in a clean checkout, without another file. The profile `checked-o2` and the default of one warmup and 11 rounds are the settings of the old comparison. The old comparison used Apple clang for AICore. On a Mac with another `clang` first in the path, put `AIC_CLANG=/usr/bin/clang` in front of `run`. The report names the clang that it used. The programs are built with these commands, and the report has them too:
+This works in a clean checkout, without another file. The profile `checked-o2` and the default of one warmup and 11 rounds are the settings of the old comparison. The old comparison used Apple clang for AICore. On a Mac with another `clang` first in the path, put `LIYANA_CLANG=/usr/bin/clang` in front of `run`. The report names the clang that it used. The programs are built with these commands, and the report has them too:
 
 ```text
 liyana build NAME.aic --release -o PROGRAM

@@ -18,7 +18,7 @@ SCRIPT = Path(__file__).resolve().parent / "nightly-local.sh"
 
 # Writes the report that the test asks for, in the place of `make memory-speed`.
 MAKE = """#!/bin/sh
-echo "$1 required=${AIC_REQUIRE_SPEED_VERDICT-}" >> "$FAKE/calls"
+echo "$1 required=${LIYANA_REQUIRE_SPEED_VERDICT-}" >> "$FAKE/calls"
 [ "$1" = "${FAKE_FAILS-}" ] && { echo "$1 broke"; exit 2; }
 if [ "$1" = memory-speed ]; then
   mkdir -p target/e8
@@ -34,7 +34,7 @@ case $1 in -s) echo "$FAKE_SYSTEM" ;; -m) echo "$FAKE_MACHINE" ;; esac
 
 class NightlyLocal(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-nightly-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-nightly-tests.")
         self.addCleanup(folder.cleanup)
         self.fake = Path(folder.name).resolve()
         self.checkout = self.fake / "checkout"
@@ -51,7 +51,7 @@ class NightlyLocal(unittest.TestCase):
             "FAKE_SYSTEM": "Linux",
             "FAKE_MACHINE": "x86_64",
         }
-        for name in ("AIC_REQUIRE_SPEED_VERDICT", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        for name in ("LIYANA_REQUIRE_SPEED_VERDICT", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             self.env.pop(name, None)
         self.git("init", "-q")
         (self.checkout / ".gitignore").write_text("target/\n", encoding="utf-8")

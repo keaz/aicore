@@ -1,6 +1,6 @@
-# Pairs of projects in AICore and Rust
+# Pairs of projects in Liyana and Rust
 
-How well does an AI agent change a project with several files in AICore, and how well in Rust? Each folder here is one pair: the same small project in both languages, and one task. `scripts/ci/agent-pairs.py` gives both sides to an agent, judges the answers with tests that the agent does not see, and makes a page with the results.
+How well does an AI agent change a project with several files in Liyana, and how well in Rust? Each folder here is one pair: the same small project in both languages, and one task. `scripts/ci/agent-pairs.py` gives both sides to an agent, judges the answers with tests that the agent does not see, and makes a page with the results.
 
 This says something about agents. How fast compiled programs are is another question: see [program speed](../../../docs/verification-quality/program-speed.md).
 
@@ -40,30 +40,30 @@ python3 scripts/ci/agent-pairs.py run DIR --agent "COMMAND" --runner NAME --mode
 
 - `COMMAND` runs once for each trial, in a new folder `DIR/work/PAIR-LANGUAGE-NUMBER`, with the text of the task on its standard input. A trial is one pair in one language, once.
 - There are three repetitions (`--repetitions`), so 6 pairs in 2 languages are 36 trials. Try `--pair weak-test --repetitions 1` first, to see the time and the cost.
-- Both languages have the same limits: 40 commands that judge code (`--budget`) and 15 minutes (`--agent-seconds`). `check`, `build`, `run` and `test` count. `./aic explain` and `./aic context` do not.
-- Give the agent the same permissions in both languages: read and change files in its folder, and run `./aic` or `./cargo`. The script cannot check this.
+- Both languages have the same limits: 40 commands that judge code (`--budget`) and 15 minutes (`--agent-seconds`). `check`, `build`, `run` and `test` count. `./liyana explain` and `./liyana context` do not.
+- Give the agent the same permissions in both languages: read and change files in its folder, and run `./liyana` or `./cargo`. The script cannot check this.
 - The language that goes first changes from pair to pair and from repetition to repetition.
 - `prepare DIR` and `score DIR` are for agents that start in another way, as for [the small tasks](../README.md#run-the-test). A trial that nobody worked on is `not-run`. In this case nothing watches the files, so the other person of `edit-by-another` comes only with the first command that judges code. An answer that never used one is `broken-harness`.
 
-An AICore folder also has the [guide for agents](../../../docs/agent-recipes/memory-ownership.md), because no model knows the language. Rust has no such page. Its cost is in the tokens of AICore.
+A Liyana folder also has the [guide for agents](../../../docs/agent-recipes/memory-ownership.md), because no model knows the language. Rust has no such page. Its cost is in the tokens of Liyana.
 
 ## Programs of an agent are foreign code
 
 The judge builds and starts what an agent wrote, on your machine and with your rights. **On both systems, nothing in the operating system locks these programs in.** What they get:
 
-| | AICore, macOS and Linux | Rust, macOS and Linux |
+| | Liyana, macOS and Linux | Rust, macOS and Linux |
 |---|---|---|
 | Folder | A temporary folder of its own, but the rest of the disk can be read and changed | The same |
 | Time | 120 seconds for a command of the compiler, 20 seconds for a program | The same |
 | Memory | 2 GiB for a program and all that it starts | The same |
-| Network | The runtime of AICore refuses it for the program and the hidden check | **Not limited** |
+| Network | The runtime of Liyana refuses it for the program and the hidden check | **Not limited** |
 | Other programs | The runtime refuses to start them | **Not limited** |
 | Files | Not limited | Not limited |
 
 - The limit of memory is the same code for both languages and both systems. It asks the system four times a second, so a program can be above the limit for a moment. A program that cuts itself loose from the one that started it can get away from the limits.
-- The policy of AICore is a check inside of the program, as in [the sandbox of `aic`](../../../docs/security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop). It does not stop code with `extern "C"`. The limits of `aic run --sandbox` that need Linux are not used here, because Rust has nothing like them.
-- `aic test` replaces files, network and other programs with stand-ins for the tests. `cargo test` does not. `CARGO_NET_OFFLINE` stops only the downloads of `cargo`.
-- In the folder of a trial, `./aic` and `./cargo` have the same limits of time and memory, and no policy. The agent itself has only the limit of time. `measure` counts right answers without the policy.
+- The policy of Liyana is a check inside of the program, as in [the sandbox of `liyana`](../../../docs/security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop). It does not stop code with `extern "C"`. The limits of `liyana run --sandbox` that need Linux are not used here, because Rust has nothing like them.
+- `liyana test` replaces files, network and other programs with stand-ins for the tests. `cargo test` does not. `CARGO_NET_OFFLINE` stops only the downloads of `cargo`.
+- In the folder of a trial, `./liyana` and `./cargo` have the same limits of time and memory, and no policy. The agent itself has only the limit of time. `measure` counts right answers without the policy.
 - The programs see the environment variables of the script. Put a key of a service only into `COMMAND`.
 
 Run the whole script in a container or a virtual machine when you do not trust an agent.
@@ -90,8 +90,8 @@ Read the report from the top to the bottom:
 
 1. **Right answers.** Everything else counts only when this is similar. A cheap wrong answer saves nothing.
 2. **The way there**: whether the first version that the agent gave to the compiler did build, the versions that came after a failed one, lost edits, and weakened checks.
-3. **Tokens and time.** `100 / 200 / 300 (2 of 3)` is the smallest, the middle and the largest value, known for 2 of 3 trials. The command of the agent writes the tokens to the file that `AIC_TRIAL_USAGE` names. Without it they are `unknown`, and not 0.
-4. **Cost of the programs.** `measure` builds the hidden check with each right answer, optimized, and counts its instructions. An answer is compared with the reference solution of its own language on the same machine. A program that is not counted is `unavailable`, with a reason in `runtime.json`. The two languages of `cancel-worker` do not do the same work there: AICore uses a `Task` of its runtime and a channel with 16 places, and Rust a thread and a channel without a limit. The report says so next to the numbers.
+3. **Tokens and time.** `100 / 200 / 300 (2 of 3)` is the smallest, the middle and the largest value, known for 2 of 3 trials. The command of the agent writes the tokens to the file that `LIYANA_TRIAL_USAGE` names. Without it they are `unknown`, and not 0.
+4. **Cost of the programs.** `measure` builds the hidden check with each right answer, optimized, and counts its instructions. An answer is compared with the reference solution of its own language on the same machine. A program that is not counted is `unavailable`, with a reason in `runtime.json`. The two languages of `cancel-worker` do not do the same work there: Liyana uses a `Task` of its runtime and a channel with 16 places, and Rust a thread and a channel without a limit. The report says so next to the numbers.
 5. **Time of the compilers.** `time-diagnostics` measures `check` without an agent: for a project that the compiler sees for the first time, and after a change with an error. The first one has an empty build cache, but the operating system can have files in memory.
 
 `results.json` is about the agent, `runtime.json` about the programs, and `diagnostics.json` about the compilers. They have no path and no output of a program. The rest of `DIR` is not for the public.
@@ -106,18 +106,18 @@ python3 scripts/ci/agent-pairs.py report DIR... --diagnostics DIR/diagnostics.js
 
 ## Compare two versions
 
-A change of AICore can change the result, such as the receipts of `aic patch` that refuse an old preview (#588), a better `aic context`, or another guide. To see it, run the pairs with the old and with the new version:
+A change of Liyana can change the result, such as the receipts of `liyana patch` that refuse an old preview (#588), a better `liyana context`, or another guide. To see it, run the pairs with the old and with the new version:
 
 ```bash
-python3 scripts/ci/agent-pairs.py run OLD --agent "COMMAND" --model NAME --runner NAME --aic PATH/aic --std PATH/std --guide PATH/guide.md
+python3 scripts/ci/agent-pairs.py run OLD --agent "COMMAND" --model NAME --runner NAME --liyana PATH/aic --std PATH/std --guide PATH/guide.md
 python3 scripts/ci/agent-pairs.py run NEW --agent "COMMAND" --model NAME --runner NAME
 python3 scripts/ci/agent-pairs.py report OLD NEW
 ```
 
-- Use this script and these pairs for both runs. Take the compiler, `std` and the guide from a build of the older commit. `prepare` copies all three into `DIR/tools`, and `score` refuses other ones.
+- Use this script and these pairs for both runs. Take the compiler, `std` and the guide from a build of the older commit. A compiler from before the rename to Liyana gets its settings with their old names too, and it reads the projects as long as they have the old names. `prepare` copies all three into `DIR/tools`, and `score` refuses other ones.
 - `report` adds up two runs only when the compiler, `std`, the guide, the pairs, Rust, the model, its settings and the limits are the same. All others get a section of their own, in the order of the folders. When the pairs differ, the page says that the versions cannot be compared.
 - The Rust side did not change between the two versions. When its result changes too, the reason is chance or the service of the model.
-- `edit-by-another` is the pair for #588: when an agent uses `aic patch --preview`, the other person comes right after the preview.
+- `edit-by-another` is the pair for #588: when an agent uses `liyana patch --preview`, the other person comes right after the preview.
 
 ## Limits
 

@@ -25,7 +25,7 @@ pub(crate) struct Run;
 
 // The guard scopes a measurement to one lowering, including error returns.
 pub(crate) fn begin() -> Run {
-    let mode = match std::env::var("AIC_COST_PROBE").as_deref() {
+    let mode = match std::env::var("LIYANA_COST_PROBE").as_deref() {
         Ok("compare") => Mode::Compare,
         Ok("mismatch") => Mode::Mismatch,
         Ok("trial") => Mode::Trial,
@@ -44,7 +44,7 @@ impl Drop for Run {
 }
 
 pub(crate) fn phase<T>(name: &str, work: impl FnOnce() -> T) -> T {
-    if MODE.get() == Mode::Off || std::env::var_os("AIC_COST_PHASES").is_none() {
+    if MODE.get() == Mode::Off || std::env::var_os("LIYANA_COST_PHASES").is_none() {
         return work();
     }
     let start = Instant::now();
@@ -277,7 +277,7 @@ fn node_bytes(n: &Nodes) -> usize {
 }
 
 fn counting() -> bool {
-    MODE.get() != Mode::Off && std::env::var_os("AIC_COST_COUNTS").is_some()
+    MODE.get() != Mode::Off && std::env::var_os("LIYANA_COST_COUNTS").is_some()
 }
 
 pub(super) fn read_buffers(module: &Module, nodes: &Nodes) {

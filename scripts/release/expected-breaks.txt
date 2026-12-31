@@ -19,3 +19,4 @@ examples/e4/non_empty_string_ctor.aic E4003,E4026 # `liyana check` runs function
 examples/verify/contract_exits.aic E4003,E4027 # `liyana check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
 examples/verify/refinement_types.aic E1242,E4003 # Six variants of `JsonError` have the path of the error as a value.
 examples/verify/solver_counterexamples.aic E4003,E4027 # `liyana check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
+package:config E1242 # Six variants of `JsonError` have the path of the error as a value.

@@ -39,13 +39,13 @@ import json, os, pathlib, subprocess, sys, time
 name = pathlib.Path.cwd().name
 for action, value in json.loads(pathlib.Path(sys.argv[1]).read_text())[name]:
     if action == "write":
-        pathlib.Path("task.aic").write_text(value)
+        pathlib.Path("task.liy").write_text(value)
     elif action == "remove":
-        pathlib.Path("task.aic").unlink()
+        pathlib.Path("task.liy").unlink()
     elif action == "check":
-        subprocess.run(["./aic", "check", "task.aic"], stdout=subprocess.DEVNULL)
+        subprocess.run(["./liyana", "check", "task.liy"], stdout=subprocess.DEVNULL)
     elif action == "usage":
-        pathlib.Path(os.environ["AIC_TRIAL_USAGE"]).write_text(value)
+        pathlib.Path(os.environ["LIYANA_TRIAL_USAGE"]).write_text(value)
     elif action == "sleep":
         time.sleep(value)
     elif action == "exit":
@@ -63,7 +63,7 @@ def right(name: str) -> str:
 
 class Harness(unittest.TestCase):
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="aic-agent-tasks-test.")
+        scratch = tempfile.TemporaryDirectory(prefix="liyana-agent-tasks-test.")
         self.addCleanup(scratch.cleanup)
         self.scratch = Path(scratch.name).resolve()
         self.folder = self.scratch / "run"
@@ -97,7 +97,7 @@ class Harness(unittest.TestCase):
         return next(trial for trial in self.results()["trials"] if trial["task"] == name)
 
     def answer(self, name: str, text: str) -> None:
-        (self.folder / "tasks" / name / "task.aic").write_text(text)
+        (self.folder / "tasks" / name / "task.liy").write_text(text)
 
     def log(self, name: str) -> Path:
         return self.folder / "log" / name
@@ -195,7 +195,7 @@ class Harness(unittest.TestCase):
     def test_submissions_that_are_not_complete(self) -> None:
         self.prepare("branch-move", "store-map", "pass-file", "no-share")
         self.answer("branch-move", " \n")
-        (self.folder / "tasks/store-map/task.aic").unlink()
+        (self.folder / "tasks/store-map/task.liy").unlink()
         shutil.rmtree(self.folder / "tasks/pass-file")
         self.answer("no-share", right("no-share"))
         (self.log("no-share") / "001.json").touch()  # a command that was stopped
@@ -302,7 +302,7 @@ class Judge(unittest.TestCase):
 
     def judge(self, task: Any, compiler: str) -> Any:
         result = harness.Result(task.name)
-        with tempfile.TemporaryDirectory(prefix="aic-agent-tasks-test.") as scratch:
+        with tempfile.TemporaryDirectory(prefix="liyana-agent-tasks-test.") as scratch:
             harness.judge_answer(compiler, task, task.start, Path(scratch), result)
         return result
 
@@ -313,7 +313,7 @@ class Judge(unittest.TestCase):
         self.assertEqual(result.problem.reason, "right-answer-fails")
 
     def test_a_compiler_that_does_not_work(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="aic-agent-tasks-test.") as name:
+        with tempfile.TemporaryDirectory(prefix="liyana-agent-tasks-test.") as name:
             compiler = Path(name) / "aic"
             compiler.write_text("#!/bin/sh\nexit 1\n")
             compiler.chmod(0o755)
@@ -352,7 +352,7 @@ class Record(unittest.TestCase):
         self.assertEqual(record.rounded_down(2, 3), 66.6)
 
     def test_the_revision_of_files(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="aic-agent-tasks-test.") as name:
+        with tempfile.TemporaryDirectory(prefix="liyana-agent-tasks-test.") as name:
             root = Path(name)
             unknown = {"revision": "unknown", "changed": "unknown"}
             self.assertEqual(record.revision(root, "a"), unknown)

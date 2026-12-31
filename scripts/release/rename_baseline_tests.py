@@ -35,7 +35,7 @@ FILES = {
 
 class RenameBaseline(unittest.TestCase):
     def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory(prefix="aic-rename-baseline-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-rename-baseline-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         for name, text in FILES.items():

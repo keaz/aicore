@@ -57,7 +57,7 @@ Use `liyana.registry.json`:
     "private": {
       "path": "/tmp/private-registry",
       "private": true,
-      "token_env": "AIC_PRIVATE_TOKEN",
+      "token_env": "LIYANA_PRIVATE_TOKEN",
       "mirrors": ["/tmp/private-mirror"]
     }
   },
@@ -70,7 +70,7 @@ Use `liyana.registry.json`:
 Install scoped package:
 
 ```bash
-AIC_PRIVATE_TOKEN=super-secret \
+LIYANA_PRIVATE_TOKEN=super-secret \
   liyana pkg install corp/http_client@^1.0.0 --path /tmp/consumer --json
 ```
 

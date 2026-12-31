@@ -35,6 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 import corpus as corpora
+import liyana_names
 from corpus import ENDINGS, MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
 
 # The commands that can be compared, as they are in the lists. Each one gets an input of the
@@ -320,8 +321,9 @@ class Places(NamedTuple):
 
 def environment(root: Path) -> dict[str, str]:
     """Both compilers use the `std` of this repository, and no setting of the user."""
-    kept = {name: value for name, value in os.environ.items() if not name.startswith("AIC_")}
-    return kept | {"AIC_STD_ROOT": str(root / "std"), "PYTHONDONTWRITEBYTECODE": "1"}
+    kept = {name: it for name, it in os.environ.items() if not liyana_names.is_setting(name)}
+    std = liyana_names.for_any_compiler({"STD_ROOT": str(root / "std")})
+    return kept | std | {"PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def warm_up(options: Options, variables: dict[str, str]) -> None:

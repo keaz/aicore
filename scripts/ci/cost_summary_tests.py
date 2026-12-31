@@ -26,7 +26,7 @@ class CostSummary(unittest.TestCase):
             revision = {"commit": commit, "changed_files": changed}
             return json.dumps({"status": status, "reason": "a | b", "revision": revision})
 
-        with tempfile.TemporaryDirectory(prefix="aic-cost-summary.") as folder:
+        with tempfile.TemporaryDirectory(prefix="liyana-cost-summary.") as folder:
             reports = Path(folder) / "target/e8"
             reports.mkdir(parents=True)
             (reports / "ownership.json").write_text(report("failed", changed=True))

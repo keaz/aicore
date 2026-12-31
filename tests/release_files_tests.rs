@@ -718,7 +718,7 @@ fn a_release_runs_the_solver_tests() {
         let workflow = read(&format!(".github/workflows/{name}"));
         let (_, rest) = workflow.split_once("- name: Install z3\n").expect("z3");
         let (step, rest) = rest.split_once(end).expect(end);
-        assert!(rest.contains("AIC_REQUIRE_Z3: \"1\""), "{name}");
+        assert!(rest.contains("LIYANA_REQUIRE_Z3: \"1\""), "{name}");
         step.trim_end().to_string()
     };
     assert_eq!(

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from gate_report import OlderCommit, ReviewGate, Unusable
+from liyana_names import name_here
 
 FILE = "benchmarks/memory/exceptions.json"
 
@@ -84,6 +85,7 @@ class Exemptions:
     """The exceptions of one gate, and which of them a comparison used."""
 
     def __init__(self, root: Path, kinds: Collection[str]):
+        self.root = root
         self.kinds = kinds
         file = root / FILE
         text = file.read_text(encoding="utf-8") if file.is_file() else "[]"
@@ -95,7 +97,8 @@ class Exemptions:
         if not commit.git("ls-tree", "--name-only", commit.name, "--", FILE).strip():
             return []
         text = commit.read(FILE).decode()
-        return parse(text, f"{FILE} of {commit.title}", self.kinds)
+        found = parse(text, f"{FILE} of {commit.title}", self.kinds)
+        return [it._replace(program=name_here(self.root, it.program)) for it in found]
 
     def find(
         self, program: str, functions: Collection[str], kind: str, among: list[Exemption]

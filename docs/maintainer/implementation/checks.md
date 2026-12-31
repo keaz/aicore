@@ -129,7 +129,7 @@ elapsed nor CPU time decides the result.
   - `target/e8/concurrency-stress-schedule.json`
   - `target/e8/concurrency-stress-replay.txt`
 - Replay control:
-  - `AIC_CONC_STRESS_REPLAY=<seed>:<round>:<case_id>`
+  - `LIYANA_CONC_STRESS_REPLAY=<seed>:<round>:<case_id>`
 
 ### Verification-quality runbooks (QV-T6)
 
@@ -326,7 +326,7 @@ uses `if` and `exit 1`.
 
 ## Docs Match the Implementation (REL-T2, #475)
 
-- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `liyana check` and `liyana build --artifact obj --all-functions`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `liyana check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
+- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `liyana check` and `liyana build --artifact obj --all-functions`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `liyana check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `LIYANA_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
 - When you change behaviour that a doc example shows, the doc test fails until the example is updated. Prefer a whole program over `fragment`; use `error=` for wrong examples so the code they show stays the code the compiler reports.
 - Links: `tests/doc_links_tests.rs`, also run by `make docs-check`, checks each link to a file or a heading of this repository in the pages of its list `PAGES`, and that `Cargo.toml`, the README, `COPYRIGHT.md` and the editor extension name the same license.
 - Grammar: `docs/grammar.ebnf` (`mvp-grammar-v8`, `GRAMMAR_VERSION` in `src/main.rs`) is checked by `tests/grammar_conformance_tests.rs`, also run by `make docs-check`: the EBNF file must be well formed (no undefined, duplicate or unreachable rules); every lexer keyword and `TokenKind` must appear in it (contextual keywords are listed in the test); 2000 programs generated from it with a fixed seed must parse with no error, and every alternative must be generated at least once; an Earley recognizer must accept every file under `examples/`, `tests/golden/` and `std/` that the parser accepts, and these files together must use every rule (`Recognizer::add_used`), so that the corpus of the port has each rule. Restrictions that EBNF cannot state are listed in the grammar header (rules L1 to L5). A parser change that adds syntax fails this test until the grammar has it.
@@ -382,6 +382,21 @@ uses `if` and `exit 1`.
 - `tests/port/random_tree.rs` makes a random value of each type that `serde` can read, and the text that `std.json` reads as the same value. It takes the variant that was the least frequent until then. The test fails when a variant is in the trees fewer than 5 times, or when an optional field, a list or a `bool` always has the same content.
 - `scripts/ci/cached-builds.py` changes one file of `aicc` and builds it again: with objects from the cache, with the same bytes as a build without it, and in less than 30 seconds, or 60 seconds for a release build ([reason](../../verification-quality/memory-gates.md#a-build-after-a-change)). This build runs alone, after all others. `scripts/ci/cached_builds_tests.py` tests that.
 
+## The Names In The Scripts (#777)
+
+`scripts/ci/liyana_names.py` knows the names of files and settings, the present ones and the ones from before the rename. Each script takes them from there:
+
+- `sources(folder)` finds the sources with both endings. It stops the script when it finds nothing, or a source that is there with both endings: a gate that checks nothing would pass, and one that checks a program two times would give wrong counts. `can_be_empty=True` is for a package or an older commit, where nothing can be right.
+- `file_of`, `main_of` and `same` find a project file, the main file and a source in either layout.
+- `name_here` gives the present name for a file of an older commit. The gates that compare with a commit use it, so a file with a new ending is the same program and not a new one: `ownership-gate.py`, `memory-counts.py` and their exemptions.
+- `name_in_fingerprint` keeps the old ending in the fingerprints of `rust-comparison.py`. So the reports from before the rename can still be compared, and they stay as they are. `memory-speed.py` and `program-speed.py` know a program by its name without the ending.
+- `setting` reads `LIYANA_X`, and `AIC_X` when only that is set. `for_any_compiler` sets both, for a script that also starts an older compiler: `report-times.py`, `edit-builds.py`, `rust-comparison.py`, `agent-pairs.py` and `scripts/port/equal.py`. The variables that only the scripts and tests of this repository read, such as `LIYANA_REQUIRE_Z3`, have no old name any more.
+- The option for a compiler is `--liyana`. `--aic` still works.
+
+The lists with names of programs, such as `example-results.txt`, have the exact name of each file. A script fails when a listed file is gone. In JSON results, the side of the language has the key `aic`, also in new ones, because the older results have it.
+
+`scripts/ci/liyana_names_tests.py` tests the module, and `make last-release-check` uses it on the tree of the last release, which has the old names.
+
 ## The Ledger And The Shared Tables (SELF-T5, #664)
 
 [The plan of the port](../../selfhost/port-plan.md#the-ledger) describes the states of the ledger and [the tables](../../selfhost/port-plan.md#the-tables). The parts:
@@ -390,4 +405,4 @@ uses `if` and `exit 1`.
 - `src/port_tables.rs` gives the tables as JSON, for the hidden command `liyana port-tables`. Two lists have a new form for that: the macro `keywords!` in `src/lexer.rs` makes the list of the keywords and the `match` that finds one from the same lines, and `src/codegen/runtime_declarations.rs` has the text that `finish` writes into each module. The language server uses the same list of keywords.
 - `scripts/port/tables.py` writes AICore source from the JSON, and the formatter of the compiler gives it its form. A field that the tool does not know is an error, so no value can get lost.
 - `scripts/port/nodes.py` (`#669`) reads the declarations in `src/ast.rs` for [the nodes](../../selfhost/port-plan.md#the-nodes). It counts each derived `Serialize` in the file, so a declaration that it cannot read is an error too.
-- `scripts/port/tables_tests.py` needs a compiler in `AIC`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. The same happens for a new field in a copy of `src/ast.rs`. Another test builds a program that prints each row, and compares the rows with the JSON.
+- `scripts/port/tables_tests.py` needs a compiler in `LIYANA`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. The same happens for a new field in a copy of `src/ast.rs`. Another test builds a program that prints each row, and compares the rows with the JSON.

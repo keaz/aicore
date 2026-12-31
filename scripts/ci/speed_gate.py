@@ -17,7 +17,7 @@ The last line and the file with the result always have one of these results:
   is missing.
 
 The last two are no error on the machine of a developer. With
-AIC_REQUIRE_SPEED_VERDICT=1, as on GitHub for Linux, they are.
+LIYANA_REQUIRE_SPEED_VERDICT=1, as on GitHub for Linux, they are.
 
 Seconds say little on a machine that does other work or saves power, also
 seconds of processor time. So the gate counts, for each program that it built
@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+import liyana_names
 from gate_report import REPORT_FORMAT, Result, about_this_run, failed
 
 LOSS_LIMIT_PERCENT = 20
@@ -211,7 +212,7 @@ class SpeedGate:
         return result.stdout if result.returncode == 0 else None
 
     def sources(self) -> list[Path]:
-        return sorted(self.programs.glob("*.aic"))
+        return liyana_names.sources(self.programs, "*")
 
     def names(self) -> set[str]:
         return {source.stem for source in self.sources()}
@@ -270,7 +271,7 @@ class SpeedGate:
 
         aic = examples.compiler(options)
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="aic-speed.") as scratch:
+        with tempfile.TemporaryDirectory(prefix="liyana-speed.") as scratch:
             programs = {
                 source.stem: self.build(aic, source, Path(scratch)) for source in self.sources()
             }
@@ -411,7 +412,9 @@ class SpeedGate:
         mode.add_argument(
             "--accept", nargs="+", type=Path, metavar="REPORT", help="write the baseline of Linux"
         )
-        parser.add_argument("--aic", help="use this compiler instead of building one")
+        parser.add_argument(
+            "--liyana", "--aic", dest="aic", help="use this compiler instead of building one"
+        )
         options = parser.parse_args()
         if options.accept:
             try:
@@ -432,12 +435,12 @@ class SpeedGate:
         except (Exception, SystemExit) as error:
             # Such as a compiler that does not build.
             status, reason = "failed", f"the gate stopped: {error!r}"
-        required = os.environ.get("AIC_REQUIRE_SPEED_VERDICT") == "1"
+        required = liyana_names.setting("REQUIRE_SPEED_VERDICT") == "1"
         report.update({"status": status, "reason": reason, "required": required})
         self.results.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         judged = status in ("passed", "failed")
         if required and not judged:
-            reason += "; AIC_REQUIRE_SPEED_VERDICT=1 needs a result"
+            reason += "; LIYANA_REQUIRE_SPEED_VERDICT=1 needs a result"
         is_error = status == "failed" or (required and not judged)
         stream = sys.stderr if is_error else sys.stdout
         # In a file or a pipe, the numbers would come after the result.

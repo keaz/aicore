@@ -18,7 +18,7 @@ import agent_task_record as record
 # A comparison for others needs so many finished trials of each pair in each language.
 FEWEST_REPETITIONS = 3
 
-NAMES = {"aic": "AICore", "rust": "Rust"}
+NAMES = {"aic": "Liyana", "rust": "Rust"}
 UNKNOWN = record.UNKNOWN
 
 TOOL_VERSION = re.compile(
@@ -155,7 +155,7 @@ def correctness(version: Version) -> list[str]:
         rows.append([name, right(aic), right(rust), others(aic), others(rust)])
     lines = ["### Right answers", ""]
     lines += ["All trials count, also those that did not run.", ""]
-    lines += table(["Pair", "AICore", "Rust", "No result, AICore", "No result, Rust"], rows)
+    lines += table(["Pair", "Liyana", "Rust", "No result, Liyana", "No result, Rust"], rows)
     wrong = [
         [f"`{trial['trial']}` of `{trial['run']}`", f"`{trial['reason']}`"]
         for trial in version.trials
@@ -194,7 +194,7 @@ def the_way_there(version: Version) -> list[str]:
         ran = {it: [t for t in version.of(None, it) if t["outcome"] != "not-run"] for it in NAMES}
         rows.append([name, show(ran["aic"]), show(ran["rust"])])
     return ["### The way there", "", "Only trials that ran.", ""] + table(
-        ["", "AICore", "Rust"], rows
+        ["", "Liyana", "Rust"], rows
     )
 
 
@@ -287,7 +287,7 @@ def about(version: Version, number: int) -> list[str]:
     rows = [
         ["Model", f"{agent['model']}, settings: {settings}"],
         ["Runner", agent["runner"]],
-        ["AICore", f"{first['compiler']['version']}, {source('compiler')}"],
+        ["Liyana", f"{first['compiler']['version']}, {source('compiler')}"],
         ["Library", source("std")],
         ["Guide", source("guide")],
         ["Rust", first["rust"]["rustc"]],
@@ -315,7 +315,7 @@ def about(version: Version, number: int) -> list[str]:
 
 def report(options: argparse.Namespace) -> int:
     versions = read_versions([folder.resolve() for folder in options.folder])
-    lines = ["# Agents change the same projects in AICore and in Rust", ""]
+    lines = ["# Agents change the same projects in Liyana and in Rust", ""]
     text = "smallest, middle and largest value, known for n of m trials."
     lines += [f"`a / b / c (n of m)`: {text}", ""]
     if len(versions) > 1:

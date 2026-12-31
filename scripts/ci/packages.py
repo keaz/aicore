@@ -3,7 +3,7 @@
 
     packages.py                      the list next to this script
     packages.py --list FILE          another list
-    packages.py --aic PATH           a compiler that is built already
+    packages.py --liyana PATH        a compiler that is built already
     packages.py --update             write the list of the proved places
 
 A change of the language can break a package that lives in another repository.
@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+import liyana_names
 from proved_places import Functions, compared, read_programs, report_of, written
 
 LIST = Path(__file__).with_name("packages.txt")
@@ -95,7 +96,7 @@ def newest_version(address: str, env: dict[str, str], before: int | None = None)
     if before is None:
         tags = run("git ls-remote", ["git", "ls-remote", "--tags", "--refs", "--", address], env)
     else:
-        with tempfile.TemporaryDirectory(prefix="aic-package-tags.") as folder:
+        with tempfile.TemporaryDirectory(prefix="liyana-package-tags.") as folder:
             clone = ["git", "clone", "--quiet", "--bare", "--filter=blob:none"]
             run("git clone", [*clone, "--", address, folder], env)
             shown = "--format=%(creatordate:unix) %(refname)"
@@ -110,13 +111,13 @@ def newest_version(address: str, env: dict[str, str], before: int | None = None)
 def examples_of(package: Path) -> list[Path]:
     """The projects and the single programs in the folder `examples`."""
     folder = package / "examples"
-    projects = [file.parent for file in sorted(folder.rglob("aic.toml"))]
+    projects = sorted(
+        {file.parent for name in liyana_names.MANIFEST for file in folder.rglob(name)}
+    )
     programs = [
         file
-        for file in sorted(folder.rglob("*.aic"))
-        # macOS writes files such as `._main.aic` on a drive with exFAT.
-        if not file.name.startswith(".")
-        and not any(project in file.parents for project in projects)
+        for file in liyana_names.sources(folder, can_be_empty=True)
+        if not any(project in file.parents for project in projects)
         and examples.MAIN.search(file.read_text(encoding="utf-8"))
     ]
     return projects + programs
@@ -128,15 +129,16 @@ def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str
     run("git clone", [*clone, "--", address, str(package)], env)
     for project in [package, *examples_of(package)]:
         shown = project.relative_to(package)
-        if (project / "aic.toml").is_file() and not (project / "aic.lock").exists():
+        manifest = liyana_names.file_of(project, liyana_names.MANIFEST)
+        if manifest and not liyana_names.file_of(project, liyana_names.LOCKFILE):
             run(f"liyana lock {shown}", [aic, "lock", str(project)], env)
         run(f"liyana check {shown}", [aic, "check", str(project)], env)
         if project == package:
             run("liyana test", [aic, "test", str(project)], env)
-            checked = env | {"AIC_CHECK_PROOFS": "1"}
-            run("liyana test with AIC_CHECK_PROOFS=1", [aic, "test", str(project)], checked)
+            checked = env | {"LIYANA_CHECK_PROOFS": "1"}
+            run("liyana test with LIYANA_CHECK_PROOFS=1", [aic, "test", str(project)], checked)
         else:
-            program = project / "src/main.aic" if project.is_dir() else project
+            program = liyana_names.main_of(project) if project.is_dir() else project
             build = [aic, "build", str(program), "-o", str(folder / "example")]
             run(f"liyana build {shown}", build, env)
 
@@ -144,10 +146,10 @@ def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str
 @contextmanager
 def environment(aic: str | None) -> Iterator[tuple[str, dict[str, str], Path]]:
     """The compiler, the variables for all commands, and a folder for the packages."""
-    with tempfile.TemporaryDirectory(prefix="aic-packages.") as scratch:
+    with tempfile.TemporaryDirectory(prefix="liyana-packages.") as scratch:
         env = dict(
             os.environ,
-            AIC_HOME=str(Path(scratch) / "home"),
+            LIYANA_HOME=str(Path(scratch) / "home"),
             GIT_ALLOW_PROTOCOL="https:ssh:file",
             GIT_TERMINAL_PROMPT="0",
         )
@@ -165,7 +167,9 @@ def proved_places(aic: str, package: Path, env: dict[str, str]) -> Functions:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Builds packages with this compiler.")
     parser.add_argument("--list", type=Path, default=LIST, help="the packages")
-    parser.add_argument("--aic", help="the compiler; without it, the script builds one")
+    parser.add_argument(
+        "--liyana", "--aic", dest="aic", help="the compiler; without it, the script builds one"
+    )
     parser.add_argument("--update", action="store_true", help=f"write {PROVED.name}")
     arguments = parser.parse_args()
     packages = read_list(arguments.list)
@@ -191,7 +195,7 @@ def main() -> int:
                     reason = "lost proofs, `make packages-update` accepts it"
                     raise Broken("\n".join([reason, *lost]))
                 print(f"ok      {name} {version}", flush=True)
-            except Broken as error:
+            except (Broken, liyana_names.Unclear) as error:
                 broken.append(name)
                 print(f"BROKEN  {name} {version}: {error}", flush=True)
     if arguments.update:

@@ -822,7 +822,7 @@ fn a_name_with_a_zero_byte_is_refused_everywhere() {
     println_str(if fs.exists(cut) { "yes" } else { "no" });
     println_str(if fs.metadata(cut).is_ok() { "yes" } else { "no" });
     println_str(match env.set_cwd(f"{base}\0/x") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
-    println_str(match env.set("AIC_A", "a\0b") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
+    println_str(match env.set("LIYANA_A", "a\0b") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
     println_str(text(fs.read_text(secret)));"#,
         "invalid; invalid; invalid; invalid; invalid; invalid; invalid; invalid; invalid; no; no; \
          invalid; invalid; SECRET",

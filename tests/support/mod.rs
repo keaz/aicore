@@ -26,7 +26,7 @@ extern "C" {
 /// `target/debug/liyana` and puts it there again, also when nothing changed. So with
 /// `make -j` a test that starts that file sometimes does not find it.
 ///
-/// When the tests record what they compile (`AIC_RECORD_CORPUS`), it is a program that
+/// When the tests record what they compile (`LIYANA_RECORD_CORPUS`), it is a program that
 /// writes the sources of the command down and then becomes the copy.
 pub fn liyana() -> &'static str {
     let copy = copy_of_process();

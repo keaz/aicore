@@ -16,7 +16,7 @@ This document defines the generic container-backed integration harness used to v
   - `make integration-harness-offline`
   - Runs deterministic `offline_cases` from `tests/integration/protocol-harness.matrix.json`.
 - Live smoke gate:
-  - `AIC_INTEGRATION_LIVE=1 make integration-harness-live`
+  - `LIYANA_INTEGRATION_LIVE=1 make integration-harness-live`
   - Runs `live_cases` from the same matrix.
   - Requires Docker.
 
@@ -38,7 +38,7 @@ Report artifact:
 - `live`:
   - Starts service containers per matrix case.
   - Waits for health checks, runs smoke commands, and tears containers down.
-  - Opt-in by setting `AIC_INTEGRATION_LIVE=1`.
+  - Opt-in by setting `LIYANA_INTEGRATION_LIVE=1`.
 
 ## Matrix Contract
 
@@ -85,6 +85,6 @@ No AICore runtime changes are required for service-specific protocol logic.
 `tests-linux-full` in `.github/workflows/ci.yml` runs:
 
 - `make integration-harness-offline` (always)
-- `make integration-harness-live` (only when `AIC_ENABLE_INTEGRATION_LIVE=1`)
+- `make integration-harness-live` (only when `LIYANA_ENABLE_INTEGRATION_LIVE=1`)
 
 The harness report is uploaded as `integration-harness-linux`.

@@ -1,8 +1,8 @@
 # Tasks for the test with AI agents
 
-Can an AI agent write AICore programs that follow the memory rules, with the [guide for agents](../../docs/agent-recipes/memory-ownership.md) and the compiler as its only help? Each file in this folder is one small task. `scripts/ci/agent-tasks.py` gives the tasks to an agent and records for each one whether the result is right, and how many versions of the program did not compile. The test is part of [MEM-T18](../../docs/prod-readiness/ownership-implementation-plan.md#317-mem-t18-production-gate). It runs by hand, because it needs a model.
+Can an AI agent write Liyana programs that follow the memory rules, with the [guide for agents](../../docs/agent-recipes/memory-ownership.md) and the compiler as its only help? Each file in this folder is one small task. `scripts/ci/agent-tasks.py` gives the tasks to an agent and records for each one whether the result is right, and how many versions of the program did not compile. The test is part of [MEM-T18](../../docs/prod-readiness/ownership-implementation-plan.md#317-mem-t18-production-gate). It runs by hand, because it needs a model.
 
-To compare AICore with Rust, use the [pairs of projects](pairs/README.md): an agent makes the same change in both languages.
+To compare Liyana with Rust, use the [pairs of projects](pairs/README.md): an agent makes the same change in both languages.
 
 ## Run the test
 
@@ -11,12 +11,12 @@ python3 scripts/ci/agent-tasks.py run DIR --agent "COMMAND"
 ```
 
 - `DIR` is a new folder outside of this repository, so that the agent does not find the examples and the answers.
-- `COMMAND` is a shell command that starts the agent. It runs once for each task, in the folder `DIR/tasks/NAME`, and gets the text of the task on its standard input. It has 15 minutes (`--agent-seconds`). Let the agent run `./aic` and change `task.aic`, and nothing else.
+- `COMMAND` is a shell command that starts the agent. It runs once for each task, in the folder `DIR/tasks/NAME`, and gets the text of the task on its standard input. It has 15 minutes (`--agent-seconds`). Let the agent run `./liyana` and change `task.liy`, and nothing else.
 - `--task NAME` runs only this task. It can be there more than once. Try one task first, to see the time and the cost.
 - To start the agents in another way, use `prepare DIR`, let one agent work in each folder of `DIR/tasks/` with the text in `TASK.md`, and then use `score DIR`.
 - `--model`, `--runner` and `--model-setting effort=high` say what works on the tasks. Without them the record of the run has `"unknown"` there.
 
-A folder has the text, the guide, the start file `task.aic` and a compiler `./aic`. This compiler keeps a copy of `task.aic` for each command in `DIR/log/NAME/`, so the versions that did not compile can be read later.
+A folder has the text, the guide, the start file `task.liy` and a compiler `./liyana`. This compiler keeps a copy of `task.liy` for each command in `DIR/log/NAME/`, so the versions that did not compile can be read later.
 
 ## Read the result
 
@@ -40,7 +40,7 @@ python3 scripts/ci/agent-tasks.py run DIR --agent "COMMAND" --min-correct 95% --
 ```
 
 - `--min-correct`: right answers.
-- `--min-first-pass`: right answers without a version that did not compile. Only the versions that `./aic` saw count.
+- `--min-first-pass`: right answers without a version that did not compile. Only the versions that `./liyana` saw count.
 - Both are a part of **all** tasks of the run, also of those without an answer. The comparison does not round: 28 of 29 is 96.55 %, and it does not reach `97%`. The percentages in the output and in `results.json` are rounded down, so only a complete result is 100.
 
 | Exit code | Verdict | Meaning |
@@ -57,13 +57,13 @@ Each task has one outcome:
 | `right` | |
 | `wrong` | `does-not-compile`, `does-not-end`, `wrong-output`, `wrong-exit` (also for memory that the program leaves), `no-end-line`, `changed-start` (code of *Keep* is gone), `no-answer` |
 | `broken-task` | `right-answer-fails`: the right answer of the task does not pass its own check. `changed-task`: the file of the task is another one than in `prepare` |
-| `broken-harness` | `compiler-fails`: not even a small program compiles and runs. `compiler-crash`, `compiler-timeout`: the compiler gave no answer for a version of the program. `agent-failed`: the agent ended with an error, never used `./aic` and changed nothing. `broken-log`, `no-access`: a file of the run cannot be read |
+| `broken-harness` | `compiler-fails`: not even a small program compiles and runs. `compiler-crash`, `compiler-timeout`: the compiler gave no answer for a version of the program. `agent-failed`: the agent ended with an error, never used `./liyana` and changed nothing. `broken-log`, `no-access`: a file of the run cannot be read |
 
 A task is never left out:
 
-- An empty or a missing `task.aic` is a wrong answer, with `"answer": "empty"` or `"missing"`.
-- An agent that runs out of time has `"end": "stopped"`. What is in `task.aic` then is its answer, and it can be right.
-- `interrupted_compiler_calls` counts the commands of `./aic` that were stopped.
+- An empty or a missing `task.liy` is a wrong answer, with `"answer": "empty"` or `"missing"`.
+- An agent that runs out of time has `"end": "stopped"`. What is in `task.liy` then is its answer, and it can be right.
+- `interrupted_compiler_calls` counts the commands of `./liyana` that were stopped.
 - A run without tasks is `broken` with the problem `no-tasks`. So is one with another compiler or library than in `prepare` (`changed-compiler`), or with a `run.json` that `prepare` did not write (`broken-manifest`).
 
 ## The record of a run
@@ -72,9 +72,9 @@ A task is never left out:
 
 - `run`: the ID of the run and the date; the version, the Git revision and the SHA-256 of the compiler, of `std`, of the guide and of the tasks, and of each task file; the runner, the model and its settings. `changed` says that files differed from the revision. A compiler from `--aic` has the revision `"unknown"`.
 - `minimum`, `score`, `verdict` and `problem`: the result.
-- `trials`: for each task the outcome, its reason and error codes, `first_pass`, the state of the answer, the commands of `./aic`, the errors of each version, and in `agent` the start, the seconds, the end and the exit code of the agent.
+- `trials`: for each task the outcome, its reason and error codes, `first_pass`, the state of the answer, the commands of `./liyana`, the errors of each version, and in `agent` the start, the seconds, the end and the exit code of the agent.
 
-`"unknown"` is not 0. The numbers `tool_calls`, `input_tokens` and `output_tokens` are known only to the program that runs the agent. It can write them as JSON to the file that the variable `AIC_TRIAL_USAGE` names, or after `prepare` to `DIR/usage/NAME.json`: `{"tool_calls": 12, "input_tokens": 90000, "output_tokens": 1800}`. A missing number stays `"unknown"`.
+`"unknown"` is not 0. The numbers `tool_calls`, `input_tokens` and `output_tokens` are known only to the program that runs the agent. It can write them as JSON to the file that the variable `LIYANA_TRIAL_USAGE` names, or after `prepare` to `DIR/usage/NAME.json`: `{"tool_calls": 12, "input_tokens": 90000, "output_tokens": 1800}`. A missing number stays `"unknown"`.
 
 Both files can become public. They have no path, no command and no output of a program, and `--model`, `--runner` and `--model-setting` accept only short names and numbers. The rest of `DIR` is not for the public: the output of an agent can have anything in it.
 
@@ -93,9 +93,9 @@ This protects the list of tasks, the tasks, the compiler and the library. It doe
 | File | Content |
 |---|---|
 | `problems/NAME.txt` | What was wrong, with the output of the program |
-| `tasks/NAME/task.aic` | The answer |
+| `tasks/NAME/task.liy` | The answer |
 | `tasks/NAME.txt` | What the agent printed |
-| `log/NAME/001.json` | The first command of `./aic`, its exit code, and the version of the answer at that time |
+| `log/NAME/001.json` | The first command of `./liyana`, its exit code, and the version of the answer at that time |
 | `trials/NAME.json` | When the agent started, how long it worked, and how it ended |
 
 ## Results
@@ -115,7 +115,7 @@ Each agent also wrote what it had missed. What two or more agents named was corr
 | A change never reaches a copy | `shared-vector`, `undo-moves` | guide |
 | The parts of a value with one owner can move into a new value | `branch-move`, `enum-with-map` | guide |
 | What a guard is, and how to get the value out of a lock | `lock-after-panic`, `tasks-share-map` | guide: a program with a lock, tasks and a channel |
-| `aic context` lists callers and dependencies of functions with the same name in other modules | `take-from-vector`, `undo-moves` | open, a defect of the tool |
+| `liyana context` lists callers and dependencies of functions with the same name in other modules | `take-from-vector`, `undo-moves` | open, a defect of the tool |
 
 ## The tasks
 

@@ -14,13 +14,13 @@ This page defines how AICore standard-library API documentation is generated and
 2. Regenerate snapshot:
 
 ```bash
-AIC_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat > docs/std-api-baseline.json
+LIYANA_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat > docs/std-api-baseline.json
 ```
 
 3. Validate compatibility against baseline:
 
 ```bash
-AIC_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
+LIYANA_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
 ```
 
 4. If `--check` reports `E6002`, either:
@@ -29,7 +29,7 @@ AIC_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat --check --bas
 
 The check treats removed/changed symbols as breaking and additive symbols as compatible. A function that takes a parameter it only borrowed before is breaking too: restore the borrow, or add a new function.
 
-`liyana std-compat` reads the std that programs use: `AIC_STD_ROOT`, else the shared one of an installed compiler (`$AIC_HOME/toolchains/<version>/std`), or the `std/` of the source folder for a compiler that runs from its build folder (`cargo run`). Point `AIC_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
+`liyana std-compat` reads the std that programs use: `LIYANA_STD_ROOT`, else the shared one of an installed compiler (`$LIYANA_HOME/toolchains/<version>/std`), or the `std/` of the source folder for a compiler that runs from its build folder (`cargo run`). Point `LIYANA_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
 
 ## Std doc gate
 

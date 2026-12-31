@@ -25,13 +25,13 @@ CORE = (
 
 def invoke(tool, repo, input_file, profile, mode, *, counts=False, phases=False):
     """Run one cold process. No work counters or timers in the endpoint samples."""
-    env = dict(os.environ, AIC_COST_PROBE=mode, AIC_STD_ROOT=str(repo / "std"))
-    for key, enabled in [("AIC_COST_COUNTS", counts), ("AIC_COST_PHASES", phases)]:
+    env = dict(os.environ, LIYANA_COST_PROBE=mode, LIYANA_STD_ROOT=str(repo / "std"))
+    for key, enabled in [("LIYANA_COST_COUNTS", counts), ("LIYANA_COST_PHASES", phases)]:
         if enabled:
             env[key] = "1"
         else:
             env.pop(key, None)
-    env.pop("AIC_CHECK_PROOFS", None)
+    env.pop("LIYANA_CHECK_PROOFS", None)
     args = [tool, "check", input_file, "--report-ownership=full", "--profile", profile, "--json"]
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
         start = time.perf_counter_ns()
@@ -195,7 +195,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="aic-cost-emission-") as temp:
         folder = Path(temp)
-        os.environ["AIC_HOME"] = str(folder / "home")
+        os.environ["LIYANA_HOME"] = str(folder / "home")
         tool = args.trial.resolve() if args.trial else build(args.repo.resolve(), folder / "compiler", folder / "target")
         run(args, tool)
 

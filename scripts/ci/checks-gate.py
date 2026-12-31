@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import example_programs as examples
+import liyana_names
 from proved_places import (
     Functions,
     all_places,
@@ -43,13 +44,13 @@ def programs() -> list[str]:
     """The examples without errors, and `std`."""
     root = examples.ROOT
     not_checked = examples.read_check_failures()
-    std = sorted(file.relative_to(root).as_posix() for file in (root / "std").rglob("*.aic"))
+    std = sorted(file.relative_to(root).as_posix() for file in liyana_names.sources(root / "std"))
     return [it for it in examples.find_programs() if it not in not_checked] + std
 
 
 def checked(aic: str, program: str) -> tuple[str, Functions | str]:
     """The functions of the program, or why there are none."""
-    with tempfile.TemporaryDirectory(prefix="aic-checks.") as scratch:
+    with tempfile.TemporaryDirectory(prefix="liyana-checks.") as scratch:
         options = ("--show-checks=all", "--json")
         result = examples.run_aic(aic, "check", program, *options, scratch=Path(scratch))
     return program, report_of(result.stdout, result.returncode)

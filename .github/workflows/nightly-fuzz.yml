@@ -141,7 +141,7 @@ jobs:
         if: always()
         run: make cached-builds-all
 
-      - name: All pairs of projects in AICore and Rust
+      - name: All pairs of projects in Liyana and Rust
         if: always()
         run: make agent-pairs-check-nightly
 
@@ -154,7 +154,7 @@ jobs:
       - name: Speed of the memory programs
         if: always()
         env:
-          AIC_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}
+          LIYANA_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: make memory-speed
 
       - name: Upload memory speed

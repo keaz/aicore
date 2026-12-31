@@ -4193,7 +4193,7 @@ fn ensure_supported_toolchain_with_pin(
     if info.llvm_major < MIN_SUPPORTED_LLVM_MAJOR {
         anyhow::bail!(
             "unsupported LLVM/clang major version {}. Minimum supported major is {}. \
-Install a newer clang or set AIC_LLVM_PIN_MAJOR to a supported major for reproducible builds.",
+Install a newer clang or set LIYANA_LLVM_PIN_MAJOR to a supported major for reproducible builds.",
             info.llvm_major,
             MIN_SUPPORTED_LLVM_MAJOR
         );
@@ -4202,8 +4202,8 @@ Install a newer clang or set AIC_LLVM_PIN_MAJOR to a supported major for reprodu
     if let Some(expected) = pinned_major {
         if info.llvm_major != expected {
             anyhow::bail!(
-                "toolchain pin mismatch: AIC_LLVM_PIN_MAJOR={} but detected clang major {}. \
-Install a matching clang or adjust AIC_LLVM_PIN_MAJOR.",
+                "toolchain pin mismatch: LIYANA_LLVM_PIN_MAJOR={} but detected clang major {}. \
+Install a matching clang or adjust LIYANA_LLVM_PIN_MAJOR.",
                 expected,
                 info.llvm_major
             );

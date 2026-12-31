@@ -561,11 +561,11 @@ fn the_compiler_has_what_the_c_source_says() {
     }
 }
 
-/// Set `AIC_BLESS=1` to write the expected files.
+/// Set `LIYANA_BLESS=1` to write the expected files.
 #[test]
 fn each_case_has_the_expected_operations() {
     let runtime = cost::runtime();
-    let bless = std::env::var_os("AIC_BLESS").is_some();
+    let bless = std::env::var_os("LIYANA_BLESS").is_some();
     for case in cases() {
         let text = trace_of(&case, ArtifactKind::Exe, runtime).text();
         let expected = case.with_extension("txt");

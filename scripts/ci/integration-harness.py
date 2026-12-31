@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import liyana_names
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MATRIX = ROOT / "tests/integration/protocol-harness.matrix.json"
@@ -118,9 +120,8 @@ def _select_cases(
 
 def _case_env(case: dict[str, Any]) -> dict[str, str]:
     env = dict(os.environ)
-    # The old name counts only without the new one, so it has to be looked at first.
-    if "AIC_STD_ROOT" not in env:
-        env.setdefault("LIYANA_STD_ROOT", str(ROOT / "std"))
+    if liyana_names.setting("STD_ROOT") is None:
+        env["LIYANA_STD_ROOT"] = str(ROOT / "std")
     extra = case.get("env", {})
     if isinstance(extra, dict):
         for key, value in extra.items():
@@ -205,36 +206,36 @@ def _run_live_case(case: dict[str, Any]) -> tuple[bool, str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AICore external protocol integration harness")
+    parser = argparse.ArgumentParser(description="Liyana external protocol integration harness")
     parser.add_argument(
         "--mode",
         choices=("offline", "live"),
-        default=os.getenv("AIC_INTEGRATION_MODE", "offline"),
+        default=os.getenv("LIYANA_INTEGRATION_MODE", "offline"),
     )
     parser.add_argument(
         "--matrix",
-        default=str(os.getenv("AIC_INTEGRATION_MATRIX", DEFAULT_MATRIX)),
+        default=str(os.getenv("LIYANA_INTEGRATION_MATRIX", DEFAULT_MATRIX)),
         help="Path to protocol harness matrix json",
     )
     parser.add_argument(
         "--services",
-        default=os.getenv("AIC_INTEGRATION_SERVICES", ""),
+        default=os.getenv("LIYANA_INTEGRATION_SERVICES", ""),
         help="Optional comma-separated service filter",
     )
     parser.add_argument(
         "--case-ids",
-        default=os.getenv("AIC_INTEGRATION_CASE_IDS", ""),
+        default=os.getenv("LIYANA_INTEGRATION_CASE_IDS", ""),
         help="Optional comma-separated case-id filter",
     )
     parser.add_argument(
         "--max-cases",
         type=int,
-        default=int(os.getenv("AIC_INTEGRATION_MAX_CASES", "0") or "0"),
+        default=int(os.getenv("LIYANA_INTEGRATION_MAX_CASES", "0") or "0"),
         help="Optional max number of selected cases to execute",
     )
     parser.add_argument(
         "--report",
-        default=os.getenv("AIC_INTEGRATION_REPORT", str(DEFAULT_REPORT)),
+        default=os.getenv("LIYANA_INTEGRATION_REPORT", str(DEFAULT_REPORT)),
         help="Output report path",
     )
     args = parser.parse_args()
@@ -252,11 +253,11 @@ def main() -> int:
     max_cases = args.max_cases if args.max_cases > 0 else (default_limit if args.mode == "live" else 0)
     cases = _select_cases(list(matrix.get(mode_key, [])), services, case_ids, max_cases)
 
-    if args.mode == "live" and os.getenv("AIC_INTEGRATION_LIVE", "0") != "1":
+    if args.mode == "live" and os.getenv("LIYANA_INTEGRATION_LIVE", "0") != "1":
         payload = {
             "mode": args.mode,
             "status": "skipped",
-            "reason": "set AIC_INTEGRATION_LIVE=1 to enable live container integration runs",
+            "reason": "set LIYANA_INTEGRATION_LIVE=1 to enable live container integration runs",
             "selected_case_count": len(cases),
             "cases": [],
         }

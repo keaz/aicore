@@ -37,7 +37,7 @@ needs_speed=0
 [ "$(uname -s) $(uname -m)" = "Linux x86_64" ] && needs_speed=1
 # The report of an older run must not pass for one of this run.
 rm -f target/e8/memory-speed.json
-AIC_REQUIRE_SPEED_VERDICT=$needs_speed step speed make memory-speed
+LIYANA_REQUIRE_SPEED_VERDICT=$needs_speed step speed make memory-speed
 # The last line decides, and not only the exit code: the report must be from this commit.
 speed=$(python3 - "$(git rev-parse HEAD)" 2>&1 <<'PYTHON'
 import json, sys

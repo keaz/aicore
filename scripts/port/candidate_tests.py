@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of `candidate.py` with a small repository and the compiler in `AIC`.
+"""Tests of `candidate.py` with a small repository and the compiler in `LIYANA`.
 `make port-rules-check` runs them first."""
 
 import contextlib
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import candidate as tool
 
-AIC = os.environ["AIC"]
+LIYANA = os.environ["LIYANA"]
 MAIN = "compiler/aicc/tools/aicc/src/main.aic"
 SOURCE = """module aicc.main;
 
@@ -62,7 +62,7 @@ class Rules(unittest.TestCase):
 
     def assert_rules(self, source: str, *problems: str) -> None:
         self.put(MAIN, source)
-        code, out = self.run_tool("rules", "--aic", AIC)
+        code, out = self.run_tool("rules", "--liyana", LIYANA)
         self.assertEqual(code, 1 if problems else 0, out)
         for problem in problems:
             self.assertIn(problem, out)
@@ -119,7 +119,7 @@ class Rules(unittest.TestCase):
 
     def test_a_candidate_without_a_source_is_an_error(self) -> None:
         (self.root / MAIN).unlink()
-        for command in (["names"], ["rules", "--aic", AIC]):
+        for command in (["names"], ["rules", "--liyana", LIYANA]):
             code, out = self.run_tool(*command)
             self.assertEqual(code, 1)
             self.assertIn("there is no source", out)

@@ -1,6 +1,6 @@
 //! The functions of the library that compile a source, with the names of the library.
 //!
-//! When the tests record what they compile (`AIC_RECORD_CORPUS`), these write the source
+//! When the tests record what they compile (`LIYANA_RECORD_CORPUS`), these write the source
 //! down first. So a test uses `support::library::driver::run_frontend` and not
 //! `liyana::driver::run_frontend`, and `tests/repo_hygiene_tests.rs` finds a test that
 //! does not.

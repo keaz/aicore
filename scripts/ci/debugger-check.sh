@@ -2,13 +2,13 @@
 # Runs the tests of `liyana build --debug-info` that need lldb or gdb.
 #
 # Without a debugger that can start a program they do not run, and the last line of the
-# output says so. AIC_REQUIRE_DEBUGGER=1 makes this an error, for the workflow.
+# output says so. LIYANA_REQUIRE_DEBUGGER=1 makes this an error, for the workflow.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 not_run() {
   echo "NOT RUN: debugger tests ($1)"
-  if [[ "${AIC_REQUIRE_DEBUGGER:-}" == 1 ]]; then
+  if [[ "${LIYANA_REQUIRE_DEBUGGER:-}" == 1 ]]; then
     exit 1
   fi
   exit 0
@@ -27,10 +27,10 @@ ask() {
   cat "$dir/out"
 }
 
-dir="$(mktemp -d /tmp/aic-debugger.XXXXXX)"
+dir="$(mktemp -d /tmp/liyana-debugger.XXXXXX)"
 trap 'rm -rf "$dir"' EXIT
 echo 'int main(void) { return 7; }' > "$dir/main.c"
-"${AIC_CLANG:-clang}" -g "$dir/main.c" -o "$dir/program"
+"${LIYANA_CLANG:-clang}" -g "$dir/main.c" -o "$dir/program"
 
 # A system can forbid that a debugger starts a program, such as a container without
 # ptrace, or macOS without the developer mode.

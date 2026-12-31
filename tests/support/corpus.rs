@@ -1,7 +1,7 @@
 //! Writes each source that a test compiles into a folder, for the corpus of the port
 //! (`docs/selfhost/port-plan.md`).
 //!
-//! It does nothing without the variable `AIC_RECORD_CORPUS`, which names the folder.
+//! It does nothing without the variable `LIYANA_RECORD_CORPUS`, which names the folder.
 //! Three programs contain this file: the test files, the unit tests of the library, and
 //! `tests/port/recorder.rs`, which stands in front of the compiler. So it uses only `std`.
 //! `scripts/port/corpus.py` reads the records.
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-pub const VARIABLE: &str = "AIC_RECORD_CORPUS";
+pub const VARIABLE: &str = "LIYANA_RECORD_CORPUS";
 
 /// The present name of each file and the one from before.
 const MANIFEST: [&str; 2] = ["liyana.toml", "aic.toml"];

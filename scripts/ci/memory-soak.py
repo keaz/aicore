@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Soak test: a server written in AICore answers many HTTP requests, and its
+"""Soak test: a server written in Liyana answers many HTTP requests, and its
 memory must not grow.
 
     memory-soak.py                        the small run of `make ci`
@@ -274,7 +274,7 @@ KINDS = (
 def build(aic: str, scratch: Path, is_checked: bool) -> Path:
     program = scratch / ("server-checked" if is_checked else "server")
     command = [aic, "build", str(SERVER), "--release", "-o", str(program)]
-    env = dict(os.environ, TMPDIR=str(scratch), AIC_CHECK_LEAKS=str(int(is_checked)))
+    env = dict(os.environ, TMPDIR=str(scratch), LIYANA_CHECK_LEAKS=str(int(is_checked)))
     result = subprocess.run(command, cwd=examples.ROOT, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         raise SoakError(f"the server does not compile:\n{result.stdout}{result.stderr}")
@@ -305,7 +305,7 @@ def soak(program: Path, count: int, limit: float) -> list[int]:
     with log.open("w") as stderr:
         server = subprocess.Popen(
             [str(program)],
-            env=dict(os.environ, **ALLOCATOR, AIC_BACKTRACE="0"),
+            env=dict(os.environ, **ALLOCATOR, LIYANA_BACKTRACE="0"),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=stderr,
@@ -364,7 +364,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--requests", type=int, default=SMALL_RUN)
     parser.add_argument("--limit", type=float, default=5.0, help="allowed growth in percent")
-    parser.add_argument("--aic", help="use this compiler instead of building one")
+    parser.add_argument(
+        "--liyana", "--aic", dest="aic", help="use this compiler instead of building one"
+    )
     options = parser.parse_args()
     if options.requests < TENTHS * CLIENTS * len(KINDS) * CUSTOMERS:
         parser.error("too few requests: after the first tenth, each customer must exist")
@@ -372,7 +374,7 @@ def main() -> int:
 
     aic = examples.compiler(options)
     is_good = True
-    with tempfile.TemporaryDirectory(prefix="aic-soak.") as name:
+    with tempfile.TemporaryDirectory(prefix="liyana-soak.") as name:
         for is_checked in (False, True):
             build_name = "with --check-leaks" if is_checked else "normal build"
             try:

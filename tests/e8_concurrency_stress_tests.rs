@@ -90,7 +90,7 @@ fn next_lcg(state: &mut u64) -> u64 {
 
 fn replay_command(token: &str) -> String {
     format!(
-        "AIC_CONC_STRESS_REPLAY='{token}' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1"
+        "LIYANA_CONC_STRESS_REPLAY='{token}' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1"
     )
 }
 
@@ -252,7 +252,7 @@ fn concurrency_stress_suite_is_replayable_and_within_budget() {
         !plan.seeds.is_empty(),
         "concurrency stress plan must define at least one seed"
     );
-    let replay_filter = std::env::var("AIC_CONC_STRESS_REPLAY").ok();
+    let replay_filter = std::env::var("LIYANA_CONC_STRESS_REPLAY").ok();
     let schedule = filter_schedule(build_schedule(&plan), replay_filter.as_deref());
     assert!(
         !schedule.is_empty(),

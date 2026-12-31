@@ -15,7 +15,7 @@
 //! silently. The rules are documented for authors in `docs/contributing.md`
 //! ("Code blocks in docs").
 //!
-//! Set `AIC_DOC_TEST_FILTER=<substring>` to check only Markdown files whose
+//! Set `LIYANA_DOC_TEST_FILTER=<substring>` to check only Markdown files whose
 //! repository-relative path contains the substring.
 
 use std::fmt;
@@ -357,7 +357,7 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
 #[test]
 fn every_aic_code_block_in_docs_compiles() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let filter = std::env::var("AIC_DOC_TEST_FILTER").ok();
+    let filter = std::env::var("LIYANA_DOC_TEST_FILTER").ok();
     let mut jobs = Vec::new();
     let mut failures = Vec::new();
     for path in markdown_files(&root) {

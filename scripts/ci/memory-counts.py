@@ -23,7 +23,7 @@ The last line and `target/e8/memory-counts.json` have the result:
 - unmeasured: there is no verdict for a program.
 - skipped: this is another system than Linux or macOS.
 
-The last three only warn. With AIC_REQUIRE_MEMORY_COUNTS=1 they are an error. The gate
+The last three only warn. With LIYANA_REQUIRE_MEMORY_COUNTS=1 they are an error. The gate
 also fails without that variable when counts.json cannot be used, or when it stops itself.
 
 A higher count can be right. Then `--update` writes it, and the reviewer of the change
@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+import liyana_names
 from exemptions import Exemption, Exemptions
 from gate_report import (
     OlderCommit,
@@ -224,12 +225,12 @@ def places_of(report: dict, folder: Path) -> dict[PlaceKey, Place]:
 
 def measure(aic: str, source: Path) -> Measured:
     text = source.read_bytes()
-    with tempfile.TemporaryDirectory(prefix="aic-counts.") as name:
+    with tempfile.TemporaryDirectory(prefix="liyana-counts.") as name:
         scratch = Path(name)
         program, path = scratch / "program", scratch / "counts.json"
         options = ("--release", "--count-memory", "-o", str(program))
         run("`liyana build`", aic, "build", str(source), *options, scratch=scratch)
-        env = {"AIC_COUNT_MEMORY_OUTPUT": str(path)}
+        env = {"LIYANA_COUNT_MEMORY_OUTPUT": str(path)}
         output = run("the program", str(program), scratch=scratch, env=env)
         report = read_report(path)
     return Measured(
@@ -480,8 +481,11 @@ def compare_with_commit(
 ) -> dict[str, Verdict]:
     """Runs the programs of the older commit with this compiler, and compares with the
     counts that were reviewed there."""
-    reviewed = parse_reviewed(commit.read(REVIEWED).decode(), f"{REVIEWED} of {commit.title}")
-    with tempfile.TemporaryDirectory(prefix="aic-counts-base.") as folder:
+    of_commit = parse_reviewed(commit.read(REVIEWED).decode(), f"{REVIEWED} of {commit.title}")
+    # The file can have another name here, and so can the ones of `std`.
+    older = {liyana_names.name_here(ROOT, name): name for name in of_commit}
+    reviewed = {name: with_names_here(name, of_commit[old]) for name, old in older.items()}
+    with tempfile.TemporaryDirectory(prefix="liyana-counts-base.") as folder:
         files = {}
         now: dict[str, Measured | NotMeasured] = {}
         for name, entry in reviewed.items():
@@ -491,10 +495,25 @@ def compare_with_commit(
                 continue
             files[name] = Path(folder) / name
             files[name].parent.mkdir(parents=True, exist_ok=True)
-            files[name].write_bytes(commit.read(name))
+            files[name].write_bytes(commit.read(older[name]))
         measured = measure_all(aic, files.values(), jobs)
         now.update({name: measured[path] for name, path in files.items()})
-    return {name: verdict_of(reviewed[name], now[name]) for name in reviewed}
+    return {
+        name: verdict_of(reviewed[name], with_names_here(name, now[name])) for name in reviewed
+    }
+
+
+def with_names_here(program: str, counts: Measured | NotMeasured) -> Measured | NotMeasured:
+    """The counts with the names that the files of the program have in this checkout."""
+    if isinstance(counts, NotMeasured):
+        return counts
+    folder = (ROOT / program).parent
+
+    def here(file: str) -> str:
+        return liyana_names.name_here(ROOT if file.startswith("std/") else folder, file)
+
+    places = {(here(file), *key): place for (file, *key), place in counts.places.items()}
+    return counts._replace(places=places)
 
 
 def update(path: Path, here: dict[str, Measured | NotMeasured]) -> str:
@@ -545,7 +564,7 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
     sources = {
         source.relative_to(ROOT).as_posix(): source
         for folder in FOLDERS
-        for source in sorted((ROOT / folder).glob("*.aic"))
+        for source in liyana_names.sources(ROOT / folder, "*")
     }
     aic = examples.compiler(options)
     measured = measure_all(aic, sources.values(), options.jobs)
@@ -590,7 +609,7 @@ def main() -> int:
     mode.add_argument("--update", action="store_true", help="write the counts of this build")
     options = parser.parse_args()
     gate = ReviewGate(
-        "memory-counts", "Memory operations", "AIC_REQUIRE_MEMORY_COUNTS", RESULTS
+        "memory-counts", "Memory operations", "REQUIRE_MEMORY_COUNTS", RESULTS
     )
     limits = {"growth": ALLOWED_GROWTH, "operations": FEWEST_OPERATIONS, "bytes": FEWEST_BYTES}
     return gate.run(lambda report: judge(gate, options, report), limits=limits)

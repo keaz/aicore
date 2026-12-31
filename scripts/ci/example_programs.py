@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
 
+import liyana_names
 from memory_limit import MemoryLimit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,17 +66,17 @@ T = TypeVar("T")
 R = TypeVar("R")
 
 # The compiled runtime, for all programs that this gate builds.
-cache_folder = tempfile.TemporaryDirectory(prefix="aic-build-cache.")
+cache_folder = tempfile.TemporaryDirectory(prefix="liyana-build-cache.")
 # All programs of a gate link one object of the C runtime. Most programs are built once, so
 # their objects do not have to stay long.
-BUILD_CACHE = {"AIC_BUILD_CACHE": cache_folder.name, "AIC_BUILD_CACHE_MB": "100"}
+BUILD_CACHE = liyana_names.for_any_compiler({"BUILD_CACHE": cache_folder.name, "BUILD_CACHE_MB": "100"})
 
 # The compiler that this gate runs, see `compiler`.
-compiler_copy = tempfile.TemporaryDirectory(prefix="aic-compiler.")
+compiler_copy = tempfile.TemporaryDirectory(prefix="liyana-compiler.")
 
 # The gates run copies of the compiler. A copy counts as an installed compiler,
 # which would use the `std` in the home folder of the user, or write it there.
-os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+liyana_names.set_default("STD_ROOT", str(ROOT / "std"))
 
 # The process groups that run now.
 running: set[int] = set()
@@ -84,10 +85,9 @@ is_stopping = False
 
 
 def find_programs() -> list[str]:
-    files = sorted((ROOT / "examples").rglob("*.aic"))
     return [
         file.relative_to(ROOT).as_posix()
-        for file in files
+        for file in liyana_names.sources(ROOT / "examples")
         if MAIN.search(file.read_text(encoding="utf-8"))
     ]
 
@@ -106,8 +106,8 @@ def read_check_failures() -> set[str]:
 
 def missing_files(gate: str, *lists: Iterable[str]) -> list[str]:
     """A failure for each listed program that does not exist any more."""
-    names = [name for names in lists for name in names if not (ROOT / name).is_file()]
-    return [f"{name}: listed in the {gate} gate, but the file is gone" for name in names]
+    gone = [name for listed in lists for name in listed if not (ROOT / name).is_file()]
+    return [f"{name}: listed in the {gate} gate, but the file is gone" for name in gone]
 
 
 def build_compiler() -> str:
@@ -140,9 +140,11 @@ def copy_compiler(target: Path) -> str:
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--aic", help="use this compiler instead of building one")
+    parser.add_argument(
+        "--liyana", "--aic", dest="aic", help="use this compiler instead of building one"
+    )
     # Several gates can run at the same time, as in `make -j ci`.
-    jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 2)
+    jobs = liyana_names.setting("GATE_JOBS") or min(8, os.cpu_count() or 2)
     parser.add_argument("--jobs", type=int, default=jobs)
 
 
@@ -161,7 +163,7 @@ def prepare_native_package(program: str, scratch: Path) -> Path | None:
     """Copies a package with C sources and compiles them next to the copy."""
     package = (ROOT / program).parent.parent
     sources = sorted((package / "native").glob("*.c"))
-    if not (package / "aic.toml").is_file() or not sources:
+    if not liyana_names.file_of(package, liyana_names.MANIFEST) or not sources:
         return None
     copy = scratch / package.name
     shutil.copytree(package, copy)
@@ -198,7 +200,7 @@ def scratch_folder(prefix: str) -> Iterator[Path]:
 @contextmanager
 def example(program: str) -> Iterator[tuple[str, Path]]:
     """The argument of `liyana run` for `program`, and a directory for its runs."""
-    with scratch_folder("aic-example.") as scratch:
+    with scratch_folder("liyana-example.") as scratch:
         yield str(prepare_native_package(program, scratch) or program), scratch
 
 

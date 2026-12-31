@@ -4,15 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-smoke.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/liyana-smoke.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # All steps use a copy of the compiler. A `cargo run` for each step would put a
 # new file in the place of `target/debug/liyana` each time, and a gate that starts
 # the compiler in that moment, as in `make -j ci`, does not find it.
-AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/liyana")")
+LIYANA=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/liyana")")
 # A copy counts as an installed compiler, which uses the `std` in the home folder.
-export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
+export LIYANA_STD_ROOT="${LIYANA_STD_ROOT:-${AIC_STD_ROOT:-$ROOT_DIR/std}}"
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   SANDBOX_PROFILE="ci"
@@ -28,28 +28,28 @@ LIB_ARTIFACT="$PROJECT_DIR/libapp.a"
 DBG_BIN="$PROJECT_DIR/app-debug"
 DOC_DIR="$PROJECT_DIR/docs/api"
 
-"${AIC[@]}" init "$PROJECT_DIR" >/dev/null
+"${LIYANA[@]}" init "$PROJECT_DIR" >/dev/null
 
 # init output must already be canonical.
-"${AIC[@]}" fmt --check "$MAIN_FILE"
-"${AIC[@]}" check "$MAIN_FILE" >/dev/null
-"${AIC[@]}" ir "$MAIN_FILE" --emit json >/dev/null
-if "${AIC[@]}" check "$MAIN_FILE" --json --sarif >/dev/null 2>&1; then
+"${LIYANA[@]}" fmt --check "$MAIN_FILE"
+"${LIYANA[@]}" check "$MAIN_FILE" >/dev/null
+"${LIYANA[@]}" ir "$MAIN_FILE" --emit json >/dev/null
+if "${LIYANA[@]}" check "$MAIN_FILE" --json --sarif >/dev/null 2>&1; then
   echo "expected usage error for --json + --sarif conflict" >&2
   exit 1
 fi
-"${AIC[@]}" build "$MAIN_FILE" -o "$APP_BIN" >/dev/null
-"${AIC[@]}" build "$MAIN_FILE" --artifact obj -o "$OBJ_ARTIFACT" >/dev/null
-"${AIC[@]}" build "$MAIN_FILE" --artifact lib -o "$LIB_ARTIFACT" >/dev/null
-"${AIC[@]}" build "$MAIN_FILE" --debug-info -o "$DBG_BIN" >/dev/null
-"${AIC[@]}" lock "$PROJECT_DIR" >/dev/null
-"${AIC[@]}" check "$PROJECT_DIR" --offline >/dev/null
-"${AIC[@]}" doc "$MAIN_FILE" -o "$DOC_DIR" >/dev/null
-"${AIC[@]}" std-compat --check >/dev/null
-"${AIC[@]}" explain E2001 >/dev/null
-"${AIC[@]}" contract --json >/dev/null
-"${AIC[@]}" test examples/e7/harness --json >/dev/null
-if "${AIC[@]}" check "examples/e7/diag_errors.aic" --sarif >"$TMP_DIR/diag.sarif"; then
+"${LIYANA[@]}" build "$MAIN_FILE" -o "$APP_BIN" >/dev/null
+"${LIYANA[@]}" build "$MAIN_FILE" --artifact obj -o "$OBJ_ARTIFACT" >/dev/null
+"${LIYANA[@]}" build "$MAIN_FILE" --artifact lib -o "$LIB_ARTIFACT" >/dev/null
+"${LIYANA[@]}" build "$MAIN_FILE" --debug-info -o "$DBG_BIN" >/dev/null
+"${LIYANA[@]}" lock "$PROJECT_DIR" >/dev/null
+"${LIYANA[@]}" check "$PROJECT_DIR" --offline >/dev/null
+"${LIYANA[@]}" doc "$MAIN_FILE" -o "$DOC_DIR" >/dev/null
+"${LIYANA[@]}" std-compat --check >/dev/null
+"${LIYANA[@]}" explain E2001 >/dev/null
+"${LIYANA[@]}" contract --json >/dev/null
+"${LIYANA[@]}" test examples/e7/harness --json >/dev/null
+if "${LIYANA[@]}" check "examples/e7/diag_errors.aic" --sarif >"$TMP_DIR/diag.sarif"; then
   echo "expected diagnostics failure for diag_errors.aic" >&2
   exit 1
 fi
@@ -59,7 +59,7 @@ python3 -m json.tool "$TMP_DIR/diag.sarif" >/dev/null
 expect_json() {
   local condition="$1"
   shift
-  if ! "${AIC[@]}" "$@" | python3 -c 'import json, sys
+  if ! "${LIYANA[@]}" "$@" | python3 -c 'import json, sys
 report = json.load(sys.stdin)
 sys.exit(not eval(sys.argv[1]))' "$condition"; then
     echo "unexpected 'aic $*' output, expected: $condition" >&2
@@ -91,14 +91,14 @@ if [[ "$DIRECT_RESULT" != "10" ]]; then
   exit 1
 fi
 
-"${AIC[@]}" run "$MAIN_FILE" >"$TMP_DIR/run.out"
+"${LIYANA[@]}" run "$MAIN_FILE" >"$TMP_DIR/run.out"
 RUN_RESULT="$(tr -d '\r' <"$TMP_DIR/run.out" | tail -n 1)"
 if [[ "$RUN_RESULT" != "10" ]]; then
   echo "unexpected 'liyana run' output: '$RUN_RESULT'" >&2
   exit 1
 fi
 
-"${AIC[@]}" run "$MAIN_FILE" --sandbox "$SANDBOX_PROFILE" >"$TMP_DIR/run-sandbox.out"
+"${LIYANA[@]}" run "$MAIN_FILE" --sandbox "$SANDBOX_PROFILE" >"$TMP_DIR/run-sandbox.out"
 SANDBOX_RESULT="$(tr -d '\r' <"$TMP_DIR/run-sandbox.out" | tail -n 1)"
 if [[ "$SANDBOX_RESULT" != "10" ]]; then
   echo "unexpected 'liyana run --sandbox $SANDBOX_PROFILE' output: '$SANDBOX_RESULT'" >&2

@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 import example_programs as programs  # noqa: E402
+import liyana_names  # noqa: E402
 import packages as package_gate  # noqa: E402
 
 BASELINE = "docs/std-api-baseline.json"
@@ -234,7 +235,7 @@ def try_example(aic: str, example: str, builds: bool) -> Outcome:
     with programs.example(example) as (target, scratch):
         failed = run("check", "check", example, scratch=scratch)
         if failed is None and builds:
-            program = f"{target}/src/main.aic" if Path(target).is_dir() else target
+            program = str(liyana_names.main_of(Path(target))) if Path(target).is_dir() else target
             output = str(scratch / "program")
             failed = run("build", "build", program, "-o", output, scratch=scratch)
     return failed or Outcome(example, "build" if builds else "check")
@@ -277,7 +278,7 @@ def check_examples(root: Path, options: argparse.Namespace) -> int:
     aic = programs.compiler(options)
     expected = {name: codes for name, codes in expected_breaks(root).items()
                 if not name.startswith(PACKAGE)}
-    with tempfile.TemporaryDirectory(prefix="aic-last-release.") as folder:
+    with tempfile.TemporaryDirectory(prefix="liyana-last-release.") as folder:
         archive = Path(folder) / "release.tar"
         git(root, "archive", "--output", str(archive), release.tag, "examples", "scripts/ci")
         tree = (Path(folder) / "tree").resolve()
@@ -289,7 +290,7 @@ def check_examples(root: Path, options: argparse.Namespace) -> int:
         failing = programs.read_check_failures()
         builds = set(programs.find_programs())
         builds -= not_finishing(tree / "scripts/ci/example_programs.py")
-        files = sorted(it.relative_to(tree).as_posix() for it in tree.glob("examples/**/*.aic"))
+        files = [it.relative_to(tree).as_posix() for it in liyana_names.sources(tree / "examples")]
         worked = [it for it in files if it not in failing]
         outcomes = list(programs.map_parallel(
             lambda it: try_example(aic, it, it in builds), worked, options.jobs))
@@ -318,7 +319,7 @@ def check_packages(root: Path, options: argparse.Namespace) -> int:
                 version = package_gate.newest_version(address, env, time_of_release)
                 package_gate.check(aic, address, version, folder, env | settings)
                 outcomes.append(Outcome(PACKAGE + name, version))
-            except package_gate.Broken as error:
+            except (package_gate.Broken, liyana_names.Unclear) as error:
                 codes = frozenset(CODE.findall(str(error)))
                 outcomes.append(Outcome(PACKAGE + name, "test", codes, str(error)))
     counts = Counter("ok" if it.codes is None else "failed" for it in outcomes)
@@ -334,7 +335,7 @@ def main() -> int:
     commands.add_parser("removals")
     programs.add_common_options(commands.add_parser("examples"))
     commands.add_parser("packages").add_argument(
-        "--aic", help="use this compiler instead of building one")
+        "--liyana", "--aic", dest="aic", help="use this compiler instead of building one")
     options = parser.parse_args()
     if options.command == "removals":
         return check_removals(ROOT)

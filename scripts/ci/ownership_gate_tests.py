@@ -62,7 +62,7 @@ def check(source):
         error = {"code": "E1000", "severity": "error", "message": program["error"]}
         print(json.dumps({"ok": False, "diagnostics": [warning, error]}))
         sys.exit(1)
-    std = json.loads(Path(os.environ["AIC_STD_ROOT"], "costs.aic").read_text())
+    std = json.loads(next(Path(os.environ["LIYANA_STD_ROOT"]).glob("costs.*")).read_text())
     other = json.loads(Path(sys.argv[0]).with_name("compiler.json").read_text())
     words = {name: std["std.costs::f"] if word == "use" else word for name, word in program.items()}
     words = {name: other.get(word, word) for name, word in words.items()}
@@ -108,7 +108,7 @@ else:
 
 class Ownership(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-ownership-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-ownership-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.summary = self.root / "summary.md"
@@ -178,13 +178,13 @@ class Ownership(unittest.TestCase):
         """The result is a warning, and an error when a verdict is required."""
         code, result, output = self.gate()
         self.assertEqual((code, result["status"]), (0, status), output)
-        code, result, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, result["status"]), (1, status), output)
         return result, output
 
     def test_the_same_reports_pass(self):
         self.update()
-        code, result, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, result["status"]), (0, "passed"), output)
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "same"})
 
@@ -223,7 +223,7 @@ class Ownership(unittest.TestCase):
         for word in ("copy", "share"):
             with self.subTest(word=word):
                 self.write("programs/one", {"main": word})
-                code, result, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+                code, result, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
                 self.assertEqual((code, self.verdicts(result)["one"]), (0, "worse"), output)
                 self.assertIn("1 worse. A reviewer must agree", output)
                 self.assertNotIn("can stop a build", output)
@@ -258,7 +258,7 @@ class Ownership(unittest.TestCase):
         self.update()
         self.write("programs/one", {"main": "free", "new": "copy"})
         self.write("programs/two", {"main": "free", "caller": "use"})
-        code, result, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, result["status"]), (0, "passed"), output)
         self.assertEqual(self.verdicts(result), {"one": "changed", "two": "better"})
         self.assertIn("--update` accepts the new reports", output)
@@ -342,7 +342,7 @@ class Ownership(unittest.TestCase):
         self.write("programs/one", {"main": "loop_share"})
         self.update()
         env = {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(self.summary)}
-        code, result, output = self.gate("--against", "main", AIC_REQUIRE_OWNERSHIP="1", **env)
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_OWNERSHIP="1", **env)
         self.assertEqual((code, result["status"]), (0, "passed"), output)
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "same"})
         self.assertEqual(self.verdicts(result, 1), {"std": "same"})
@@ -360,11 +360,25 @@ class Ownership(unittest.TestCase):
             summary,
         )
 
+    def test_a_file_with_the_old_ending_is_compared_with_the_one_that_has_the_new_ending(self):
+        self.commit()
+        for name in ("programs/one", "programs/two", "std/costs"):
+            self.git("mv", f"{name}.aic", f"{name}.liy")
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_OWNERSHIP="1")
+        self.assertEqual((code, result["status"]), (0, "passed"), output)
+        self.assertEqual(self.verdicts(result, 1), {"std": "same"})
+        self.assertEqual(self.verdicts(result, 2), {"one": "same", "two": "same"})
+        self.assertIn("programs/two.liy", result["comparisons"][2]["programs"])
+        # A loss of the same program is still one.
+        self.compiler(copy="loop_share")
+        _, result, output = self.gate("--against", "main")
+        self.assertEqual(self.verdicts(result, 2), {"one": "same", "two": "worse"}, output)
+
     def test_a_loss_in_std_is_found_in_std(self):
         self.commit()
         self.write("std/costs", {"std.costs::f": "loop_share"})
         self.update()
-        code, result, output = self.gate("--against", "main", AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, result["status"]), (1, "failed"), output)
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "same"})
         self.assertEqual(self.verdicts(result, 1), {"std": "worse"})
@@ -382,7 +396,7 @@ class Ownership(unittest.TestCase):
         self.write("std/costs", {"std.costs::f": "free", "error": "old"})
         self.git("commit", "-q", "-a", "-m", "two")
         self.write("std/costs", {"std.costs::f": "free"})
-        code, result, output = self.gate("--against", "main", AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, self.verdicts(result, 1)), (0, {"std": "not_compared"}), output)
         self.assertIn("std/costs.aic: `liyana check` ended with 1: E1000: old", output)
 
@@ -412,7 +426,7 @@ class Ownership(unittest.TestCase):
         self.update()
         self.compiler(copy="loop_share")
         self.accept({})
-        code, result, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, self.verdicts(result)["two"]), (0, "worse"), output)
         self.assertIn("(accepted until 2100-01-31 by someone: #1 removes it)", output)
         self.assertNotIn("can stop a build", output)
@@ -422,7 +436,7 @@ class Ownership(unittest.TestCase):
         for day, expected in (("2100-01-31", 0), ("2100-02-01", 1)):
             today = exemptions.datetime.date.fromisoformat(day)
             with mock.patch.object(exemptions, "today", lambda: today):
-                code, _, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+                code, _, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
                 self.assertEqual(code, expected, output)
                 self.assertEqual(self.gate()[0], 0)
         self.assertIn("ended on 2100-01-31, so the loss counts again", output)
@@ -459,7 +473,7 @@ class Ownership(unittest.TestCase):
         self.assertEqual(self.gate()[0], 1)
         # The counts gate reads this one.
         self.accept({"kind": "copy.count"})
-        code, _, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        code, _, output = self.gate(LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, "copy.count" in output), (0, False), output)
 
     def test_a_new_exception_does_not_hide_a_loss_from_the_reviewer(self):
@@ -467,7 +481,7 @@ class Ownership(unittest.TestCase):
         self.compiler(copy="loop_share")
         self.write("std/costs", {"std.costs::f": "loop_share"})
         self.accept({}, {"program": "std", "function": "std.costs::f"})
-        code, result, output = self.gate("--against", "main", AIC_REQUIRE_OWNERSHIP="1")
+        code, result, output = self.gate("--against", "main", LIYANA_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, result["status"]), (0, "passed"), output)
         self.assertEqual(output.count("is new. A reviewer must agree: accepted until"), 2)
         of_commit = result["comparisons"][2]["programs"]["programs/two.aic"]
@@ -477,7 +491,7 @@ class Ownership(unittest.TestCase):
         self.assertNotIn("fits nothing", self.gate()[2])
         self.git("add", "benchmarks")
         self.git("commit", "-q", "-m", "two")
-        output = self.gate("--against", "HEAD", AIC_REQUIRE_OWNERSHIP="1")[2]
+        output = self.gate("--against", "HEAD", LIYANA_REQUIRE_OWNERSHIP="1")[2]
         self.assertNotIn("is new", output)
 
 

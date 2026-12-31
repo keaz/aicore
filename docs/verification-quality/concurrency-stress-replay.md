@@ -43,5 +43,5 @@ CI uploads these artifacts in `.github/workflows/ci.yml` as `e8-concurrency-stre
 Example:
 
 ```bash
-AIC_CONC_STRESS_REPLAY='2717908993:1:worker_pool' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
+LIYANA_CONC_STRESS_REPLAY='2717908993:1:worker_pool' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
 ```

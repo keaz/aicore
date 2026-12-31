@@ -59,7 +59,7 @@ class Comparison(unittest.TestCase):
     tool = speed.Fixture.tool
 
     def setUp(self):
-        folder = speed.tempfile.TemporaryDirectory(prefix="aic-comparison-tests.")
+        folder = speed.tempfile.TemporaryDirectory(prefix="liyana-comparison-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.comparison = self.root / "comparison"
@@ -292,8 +292,8 @@ class Comparison(unittest.TestCase):
         self.assertIsNotNone(average["ratio"])
 
         output = self.run_set()[2]
-        self.assertIn("AICore / Rust, the median of the factors of the rounds", output)
-        self.assertIn("AICore / Rust, the factor of both medians", output)
+        self.assertIn("Liyana / Rust, the median of the factors of the rounds", output)
+        self.assertIn("Liyana / Rust, the factor of both medians", output)
 
     def test_a_metric_that_the_machine_does_not_count_has_no_number(self):
         _, report, _ = self.run_set()
@@ -595,7 +595,7 @@ class Comparison(unittest.TestCase):
         self.assertIn("1 of 1 amounts of work", output)
         self.assertIn("one, items: not checked", output)
         for aic, rust, expected in (
-            ("echo 2000", "echo 2100 # 2000", "AICore printed '2200\\n', and Rust '2100\\n'"),
+            ("echo 2000", "echo 2100 # 2000", "Liyana printed '2200\\n', and Rust '2100\\n'"),
             ("echo 2000", "echo 200", "one.rs has no 2000"),
         ):
             with self.subTest(expected):
@@ -663,7 +663,7 @@ class Files(unittest.TestCase):
         sets = {name: set(module.entries_of(self.manifest, name)) for name in self.manifest["sets"]}
         lists = "for_in read_fields change_element push pass_string verify_updates compound one two preone pretwo"
         self.assertEqual(sets["lists"], set(lists.split()))
-        self.assertEqual(sets["program-speed"], {file.stem for file in module.SPEED.glob("*.aic")})
+        self.assertEqual(sets["program-speed"], {file.stem for file in module.liyana_names.sources(module.SPEED, "*")})
         self.assertEqual(sets["speed-plan"], sets["program-speed"] | {"shapes", "grid", "tasks", "server"})
         self.assertEqual(sets["original-2efa4857"], sets["lists"])
         self.assertEqual([len(sets[name]) for name in sets], [11, 11, 17, 21])

@@ -121,12 +121,12 @@ class Comparison(Case):
         second = self.root.parent / "second"
         shutil.copytree(self.root, second)
         options = ("--command", CHECK, "--second-folder", str(second))
-        self.compiler = self.changed('"$1 $2"', '"$1 $2 $(basename "$AIC_STD_ROOT")"')
+        self.compiler = self.changed('"$1 $2"', '"$1 $2 $(basename "$LIYANA_STD_ROOT")"')
         code, output = self.run_tool("all", self.compiler, *options)
         self.assertEqual(code, 0, output)
         self.assertEqual(self.report()["candidate"], [self.compiler, tool.RELATIVE])
         # A compiler that writes its folder, and one that writes the folder of `std`.
-        for written in ('"$PWD"', '"$AIC_STD_ROOT"'):
+        for written in ('"$PWD"', '"$LIYANA_STD_ROOT"'):
             self.compiler = self.changed('"$1 $2"', written)
             result = self.run_tool("all", self.compiler, *options)
             self.assert_fails(result, "standard output, line 1", "/repository", "/second")

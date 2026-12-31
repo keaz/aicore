@@ -194,7 +194,7 @@ Example config:
     "private": {
       "path": "/ci/cache/aic/private",
       "private": true,
-      "token_env": "AIC_PRIVATE_TOKEN",
+      "token_env": "LIYANA_PRIVATE_TOKEN",
       "token_file": "/ci/secrets/aic-private.token",
       "mirrors": ["/ci/cache/aic/private-mirror"]
     }
@@ -296,7 +296,7 @@ Trust policy configuration lives inside each registry entry in `liyana.registry.
         "require_signed": true,
         "require_signed_for": ["corp/*"],
         "trusted_keys": {
-          "corp": "AIC_TRUSTED_CORP_KEY"
+          "corp": "LIYANA_TRUSTED_CORP_KEY"
         }
       }
     }

@@ -37,7 +37,7 @@ fn type_ids(ir: &liyana::ir::Program) -> Vec<u32> {
 
 fn protocol_replay_tests_enabled() -> bool {
     matches!(
-        std::env::var("AIC_ENABLE_PROTOCOL_REPLAY"),
+        std::env::var("LIYANA_ENABLE_PROTOCOL_REPLAY"),
         Ok(value) if value == "1" || value.eq_ignore_ascii_case("true")
     )
 }
@@ -7825,8 +7825,8 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _tmp_file = temp_file("unit_");
     let _tmp_dir = fs.temp_dir("unit_");
     let _env_get = env.get("HOME");
-    let _env_set = env.set("AIC_UNIT_TMP", "1");
-    let _env_rm = env.remove("AIC_UNIT_TMP");
+    let _env_set = env.set("LIYANA_UNIT_TMP", "1");
+    let _env_rm = env.remove("LIYANA_UNIT_TMP");
     let _cwd = cwd();
     let _set_cwd = set_cwd(".");
     let _path_join = path.join("foo", "bar.txt");

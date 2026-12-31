@@ -53,7 +53,7 @@ sleep 60
 
 class NoResult(unittest.TestCase):
     def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory(prefix="aic-memory-fuzz-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-memory-fuzz-tests.")
         self.addCleanup(folder.cleanup)
         self.seen = Path(folder.name) / "seen"
         compiler = Path(folder.name) / "aic"
@@ -110,7 +110,7 @@ class Parts(unittest.TestCase):
         self.assertEqual([env for _, env in self.calls], [{}, {}, {}])
 
     def test_a_failure_is_printed_and_saved_before_the_search(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz-tests.") as folder:
+        with tempfile.TemporaryDirectory(prefix="liyana-memory-fuzz-tests.") as folder:
             # As when the job reaches its time limit in the search.
             stop = mock.patch.object(memory_fuzz, "explain", side_effect=KeyboardInterrupt)
             errors = io.StringIO()
@@ -121,16 +121,16 @@ class Parts(unittest.TestCase):
                     "--first-seed", "20", "--count", "6", "--parts-every", "5", "--panics", "calls",
                     "--output", folder, fails=lambda cases: cases[0].seed == 22,
                 )
-            source = Path(folder, "program-22-calls.aic").read_text(encoding="utf-8")
+            source = Path(folder, "program-22-calls.liy").read_text(encoding="utf-8")
         self.assertIn("seeds 22 to 23", errors.getvalue())
         command = "--first-seed 22 --count 2 --batch 2 --panics calls"
-        self.assertIn(f"AIC_BUILD_PARTS=1 python3 scripts/ci/memory-fuzz.py {command}", errors.getvalue())
+        self.assertIn(f"LIYANA_BUILD_PARTS=1 python3 scripts/ci/memory-fuzz.py {command}", errors.getvalue())
         self.assertIn("22", source)
 
     def test_the_compiler_gets_the_number_of_parts(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz-tests.") as folder:
+        with tempfile.TemporaryDirectory(prefix="liyana-memory-fuzz-tests.") as folder:
             compiler = Path(folder, "aic")
-            compiler.write_text('#!/bin/sh\necho "error: parts=$AIC_BUILD_PARTS"\nexit 1\n', encoding="utf-8")
+            compiler.write_text('#!/bin/sh\necho "error: parts=$LIYANA_BUILD_PARTS"\nexit 1\n', encoding="utf-8")
             compiler.chmod(0o755)
             runner = memory_fuzz.Runner(str(compiler), [], None, memory_fuzz.ONE_PART)
             run = runner.run("fn main() -> Int { 0 }", memory_fuzz.CHECKED)
@@ -142,7 +142,7 @@ class ScratchFolder(unittest.TestCase):
         with mock.patch.object(examples.shutil, "rmtree"), mock.patch.object(
             examples, "REMOVE_SECONDS", 0
         ), mock.patch("sys.stderr") as errors:
-            with examples.scratch_folder("aic-memory-fuzz-tests.") as folder:
+            with examples.scratch_folder("liyana-memory-fuzz-tests.") as folder:
                 pass
         folder.rmdir()
         written = "".join(call.args[0] for call in errors.write.call_args_list)

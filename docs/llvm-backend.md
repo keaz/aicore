@@ -52,7 +52,7 @@ The same limit decides the [level of a debug build](#optimization-levels-perf-t1
 For a repeatable body edit, the measurement script changes the output of `--version` in a temporary copy of `compiler/aicc/tools/aicc/src/main.aic`. After timing the build, the script runs the resulting compiler with that option. The exact output must contain the new marker, with a successful exit, empty stderr and at least one rebuilt object. An all-hit body edit fails the measurement. An unchanged trial restores both edited files to their original contents.
 
 ```sh
-LIYANA_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --aic target/release/liyana \
+LIYANA_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --liyana target/release/liyana \
   --input large --profile debug-info --edit unchanged --edit body --runs 3 \
   --compare --json target/body-edits.json
 ```
@@ -69,8 +69,8 @@ also runs a generated program after each change to check its result.
 
 ```sh
 cargo build --locked --release --bin liyana
-python3 scripts/ci/edit-builds.py --aic target/release/liyana --input small --profile debug --compare --compiler-work --json target/edits.json
-python3 scripts/ci/compiler_work.py --aic target/release/liyana --sizes 4 8 16 --json target/series.json
+python3 scripts/ci/edit-builds.py --liyana target/release/liyana --input small --profile debug --compare --compiler-work --json target/edits.json
+python3 scripts/ci/compiler_work.py --liyana target/release/liyana --sizes 4 8 16 --json target/series.json
 ```
 
 For one command, set `LIYANA_COMPILER_WORK_PATH` to a fresh JSONL path before

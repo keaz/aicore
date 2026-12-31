@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and compare checked AICore reductions, with no compiler change."""
+"""Generate and compare checked Liyana reductions, with no compiler change."""
 
 from __future__ import annotations
 
@@ -351,7 +351,7 @@ def main() -> None:
         parser.error("run Python without -O to enable differential checks")
     out = args.output.resolve()
     out.mkdir(exist_ok=True, parents=True)
-    os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+    os.environ.setdefault("LIYANA_STD_ROOT", str(ROOT / "std"))
     aic = args.aic.resolve()
     native = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
     tools = args.llvm_bin.resolve()

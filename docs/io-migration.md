@@ -323,7 +323,7 @@ The names and the types of the two packages are those of the modules. The file `
 | `info("text")`, and the same for `debug`, `warn` and `error` | `info(logger, "text")`. The logger is an argument of the function, or a part of a struct that the function has. |
 | `log(Info(), "text")` | `log(logger, Info, "text")` |
 | `set_level(Warn()); set_json_output(true);` | `let logger = stderr_logger(Warn, Json);` |
-| the variables `AIC_LOG_LEVEL`, `AIC_LOG_JSON` and `AIC_TRACE_ID` | `let logger = env_logger();`. The other loggers do not read them. |
+| the variables `LIYANA_LOG_LEVEL`, `LIYANA_LOG_JSON` and `LIYANA_TRACE_ID` | `let logger = env_logger();`. The other loggers do not read them. |
 | a function that writes a log has `effects { io } capabilities { io }` | `effects { io, time }` without a capability. The function that makes the logger has `capabilities { io, time }`. |
 
 The form of a line is the same, and lines of several tasks still do not mix.

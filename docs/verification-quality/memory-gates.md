@@ -99,7 +99,7 @@ scripts/ci/nightly-local.sh main 900100000 50000
 
 - **It does not replace GitHub.** On a Mac with an Apple processor the machine is Linux on ARM (`aarch64`), and the runners of GitHub are `x86_64`.
 - The script needs the OpenSSL that `pkg-config openssl` reports. Without it, programs with TLS do not build, and the TLS tests are left out.
-- A half needs about 30 hours of processor time (60,000 programs, 1.8 s each), so about four hours on eight processors. With `AIC_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
+- A half needs about 30 hours of processor time (60,000 programs, 1.8 s each), so about four hours on eight processors. With `LIYANA_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
@@ -140,7 +140,7 @@ Clang itself stops at a few very large functions with `--asan` ("error in backen
 
 **Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `LIYANA_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `liyana` and `clang`; the programs themselves need less than a tenth of a second.
 
-Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `LIYANA_STD_ROOT` set to its `std`).
+Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--liyana PATH` (another compiler, for example an older one with `LIYANA_STD_ROOT` set to its `std`).
 
 **When the language gets a new form** that moves, shares or borrows a value, add it to `Generator` in `memory_programs.py`. Such a change gives every seed another program, so check the errors in the table below again and choose another `FIRST_SEED` when one is no longer found.
 
@@ -198,14 +198,14 @@ Small blocks are not in this: they come from [the pages of the runtime](../maint
 
 The last line always has one of four results and the reason:
 
-| Result | Meaning | Exit code | Exit code with `AIC_REQUIRE_SPEED_VERDICT=1` |
+| Result | Meaning | Exit code | Exit code with `LIYANA_REQUIRE_SPEED_VERDICT=1` |
 |---|---|---|---|
 | `PASSED` | right outputs, and no loss above 20% | 0 | 0 |
 | `FAILED` | a loss, a wrong output, a program that does not compile or run, a broken baseline, or a number that this machine should have is missing | 1 | 1 |
 | `SKIPPED` | nothing to compare with: another system, or no baseline for this machine | 0 | 1 |
 | `UNMEASURED` | no `valgrind` on Linux, or a virtual machine with macOS that does not count | 0 | 1 |
 
-`ci.yml`, `nightly-fuzz.yml` (on Linux) and `release.yml` set `AIC_REQUIRE_SPEED_VERDICT=1`. On the machine of a developer the gate only informs when it cannot judge.
+`ci.yml`, `nightly-fuzz.yml` (on Linux) and `release.yml` set `LIYANA_REQUIRE_SPEED_VERDICT=1`. On the machine of a developer the gate only informs when it cannot judge.
 
 `target/e8/memory-speed.json` has the same result and reason, the machine, the versions of clang and valgrind, the commit and whether files were changed, the address of the run on GitHub, and the numbers. The numbers are there only when all programs printed what they should.
 
@@ -283,7 +283,7 @@ The last line is the result of the run:
 
 ### When it stops a build
 
-All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. [The record](memory-gate-record.md) has the runs so far. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
+All results but `PASSED` are warnings at first. With `LIYANA_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. [The record](memory-gate-record.md) has the runs so far. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
 
 A count is above the limits when it rose by **more than 1% and by at least 10 operations, or 1000 bytes**. For a count that was 0 only the second part counts.
 
@@ -365,9 +365,9 @@ Two kinds of findings can stop a build. All others only warn.
 | A value gets a second owner in a loop, and did not before. The next change of the value then copies it. | `share_added` with `new.in_loop` |
 | An operation was absent, and nobody knows now. Or there is one more reason for unknown answers. | `answer_lost`, `reason_added` |
 
-The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `AIC_REQUIRE_OWNERSHIP=1` they are errors. An [exception](#exceptions) accepts a finding for some time. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
+The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `LIYANA_REQUIRE_OWNERSHIP=1` they are errors. An [exception](#exceptions) accepts a finding for some time. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
 
-**When to turn it on.** Set `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false. [The record](memory-gate-record.md) has the runs so far.
+**When to turn it on.** Set `LIYANA_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false. [The record](memory-gate-record.md) has the runs so far.
 
 ### Compared with an older commit
 
@@ -470,6 +470,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, `make cached-builds` about 35 with three jobs, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `LIYANA_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, `make cached-builds` about 35 with three jobs, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. Each gate has a build cache of its own (`LIYANA_BUILD_CACHE`), so it compiles the C runtime once for each set of flags. The key has the flags, so a build with a sanitizer never gets an object from one without it (`tests/build_cache_tests.rs`).

@@ -3,10 +3,10 @@
 
 `proof_programs.py` makes the programs. Their functions calculate, loop, index and change
 values, and get many arguments, also the limits of the types. Each program is built with
-`AIC_CHECK_PROOFS=1`, so it keeps the checks that the compiler proves. When one of them
+`LIYANA_CHECK_PROOFS=1`, so it keeps the checks that the compiler proves. When one of them
 fails, the program ends with "Liyana compiler error: a proof is wrong at ...".
 
-The first program also runs with `AIC_CHECK_PROOFS=wrong`, which says that each place is
+The first program also runs with `LIYANA_CHECK_PROOFS=wrong`, which says that each place is
 proved. It must end with this message. So the run also shows that it would find a fault.
 
 With `--compare`, each program also runs in a normal build, which leaves out the overflow
@@ -66,7 +66,7 @@ def errors_of(report: dict) -> list[dict]:
 def without_mistakes(aic: str, text: str, scratch: Path) -> tuple[str, dict]:
     """The program without the functions that the compiler rejects, and its report. Some
     always break a clause, or shift by 64."""
-    file = scratch / "program.aic"
+    file = scratch / "program.liy"
     for _ in range(ATTEMPTS):
         file.write_text(text, encoding="utf-8")
         report = check(aic, file, scratch)
@@ -89,9 +89,9 @@ def without_mistakes(aic: str, text: str, scratch: Path) -> tuple[str, dict]:
 
 def run(aic: str, text: str, scratch: Path, mode: str = "1", *flags: str) -> tuple[str, str]:
     """What the program prints, and the message about a wrong proof or nothing."""
-    file = scratch / "program.aic"
+    file = scratch / "program.liy"
     file.write_text(text, encoding="utf-8")
-    env = {"AIC_CHECK_PROOFS": mode, "AIC_BACKTRACE": "0"}
+    env = {"LIYANA_CHECK_PROOFS": mode, "LIYANA_BACKTRACE": "0"}
     result = examples.run_aic(
         aic, "run", str(file), *flags, scratch=scratch, env=env, timeout=120
     )
@@ -109,7 +109,7 @@ def reduced(aic: str, text: str, message: str, scratch: Path) -> str:
     """A smaller program with the same kind of failure. It leaves out lines and blocks."""
 
     def still_fails(candidate: str) -> bool:
-        file = scratch / "program.aic"
+        file = scratch / "program.liy"
         file.write_text(candidate, encoding="utf-8")
         try:
             if errors_of(check(aic, file, scratch)):
@@ -148,7 +148,7 @@ def difference(aic: str, text: str, output: str, scratch: Path) -> str:
 def one_program(
     aic: str, seed: int, functions: int, compares: bool
 ) -> tuple[int, dict, str, str]:
-    with tempfile.TemporaryDirectory(prefix="aic-proofs.") as name:
+    with tempfile.TemporaryDirectory(prefix="liyana-proofs.") as name:
         scratch = Path(name)
         text, report = without_mistakes(aic, program(seed, functions), scratch)
         counts = report["programs"][0]["counts"]
@@ -190,17 +190,17 @@ def main() -> int:
             proved += of_kind["proved_with_invariant"]
         if not message:
             continue
-        with tempfile.TemporaryDirectory(prefix="aic-proofs.") as name:
+        with tempfile.TemporaryDirectory(prefix="liyana-proofs.") as name:
             small = reduced(aic, text, message, Path(name))
         failures.append(f"seed {seed}: {message}")
         print(f"proof-fuzz: seed {seed}: {message}\n{small}\n", file=sys.stderr)
         if options.output:
             options.output.mkdir(parents=True, exist_ok=True)
-            (options.output / f"seed-{seed}.aic").write_text(text, encoding="utf-8")
-            (options.output / f"seed-{seed}-small.aic").write_text(small, encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="aic-proofs.") as name:
+            (options.output / f"seed-{seed}.liy").write_text(text, encoding="utf-8")
+            (options.output / f"seed-{seed}-small.liy").write_text(small, encoding="utf-8")
+    with tempfile.TemporaryDirectory(prefix="liyana-proofs.") as name:
         if WRONG_PROOF not in run(aic, first_text, Path(name), mode="wrong")[1]:
-            failures.append("AIC_CHECK_PROOFS=wrong did not report a wrong proof")
+            failures.append("LIYANA_CHECK_PROOFS=wrong did not report a wrong proof")
     print(
         f"proof-fuzz: {options.count} programs in {time.monotonic() - started:.0f} s: "
         f"{proved} of {places} places proved, {without_check} without a check, {len(failures)} failures"

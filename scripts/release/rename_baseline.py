@@ -23,7 +23,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "tests/upgrade/baseline.json"
-OLD, NEW = ".aic", ".liy"
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+from liyana_names import ENDINGS  # noqa: E402
+
+NEW, OLD = ENDINGS
 MANIFESTS = ("aic.toml", "aic.workspace.toml", "aic.lock", "aic.registry.json")
 RUST_TEST = re.compile(r"^\s*#\[test\]", re.MULTILINE)
 MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)

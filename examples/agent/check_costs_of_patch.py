@@ -33,7 +33,8 @@ def save_report(aic, project, file):
 
 def lost_promises(aic, project, copy):
     """The attributes about costs that a function had and does not have any more."""
-    for file in sorted(project.glob("src/**/*.aic")):
+    files = [it for it in project.glob("src/**/*") if it.suffix in (".liy", ".aic")]
+    for file in sorted(files):
         new = copy / file.relative_to(project)
         changes = json.loads(run([aic, "diff", "--semantic", str(file), str(new)]))["changes"]
         for change in changes:

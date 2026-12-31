@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""AICore source for the tables and the nodes that both compilers share (#664, #669).
+"""Liyana source for the tables and the nodes that both compilers share (#664, #669).
 
-    tables.py write --aic AIC   write the files (`make port-tables`)
-    tables.py check --aic AIC   are they what the Rust compiler has? (`make port-tables-check`)
+    tables.py write --liyana PATH   write the files (`make port-tables`)
+    tables.py check --liyana PATH   are they what the Rust compiler has? (`make port-tables-check`)
 
 The hidden command `liyana port-tables` prints the tables of the Rust compiler as JSON
 (`src/port_tables.rs`), for `compiler/aicc/libs/tables/`. `nodes.py` reads the nodes of the syntax
@@ -23,15 +23,18 @@ from typing import Any
 import corpus as corpora
 import nodes
 from corpus import ROOT, Unusable
+from liyana_names import is_source
 
 PACKAGE = Path("compiler/aicc/libs/tables")
 VERSION = 1
 HEADER = "// `make port-tables` writes this file from a table of the Rust compiler. Do not edit.\n"
-MANIFEST = """# `make port-tables` writes this package. Do not edit it.
+# The names in `compiler/aicc/`, which are the ones from before.
+ENDING, MANIFEST_NAME = ".aic", "aic.toml"
+MANIFEST = f"""# `make port-tables` writes this package. Do not edit it.
 [package]
 name = "tables"
 version = "0.1.0"
-main = "src/keywords.aic"
+main = "src/keywords{ENDING}"
 """
 ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
@@ -42,7 +45,7 @@ def text(value: str) -> str:
     """A text as a literal. The formatter decides nothing in it, so it is one line."""
     escaped = "".join(ESCAPES.get(it, it) for it in value)
     if not escaped.isprintable():
-        raise Unusable(f"no literal of AICore for a control character in {value!r}")
+        raise Unusable(f"no literal of Liyana for a control character in {value!r}")
     return f'"{escaped}"'
 
 
@@ -102,7 +105,7 @@ def sources(tables: dict[str, Any]) -> dict[str, str]:
     field = struct(
         "RemovedFields", {"module_name": text, "type_name": text, "fields": texts, "help": text}
     )
-    # `module` and `type` are keywords of AICore.
+    # `module` and `type` are keywords of Liyana.
     names = {"module": "module_name", "type": "type_name"}
     policy = {
         name: [{names.get(key, key): value for key, value in row.items()} for row in tables[name]]
@@ -244,7 +247,7 @@ def run(aic: str, *arguments: str) -> str:
 
 
 def formatted(aic: str, folder: Path, name: str, source: str) -> str:
-    path = folder / f"{name}.aic"
+    path = folder / f"{name}{ENDING}"
     corpora.write(path, source)
     run(aic, "fmt", str(path))
     return path.read_text(encoding="utf-8")
@@ -257,23 +260,23 @@ def files_of(aic: str, root: Path) -> dict[Path, str]:
         raise Unusable(f"this tool reads version {VERSION} of the tables, not {tables['version']}")
     source = (root / nodes.SOURCE).read_text(encoding="utf-8")
     keywords = {it["word"] for it in tables["keywords"]}
-    made = {PACKAGE / "aic.toml": MANIFEST}
+    made = {PACKAGE / MANIFEST_NAME: MANIFEST}
     with tempfile.TemporaryDirectory() as name_of_folder:
         folder = Path(name_of_folder)
         for name, text_of_file in sources(tables).items():
             imports = "import std.vec;\n" if "Vec[" in text_of_file else ""
             text_of_file = f"{HEADER}module tables.{name};\n\n{imports}{text_of_file}"
-            made[PACKAGE / f"src/{name}.aic"] = formatted(aic, folder, name, text_of_file)
+            made[PACKAGE / f"src/{name}{ENDING}"] = formatted(aic, folder, name, text_of_file)
         for name, text_of_file in nodes.sources(source, keywords).items():
-            made[nodes.PACKAGE / f"src/{name}.aic"] = formatted(aic, folder, name, text_of_file)
+            made[nodes.PACKAGE / f"src/{name}{ENDING}"] = formatted(aic, folder, name, text_of_file)
     return made
 
 
 def there(root: Path) -> dict[Path, str]:
     """All files of the package with the tables, and those of the nodes that a tool wrote."""
-    paths = [it for it in (root / PACKAGE).rglob("*") if it.suffix in (".aic", ".toml")]
+    paths = [it for it in (root / PACKAGE).rglob("*") if is_source(it) or it.suffix == ".toml"]
     found = {it.relative_to(root): it.read_text(encoding="utf-8") for it in paths}
-    for path in (root / nodes.PACKAGE).rglob("*.aic"):
+    for path in filter(is_source, (root / nodes.PACKAGE).rglob("*")):
         content = path.read_text(encoding="utf-8")
         if content.startswith(nodes.HEADER):
             found[path.relative_to(root)] = content
@@ -299,16 +302,22 @@ def check(root: Path, files: dict[Path, str], aic: str) -> None:
         )
     for name in files:
         # The nodes use another package, so `make port-rules-check` checks them with it.
-        if name.suffix == ".aic" and name.is_relative_to(PACKAGE):
+        if is_source(name) and name.is_relative_to(PACKAGE):
             run(aic, "check", str(root / name))
-        if name.suffix == ".aic":
+        if is_source(name):
             run(aic, "fmt", "--check", str(root / name))
 
 
 def main(arguments: list[str], root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     parser.add_argument("command", choices=("write", "check"))
-    parser.add_argument("--aic", required=True, help="the Rust compiler, such as target/debug/liyana")
+    parser.add_argument(
+        "--liyana",
+        "--aic",
+        dest="aic",
+        required=True,
+        help="the Rust compiler, such as target/debug/liyana",
+    )
     given = parser.parse_args(arguments)
     try:
         files = files_of(given.aic, root)

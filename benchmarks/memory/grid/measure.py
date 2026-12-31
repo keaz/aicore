@@ -207,7 +207,7 @@ def inspect(out: Path, expected: dict[str, str]) -> None:
             record = records[key] = {}
             if language == "aic":
                 counts = out / f"{key}.json"
-                execute([path.with_suffix(".counts"), *args], answer, AIC_COUNT_MEMORY_OUTPUT=str(counts))
+                execute([path.with_suffix(".counts"), *args], answer, LIYANA_COUNT_MEMORY_OUTPUT=str(counts))
                 report = json.loads(counts.read_text())
                 assert report["complete"] and not report["overflowed"]
                 record["counts"] = report["counts"]
@@ -306,7 +306,7 @@ def main() -> None:
         parser.error("run Python without -O so storage assertions are enabled")
     out = args.output.resolve()
     out.mkdir(exist_ok=True, parents=True)
-    os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+    os.environ.setdefault("LIYANA_STD_ROOT", str(ROOT / "std"))
     aic = args.aic.resolve()
     inputs = [Path(__file__).resolve(), *ORIGINAL.values(), FLAT, HERE / "measure.c", HERE / "observe.c",
               HERE / "phases.aic.in", HERE / "phases.rs.in", HERE / "shared_rows.aic"]

@@ -129,7 +129,7 @@ The operations that a program costs, their places and the answers "absent", "pos
 
 `tests/cost_contracts_tests.rs` tests the promises. `tests/cost_calls_tests.rs` tests the costs over calls. It also checks the comments "Asks for memory" in `examples/core/costs_of_calls/`.
 
-When a change of the generated code is on purpose, write the expected files again with `AIC_BLESS=1 cargo test --test cost_model_tests` and read the difference: a new `allocate`, `copy` or `retain` is a cost for each program. The numbers of the ADR come from `cargo test --test cost_model_tests -- --ignored --nocapture`.
+When a change of the generated code is on purpose, write the expected files again with `LIYANA_BLESS=1 cargo test --test cost_model_tests` and read the difference: a new `allocate`, `copy` or `retain` is a cost for each program. The numbers of the ADR come from `cargo test --test cost_model_tests -- --ignored --nocapture`.
 
 The [emission experiment](../../../benchmarks/comparison/cost-emission/README.md)
 compares typed facts at the final write with the LLVM reader for cost and

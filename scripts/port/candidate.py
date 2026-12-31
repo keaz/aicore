@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The rules for the source of the new compiler in compiler/aicc/ (#667).
 
-    candidate.py rules --aic AIC   formatted, nothing unused, no long function
+    candidate.py rules --liyana PATH   formatted, nothing unused, no long function
                                    (`make port-rules-check`)
     candidate.py names             no text names a file, a function or a package of this
                                    repository (`make port-names-check`)
@@ -25,6 +25,7 @@ from typing import NamedTuple
 import corpus as corpora
 from corpus import MANIFEST, ROOT, Unusable
 from ledger import CANDIDATE, files_of
+from liyana_names import is_source
 
 MOST_LINES = 150
 # `make port-tables` writes them, so their functions are as long as the lists in the reference, and
@@ -86,7 +87,7 @@ def rules(aic: str, root: Path) -> list[str]:
 
 
 def sources_of(root: Path) -> list[str]:
-    files = sorted(it for it in files_of(root, str(CANDIDATE)) if it.endswith(".aic"))
+    files = sorted(it for it in files_of(root, str(CANDIDATE)) if is_source(it))
     if not files:
         raise Unusable(f"there is no source in {CANDIDATE}")
     return files
@@ -94,7 +95,7 @@ def sources_of(root: Path) -> list[str]:
 
 # ---- Names ----
 
-# The parts of a source, in AICore and in Rust, that matter to find its texts.
+# The parts of a source, in Liyana and in Rust, that matter to find its texts.
 CODE = re.compile(
     r"""(?P<skip>//[^\n]*|'(?:\\.[^']*|[^'\\])')"""
     r"""|\bb?r(?P<marks>\#*)"(?P<raw>.*?)"(?P=marks)"""
@@ -178,7 +179,7 @@ def names_of(root: Path) -> Names:
         known[file] = "a file"
         if path.suffix:
             known.setdefault(path.name, "a file")
-        if path.suffix == ".aic":
+        if is_source(path):
             text = (root / file).read_text(encoding="utf-8", errors="replace")
             known |= dict.fromkeys(FUNCTION.findall(text), "a function")
             known |= dict.fromkeys(MODULE.findall(text), "a module")
@@ -231,7 +232,8 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("rules")
-    checking.add_argument("--aic", required=True, help="the reference, such as target/debug/liyana")
+    checking.add_argument("--liyana", "--aic", dest="aic", required=True,
+                          help="the reference, such as target/debug/liyana")
     commands.add_parser("names")
     given = parser.parse_args(arguments)
     try:

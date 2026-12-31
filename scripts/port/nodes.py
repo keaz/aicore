@@ -1,4 +1,4 @@
-"""AICore source for the syntax tree: the nodes of `src/ast.rs`, and the writer of their JSON (#669).
+"""Liyana source for the syntax tree: the nodes of `src/ast.rs`, and the writer of their JSON (#669).
 
 `tables.py` calls it, so `make port-tables` writes these files too. The declarations in `src/ast.rs`
 are the only description of the nodes. This tool reads all that `serde` reads: the order of the
@@ -49,7 +49,7 @@ SHOWN_IF = {
     "is_single_contract_clause": "{} > 1",
     "StructShape::is_named": "{} != StructShape::Named",
 }
-# Fields with the name of a keyword of AICore. The JSON has the name of the reference.
+# Fields with the name of a keyword of Liyana. The JSON has the name of the reference.
 FIELDS = {
     "module": "module_decl",
     "requires": "requires_expr",

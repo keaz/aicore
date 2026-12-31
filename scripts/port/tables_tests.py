@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of `tables.py` with the compiler in `AIC`. `make port-tables-check` runs them first."""
+"""Tests of `tables.py` with the compiler in `LIYANA`. `make port-tables-check` runs them first."""
 
 import contextlib
 import io
@@ -15,7 +15,7 @@ import nodes
 import tables as tool
 from corpus import Unusable
 
-AIC = os.environ["AIC"]
+LIYANA = os.environ["LIYANA"]
 
 # Prints a line of JSON for each row, and an empty line after each table.
 PROGRAM = """module app.main;
@@ -75,7 +75,7 @@ NAMES = [
 class Tables(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tables = json.loads(tool.run(AIC, "port-tables"))
+        cls.tables = json.loads(tool.run(LIYANA, "port-tables"))
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -93,15 +93,15 @@ class Tables(unittest.TestCase):
         program = self.folder / "aic"
         program.write_text(
             f'#!/bin/sh\nif [ "$1" = port-tables ]; then exec cat "{self.folder}/tables.json"; fi\n'
-            f'exec "{AIC}" "$@"\n'
+            f'exec "{LIYANA}" "$@"\n'
         )
         program.chmod(program.stat().st_mode | stat.S_IXUSR)
         return str(program)
 
-    def run_tool(self, command: str, aic: str = AIC) -> tuple[int, str]:
+    def run_tool(self, command: str, aic: str = LIYANA) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = tool.main([command, "--aic", aic], self.root)
+            code = tool.main([command, "--liyana", aic], self.root)
         return code, out.getvalue()
 
     def assert_old(self, aic: str, *names: str) -> None:
@@ -125,7 +125,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.run_tool("write", aic)[0], 0)
         self.assertEqual(self.run_tool("check", aic)[0], 0)
         # The files are too new for the compiler without the code.
-        self.assert_old(AIC, "src/diagnostic_codes.aic")
+        self.assert_old(LIYANA, "src/diagnostic_codes.aic")
 
     def test_a_file_that_somebody_edits_adds_or_removes_is_wrong(self) -> None:
         self.run_tool("write")
@@ -133,7 +133,7 @@ class Tables(unittest.TestCase):
             file.write("// more\n")
         (self.package / "src/more.aic").write_text("module tables.more;\n")
         (self.package / "aic.toml").unlink()
-        self.assert_old(AIC, "aic.toml", "src/keywords.aic", "src/more.aic")
+        self.assert_old(LIYANA, "aic.toml", "src/keywords.aic", "src/more.aic")
         self.run_tool("write")
         self.assertEqual(self.run_tool("check")[0], 0)
 
@@ -147,7 +147,7 @@ class Tables(unittest.TestCase):
         field = "    pub tail: Option<Box<Expr>>,\n    pub is_new: bool,\n"
         self.source.write_text(source.replace("    pub tail: Option<Box<Expr>>,\n", field))
         files = [str(nodes.PACKAGE / f"src/{name}.aic") for name in ("nodes", "written")]
-        self.assert_old(AIC, *files)
+        self.assert_old(LIYANA, *files)
         self.assertEqual(self.run_tool("write")[0], 0)
         for file in files:
             self.assertIn("is_new", (self.root / file).read_text())
@@ -181,7 +181,7 @@ class Tables(unittest.TestCase):
         )
         shown = "".join(f"    show({name}())?;\n" for name in NAMES)
         (app / "src/main.aic").write_text(PROGRAM.replace("SHOWN", shown + "    Ok(0)"))
-        done = subprocess.run([AIC, "run", str(app)], capture_output=True, text=True)
+        done = subprocess.run([LIYANA, "run", str(app)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout[-500:] + done.stderr)
         version, _, lists = done.stdout.partition("\n")
         self.assertEqual(version, tables["compiler_version"])
@@ -193,7 +193,7 @@ class Tables(unittest.TestCase):
 
 
 def as_in_aicore(row: object) -> object:
-    """A row with the names of the fields in AICore, and the enum as `std.json` writes it."""
+    """A row with the names of the fields in Liyana, and the enum as `std.json` writes it."""
     if not isinstance(row, dict):
         return row
     names = {"module": "module_name", "type": "type_name"}
