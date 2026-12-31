@@ -118,7 +118,9 @@ def _select_cases(
 
 def _case_env(case: dict[str, Any]) -> dict[str, str]:
     env = dict(os.environ)
-    env.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+    # The old name counts only without the new one, so it has to be looked at first.
+    if "AIC_STD_ROOT" not in env:
+        env.setdefault("LIYANA_STD_ROOT", str(ROOT / "std"))
     extra = case.get("env", {})
     if isinstance(extra, dict):
         for key, value in extra.items():
