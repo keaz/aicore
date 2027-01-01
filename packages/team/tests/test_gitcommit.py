@@ -133,6 +133,28 @@ class GitCommit(GitProject):
         self.assertEqual(git(self.root, "ls-tree", "HEAD", "--", "old.md", "retire.md"), b"")
         self.assertEqual(git(self.root, "diff", "--cached", "--name-only"), b"notes\n")
 
+    def test_detach_after_approval_preserves_head_index_and_files(self):
+        self.reviewed()
+        plan, approval = self.permission()
+        git(self.root, "switch", "--quiet", "--detach", "HEAD")
+        index = self.root / ".git/index"
+        before = index.read_bytes()
+        refused = call(self.actor, "git.review", **self.args)
+        self.assertIn(refused["error"]["kind"], {"detached_head", "not_ready"})
+        reply = call(self.actor, "commit", request="detached", approval=approval)
+        if reply["ok"]:
+            result = settled(self.actor, "detached")
+            self.assertEqual(result["state"], "rejected")
+            self.assertIn(result["reason"], {"outside_edit", "detached_head", "not_ready"})
+        else:
+            self.assertIn(reply["error"]["kind"], {"outside_edit", "not_ready", "detached_head"})
+        self.assertEqual(git(self.root, "rev-parse", "HEAD").decode().strip(), plan["head"])
+        self.assertEqual(git(self.root, "rev-parse", plan["branch"]).decode().strip(), plan["head"])
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual((self.root / MATH).read_text(), self.price)
+        self.assertFalse((self.root / ".git/index.lock").exists())
+        self.assertFalse((self.store / "pending.json").exists())
+
     def test_locks_hooks_signing_and_outside_work_refuse_without_commit(self):
         self.reviewed()
         plan, approval = self.permission()

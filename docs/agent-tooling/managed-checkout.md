@@ -620,8 +620,10 @@ commits respect configured commit signing and hooks. A hook that changes
 the reviewed message or tree requires a new decision. A post-commit
 hook failure is reported with the committed outcome.
 
-If hunks overlap, an input changes, a lock is busy, or a merge or
-rebase is active, leave the state in place and hand off to a human.
+If hunks overlap, an input changes, HEAD is detached, a lock is busy,
+or a merge or rebase is active, leave the state in place and hand off
+to a human. Detaching HEAD after approval invalidates that decision
+even when it still points at the same commit.
 Sparse, split and linked-worktree indexes are outside this integration
 path. For a manual commit, pause the checkout, inspect both staged and
 unstaged changes, and reconcile the new HEAD before resuming. On an
