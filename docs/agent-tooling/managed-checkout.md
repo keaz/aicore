@@ -574,3 +574,36 @@ in its own manifest. Preserve unrelated files and the Git index separately.
 Run `python3 -B packages/team/tests/test_publication.py` for the barrier
 race, lost reply, two isolated restores, contention, expiry, changed
 receipt, file moves and fresh review of a competing proposal.
+
+## Approve a separate local Git commit
+
+A successful publication changes files only. A participant with the
+`git` or `reviewer` role sends `git.review` with the `publication`
+request ID and a single-line `subject`. Review the exact proposed
+`diff`, paths, Git tree, current branch and HEAD. Compare the staged,
+unstaged and untracked paths in `status`. Only a reviewer can send
+`git.approve` with the same arguments and that `review` digest. Only
+a `git` participant can then send `commit` with the returned `approval`
+and a fresh `request`. Poll `publication` with the latter ID. An
+application approval cannot be used as a Git approval.
+
+The coordinator constructs the patch from approved preimages and
+postimages. It checks that the patch applies independently to HEAD and
+the user's staged content. Temporary Git index files stay private to
+the integration step. Workers never get an index. The live index lock
+protects installation after hooks, signing and the branch check. Git
+commits respect configured commit signing and hooks. A hook that changes
+the reviewed message or tree requires a new decision. A post-commit
+hook failure is reported with the committed outcome.
+
+If hunks overlap, an input changes, a lock is busy, or a merge or
+rebase is active, leave the state in place and hand off to a human.
+Sparse, split and linked-worktree indexes are outside this integration
+path. For a manual commit, pause the checkout, inspect both staged and
+unstaged changes, and reconcile the new HEAD before resuming. On an
+ambiguous result inspect the request and history before doing anything
+to the index. There is no agent tool for pushing or switching branches.
+
+Run `python3 -B packages/team/tests/test_gitcommit.py` for the same-file
+partial stage, race and replay, tracked file moves, refusal and failed
+signing and hook checks. All Git fixtures are local and disposable.

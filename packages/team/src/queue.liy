@@ -13,6 +13,8 @@ import team.checkpoints;
 import team.drift;
 import team.host;
 import team.install;
+import team.gitplan;
+import team.gitcommit;
 import team.layout;
 import team.ledger;
 import team.proposals;
@@ -38,13 +40,15 @@ fn enqueue(server: Server, person: JsonValue, request: JsonValue, waiting: Vec[J
     -> Result[JsonValue, String] effects { fs, rand, env, time } capabilities { fs, rand, env, time } {
     let kind = text(request, "op");
     let role = text(person, "role");
-    if role != "integrator" || !vec.contains(["publish", "checkpoint"], kind) { return Err("not_authorized"); };
+    if !(role == "git" && kind == "commit") && !(role == "integrator" && vec.contains(["publish", "checkpoint"], kind)) {
+        return Err("not_authorized");
+    };
     if !only(request, ["op", "request", "approval", "timeout_ms"]) { return Err("invalid_request"); };
     if phase(server) != "ready" || pending(server) { return Err("not_ready"); };
     if waiting.len >= capacity() { return Err("queue_full"); };
     let id = text(request, "approval");
-    if kind == "publish" {
-        let record = authorization(server, id);
+    if kind == "publish" || kind == "commit" {
+        let record = if kind == "commit" { git_authorization(server, id) } else { authorization(server, id) };
         let actor = text(record, "reviewer");
         if text(record, "epoch") != server.epoch || !valid_key(actor)
             || text(record_at(member_path(server, actor)), "package") != text(person, "package") {
@@ -70,7 +74,10 @@ fn consult(server: Server, person: JsonValue, request: JsonValue)
     let status = op == "publication";
     let cancel = op == "publication.cancel";
     if (status || cancel) && !only(request, ["op", "request"]) { return Err("invalid_request"); };
-    if !status && text(person, "role") != "integrator" { return Err("not_authorized"); };
+    let role = text(person, "role");
+    if !status && !(role == "git" && (op == "commit" || cancel)) && !(role == "integrator" && op != "commit") {
+        return Err("not_authorized");
+    };
     let key = text(request, "request");
     if !valid_delivery(key) { return Err("invalid_request_id"); };
     let folder = text(person, "package");
@@ -124,6 +131,7 @@ fn execute(server: Server, row: JsonValue) -> Result[JsonValue, String]
     if !unchanged(server) { return Err("outside_edit"); };
     if text(row, "kind") == "checkpoint" { return checkpoint(server, row); };
     if text(row, "kind") == "publish" { return publish(server, row); };
+    if text(row, "kind") == "commit" && text(actor, "role") == "git" { return commit_git(server, row); };
     Err("unknown_operation")
 }
 

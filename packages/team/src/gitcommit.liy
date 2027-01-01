@@ -1,0 +1,162 @@
+module team.gitcommit;
+
+import std.fs;
+import std.crypto;
+import std.path;
+import std.json;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.drift;
+import team.gitplan;
+import team.host;
+import team.install;
+import team.layout;
+import team.ledger;
+import team.storage;
+import team.tree;
+import team.wire;
+
+fn make_commit(server: Server, plan: JsonValue, dir: String) -> Result[String, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let root = server.info.project.root;
+    let vars = project_env(dir, "approved");
+    let message = path.join(dir, "COMMIT_EDITMSG");
+    let body = text(plan, "subject") + "\n";
+    if !fs.write_text(message, body).unwrap_or(false) { return Err("message_unavailable"); };
+    let hook = ["hook", "run", "--ignore-missing"];
+    let _ = git_command(root, vec.push(hook, "pre-commit"), "", vars, "pre_commit_failed")?;
+    let prepare = vec.append(hook, ["prepare-commit-msg", "--", message, "message"]);
+    let _ = git_command(root, prepare, "", vars, "prepare_message_failed")?;
+    let _ = git_command(root, vec.append(hook, ["commit-msg", "--", message]), "", vars, "commit_message_failed")?;
+    if fs.read_text(message).unwrap_or("") != body { return Err("message_changed"); };
+    let tree = string.trim_end(git_command(root, ["write-tree"], "", vars, "invalid_commit_tree")?);
+    if tree != text(plan, "git_tree") { return Err("hook_changed_tree"); };
+    let mut args = ["commit-tree", tree, "-p", text(plan, "head")];
+    if flag(plan, "sign") { args = vec.push(args, "-S"); };
+    let failure = if flag(plan, "sign") { "signing_failed" } else { "commit_failed" };
+    let oid = string.trim_end(git_command(root, vec.append(args, ["-F", message]), "", vars, failure)?);
+    if string.len(oid) != string.len(text(plan, "head")) || crypto.hex_decode(oid).is_err() { return Err("invalid_commit"); };
+    let check = git_output(root, ["show", "--no-patch", "--format=%T%n%P%n%B", "--no-show-signature", oid])?;
+    let expected = string.join([tree, text(plan, "head"), text(plan, "subject")], "\n");
+    if string.trim_end(check) != expected { return Err("commit_changed"); };
+    Ok(oid)
+}
+
+pub fn index_file(server: Server) -> String { path.join(server.info.project.git_dir, "index") }
+pub fn index_lock(server: Server) -> String { path.join(server.info.project.git_dir, "index.lock") }
+
+fn guarded_ref(server: Server, row: JsonValue, plan: JsonValue) -> Result[Bool, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let root = server.info.project.root;
+    let branch = text(plan, "branch");
+    let head = text(plan, "head");
+    let commit = text(row, "commit");
+    let dir = text(row, "staging");
+    let retained = path.join(dir, "retained");
+    let lock = index_lock(server);
+    let _ = git_ready(server, false)?;
+    let before = capture(text(row, "package"), "")?;
+    if text(before, "revision") != text(plan, "revision") || work_state(root)?.raw != field(plan, "status").raw
+        || head != current_head(server)? || branch != current_branch(server)? { return Err("git_changed"); };
+    if time.now_ms() >= number(row, "expires_ms") || time.now_ms() >= number(row, "review_until") {
+        return Err("approval_expired");
+    };
+    let _ = journal(server, row, "git_prepared")?;
+    if !move_new(retained, lock) {
+        if !clear_journal(server) { return Err("reconcile_completion"); };
+        return Err("index_busy");
+    };
+    let _ = journal(server, row, "git_locked")?;
+    if index_hash(lock)? != text(row, "new_index") || index_hash(index_file(server))? != text(row, "index")
+        || current_branch(server)? != branch { return Err("index_changed"); };
+    let update = ["update-ref", "-m", "liyana-team approved commit", branch, commit, head];
+    let changed = git_command(root, update, "", [], "ref_update_failed");
+    if current_head(server)? != commit || current_branch(server)? != branch {
+        if changed.is_err() && current_head(server)? == head && index_hash(lock)? == text(row, "new_index")
+            && fs.delete(lock).unwrap_or(false) && clear_journal(server) { return Err("ref_update_failed"); };
+        return Err("ref_completion_unknown");
+    };
+    let _ = journal(server, row, "git_ref")?;
+    if index_hash(lock)? != text(row, "new_index") || index_hash(index_file(server))? != text(row, "index")
+        || !fs.move(lock, index_file(server)).unwrap_or(false) || !fs.sync_dir(server.info.project.git_dir).unwrap_or(false) {
+        return Err("reconcile_index");
+    };
+    let _ = journal(server, row, "git_index")?;
+    Ok(true)
+}
+
+pub fn verify_commit(server: Server, row: JsonValue) -> Result[Bool, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    if current_head(server)? != text(row, "commit") || current_branch(server)? != text(row, "branch")
+        || index_hash(index_file(server))? != text(row, "new_index") { return Err("git_diverged"); };
+    let root = server.info.project.root;
+    let oid = string.trim_end(git_output(root, ["rev-parse", "HEAD^{tree}"])?);
+    if oid != text(row, "git_tree") { return Err("tree_diverged"); };
+    Ok(true)
+}
+
+pub fn remember_git(server: Server) -> Result[Bool, String] effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let rows = tracked(server)?;
+    for row in rows {
+        let live = live_tree(text(row, "package"), "")?;
+        if text(live, "tree") != text(field(row, "tree"), "tree") { return Err("outside_edit"); };
+    };
+    for row in rows {
+        let _ = remember(server, text(row, "package"), "")?;
+    };
+    Ok(true)
+}
+
+pub fn finish_commit(server: Server, row: JsonValue, notify: Bool) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let _ = verify_commit(server, row)?;
+    let mut note = "";
+    if notify && git_command(server.info.project.root, ["hook", "run", "--ignore-missing", "post-commit"], "", [], "post_commit_failed").is_err() {
+        note = "post_commit_failed";
+    };
+    let _ = verify_commit(server, row)?;
+    let _ = remember_git(server)?;
+    let now = live_tree(text(row, "package"), "")?;
+    let answer = completion(label(row, "revision", text(now, "revision")), "committed", note);
+    if !record_outcome(server, answer) || !clear_journal(server) { return Err("reconcile_completion"); };
+    Ok(answer)
+}
+
+fn commit_reviewed(server: Server, request: JsonValue, dir: String) -> Result[JsonValue, String]
+    effects { fs, rand, time, env, proc } capabilities { fs, rand, time, env, proc } {
+    let decision = git_authorization(server, text(request, "approval"));
+    let folder = text(request, "package");
+    let author = text(decision, "reviewer");
+    if text(decision, "epoch") != server.epoch || !valid_key(author) { return Err("unknown_approval"); };
+    let person = record_at(member_path(server, author));
+    if text(person, "role") != "reviewer" || text(person, "proof") != text(decision, "connection")
+        || text(person, "package") != folder { return Err("retired_reviewer"); };
+    if time.now_ms() >= number(decision, "expires_ms") { return Err("approval_expired"); };
+    let publication = text(decision, "publication");
+    let plan = git_plan(server, folder, publication, text(decision, "subject"), dir, false)?;
+    if text(plan, "review") != text(decision, "review") { return Err("stale_git_approval"); };
+    let resulting_index = index_hash(path.join(dir, "retained"))?;
+    let commit = make_commit(server, plan, dir)?;
+    if index_hash(path.join(dir, "retained"))? != resulting_index { return Err("index_changed"); };
+    let mut row = label(label(request, "commit", commit), "publication", publication);
+    for key in ["branch", "head", "index", "git_tree", "review", "staged_tree"] {
+        row = put(row, key, field(plan, key));
+    };
+    row = count_field(label(label(row, "staging", dir), "new_index", resulting_index), "review_until", number(decision, "expires_ms"));
+    let guard = writer_guard(folder)?;
+    let changed = guarded_ref(server, row, plan);
+    if !end_reader(guard) { return Err("unlock_failed"); };
+    let _ = changed?;
+    finish_commit(server, row, true)
+}
+
+pub fn commit_git(server: Server, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, rand, time, env, proc } capabilities { fs, rand, time, env, proc } {
+    if pending(server) { return Err("recovery_required"); };
+    let dir = scratch_in(server.store);
+    if dir == "" { return Err("staging_unavailable"); };
+    let result = commit_reviewed(server, request, dir);
+    if !pending(server) { let _ = discard_private(dir); };
+    result
+}

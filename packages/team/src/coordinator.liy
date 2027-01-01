@@ -33,6 +33,7 @@ import team.review;
 import team.queue;
 import team.checkpoints;
 import team.ledger;
+import team.gitplan;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
@@ -114,7 +115,7 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
     if op == "leave" && only(command, ["op"]) {
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
-    if server.info.check.isolated && vec.contains(["publish", "checkpoint", "publication", "publication.cancel"], op) {
+    if server.info.check.isolated && vec.contains(["publish", "checkpoint", "publication", "publication.cancel", "commit"], op) {
         return queue_request(server, attached, command);
     };
     if op == "result" || op == "cancel" || op == "impact" { return result_for(server, attached, command); };
@@ -147,6 +148,7 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
     if role == "worker" && op == "propose" { return propose(server, member, command); };
     if role == "worker" && refreshing { return reconcile(server, member, command); };
     if (op == "review" || op == "approve") && server.info.check.isolated { return review(server, member, command); };
+    if (op == "git.review" || op == "git.approve") && server.info.check.isolated { return review_git(server, member, command); };
     if role == "worker" && op == "proposal" && only(command, ["op", "proposal"]) {
         return worker_copy(server, member, text(command, "proposal"));
     };

@@ -61,7 +61,15 @@ pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
             ]);
         };
         if role == "reviewer" {
+            tools = vec.push(tools, definition("git.approve", "publication:s subject:s review:s", "approval:s publication:s", "Approve only this Git tree, subject, branch and staged state for a separate Git operator.", true));
             tools = vec.push(tools, definition("approve", "run:s review:s acknowledge:b? ttl_ms:n?", "decision:o approval:s", "Authorize only the displayed revision, current reservations and passing checks. Acknowledge uncertainty explicitly.", true));
+        };
+        if role == "reviewer" || role == "git" {
+            tools = vec.push(tools, definition("git.review", "publication:s subject:s", "review:s diff:s branch:s head:s git_tree:s status:o", "Inspect a proposed Git commit separately from published files. Refuses changes that cannot be separated.", false));
+        };
+        if role == "git" {
+            tools = vec.push(tools, definition("commit", "request:s approval:s timeout_ms:n?", "request:s state:s commit:s git_tree:s", "Queue a separately approved local commit. Never pushes or switches branches.", true));
+            tools = vec.push(tools, definition("publication.cancel", "request:s", "request:s state:s", "Cancel your queued Git request, or inspect its completion.", true));
         };
         tools = vec.push(tools, definition("review", "run:s", "review:s validation:o inputs:v diff:v risk:o revision:s", "Review exact before and after contents, owners, dependencies, compiler plan, uncertainty and tests for a combined run.", false));
         tools = vec.append(tools, [

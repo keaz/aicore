@@ -1,0 +1,235 @@
+module team.gitplan;
+
+import std.crypto;
+import std.fs;
+import std.env;
+import std.path;
+import std.json;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.candidates;
+import team.command;
+import team.host;
+import team.install;
+import team.layout;
+import team.ledger;
+import team.proposals;
+import team.storage;
+import team.tree;
+import team.wire;
+
+pub fn git_command(root: String, args: Vec[String], input: String, vars: Vec[String], why: String)
+    -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    let options = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+    let Ok(result) = invoke("git", vec.append(options, args), root, input, vars, 30000) else { return Err(why); };
+    if result.status != 0i32 || string.byte_count(result.stdout) > 16777216 { return Err(why); };
+    Ok(result.stdout)
+}
+
+pub fn current_head(server: Server) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    Ok(string.trim_end(git_command(server.info.project.root, ["rev-parse", "--verify", "HEAD"], "", [], "missing_head")?))
+}
+
+pub fn current_branch(server: Server) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    let branch = string.trim_end(git_command(server.info.project.root, ["symbolic-ref", "-q", "HEAD"], "", [], "detached_head")?);
+    if !string.starts_with(branch, "refs/heads/") { return Err("detached_head"); };
+    Ok(branch)
+}
+
+pub fn index_hash(file: String) -> Result[String, String] effects { fs } capabilities { fs } {
+    if mode_bits(file) < 0 { return Err("index_unavailable"); };
+    let Ok(info) = fs.metadata(file) else { return Err("index_unavailable"); };
+    if info.size > 16777216 { return Err("index_limit"); };
+    let Ok(bytes) = fs.read_bytes(file) else { return Err("index_unavailable"); };
+    Ok(crypto.sha256(crypto.hex_encode(bytes)))
+}
+
+fn setting(root: String, name: String) -> Result[Bool, String] effects { env, proc } capabilities { env, proc } {
+    let Ok(output) = invoke("git", ["config", "--bool", "--get", name], root, "", [], 10000)
+        else { return Err("git_configuration"); };
+    if output.status == 1i32 { return Ok(false); };
+    if output.status != 0i32 { return Err("git_configuration"); };
+    Ok(string.trim(output.stdout) == "true")
+}
+
+pub fn git_ready(server: Server, locked: Bool) -> Result[Bool, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    let root = server.info.project.root;
+    let metadata = server.info.project.git_dir;
+    if !locked && entry_kind(path.join(metadata, "index.lock")) != 0 { return Err("index_busy"); };
+    for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer",
+                 "BISECT_START", "HEAD.lock", "shallow.lock", "packed-refs.lock", "commondir"] {
+        if entry_kind(path.join(metadata, name)) != 0 { return Err("git_operation_in_progress"); };
+    };
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"] {
+        if env.get(name).unwrap_or("") != "" { return Err("nonstandard_git_environment"); };
+    };
+    if setting(root, "core.sparseCheckout")? || setting(root, "core.splitIndex")? || string.contains(metadata, ":") {
+        return Err("unsupported_index");
+    };
+    if git_output(root, ["ls-files", "--unmerged"])? != "" { return Err("unmerged_index"); };
+    let _ = current_branch(server)?;
+    Ok(true)
+}
+
+fn path_names(output: String) -> Result[Vec[String], String] {
+    let mut names: Vec[String] = [];
+    for name in string.split(output, "\n") {
+        if name != "" {
+            if string.starts_with(name, "\"") || string.starts_with(name, "/") || string.contains(name, "\\")
+                || string.contains(name, "\r") || string.contains(name, "\t") { return Err("unsupported_name"); };
+            names = vec.push(names, name);
+        };
+    };
+    if names.len > 1024 { return Err("git_path_limit"); };
+    Ok(names)
+}
+
+pub fn work_state(root: String) -> Result[JsonValue, String] effects { env, proc, fs } capabilities { env, proc, fs } {
+    let unstaged = path_names(git_output(root, ["ls-files", "--modified", "--deleted", "--deduplicate"])?)?;
+    let others = path_names(git_output(root, ["ls-files", "--others", "--exclude-standard"])?)?;
+    let mut facts = json.object_empty();
+    for name in unique_names(unstaged, others) {
+        let file = path.join(root, name);
+        if entry_kind(file) == 0 { facts = label(facts, name, "absent"); }
+        else {
+            let mode = mode_bits(file);
+            if mode < 0 || canonical(file) != file { return Err("unsupported_git_path"); };
+            facts = put(facts, name, count_field(label(json.object_empty(), "hash", index_hash(file)?), "mode", mode));
+        };
+    };
+    let staged = path_names(git_output(root, ["diff", "--cached", "--name-only", "--no-renames", "--no-ext-diff", "HEAD"])?)?;
+    let paths = put(put(json.object_empty(), "staged", strings(staged)), "untracked", strings(others));
+    Ok(label(put(paths, "unstaged", strings(unstaged)), "work_digest", crypto.sha256(facts.raw)))
+}
+
+// Construct a patch from the two reviewed versions only. No blanket add,
+// worktree mutation, or unstaged file read is used to build the commit.
+fn exact_patch(server: Server, folder: String, report: JsonValue, dir: String) -> Result[String, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let root = server.info.project.root;
+    let prefix = if root == folder { "" } else { string.substring(folder, string.char_count(root) + 1, string.char_count(folder)) + "/" };
+    for side in ["before", "after"] {
+        let base = path.join(dir, side);
+        if !ensure_private(base) { return Err("staging_unavailable"); };
+        for item in values(field(report, "diff")) {
+            let name = text(item, "path");
+            let input = field(item, side);
+            if !supported(name) || !side_matches(path.join(folder, name), field(item, "after")) { return Err("published_path_changed"); };
+            if !json.is_null(input) {
+                if crypto.sha256(text(input, "content")) != text(input, "hash")
+                    || !write_copy(base, prefix + name, text(input, "content"), number(input, "mode")) {
+                    return Err("staging_failed");
+                };
+            };
+        };
+    };
+    let args = ["-c", "core.quotePath=false", "-c", "core.autocrlf=false", "diff", "--no-index", "--no-ext-diff",
+                "--no-textconv", "--no-renames", "--no-color", "--binary", "--unified=2", "--", "before", "after"];
+    let Ok(diff) = invoke("git", args, dir, "", [], 20000) else { return Err("empty_delta"); };
+    if diff.status != 1i32 || !string.starts_with(diff.stdout, "diff --git ") { return Err("empty_delta"); };
+    Ok(diff.stdout)
+}
+
+pub fn project_env(dir: String, index: String) -> Vec[String] {
+    ["GIT_INDEX_FILE=" + path.join(dir, index), "GIT_EDITOR=:"]
+}
+
+// During preview keep even loose objects private. The operator's index
+// is copied, never edited in place. Only the coordinator has these files.
+fn project_index(server: Server, dir: String, kind: String, patch: String, preview: Bool) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let root = server.info.project.root;
+    let git = server.info.project.git_dir;
+    let changes = kind == "approved";
+    let mut vars = project_env(dir, kind);
+    if preview {
+        let objects = path.join(dir, "objects");
+        if !ensure_private(objects) { return Err("staging_unavailable"); };
+        vars = vec.append(vars, ["GIT_OBJECT_DIRECTORY=" + objects, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + path.join(git, "objects")]);
+    };
+    let private = ["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.sparseCheckout=false"];
+    if changes {
+        let _ = git_command(root, vec.append(private, ["read-tree", "HEAD"]), "", vars, "head_unavailable")?;
+    } else if !fs.copy(path.join(git, "index"), path.join(dir, kind)).unwrap_or(false) { return Err("index_unavailable"); };
+    let apply = ["apply", "--cached", "-p2", "--whitespace=nowarn", "-"];
+    let _ = git_command(root, vec.append(private, apply), patch, vars, if changes { "cannot_separate_head" } else { "cannot_separate_index" })?;
+    let tree = string.trim_end(git_command(root, vec.push(private, "write-tree"), "", vars, "cannot_write_tree")?);
+    let base = label(json.object_empty(), "tree", tree);
+    if !changes { return Ok(base); };
+    let args = ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--binary", "HEAD"];
+    let diff = git_command(root, vec.append(private, args), "", vars, "cannot_review_delta")?;
+    if diff == "" || string.byte_count(diff) > 524288 { return Err("review_limit"); };
+    let files = path_names(git_command(root, vec.append(private, ["diff", "--cached", "--name-only", "--no-renames", "HEAD"]), "", vars, "cannot_review_delta")?)?;
+    Ok(put(label(base, "diff", diff), "paths", strings(files)))
+}
+
+pub fn git_plan(server: Server, folder: String, publication: String, message: String, dir: String, preview: Bool)
+    -> Result[JsonValue, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    if string.trim(message) == "" || string.byte_count(message) > 1024 || string.contains(message, "\n")
+        || string.contains(message, "\r") || string.contains(message, "\u{0}") { return Err("invalid_subject"); };
+    let _ = git_ready(server, false)?;
+    let done = outcome(server, publication);
+    if text(done, "package") != folder || text(done, "state") != "published" { return Err("unknown_publication"); };
+    let record = candidate_record(server, text(done, "candidate"));
+    if text(record, "tree") != text(done, "tree") || !digest_id(text(record, "tree"))
+        || crypto.sha256(record.raw) != text(done, "candidate_digest") { return Err("unknown_candidate"); };
+    let live = live_tree(folder, "")?;
+    if text(live, "revision") != text(done, "revision") { return Err("stale_publication"); };
+    let root = server.info.project.root;
+    let branch = current_branch(server)?;
+    let head = current_head(server)?;
+    let state = work_state(root)?;
+    let patch = exact_patch(server, folder, record, dir)?;
+    let approved = project_index(server, dir, "approved", patch, preview)?;
+    let retained = project_index(server, dir, "retained", patch, preview)?;
+    if values(field(approved, "paths")).len != values(field(record, "diff")).len { return Err("incomplete_delta"); };
+    let signing = setting(root, "commit.gpgsign")?;
+    let index = index_hash(path.join(server.info.project.git_dir, "index"))?;
+    if text(live, "git") != git_revision(folder)? || work_state(root)?.raw != state.raw { return Err("git_changed"); };
+    let mut result = label(put(success(), "status", state), "publication", publication);
+    result = label(label(label(result, "branch", branch), "head", head), "index", index);
+    result = label(label(result, "revision", text(live, "revision")), "subject", message);
+    result = put(put(result, "sign", json.encode_bool(signing)), "paths", field(approved, "paths"));
+    result = label(label(result, "git_tree", text(approved, "tree")), "staged_tree", text(retained, "tree"));
+    result = label(label(result, "diff", text(approved, "diff")), "patch", crypto.sha256(patch));
+    if string.byte_count(result.raw) > 850000 { return Err("review_limit"); };
+    Ok(label(result, "review", crypto.sha256(result.raw)))
+}
+
+fn git_decision_path(server: Server, id: String) -> String { path.join(path.join(server.store, "git-approvals"), id) }
+
+pub fn git_authorization(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !digest_id(id) { return json.encode_null(); };
+    let record = record_at(git_decision_path(server, id));
+    if crypto.sha256(record.raw) == id { record } else { json.encode_null() }
+}
+
+pub fn review_git(server: Server, person: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let approving = text(request, "op") == "git.approve";
+    let role = text(person, "role");
+    if role != "reviewer" && (approving || role != "git") { return refusal("not_authorized", "check_role"); };
+    if !only(request, ["op", "publication", "subject", "review"]) { return refusal("invalid_request", "check_arguments"); };
+    let dir = scratch_in(server.store);
+    if dir == "" { return refusal("staging_unavailable", "manual_handoff"); };
+    let key = text(request, "publication");
+    let subject = text(request, "subject");
+    let result = git_plan(server, text(person, "package"), key, subject, dir, true);
+    if !discard_private(dir) { return refusal("cleanup_required", "manual_handoff"); };
+    let report = match result {
+        Ok(preview) => preview,
+        Err(kind) => return refusal(kind, "manual_handoff"),
+    };
+    if !approving { return report; };
+    if text(request, "review") != text(report, "review") { return refusal("stale_review", "git.review"); };
+    let subject_info = label(label(json.object_empty(), "subject", subject), "publication", key);
+    let actor = label(label(subject_info, "reviewer", text(person, "id")), "connection", text(person, "proof"));
+    let known = label(label(actor, "review", text(report, "review")), "epoch", server.epoch);
+    let decision = count_field(known, "expires_ms", time.now_ms() + 300000);
+    let id = crypto.sha256(decision.raw);
+    let file = git_decision_path(server, id);
+    if !ensure_private(path.dirname(file)) || !save_record(file, decision) { return refusal("storage_unavailable", "reconcile"); };
+    label(label(success(), "approval", id), "publication", key)
+}

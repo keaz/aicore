@@ -184,7 +184,8 @@ pub fn publish(server: Server, request: JsonValue) -> Result[JsonValue, String]
     let dir = scratch_in(server.store);
     if dir == "" { return Err("staging_unavailable"); };
     let info = label(label(request, "staging", dir), "candidate", text(report, "candidate"));
-    let manifest = label(label(info, "base", text(report, "revision")), "review", text(report, "review"));
+    let digest = crypto.sha256(candidate_record(server, text(report, "candidate")).raw);
+    let manifest = label(label(label(info, "base", text(report, "revision")), "review", text(report, "review")), "candidate_digest", digest);
     let row = label(label(manifest, "git", text(report, "git")), "report_digest", crypto.sha256(report.raw));
     if !save_record(path.join(dir, "review.json"), report) {
         let _ = discard_private(dir);
