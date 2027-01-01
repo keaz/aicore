@@ -761,6 +761,8 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
         },
         "session.plan" => SessionAction::Plan {
             impact: flag("impact")?,
+            groups: flag("groups")?,
+            if_revision: optional("if_revision")?,
             limit: optional_u64(params, "limit")?
                 .map(usize::try_from)
                 .transpose()

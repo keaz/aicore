@@ -186,7 +186,10 @@ pub(super) fn apply(
         &state,
         offline,
         now_ms,
-        expected.impact.then_some(impact::DEFAULT_LIMIT),
+        preview::Options {
+            limit: expected.impact.then_some(impact::DEFAULT_LIMIT),
+            ..Default::default()
+        },
     )?;
     let Some(current) = checked.receipt else {
         let result = checked.reply.json;

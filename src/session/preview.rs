@@ -200,18 +200,25 @@ pub(super) struct Review {
     pub project: PatchedProject,
 }
 
+#[derive(Default)]
+pub(super) struct Options {
+    pub limit: Option<usize>,
+    pub groups: bool,
+    pub if_revision: Option<String>,
+}
+
 pub(super) fn command(
     project: &Path,
     path: &Path,
     offline: bool,
     now: Option<u64>,
-    limit: Option<usize>,
+    options: Options,
 ) -> anyhow::Result<SessionReply> {
     let root = session_root(project)?;
     let _reader = crate::project_root::session_reader(&root)?;
     let state = load_state(&root)?;
     let plan = plan::normalize(&root, path)?;
-    let mut reviewed = review(&root, path, plan, &state, offline, now, limit)?;
+    let mut reviewed = review(&root, path, plan, &state, offline, now, options)?;
     if let Some(receipt) = &reviewed.receipt {
         reviewed.reply.json["receipt"] = json!(receipt);
     }
@@ -229,8 +236,13 @@ pub(super) fn review(
     state: &SessionState,
     offline: bool,
     now_ms: Option<u64>,
-    limit: Option<usize>,
+    options: Options,
 ) -> anyhow::Result<Review> {
+    let Options {
+        limit,
+        groups,
+        if_revision,
+    } = options;
     if limit == Some(0) {
         return Err(Problem::new(
             "invalid_limit",
@@ -313,6 +325,20 @@ pub(super) fn review(
     let revision = plan::fingerprint(&receipt)?;
     let mut result = overlay.report;
     result.command = "plan".into();
+    let stale = if_revision
+        .filter(|expected| *expected != revision)
+        .map(|expected| {
+            Problem::new(
+                "stale_revision",
+                "sources, operations or grants have changed since review",
+                "preview_again",
+                json!({"expected":expected,"current":revision}),
+            )
+        });
+    if stale.is_some() {
+        result.ok = false;
+        result.valid = false;
+    }
     // Compilation may have crossed an expiry boundary while the read lock was held.
     let now = now_ms.unwrap_or_else(current_time_ms);
     if result.valid && receipt.leases.iter().any(|g| g.expires_ms <= now) {
@@ -352,6 +378,10 @@ pub(super) fn review(
                 finding.tests.len()
             ));
         }
+        if groups {
+            let suggestions = groups::suggest(&plan, &result, &impact, stale.as_ref());
+            reply.json["suggestions"] = json!(suggestions);
+        }
         reply.json["impact"] = json!(impact);
     }
     reply.json["revision"] = json!(revision);
@@ -364,7 +394,10 @@ pub(super) fn review(
             change.key.operation_id, edit.file, edit.start, edit.end, edit.before, edit.after
         ));
     }
-    if !result.valid && result.conflicts.is_empty() {
+    if let Some(err) = stale {
+        reply.text.push_str(&format!("\n{}", err.message));
+        reply.json["error"] = json!(err);
+    } else if !result.valid && result.conflicts.is_empty() {
         reply.json["error"] = json!(Problem::new(
             "validation_failed",
             "the combined program has errors",

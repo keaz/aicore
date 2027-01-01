@@ -258,3 +258,32 @@ selector on each side. External consumers are outside the package analysis.
 Use the report only with the matching plan revision. The receipt includes
 analysis inputs and apply recomputes them. A new dependency, operation or
 lease requires another review even if the same tests are still recommended.
+
+## Prepare work in parallel
+
+```bash
+python3 examples/e7/session_team/workflow.py
+aic session plan PLAN --groups --json
+aic session plan PLAN --groups --if-revision "$reviewed_revision" --json
+```
+
+The [example client](../../examples/e7/session_team/workflow.py) creates three
+sessions in a temporary project. It reserves declarations concurrently,
+prepares price and tax independently, and puts the cart and its test in the
+next group. It renews a lease and verifies that an old revision no longer
+returns ready work. Set `AIC` to an executable path to select your compiler.
+
+For RPC use `session.plan` with `groups: true` and optional `if_revision`.
+This includes impact analysis. In `suggestions`, examine the blockers and
+unknowns first. `groups` lists ready operations followed by later stages.
+Each task names the session and operation, affected selectors and prerequisites.
+A signature change can add a preparation dependency on a changed callee.
+`coordination` explains that relationship and calls out shared callers even
+when two implementations can be prepared independently.
+
+An invalid graph, unresolved caller analysis, stale revision, contested
+ownership or overlapping edits prevent a ready recommendation. A missing
+test link is a coverage warning. Refresh suggestions after any edit or grant
+transition. Suggestions cannot acquire leases, choose agents, reorder the
+submitted publication plan or approve a write. The client makes the assignment
+and the reviewed plan still goes through one guarded publication.

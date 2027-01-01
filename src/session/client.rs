@@ -48,6 +48,12 @@ pub enum SessionAction {
         /// Include semantic changes, callers and related test recommendations.
         #[arg(long)]
         impact: bool,
+        /// Include suggested preparation groups for this revision.
+        #[arg(long)]
+        groups: bool,
+        /// Reject suggestions based on a different review.
+        #[arg(long)]
+        if_revision: Option<String>,
         /// Maximum callers to traverse per affected selector.
         #[arg(long)]
         limit: Option<usize>,
@@ -534,13 +540,19 @@ fn run(
             plan,
             offline,
             impact,
+            groups,
+            if_revision,
             limit,
         } => preview::command(
             project,
             &plan,
             offline,
             now_ms,
-            limit.or(impact.then_some(impact::DEFAULT_LIMIT)),
+            preview::Options {
+                limit: limit.or((impact || groups).then_some(impact::DEFAULT_LIMIT)),
+                groups,
+                if_revision,
+            },
         ),
         Merge {
             plan,

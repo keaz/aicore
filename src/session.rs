@@ -1,4 +1,5 @@
 mod client;
+mod groups;
 mod impact;
 mod journal;
 mod leases;

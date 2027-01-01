@@ -2127,3 +2127,142 @@ fn impact_exposes_attempted_signature_and_effect_changes_after_failed_validation
     assert_eq!(attempted["public_interface"], true);
     assert!(!attempted["callers"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn groups_never_assign_stale_or_unresolved_work() {
+    let dir = team();
+    let root = dir.path();
+    let plan = team_plan(root, false);
+    let state = fs::read(root.join(STATE)).unwrap();
+    let before = sha256(&root.join("src/math.aic"));
+    let groups = modern(root, &["plan", PLAN, "--groups", "--now-ms", "200"], 0);
+    let mut daemon = Daemon::start(root);
+    let params = json!({"plan":PLAN,"groups":true,"now_ms":200});
+    assert_eq!(groups, daemon.rpc("session.plan", params.clone()));
+    let suggestions = &groups["suggestions"];
+    assert_eq!(suggestions["revision"], groups["revision"]);
+    let stages = suggestions["groups"].as_array().unwrap();
+    assert_eq!(stages.len(), 2);
+    assert_eq!(stages[0]["status"], "ready");
+    assert_eq!(stages[1]["status"], "later");
+    assert_eq!(stages[0]["tasks"][0]["key"]["operation_id"], "price");
+    assert_eq!(stages[0]["tasks"][1]["key"]["operation_id"], "tax");
+    assert_eq!(stages[1]["tasks"][0]["key"]["operation_id"], "cart");
+    assert_eq!(
+        stages[1]["tasks"][0]["depends_on"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(suggestions["coordination"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["kind"] == "shared_caller" && r["selectors"][0] == "shop.main.total"));
+    let limited = modern(
+        root,
+        &["plan", PLAN, "--groups", "--now-ms", "200", "--limit", "1"],
+        0,
+    );
+    assert_eq!(limited["suggestions"]["groups"], json!([]));
+    assert!(!limited["suggestions"]["unknowns"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+    assert_eq!(sha256(&root.join("src/math.aic")), before);
+    let mut old = params.clone();
+    old["if_revision"] = groups["revision"].clone();
+    let source = fs::read_to_string(root.join(ENTRY)).unwrap();
+    fs::write(root.join(ENTRY), source.clone() + "\n// moved on\n").unwrap();
+    let stale = daemon.rpc("session.plan", old.clone());
+    assert_eq!(
+        stale["suggestions"]["blockers"][0]["kind"],
+        "stale_revision"
+    );
+    assert_eq!(stale["suggestions"]["groups"], json!([]));
+    assert!(stale.get("receipt").is_none());
+    fs::write(root.join(ENTRY), source).unwrap();
+    let grant = &groups["receipt"]["leases"][0];
+    assert_eq!(
+        daemon.rpc(
+            "session.lock.renew",
+            by_handle(grant["session_id"].as_str().unwrap(), grant, 150)
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        daemon.rpc("session.plan", old)["suggestions"]["groups"],
+        json!([])
+    );
+    let mut cycle = plan.clone();
+    cycle["operations"][1]["depends_on"] = json!(["cart"]);
+    write_json(&root.join(PLAN), &cycle);
+    let cyclic = modern(root, &["plan", PLAN, "--groups", "--now-ms", "200"], 1);
+    assert_eq!(
+        cyclic["suggestions"]["blockers"][0]["kind"],
+        "dependency_cycle"
+    );
+    assert_eq!(cyclic["suggestions"]["groups"], json!([]));
+    let mut wrong = plan.clone();
+    wrong["operations"][1]["session_id"] = plan["operations"][2]["session_id"].clone();
+    write_json(&root.join(PLAN), &wrong);
+    let occupied = daemon.rpc("session.plan", params);
+    assert_eq!(occupied["suggestions"]["groups"], json!([]));
+    let blocked = &occupied["suggestions"]["blockers"][0];
+    assert_eq!(blocked["kind"], "foreign_owner");
+    assert_eq!(
+        blocked["details"]["owner"],
+        plan["operations"][1]["session_id"]
+    );
+}
+
+#[test]
+fn suggestions_explain_signature_callers_and_overlapping_blocks_and_additions() {
+    let dir = team();
+    let root = dir.path();
+    let plan = team_plan(root, true);
+    let review = modern(root, &["plan", PLAN, "--groups", "--now-ms", "100"], 0);
+    assert!(review["suggestions"]["coordination"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["kind"] == "signature_caller"
+            && r["selectors"] == json!(["shop.math.price", "shop.main.total"])));
+    let old = fs::read(root.join(STATE)).unwrap();
+    let patch = |index: usize, op: Value| {
+        let path = plan["operations"][index]["patch"].as_str().unwrap();
+        write_json(&root.join(path), &json!({"operations":[op]}));
+    };
+    let expect = |kind: &str| {
+        let result = modern(root, &["plan", PLAN, "--groups", "--now-ms", "100"], 1);
+        let suggested = &result["suggestions"];
+        assert_eq!(suggested["groups"], json!([]));
+        assert!(
+            suggested["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["kind"] == kind && r["operations"].as_array().unwrap().len() == 2),
+            "{suggested}"
+        );
+        assert_eq!(fs::read(root.join(STATE)).unwrap(), old);
+    };
+    for i in 0..2 {
+        patch(
+            i,
+            json!({"kind":"add_item","target_file":"src/math.aic","source":"const RATE: Int = 3;"}),
+        );
+    }
+    expect("duplicate_declaration");
+    let code =
+        "module shop.point;\nstruct P { x: Int }\nimpl P {\n    fn a(self) -> Int { 1 }\n}\n";
+    fs::write(root.join("src/point.aic"), code).unwrap();
+    patch(0, json!({"kind":"remove_item","symbol":"impl P"}));
+    patch(
+        1,
+        json!({"kind":"replace_signature","target_function":"P::a","requires":"self.x >= 0"}),
+    );
+    expect("enclosing_member");
+}

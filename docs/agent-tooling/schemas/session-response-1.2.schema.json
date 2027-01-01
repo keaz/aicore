@@ -58,7 +58,8 @@
     "applied_ms": {"type": "integer", "minimum": 0},
     "completed_operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
     "outcome": {"enum": ["clean", "rolled_back", "committed"]},
-    "impact": {"$ref": "#/$defs/impact"}
+    "impact": {"$ref": "#/$defs/impact"},
+    "suggestions": {"$ref": "#/$defs/suggestions"}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -361,6 +362,50 @@
         "truncated": {"type": "boolean"},
         "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}},
         "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+      }
+    },
+    "preparation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "depends_on", "selectors"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+        "selectors": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "status", "tasks"],
+      "properties": {
+        "stage": {"type": "integer", "minimum": 0},
+        "status": {"enum": ["ready", "later"]},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/preparation"}}
+      }
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operations", "selectors", "details"],
+      "properties": {
+        "kind": {"type": "string"},
+        "operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+        "selectors": {"type": "array", "items": {"type": "string"}},
+        "details": {"type": "object"}
+      }
+    },
+    "suggestions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "complete", "groups", "blockers", "coordination", "unknowns"],
+      "properties": {
+        "revision": {"type": "string"},
+        "complete": {"type": "boolean"},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}},
+        "blockers": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "coordination": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}}
       }
     }
   }
