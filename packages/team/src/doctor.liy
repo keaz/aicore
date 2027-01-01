@@ -10,6 +10,7 @@ import std.crypto;
 import team.layout;
 import team.host;
 import team.probe;
+import team.shield;
 import team.status;
 import team.wire;
 
@@ -81,7 +82,8 @@ pub fn admit(input: String, managed: Bool) -> Admission effects { env, fs, proc 
     if error == "" && env.get("LIYANA_TEAM_BUILD").unwrap_or(digest) != digest { error = "compiler_changed"; };
     if error == "" && env.get("LIYANA_TEAM_CATALOG").unwrap_or(catalog) != catalog { error = "stale_catalog"; };
     let phase = if error == "pending_publication" { "recovering" } else { "ready" };
-    let check = status(managed, false, phase, error);
+    let isolated = managed && error == "" && verify_isolation(cli, lib, project.scratch);
+    let check = status(managed, isolated, phase, error);
     Admission { project: project, compiler: cli, daemon: daemon, std_root: lib,
         filesystem: filesystem, build: digest, catalog: catalog, check: check, remediation: remedy(check.reason) }
 }

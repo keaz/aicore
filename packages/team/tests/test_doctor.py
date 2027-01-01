@@ -109,7 +109,10 @@ class Doctor(unittest.TestCase):
         (self.root / ".liyana-sessions").symlink_to(self.parent, target_is_directory=True)
         self.inspect("unsafe_registry")
         (self.root / ".liyana-sessions").unlink()
-        self.inspect("isolation_unverified", mode="")
+        # The launch profile is mandatory in the platform suite. Inherited
+        # sandboxes can prevent a second confinement layer in the offline suite.
+        if os.environ.get("TEAM_REQUIRE_ISOLATION") == "1":
+            self.assertTrue(self.inspect(mode="")["check"]["isolated"])
         result = subprocess.run([TEAM, "doctor", "--cooperative"], env=self.environment,
                                 cwd=self.root, capture_output=True, timeout=90, text=True)
         self.assertEqual(result.returncode, 0)

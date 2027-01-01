@@ -78,6 +78,47 @@ its own files. Linux reports the ext filesystem family as `ext`.
 The check neither changes global configuration nor runs project commands
 or session recovery against the selected checkout.
 
+## Verify process confinement
+
+```sh
+make -C packages/team managed-check
+target/debug/liyana-team doctor examples/e7/session_team
+target/debug/liyana-team run examples/e7/session_team -- /bin/sh -c 'echo draft > note && cat note'
+```
+
+The last command is a local operator diagnostic. It starts in an empty
+private directory, limits the run to 30 seconds and discards the scratch
+files afterwards. It does not grant access to the checkout. MCP clients
+cannot choose a host command. The admission check probes the selected
+volume with a Liyana executable and a shell child. Each must be able to
+write a private file and fail to read or change the protected sibling.
+The preflight and launch use the same profile. Re-run the check on
+changes to the client, compiler, sandbox or storage.
+
+On macOS the launcher requires the system sandbox profile interpreter
+at `/usr/bin/sandbox-exec`. Apple marks that interface deprecated. On
+Linux install the distribution's Bubblewrap package at `/usr/bin/bwrap`
+and use a host that permits its unprivileged user namespaces. A missing
+launcher, blocked nested sandbox or failed probe prevents enrollment.
+Never relax the host policy to make a check pass.
+
+Both launchers discard the inherited environment, mark extra file
+descriptors close-on-exec and give the process private home and temporary
+directories. They expose system tools and the selected compiler,
+companion and standard library for reading. macOS also permits metadata
+queries and the system services required for process startup.
+Bubblewrap mounts selected read-only
+paths in a private namespace. Do not place a
+private checkout under a system tool path. The default profile grants
+no general network access or inherited client integrations. Use it only
+for commands that can work with those restrictions.
+
+`make -C packages/team check` runs the portable checks.
+`managed-check` also requires real enforcement. It compares the entire
+throwaway checkout, an independent Git directory, another worker's files,
+registry, policy and modes before and after child processes attempt
+changes. It formats, checks, builds and runs a program in the draft.
+
 The companion reports `protocol` equal to `liyana-team/1`, `mode`,
 `state`, `isolated`, `ready` and a machine-readable `reason`.
 `status managed` without a supervisor is degraded and exits 1.

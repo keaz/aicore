@@ -4,9 +4,13 @@ import std.env;
 import std.io;
 import team.status;
 import team.doctor;
+import team.shield;
+import team.run;
 
 fn main() -> Int effects { env, fs, proc, io } capabilities { env, fs, proc, io } {
     let command = env.arg_at(1).unwrap_or("");
+    if command == "run" { return run_isolated(); };
+    if command == "canary" { return canary(); };
     if command == "doctor" { return doctor(); };
     let mode = env.arg_at(2).unwrap_or("managed");
     if command != "status" || (mode != "managed" && mode != "cooperative") || env.arg_count() > 3 {

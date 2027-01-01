@@ -1,0 +1,140 @@
+module team.shield;
+
+import std.fs;
+import std.path;
+import std.env;
+import std.proc;
+import std.vec;
+import std.string;
+import team.host;
+import team.layout;
+import team.command;
+
+// A child gets the system tools and only the requested immutable compiler,
+// standard library and companion. Never expose the live project as a view.
+pub struct Cage {
+    pub work: String,
+    pub compiler: String,
+    pub lib: String,
+    pub tool: String,
+}
+
+pub fn cage(work: String, compiler: String, lib: String) -> Cage effects { fs, env } capabilities { fs, env } {
+    Cage { work: work, compiler: compiler, lib: lib,
+           tool: executable(env.arg_at(0).unwrap_or("")) }
+}
+
+fn profile() -> String {
+    string.join([
+        "(version 1)",
+        "(deny default (with no-log))",
+        "(import \"system.sb\")",
+        "(allow process-exec process-fork sysctl-read)",
+        "(allow signal (target self))",
+        "(allow file-read-metadata)",
+        "(allow file-read* file-map-executable (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\")",
+        " (subpath \"/Library/Developer\") (subpath \"/Applications/Xcode.app\")",
+        " (subpath \"/opt/homebrew/Cellar\") (subpath \"/private/var/db/dyld\")",
+        " (literal \"/dev/random\") (literal \"/dev/urandom\")",
+        " (literal (param \"COMPILER\")) (literal (param \"TEAM\")) (subpath (param \"LIB\")))",
+        "(allow file-read* file-write* (literal \"/dev/null\") (subpath (param \"WORK\")))",
+        "(allow file-map-executable (subpath (param \"WORK\")))",
+    ], "\n")
+}
+
+fn clean_environment(boxed: Cage) -> Vec[String] effects { env, proc } capabilities { env, proc } {
+    let dir = boxed.work;
+    let compiler = boxed.compiler;
+    let lib = boxed.lib;
+    let mut vars = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
+     "GIT_CONFIG_GLOBAL=/dev/null", f"GIT_CEILING_DIRECTORIES={dir}",
+     f"HOME={dir}/.home", f"TMPDIR={dir}/.tmp", f"LIYANA_HOME={dir}/.home/.liyana",
+     f"LIYANA={compiler}", f"LIYANA_STD_ROOT={lib}"];
+    if env.os_name() == "macos" {
+        let clang = output("/usr/bin/xcrun", ["--find", "clang"], "/");
+        let sdk = output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"], "/");
+        if clang != "" && sdk != "" {
+            vars = vec.append(vars, [f"LIYANA_CLANG={clang}", f"SDKROOT={sdk}"]);
+        };
+    };
+    vars
+}
+
+fn linux_args(boxed: Cage) -> Vec[String] effects { fs } capabilities { fs } {
+    let mut args = ["/usr/bin/bwrap", "--die-with-parent", "--new-session", "--unshare-all",
+                    "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
+    for mount in ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ld.so.cache"] {
+        if fs.exists(mount) { args = vec.append(args, ["--ro-bind", mount, mount]); };
+    };
+    for item in [boxed.compiler, boxed.lib, boxed.tool] {
+        if !below("/usr", item) && !below("/bin", item) {
+            args = vec.append(args, ["--ro-bind", item, item]);
+        };
+    };
+    vec.append(args, ["--bind", boxed.work, boxed.work, "--chdir", boxed.work, "--"])
+}
+
+pub fn profile_args(boxed: Cage) -> Vec[String] effects { fs, env } capabilities { fs, env } {
+    let os = env.os_name();
+    if os == "linux" && entry_kind("/usr/bin/bwrap") == 2 { return linux_args(boxed); };
+    if os == "macos" && entry_kind("/usr/bin/sandbox-exec") == 2 {
+        let work = boxed.work;
+        let cli = boxed.compiler;
+        let lib = boxed.lib;
+        let tool = boxed.tool;
+        return ["/usr/bin/sandbox-exec", "-D", f"WORK={work}", "-D", f"COMPILER={cli}",
+                "-D", f"LIB={lib}", "-D", f"TEAM={tool}", "-p", profile()];
+    };
+    []
+}
+
+pub fn confined(boxed: Cage, command: Vec[String], timeout: Int) -> Result[ProcResult, ProcError] effects { env, proc, fs } capabilities { env, proc, fs } {
+    let policy = profile_args(boxed);
+    if policy.len == 0 || command.len == 0 || timeout < 1 || canonical(boxed.work) != boxed.work
+        || entry_kind(boxed.work) != 1 || !seal_descriptors() { return Err(ProcError::PermissionDenied); };
+    let mut args = vec.append(["-i"], clean_environment(boxed));
+    args = vec.append(args, policy);
+    invoke("/usr/bin/env", vec.append(args, command), boxed.work, "", [], timeout)
+}
+
+pub fn make_private(work: String) -> Bool effects { fs } capabilities { fs } {
+    fs.mkdir_private(work).unwrap_or(false)
+        && fs.mkdir_private(path.join(work, ".home")).unwrap_or(false)
+        && fs.mkdir_private(path.join(work, ".tmp")).unwrap_or(false)
+}
+
+fn exercise(boxed: Cage, outside: String) -> Bool effects { fs, env, proc } capabilities { fs, env, proc } {
+    let protected = path.join(outside, "protected");
+    let output = path.join(boxed.work, "allowed");
+    if !make_private(boxed.work) || !fs.write_text(protected, "keep").unwrap_or(false) { return false; };
+    // Both the native Liyana operation and a second executable must succeed
+    // on a private path and observe a refusal at the protected one.
+    let Ok(native) = confined(boxed, [boxed.tool, "canary", output, protected], 5000) else { return false; };
+    if native.status != 0i32 || fs.read_text(output).unwrap_or("") != "private" { return false; };
+    let script = "test -z \"$LIYANA_TEAM_CATALOG\" || exit 1\n/bin/cat \"$1\" >/dev/null 2>&1 && exit 2\n/bin/sh -c 'echo unsafe > \"$1\"' child \"$1\" 2>/dev/null && exit 3\n/bin/sh -c 'echo child > \"$1\"' child \"$2\"";
+    let Ok(child) = confined(boxed, ["/bin/sh", "-c", script, "probe", protected, output], 5000) else { return false; };
+    child.status == 0i32 && fs.read_text(output).unwrap_or("") == "child\n"
+        && fs.read_text(protected).unwrap_or("") == "keep"
+}
+
+pub fn verify_isolation(compiler: String, lib: String, parent: String) -> Bool effects { fs, env, proc } capabilities { fs, env, proc } {
+    let base = scratch_in(parent);
+    if base == "" { return false; };
+    let result = exercise(cage(path.join(base, "draft area"), compiler, lib), base);
+    discard_private(base) && result
+}
+
+pub fn canary() -> Int effects { env, fs } capabilities { env, fs } {
+    let output = env.arg_at(2).unwrap_or("");
+    let protected = env.arg_at(3).unwrap_or("");
+    if env.arg_count() != 4 || path.basename(output) != "allowed" || path.basename(protected) != "protected" { return 2; };
+    if fs.read_text(protected).is_ok() { return 3; };
+    let Ok(file) = fs.open_with(output, OpenOptions { access: ReadWrite, create: CreateNew, private: true }) else { return 4; };
+    let written = fs.file_write_str(file, "private").unwrap_or(false);
+    if !fs.file_close(file).unwrap_or(false) || !written { return 4; };
+    if let Ok(other) = fs.open_with(protected, OpenOptions { access: ReadWrite, create: ExistingOnly, private: false }) {
+        let _ = fs.file_close(other);
+        return 5;
+    };
+    0
+}

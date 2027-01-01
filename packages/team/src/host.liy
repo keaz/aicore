@@ -4,14 +4,25 @@ import std.string;
 
 // The C views are borrowed. Copy the resolved path before the next call.
 extern "C" fn team_realpath(path: String) -> String effects { fs };
+extern "C" fn team_scratch(path: String) -> String effects { fs };
 extern "C" fn team_kind(path: String) -> Int effects { fs };
 extern "C" fn team_volume(path: String) -> String effects { fs };
 extern "C" fn team_device(path: String) -> Int effects { fs };
 extern "C" fn team_probe_volume(path: String) -> Int effects { fs };
+extern "C" fn team_seal_fds() -> Int effects { proc };
+
+pub fn seal_descriptors() -> Bool effects { proc } capabilities { proc } {
+    unsafe { team_seal_fds() } == 1
+}
 
 pub fn canonical(path: String) -> String effects { fs } capabilities { fs } {
     let resolved = unsafe { team_realpath(path) };
     f"{resolved}"
+}
+
+pub fn scratch_in(parent: String) -> String effects { fs } capabilities { fs } {
+    let dir = unsafe { team_scratch(parent) };
+    f"{dir}"
 }
 
 // 0 absent, 1 directory, 2 regular file, 3 other including links, -1 error.

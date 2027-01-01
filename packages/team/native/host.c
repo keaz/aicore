@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -35,10 +36,30 @@ static View view(const char *s) {
     return (View){s, (int64_t)strlen(s), 0};
 }
 
+// Never pass a coordinator listener, registry or caller-owned handle to
+// the client. The proc API creates fresh streams for stdin, out and err.
+int64_t team_seal_fds(void) {
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_NOFILE, &limit) < 0 || limit.rlim_cur > 1048576) return 0;
+    for (int fd = 3; fd < (int)limit.rlim_cur; fd++) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags < 0 && errno == EBADF) continue;
+        if (flags < 0 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return 0;
+    }
+    return 1;
+}
+
 View team_realpath(PATH_ARG) {
     READ_PATH(path, view(""));
     static _Thread_local char resolved[PATH_MAX];
     return view(realpath(path, resolved) ? resolved : "");
+}
+
+View team_scratch(PATH_ARG) {
+    READ_PATH(path, view(""));
+    static _Thread_local char result[PATH_MAX];
+    int n = snprintf(result, sizeof(result), "%s/.team-XXXXXX", path);
+    return view(n > 0 && n < (int)sizeof(result) && mkdtemp(result) ? result : "");
 }
 
 int64_t team_kind(PATH_ARG) {
