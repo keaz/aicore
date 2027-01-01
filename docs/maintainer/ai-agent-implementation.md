@@ -73,7 +73,7 @@ The rules of the language are in [the reference](../reference/syntax.md). For se
 - Cross-target execution matrix runner: `src/execution_matrix.rs`
 - Performance budget runner: `src/perf_gate.rs`
 - CLI command surface: `src/main.rs`
-- The old name of the command: `src/bin/aic.rs` writes one line on standard error and starts the `liyana` in its own folder, on Unix with `exec`. It does not use the library. `CLI_NAME` and `CLI_FORMER_NAMES` in `src/cli_contract.rs` are the names in `liyana contract --json`. Tests: `tests/command_name_tests.rs`, and `support::old_name` in `tests/support/mod.rs`
+- The old name of the command: `src/bin/aic.rs` writes one line on standard error and starts the `liyana` in its own folder, on Unix with `exec`. When `aic` is a link, this is the folder of the file, not the one of the link. It does not use the library. `CLI_NAME` and `CLI_FORMER_NAMES` in `src/cli_contract.rs` are the names in `liyana contract --json`. Tests: `tests/command_name_tests.rs`, and `support::old_name` in `tests/support/mod.rs`
 - Compiler stack size: the front end and code generator recurse once per nested expression, and an unoptimized build needs about 64 KiB of stack per level of `Checker::check_expr_with_expected` (a 40-term `+` chain needs more than 2 MiB). Run the compiler through `driver::run_on_compiler_stack`, which uses a thread with `driver::COMPILER_THREAD_STACK_BYTES` (64 MiB). The CLI (`src/main.rs`) and the `run_frontend`/`emit_llvm_*` wrappers in `tests/execution_tests.rs` do this, so the execution tests need neither `RUST_MIN_STACK` nor `--test-threads=1`. New in-process test harnesses that compile large programs must do the same.
 - Source formatter (`liyana fmt`, LSP formatting): `src/formatter.rs`
 
