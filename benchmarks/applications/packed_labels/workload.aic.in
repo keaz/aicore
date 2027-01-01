@@ -1,0 +1,288 @@
+import std.bytes;
+import std.env;
+import std.io;
+import std.option;
+import std.result;
+import std.string;
+import std.time;
+import std.vec;
+
+// One end offset per label, relative to its page. The page boundaries
+// are by count, so even an empty label has an unambiguous address.
+struct Packed {
+    pages: Vec[Bytes],
+    ends: Vec[Int],
+    width: Int,
+}
+
+fn pack(n: Int, width: Int, make: Fn(Int) -> String) -> Packed requires n >= 0 && width > 0 {
+    let mut pages: Vec[Bytes] = [];
+    let mut ends: Vec[Int] = vec.reserve([], n);
+    let mut first = 0;
+    while first < n {
+        let count = if n - first < width {
+            n - first
+        } else {
+            width
+        };
+        let mut batch: Vec[String] = vec.reserve([], count);
+        let mut end = 0;
+        for j in 0..count {
+            let text = make(first + j);
+            end += string.byte_length(text);
+            ends = vec.push(ends, end);
+            batch = vec.push(batch, text);
+        };
+        pages = vec.push(pages, bytes.from_string(string.join(batch, "")));
+        first += count;
+    };
+    Packed {pages: pages, ends: ends, width: width}
+}
+
+fn at(values: Packed, i: Int) -> Option[String] {
+    if i < 0 || i >= values.ends.len || values.width <= 0 {
+        return None;
+    };
+    let Some(page) = vec.get(values.pages, i / values.width) else {
+        return None;
+    };
+    let start = if i % values.width == 0 {
+        0
+    } else {
+        values.ends[i - 1]
+    };
+    let Ok(part) = bytes.byte_slice(page, start, values.ends[i]) else {
+        return None;
+    };
+    let Ok(text) = bytes.to_string(part) else {
+        return None;
+    };
+    Some(text)
+}
+
+fn ordinary(n: Int, make: Fn(Int) -> String) -> Vec[String] {
+    let mut out: Vec[String] = vec.reserve([], n);
+    for i in 0..n {
+        out = vec.push(out, make(i));
+    };
+    out
+}
+
+fn equal(all: Vec[String], values: Packed) -> Bool {
+    if values.ends.len != all.len {
+        return false;
+    };
+    if at(values, -1).is_some() || at(values, all.len).is_some() {
+        return false;
+    };
+    for i in 0..all.len {
+        let Some(actual) = at(values, i) else {
+            return false;
+        };
+        if actual != all[i] || string.byte_length(actual) != string.byte_length(all[i]) {
+            return false;
+        };
+    };
+    true
+}
+
+fn edge_cases() -> Bool {
+    let labels = [
+        "",
+        "double",
+        "double",
+        "東京",
+        "a\0b",
+        "🦊",
+        "e\u{301}",
+        "",
+        string.repeat("a", 22),
+        string.repeat("b", 23),
+        string.repeat("c", 24),
+        string.repeat("d", 25),
+        string.repeat("λ", 32769),
+        "\0",
+        "",
+    ];
+    for width in [1, 2, 3, 8, 512] {
+        let values = pack(labels.len, width, |i: Int| -> String {
+            labels[i]
+        });
+        if !equal(labels, values) {
+            return false;
+        };
+    };
+    let empty = pack(0, 1, |i: Int| -> String {
+        f"{i}"
+    });
+    if !equal([], empty) {
+        return false;
+    };
+    // Out-of-range ends, reversed ends, and a split UTF-8 character.
+    let pages = [bytes.from_string("λ")];
+    let bad = Packed {pages: pages, ends: [1, 3, 2], width: 3};
+    if at(bad, 0).is_some() || at(bad, 1).is_some() || at(bad, 2).is_some() {
+        return false;
+    };
+    let many = ordinary(4099, |i: Int| -> String {
+        labels[i % labels.len]
+    });
+    equal(many, pack(many.len, 7, |i: Int| -> String {
+        many[i]
+    }))
+}
+
+// Source locations from the repository, with varied directory depths.
+fn paths() -> Vec[String] {
+    [
+        "README.md",
+        "std/regex.aic",
+        "src/resolver.rs",
+        "std/io.aic",
+        "examples/io/replace_file_safely.aic",
+        "examples/core/core_traits.aic",
+        "docs/std-api/option-result.md",
+        "tests/repo_hygiene_tests.rs",
+        "benchmarks/comparison/reductions/reductions.py",
+        "src/cost/report/drains.rs",
+        "scripts/ci/speed_gate.py",
+        "src/ownership/changes/repair.rs",
+        "src/contracts/linear/witness.rs",
+        "docs/maintainer/implementation/backend.md",
+        "src/codegen/generator_fs_dir.rs",
+        "tests/evaluator_comparison_tests.rs",
+    ]
+}
+
+fn packed_bytes(values: Packed) -> Int {
+    let mut total = 0;
+    for i in 0..values.ends.len {
+        let start = if i % values.width == 0 {
+            0
+        } else {
+            values.ends[i - 1]
+        };
+        total += values.ends[i] - start;
+    };
+    let mut payload = 0;
+    for page in values.pages {
+        payload += bytes.byte_len(page);
+    };
+    if total == payload {
+        total
+    } else {
+        -1
+    }
+}
+
+fn ordinary_bytes(values: Vec[String]) -> Int {
+    let mut total = 0;
+    for i in 0..values.len {
+        total += string.byte_length(values[i]);
+    };
+    total
+}
+
+fn retrieve(n: Int, random: Bool, read: Fn(Int) -> Option[String]) -> Int {
+    let mut total = 0;
+    let mut state = 31;
+    for i in 0..n {
+        let index = if random {
+            state = state * 48271 % 2147483647;
+            state % n
+        } else {
+            i
+        };
+        let Some(text) = read(index) else {
+            return -1;
+        };
+        total += string.byte_length(text);
+    };
+    total
+}
+
+fn run(n: Int, make: Fn(Int) -> String, mode: String, action: String) -> Int
+    effects { io, time }
+    capabilities { io, time }
+{
+    if action == "verify" || action == "inventory" {
+        let all = ordinary(n, make);
+        let values = pack(n, 512, make);
+        if !edge_cases() || !equal(all, values) || ordinary_bytes(all) != packed_bytes(values) {
+            return 1;
+        };
+        println_int(ordinary_bytes(all));
+        if action == "inventory" {
+            println_int(all.len);
+            println_int(vec.vec_cap(all));
+            println_int(values.pages.len);
+            println_int(vec.vec_cap(values.pages));
+            println_int(values.ends.len);
+            println_int(vec.vec_cap(values.ends));
+        };
+        return 0;
+    };
+    let begin = time.monotonic_ms();
+    if mode == "packed" {
+        let values = pack(n, 512, make);
+        let built = time.monotonic_ms();
+        let sum = if action == "store" {
+            packed_bytes(values)
+        } else {
+            retrieve(n, action == "random", |i: Int| -> Option[String] {
+                at(values, i)
+            })
+        };
+        let end = time.monotonic_ms();
+        println_int(sum);
+        println_int(built - begin);
+        println_int(end - built);
+    } else {
+        let all = ordinary(n, make);
+        let built = time.monotonic_ms();
+        let sum = if action == "store" {
+            ordinary_bytes(all)
+        } else {
+            retrieve(n, action == "random", |i: Int| -> Option[String] {
+                vec.get(all, i)
+            })
+        };
+        let end = time.monotonic_ms();
+        println_int(sum);
+        println_int(built - begin);
+        println_int(end - built);
+    };
+    0
+}
+
+fn main() -> Int effects { env, io, time } capabilities { env, io, time } {
+    let mode = env.arg_at(1).unwrap_or("ordinary");
+    let kind = env.arg_at(2).unwrap_or("short");
+    let action = env.arg_at(3).unwrap_or("store");
+    let n = string.parse_int(env.arg_at(4).unwrap_or("500000")).unwrap_or(-1);
+    if n < 0 || (mode != "ordinary" && mode != "packed") {
+        return 2;
+    };
+    if action != "verify"
+        && action != "inventory"
+        && action != "store"
+        && action != "scan"
+        && action != "random"
+    {
+        return 2;
+    };
+    if kind == "short" {
+        run(n, |i: Int| -> String {
+            f"item-{i}"
+        }, mode, action)
+    } else if kind == "mixed" {
+        let files = paths();
+        run(n, |i: Int| -> String {
+            let name = files[i % files.len];
+            let line = 1 + i / files.len % 40;
+            f"{name}:{line}"
+        }, mode, action)
+    } else {
+        2
+    }
+}

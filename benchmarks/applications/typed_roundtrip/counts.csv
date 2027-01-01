@@ -1,0 +1,21 @@
+case,side,program,arguments,allocations,bytes_allocated,reallocations,bytes_reallocated,copies,bytes_copied,detaches,uniqueness_checks
+encode-parse,a,typed_roundtrip,encode,3103,9827561,6,32256,1022901,8300596,0,605
+encode-parse,b,typed_roundtrip,parse,712,3883664,6,32256,3910,3862462,0,605
+decode-marker,a,typed_roundtrip,decode control,300714,6945655,1806,9709056,243612,847951,0,182105
+decode-marker,b,typed_roundtrip,decode marker,300714,6945654,1806,9709056,243612,847950,0,182105
+roundtrip-20-marker,a,typed_roundtrip,roundtrip control 20 3000,324046,23341880,9003,10755584,1281024,13668052,0,186062
+roundtrip-20-marker,b,typed_roundtrip,roundtrip marker 20 3000,324046,23341879,9003,10755584,1281024,13668051,0,186062
+roundtrip-200-marker,a,original-json,,303702,20545954,1806,9709056,1263200,12941890,0,182105
+roundtrip-200-marker,b,typed_roundtrip,roundtrip marker 200 300,303706,20545979,1806,9709056,1263204,12941911,0,182105
+roundtrip-2000-marker,a,typed_roundtrip,roundtrip control 2000 30,304456,26717740,279,8110592,1262424,16221132,0,186248
+roundtrip-2000-marker,b,typed_roundtrip,roundtrip marker 2000 30,304456,26717739,279,8110592,1262424,16221131,0,186248
+decode-reuse,a,typed_roundtrip,decode control,300714,6945655,1806,9709056,243612,847951,0,182105
+decode-reuse,b,typed_roundtrip,decode reuse,360715,10757637,1806,4870656,303612,4621949,0,182604
+roundtrip-20-reuse,a,typed_roundtrip,roundtrip control 20 3000,324046,23341880,9003,10755584,1281024,13668052,0,186062
+roundtrip-20-reuse,b,typed_roundtrip,roundtrip reuse 20 3000,384047,26679926,9003,5379584,1341024,17328050,0,189081
+roundtrip-200-reuse,a,original-json,,303702,20545954,1806,9709056,1263200,12941890,0,182105
+roundtrip-200-reuse,b,typed_roundtrip,roundtrip reuse 200 300,363707,24357962,1806,4870656,1323204,16715910,0,182604
+roundtrip-2000-reuse,a,typed_roundtrip,roundtrip control 2000 30,304456,26717740,279,8110592,1262424,16221132,0,186248
+roundtrip-2000-reuse,b,typed_roundtrip,roundtrip reuse 2000 30,364457,30798370,279,4186112,1322424,20114530,0,188277
+harness,a,original-json,,303702,20545954,1806,9709056,1263200,12941890,0,182105
+harness,b,typed_roundtrip,roundtrip control,303704,20545972,1806,9709056,1263202,12941906,0,182105

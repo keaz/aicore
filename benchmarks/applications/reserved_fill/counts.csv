@@ -1,0 +1,45 @@
+case,side,program,arguments,allocations,bytes_allocated,reallocations,bytes_reallocated,copies,bytes_copied,detaches,uniqueness_checks
+preone-block,a,preone,,2,33554440,0,0,0,0,0,4000001
+preone-block,b,preone-block,,3,33558536,0,0,7812,31997952,0,24205
+preone-eight,a,preone,,2,33554440,0,0,0,0,0,4000001
+preone-eight,b,preone-eight,,2,33554440,0,0,0,0,0,4000001
+pretwo-block,a,pretwo,,3,67108872,0,0,1,32000000,1,4000002
+pretwo-block,b,pretwo-block,,4,67112968,0,0,7813,63997952,1,24206
+pretwo-eight,a,pretwo,,3,67108872,0,0,1,32000000,1,4000002
+pretwo-eight,b,pretwo-eight,,3,67108872,0,0,1,32000000,1,4000002
+one-block,a,one,,2,40,20,67108800,0,0,0,4000020
+one-block,b,one-block,,3,8200,13,67100672,7812,31997952,0,24217
+one-eight,a,one,,2,40,20,67108800,0,0,0,4000020
+one-eight,b,one-eight,,2,40,20,67108800,0,0,0,4000020
+two-block,a,two,,3,33554472,20,67108800,1,32000000,1,4000021
+two-block,b,two-block,,4,33562632,13,67100672,7813,63997952,1,24218
+two-eight,a,two,,3,33554472,20,67108800,1,32000000,1,4000021
+two-eight,b,two-eight,,3,33554472,20,67108800,1,32000000,1,4000021
+fill-block,a,reserved_fill,push preone 4000000 sequence fill,7,33554474,0,0,5,29,0,4000000
+fill-block,b,reserved_fill,block preone 4000000 sequence fill,8,33558571,0,0,7817,31997982,0,24204
+phases-preone-block,a,reserved_fill,push preone 4000000 sequence phases,22,536870956,0,0,5,31,0,64000016
+phases-preone-block,b,reserved_fill,block preone 4000000 sequence phases,38,536936493,0,0,124997,511967264,0,387280
+phases-pretwo-block,a,reserved_fill,push pretwo 4000000 sequence phases,38,1073741868,0,0,21,512000031,16,64000032
+phases-pretwo-block,b,reserved_fill,block pretwo 4000000 sequence phases,54,1073807405,0,0,125013,1023967264,16,387296
+scattered-65535-block,a,reserved_fill,push preone 65535 scattered edit,7,524329,0,0,5,28,0,65536
+scattered-65535-block,b,reserved_fill,block preone 65535 scattered edit,8,528426,0,0,132,520221,0,1405
+scattered-65536-block,a,reserved_fill,push preone 65536 scattered edit,7,524329,0,0,5,28,0,65537
+scattered-65536-block,b,reserved_fill,block preone 65536 scattered edit,8,528426,0,0,133,524317,0,897
+scattered-65537-block,a,reserved_fill,push preone 65537 scattered edit,7,1048617,0,0,5,28,0,65538
+scattered-65537-block,b,reserved_fill,block preone 65537 scattered edit,8,1052714,0,0,133,524317,0,898
+scattered-4000000-block,a,reserved_fill,push preone 4000000 scattered edit,7,33554475,0,0,5,30,0,4000001
+scattered-4000000-block,b,reserved_fill,block preone 4000000 scattered edit,8,33558572,0,0,7817,31997983,0,24205
+fill-eight,a,reserved_fill,push preone 4000000 sequence fill,7,33554474,0,0,5,29,0,4000000
+fill-eight,b,reserved_fill,eight preone 4000000 sequence fill,7,33554475,0,0,5,30,0,4000000
+phases-preone-eight,a,reserved_fill,push preone 4000000 sequence phases,22,536870956,0,0,5,31,0,64000016
+phases-preone-eight,b,reserved_fill,eight preone 4000000 sequence phases,22,536870957,0,0,5,32,0,64000016
+phases-pretwo-eight,a,reserved_fill,push pretwo 4000000 sequence phases,38,1073741868,0,0,21,512000031,16,64000032
+phases-pretwo-eight,b,reserved_fill,eight pretwo 4000000 sequence phases,38,1073741869,0,0,21,512000032,16,64000032
+scattered-65535-eight,a,reserved_fill,push preone 65535 scattered edit,7,524329,0,0,5,28,0,65536
+scattered-65535-eight,b,reserved_fill,eight preone 65535 scattered edit,7,524330,0,0,5,29,0,65536
+scattered-65536-eight,a,reserved_fill,push preone 65536 scattered edit,7,524329,0,0,5,28,0,65537
+scattered-65536-eight,b,reserved_fill,eight preone 65536 scattered edit,7,524330,0,0,5,29,0,65537
+scattered-65537-eight,a,reserved_fill,push preone 65537 scattered edit,7,1048617,0,0,5,28,0,65538
+scattered-65537-eight,b,reserved_fill,eight preone 65537 scattered edit,7,1048618,0,0,5,29,0,65538
+scattered-4000000-eight,a,reserved_fill,push preone 4000000 scattered edit,7,33554475,0,0,5,30,0,4000001
+scattered-4000000-eight,b,reserved_fill,eight preone 4000000 scattered edit,7,33554476,0,0,5,31,0,4000001

@@ -1,0 +1,51 @@
+{
+  "aic_sha256": "d3a0f0d592f0272b4422aed37feb652ed7728f94c5e50844c69649d4edb7e181",
+  "base": "704b16d29fc75e7ec66efd9ce94ddd3b1cdb4bf7",
+  "count_flags": [
+    "-O",
+    "2",
+    "--count-memory"
+  ],
+  "flags": [
+    "--release"
+  ],
+  "harness_sha256": "9244248b873f58cbb6b437d98e191b15667e6a0ac2dc5931fd97295153e16e75",
+  "host": "Darwin",
+  "load_after": [
+    11.7451171875,
+    10.85888671875,
+    13.16796875
+  ],
+  "load_before": [
+    12.60009765625,
+    10.990234375,
+    13.2412109375
+  ],
+  "machine": "arm64",
+  "pairs": 24,
+  "python": "3.15.3",
+  "release": "27.3.0",
+  "sources": {
+    "packed_labels": "597f9950c1160b9b1efd59a48d15c8e85b4ea6f800c6bd442a9834d6fee5715d"
+  },
+  "storage": {
+    "mixed": {
+      "end_capacity": 524288,
+      "ends": 500000,
+      "page_capacity": 1024,
+      "pages": 977,
+      "payload": 14856142,
+      "string_capacity": 524288,
+      "strings": 500000
+    },
+    "short": {
+      "end_capacity": 524288,
+      "ends": 500000,
+      "page_capacity": 1024,
+      "pages": 977,
+      "payload": 5388890,
+      "string_capacity": 524288,
+      "strings": 500000
+    }
+  }
+}
