@@ -90,7 +90,6 @@ pub fn project_dir(root: &Path) -> &Path {
 /// transactions. Removing it would allow another process to lock a different
 /// inode. Closing the descriptor (including on process exit) releases the lock.
 pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
-    use std::time::{Duration, Instant};
     let folder = root.join(".aic-sessions");
     fs::create_dir_all(&folder)?;
     let file = fs::OpenOptions::new()
@@ -99,9 +98,28 @@ pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
         .create(true)
         .truncate(false)
         .open(folder.join(".writer.lock"))?;
+    lock_session_file(file, false)
+}
+
+/// Preview must not create even an empty registry. Once there is a writer
+/// lock file, hold a shared lock throughout a consistent read.
+pub(crate) fn session_reader(root: &Path) -> anyhow::Result<Option<fs::File>> {
+    match fs::File::open(root.join(".aic-sessions").join(".writer.lock")) {
+        Ok(file) => lock_session_file(file, true).map(Some),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn lock_session_file(file: fs::File, shared: bool) -> anyhow::Result<fs::File> {
+    use std::time::{Duration, Instant};
     let start = Instant::now();
     loop {
-        match file.try_lock() {
+        match if shared {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        } {
             Ok(()) => return Ok(file),
             Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(30) => {
                 std::thread::sleep(Duration::from_millis(5))

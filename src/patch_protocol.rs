@@ -590,6 +590,20 @@ impl PatchedProject {
         }
     }
 
+    /// All module and package inputs read while checking this overlay.
+    pub(crate) fn checked_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.checked.iter().map(PathBuf::from)
+    }
+
+    /// Compare the final overlay with the original disk view, including absences.
+    pub(crate) fn changes(&self) -> impl Iterator<Item = (&Path, Option<&str>, &str)> {
+        self.files.iter().filter_map(|(path, file)| {
+            let original = file.original.as_deref();
+            let current = file.current.as_str();
+            (original != Some(current)).then_some((path.as_path(), original, current))
+        })
+    }
+
     /// The texts of the files that a document changed.
     pub fn sources(&self) -> Sources {
         let files = self.files.iter();

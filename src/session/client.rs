@@ -30,6 +30,12 @@ pub enum SessionAction {
         #[arg(long)]
         strict: bool,
     },
+    /// Review the combined overlay and obtain a receipt for a valid plan.
+    Plan {
+        plan: PathBuf,
+        #[arg(long)]
+        offline: bool,
+    },
     Merge {
         plan: PathBuf,
         #[arg(long)]
@@ -100,7 +106,11 @@ impl SessionReply {
         })
     }
 
-    fn with_operations(mut self, operations: &[SessionOperationSummary], extended: bool) -> Self {
+    pub(super) fn with_operations(
+        mut self,
+        operations: &[SessionOperationSummary],
+        extended: bool,
+    ) -> Self {
         if extended {
             for (i, operation) in operations.iter().enumerate() {
                 self.json["operations"][i]["fingerprint"] = json!(operation.fingerprint);
@@ -110,7 +120,11 @@ impl SessionReply {
         self
     }
 
-    fn with_conflicts(mut self, conflicts: &[SessionConflictEntry], extended: bool) -> Self {
+    pub(super) fn with_conflicts(
+        mut self,
+        conflicts: &[SessionConflictEntry],
+        extended: bool,
+    ) -> Self {
         for (i, conflict) in conflicts.iter().enumerate() {
             let cause = conflict.problem();
             if extended {
@@ -149,7 +163,7 @@ impl SessionReply {
         Ok(reply)
     }
 
-    fn with_index(mut self, index: &IndexStatus, extended: bool) -> Self {
+    pub(super) fn with_index(mut self, index: &IndexStatus, extended: bool) -> Self {
         if extended {
             self.json["index"] = json!(index);
         }
@@ -309,6 +323,7 @@ impl SessionAction {
     fn needs_extended(&self) -> bool {
         match self {
             Self::Close { .. }
+            | Self::Plan { .. }
             | Self::Lock {
                 command:
                     LockAction::AcquireMany { .. }
@@ -479,6 +494,7 @@ fn run(
             strict,
         } => {
             let root = session_root(project)?;
+            let _reader = crate::project_root::session_reader(&root)?;
             let index = SessionIndex::read(&root, strict)?;
             let analysis = analyze_plan(&root, &plan, !overlap_only, now_ms, &index.symbols)?;
             let r = conflict_report(&plan, overlap_only, analysis);
@@ -487,12 +503,14 @@ fn run(
                 .with_conflicts(&r.conflicts, extended)
                 .with_index(&index.status, extended))
         }
+        Plan { plan, offline } => preview::command(project, &plan, offline, now_ms),
         Merge {
             plan,
             offline,
             strict,
         } => {
             let root = session_root(project)?;
+            let _reader = crate::project_root::session_reader(&root)?;
             let index = SessionIndex::read(&root, strict)?;
             let analysis = analyze_plan(&root, &plan, true, now_ms, &index.symbols)?;
             let r = merge_report(&root, &plan, offline, analysis)?;

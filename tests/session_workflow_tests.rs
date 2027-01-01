@@ -1420,3 +1420,188 @@ fn a_diamond_uses_first_delivery_order_for_newly_ready_branches() {
         "plan_version"
     );
 }
+
+const ADDED: &str = "src/demo/extra.aic";
+
+fn combined_fixture() -> TempDir {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("app");
+    copy_fixture(&root);
+    let other = dir.path().join("util/src");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(
+        dir.path().join("util/aic.toml"),
+        "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+    )
+    .unwrap();
+    fs::write(
+        other.join("main.aic"),
+        "module util.main;\npub fn twice(v: Int) -> Int { v + v }\n",
+    )
+    .unwrap();
+    let manifest = fs::read_to_string(root.join(MANIFEST)).unwrap()
+        + "\n[dependencies]\nutil = { path = \"../util\" }\n";
+    fs::write(root.join(MANIFEST), manifest).unwrap();
+    let author = create(&root);
+    let caller = create(&root);
+    acquire(&root, &caller, "handle_result", 10, 1000);
+    let mut plan = read_json(&root.join(PLAN));
+    plan["protocol_version"] = json!("1.2");
+    plan["operations"][0]["session_id"] = json!(author);
+    plan["operations"][1]["session_id"] = json!(caller);
+    plan["operations"][1]["depends_on"] = json!(["op-valid-add"]);
+    plan["operations"].as_array_mut().unwrap().reverse();
+    let extra = json!({"operations":[{
+        "kind":"create_file","target_file":ADDED,
+        "content":"module demo.extra;\nimport util.main;\nfn adjusted(n: Int) -> Int {\n    twice(n)\n}\n"
+    }]});
+    write_json(&root.join("extra.json"), &extra);
+    plan["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(operation(&author, "add-file", "extra.json"));
+    write_json(&root.join(PLAN), &plan);
+    dir
+}
+
+fn review(root: &Path, now: u64, code: i32) -> Value {
+    modern(root, &["plan", PLAN, "--now-ms", &now.to_string()], code)
+}
+
+#[test]
+fn combined_receipts_bind_checked_dependencies_absences_edits_and_lease_generations() {
+    let dir = combined_fixture();
+    let root = &dir.path().join("app");
+    let mut daemon = Daemon::start(root);
+    let context = cli(
+        root,
+        &[
+            "context",
+            "--project",
+            ".",
+            "--for",
+            "function",
+            "handle_result",
+            "--protocol",
+            "1.1",
+        ],
+        0,
+    );
+    let mut plan = read_json(&root.join(PLAN));
+    assert!(context["revision"].is_string(), "{context}");
+    let absolute = cli(
+        root,
+        &[
+            "context",
+            "--project",
+            root.to_str().unwrap(),
+            "--for",
+            "function",
+            "handle_result",
+            "--protocol",
+            "1.1",
+        ],
+        0,
+    );
+    assert_eq!(absolute["revision"], context["revision"]);
+    plan["context_revision"] = context["revision"].clone();
+    write_json(&root.join(PLAN), &plan);
+    let state = fs::read(root.join(STATE)).unwrap();
+    let source = fs::read(root.join(ENTRY)).unwrap();
+    let checked = review(root, 200, 0);
+    assert_eq!(checked, review(root, 201, 0));
+    assert_eq!(
+        checked,
+        daemon.rpc("session.plan", json!({"plan":PLAN,"now_ms":200}))
+    );
+    assert_eq!(checked["valid"], true);
+    assert_eq!(checked["context_revision"], context["revision"]);
+    assert_eq!(checked["merged_files"], json!([ADDED, ENTRY]));
+    assert_eq!(checked["operations"][0]["operation_id"], "op-valid-add");
+    assert_eq!(checked["edits"][0]["file"], ENTRY);
+    assert!(checked["edits"][0]["after"]
+        .as_str()
+        .unwrap()
+        .contains("abs_error"));
+    assert_eq!(
+        checked["edits"][1]["key"]["operation_id"],
+        "op-valid-modify"
+    );
+    assert_eq!(checked["edits"][1]["file"], ENTRY);
+    let receipt = &checked["receipt"];
+    assert_eq!(receipt["inputs"].get(ADDED), Some(&Value::Null));
+    assert!(receipt["outputs"][ADDED].is_string());
+    assert!(receipt["outputs"][ENTRY].is_string());
+    assert_eq!(receipt["leases"].as_array().unwrap().len(), 1);
+    let util = dir.path().join("util/src/main.aic");
+    let canonical = fs::canonicalize(&util).unwrap();
+    assert!(
+        receipt["inputs"][canonical.to_str().unwrap()].is_string(),
+        "{receipt}"
+    );
+    let changed =
+        fs::read_to_string(&util).unwrap() + "\n// change only a dependency of the candidate\n";
+    fs::write(&util, changed).unwrap();
+    let next = review(root, 202, 0);
+    assert_ne!(next["revision"], checked["revision"]);
+    assert_eq!(next["context_revision"], checked["context_revision"]);
+    assert_eq!(next["edits"], checked["edits"]);
+    assert_eq!(fs::read(root.join(ENTRY)).unwrap(), source);
+    assert!(!root.join(ADDED).exists());
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+    let other = combined_fixture();
+    let second = &other.path().join("app");
+    write_json(&second.join(PLAN), &plan);
+    let stale = review(second, 202, 1);
+    assert_eq!(stale["conflicts"][0]["cause"]["kind"], "stale_context");
+    assert!(stale.get("receipt").is_none());
+    let grant = &receipt["leases"][0];
+    let mut renewal = by_handle(grant["session_id"].as_str().unwrap(), grant, 203);
+    renewal["lease_ms"] = json!(5000);
+    assert_eq!(daemon.rpc("session.lock.renew", renewal)["ok"], true);
+    let renewed = review(root, 204, 0);
+    assert_ne!(next["revision"], renewed["revision"]);
+    assert_ne!(next["receipt"]["leases"], renewed["receipt"]["leases"]);
+}
+
+#[test]
+fn rejected_previews_have_no_receipt_and_never_publish_partial_work() {
+    let dir = combined_fixture();
+    let root = &dir.path().join("app");
+    let original = fs::read(root.join(ENTRY)).unwrap();
+    let plan = read_json(&root.join(PLAN));
+    let rejected = |now: u64, kind: &str| {
+        let result = review(root, now, 1);
+        assert_eq!(result["valid"], false, "{result}");
+        assert!(result.get("receipt").is_none());
+        assert!(
+            result["conflicts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["cause"]["kind"] == kind),
+            "{result}"
+        );
+        assert_eq!(fs::read(root.join(ENTRY)).unwrap(), original);
+        assert!(!root.join(ADDED).exists());
+    };
+    rejected(1010, "lock_expired");
+    let bad = root.join("src/bad.aic");
+    fs::write(&bad, "fn unfinished(").unwrap();
+    rejected(200, "symbol_index_partial");
+    fs::remove_file(bad).unwrap();
+    let mut cycle = plan.clone();
+    cycle["operations"][1]["depends_on"] = json!(["op-valid-modify"]);
+    write_json(&root.join(PLAN), &cycle);
+    rejected(200, "dependency_cycle");
+    write_json(&root.join(PLAN), &plan);
+    write_json(
+        &root.join("patches/valid_modify.json"),
+        &body_edit("handle_result", "unknown_function(x)"),
+    );
+    rejected(200, "patch_conflict");
+    let escaped = json!({"operations":[{"kind":"create_file","target_file":"../util/src/extra.aic","content":"fn f() -> Int { 1 }"}]});
+    write_json(&root.join("extra.json"), &escaped);
+    rejected(200, "outside_project");
+    assert!(!dir.path().join("util/src/extra.aic").exists());
+}

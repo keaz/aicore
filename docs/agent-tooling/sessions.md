@@ -135,3 +135,40 @@ Use an explicit direct or transitive dependency for successive edits to the
 same symbol by one session. Different sessions cannot edit the same symbol.
 An edge gives no ownership and each document still has to pass its individual
 checks before the combined frontend check.
+
+## Review a combined plan
+
+After creating the example sessions and leasing `handle_result` to the caller,
+write their IDs into the [dependency example](../../examples/e7/session_protocol/plans/dependencies.json),
+including its qualified reference. Work in a disposable copy.
+
+```bash
+aic context --project . --for function handle_result --protocol 1.1 --json
+aic session plan plans/dependencies.json --json > review.json
+jq -e '.valid and (.receipt != null)' review.json
+jq '.edits, .receipt.inputs, .receipt.outputs' review.json
+jq -e '.receipt' review.json > receipt.json
+```
+
+RPC `session.plan` takes `project`, `plan` and optional `offline`. The plan may
+include the `context_revision` from the first command's `revision`. Use a
+package-root context on the original program. A context for another checkout
+or older sources must be refreshed before proceeding.
+
+The review reports the ordered edits, their operation keys and the resulting
+file set. Byte ranges refer to the intermediate text at each edit. Inspect
+`valid`, `conflicts` and `diagnostics` before saving a receipt. An incomplete
+index, a bad graph, stale context, missing ownership or failed validation
+prevents approval. Neither preview nor merge publishes source.
+
+The plan `revision` is a SHA-256 fingerprint of the typed combined receipt.
+The receipt covers the canonical root, compiler version and executable digest,
+protocol, offline flag, ordered operations and prerequisites, participating
+lease handles, generations and expiries, review edits and final output digests.
+It also covers the original context plus project source discovery, manifest,
+lockfile, applicable workspace metadata, intermediate and final module reads,
+and the dependency manifests the patch checker reports. A null input digest
+requires absence, including every new file. External inputs use canonical
+paths. Reviews are checkout-specific. Do not publish receipts containing
+private paths. The receipt does not snapshot environment variables, future
+resolution of external services, or arbitrary files outside compiler reads.

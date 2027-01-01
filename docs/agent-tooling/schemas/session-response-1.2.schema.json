@@ -10,7 +10,7 @@
     "phase": {"const": "session"},
     "command": {
       "type": "string",
-      "enum": ["create", "list", "lock", "conflicts", "merge", "error", "close", "acquire_many"]
+      "enum": ["create", "list", "lock", "conflicts", "merge", "error", "close", "acquire_many", "plan"]
     },
     "action": {"type": "string", "enum": ["acquire", "release", "renew"]},
     "session": {"$ref": "#/$defs/session_summary"},
@@ -37,7 +37,10 @@
     "already_closed": {"type": "boolean"},
     "released": {"type": "integer", "minimum": 0},
     "blockers": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
-    "revision": {"type": "string"}
+    "revision": {"type": "string"},
+    "receipt": {"$ref": "#/$defs/receipt"},
+    "edits": {"type": "array", "items": {"$ref": "#/$defs/reviewed_edit"}},
+    "context_revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -62,6 +65,32 @@
     {
       "properties": {"command": {"const": "acquire_many"}},
       "required": ["ok", "session_id", "index", "locks", "revision", "blockers"]
+    },
+    {
+      "properties": {"command": {"const": "plan"}},
+      "required": [
+        "plan",
+        "ok",
+        "valid",
+        "revision",
+        "context_revision",
+        "edits",
+        "operations",
+        "conflicts",
+        "merged_files",
+        "diagnostics",
+        "index"
+      ],
+      "oneOf": [
+        {
+          "properties": {"valid": {"const": true}, "ok": {"const": true}},
+          "required": ["receipt"]
+        },
+        {
+          "properties": {"valid": {"const": false}, "ok": {"const": false}},
+          "not": {"required": ["receipt"]}
+        }
+      ]
     }
   ],
   "$defs": {
@@ -171,6 +200,77 @@
       "additionalProperties": false,
       "required": ["session_id", "operation_id"],
       "properties": {"session_id": {"type": "string"}, "operation_id": {"type": "string"}}
+    },
+    "reviewed_edit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "file", "start", "end", "before", "after", "message", "operation_index"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "file": {"type": "string"},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 0},
+        "before": {"type": "string"},
+        "after": {"type": "string"},
+        "message": {"type": "string"},
+        "operation_index": {"type": "integer", "minimum": 0}
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "selector", "handle", "generation", "expires_ms"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "selector": {"type": "string"},
+        "handle": {"type": "string"},
+        "generation": {"type": "integer", "minimum": 0},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "bound_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "fingerprint", "depends_on"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol_version",
+        "compiler",
+        "project_root",
+        "offline",
+        "context_revision",
+        "operations",
+        "leases",
+        "inputs",
+        "outputs",
+        "edits"
+      ],
+      "properties": {
+        "protocol_version": {"const": "1.2"},
+        "compiler": {"type": "string"},
+        "project_root": {"type": "string"},
+        "offline": {"type": "boolean"},
+        "context_revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "operations": {"type": "array", "items": {"$ref": "#/$defs/bound_operation"}},
+        "leases": {"type": "array", "items": {"$ref": "#/$defs/grant"}},
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {"oneOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}]}
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "edits": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
     }
   }
 }

@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 #[serde(deny_unknown_fields)]
 struct Document {
     protocol_version: Option<String>,
+    context_revision: Option<String>,
     operations: Vec<Delivery>,
 }
 
@@ -133,6 +134,7 @@ pub(super) fn normalize(root: &Path, path: &Path) -> anyhow::Result<PlanAnalysis
     let extended = plan.protocol_version.as_deref() == Some(client::EXTENDED);
     if !extended
         && (plan.protocol_version.as_deref().is_some_and(|v| v != "1.0")
+            || plan.context_revision.is_some()
             || plan
                 .operations
                 .iter()
@@ -140,7 +142,7 @@ pub(super) fn normalize(root: &Path, path: &Path) -> anyhow::Result<PlanAnalysis
     {
         return Err(Problem::new(
             "plan_version",
-            "dependencies require plan protocol_version 1.2",
+            "dependencies and context revisions require plan protocol_version 1.2",
             "fix_plan",
             json!({"version":plan.protocol_version}),
         )
@@ -194,7 +196,7 @@ pub(super) fn normalize(root: &Path, path: &Path) -> anyhow::Result<PlanAnalysis
                 continue;
             }
         };
-        let digest = fingerprint(&(&document, &dependencies))?;
+        let digest = fingerprint(&(&document, &dependencies, &plan.context_revision))?;
         if let Some(previous) = first.get(&key) {
             let original = &operations[*previous];
             if original.fingerprint != digest {
@@ -241,6 +243,7 @@ pub(super) fn normalize(root: &Path, path: &Path) -> anyhow::Result<PlanAnalysis
         }
     }
     Ok(PlanAnalysis {
+        context_revision: plan.context_revision,
         operations,
         conflicts,
     })

@@ -243,6 +243,7 @@ pub fn run_stdio() -> anyhow::Result<()> {
             | "session.lock.acquire_many"
             | "session.close"
             | "session.conflicts"
+            | "session.plan"
             | "session.merge" => {
                 state.stats.session_requests += 1;
                 handle_session(method, &params)
@@ -739,6 +740,10 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
             plan: request_path(params, "plan")?,
             overlap_only: flag("overlap_only")?,
             strict: flag("strict")?,
+        },
+        "session.plan" => SessionAction::Plan {
+            plan: request_path(params, "plan")?,
+            offline: flag("offline")?,
         },
         "session.merge" => SessionAction::Merge {
             plan: request_path(params, "plan")?,

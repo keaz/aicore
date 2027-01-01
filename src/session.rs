@@ -1,6 +1,7 @@
 mod client;
 mod leases;
 mod plan;
+mod preview;
 pub use client::{execute, json_failure, LockAction, SessionAction, SessionReply};
 use client::{IndexStatus, Problem, SessionIndex};
 use serde_json::json;
@@ -355,6 +356,7 @@ pub fn list_sessions(
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionListResponse> {
     let project_root = session_root(project_root)?;
+    let _reader = crate::project_root::session_reader(&project_root)?;
     let mut state = load_state(&project_root)?;
     if !state.locks.is_empty() {
         let locations = session_symbols(&project_root)?
@@ -662,6 +664,7 @@ pub fn check_plan(
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionConflictResponse> {
     let project_root = session_root(project_root)?;
+    let _reader = crate::project_root::session_reader(&project_root)?;
     let symbols = session_symbols(&project_root)?;
     let plan = analyze_plan(&project_root, plan_path, !overlap_only, now_ms, &symbols)?;
     Ok(conflict_report(plan_path, overlap_only, plan))
@@ -696,6 +699,7 @@ pub fn validate_merge(
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionMergeResponse> {
     let project_root = session_root(project_root)?;
+    let _reader = crate::project_root::session_reader(&project_root)?;
     let symbols = session_symbols(&project_root)?;
     let plan = analyze_plan(&project_root, plan_path, true, now_ms, &symbols)?;
     merge_report(&project_root, plan_path, offline, plan)
@@ -707,86 +711,96 @@ fn merge_report(
     offline: bool,
     plan: PlanAnalysis,
 ) -> anyhow::Result<SessionMergeResponse> {
-    let operations = summarize_operations(&plan.operations);
-    let mut conflicts = plan.conflicts;
-    if !conflicts.is_empty() {
-        return Ok(SessionMergeResponse {
+    Ok(validate_overlay(project_root, plan_path, offline, &plan)?.report)
+}
+
+#[derive(Debug, Serialize)]
+struct ReviewedEdit {
+    key: plan::OperationKey,
+    #[serde(flatten)]
+    edit: patch_protocol::PatchPreview,
+}
+
+struct Overlay {
+    report: SessionMergeResponse,
+    project: PatchedProject,
+    edits: Vec<ReviewedEdit>,
+    checked: BTreeSet<PathBuf>,
+}
+
+/// Every document is checked on the accumulated texts. A failed document is
+/// rolled back by PatchedProject. The final program is checked independently.
+fn validate_overlay(
+    root: &Path,
+    path: &Path,
+    offline: bool,
+    plan: &PlanAnalysis,
+) -> anyhow::Result<Overlay> {
+    let mut overlay = Overlay {
+        report: SessionMergeResponse {
             protocol_version: CLI_CONTRACT_VERSION.to_string(),
             phase: SESSION_PHASE.to_string(),
-            command: "merge".to_string(),
-            plan: display_path(plan_path),
+            command: "merge".into(),
+            plan: display_path(path),
             ok: false,
             valid: false,
             entry: String::new(),
             merged_files: Vec::new(),
-            operations,
-            conflicts,
+            operations: summarize_operations(&plan.operations),
+            conflicts: plan.conflicts.clone(),
             diagnostics: Vec::new(),
-        });
+        },
+        project: PatchedProject::new(root),
+        edits: Vec::new(),
+        checked: BTreeSet::new(),
+    };
+    if !plan.conflicts.is_empty() {
+        return Ok(overlay);
     }
-
-    let mut project = PatchedProject::new(project_root);
-    let mut merged_files = BTreeSet::new();
-    for operation in &plan.operations {
-        let response = project.apply(&operation.document);
-        if !response.ok {
-            for cause in response.conflicts {
-                conflicts.push(SessionConflictEntry {
-                    cause: Some(Problem::patch(&cause)),
-                    kind: "patch_conflict".into(),
-                    symbol: operation.symbols.first().cloned(),
-                    sessions: vec![operation.session_id.clone()],
-                    operation_ids: vec![operation.operation_id.clone()],
-                    patches: vec![operation.patch_display.clone()],
-                    message: cause.message,
-                });
-            }
-            continue;
+    let mut files = BTreeSet::new();
+    for op in &plan.operations {
+        let response = overlay.project.apply(&op.document);
+        for mut edit in response.previews {
+            edit.file = relativize_path(root, Path::new(&edit.file));
+            overlay.edits.push(ReviewedEdit {
+                key: op.key(),
+                edit,
+            });
+        }
+        for cause in response.conflicts {
+            let mut entry = plan::conflict(&op.key(), &op.patch_display, Problem::patch(&cause));
+            entry.kind = "patch_conflict".into();
+            entry.symbol = op.symbols.first().cloned();
+            overlay.report.conflicts.push(entry);
         }
         for file in response.files_changed {
-            merged_files.insert(relativize_path(project_root, Path::new(&file)));
+            files.insert(relativize_path(root, Path::new(&file)));
         }
     }
-
-    if !conflicts.is_empty() {
-        return Ok(SessionMergeResponse {
-            protocol_version: CLI_CONTRACT_VERSION.to_string(),
-            phase: SESSION_PHASE.to_string(),
-            command: "merge".to_string(),
-            plan: display_path(plan_path),
-            ok: false,
-            valid: false,
-            entry: String::new(),
-            merged_files: merged_files.into_iter().collect(),
-            operations,
-            conflicts,
-            diagnostics: Vec::new(),
-        });
+    overlay.report.merged_files = files.into_iter().collect();
+    overlay.checked.extend(overlay.project.checked_paths());
+    if overlay.report.conflicts.is_empty() {
+        let entry = overlay.project.main_file()?.with_context(|| {
+            format!(
+                "unable to resolve merge entrypoint under {}",
+                root.display()
+            )
+        })?;
+        let output = run_frontend_with_sources(
+            &entry,
+            FrontendOptions { offline },
+            &overlay.project.sources(),
+        )?;
+        overlay.checked.insert(PathBuf::from(output.file));
+        overlay
+            .checked
+            .extend(output.module_files.values().map(PathBuf::from));
+        overlay.report.entry = relativize_path(root, &entry);
+        overlay.report.diagnostics = output.diagnostics;
+        overlay.report.valid = !has_errors(&overlay.report.diagnostics);
+        overlay.report.ok = overlay.report.valid;
     }
-
-    let entry = project.main_file()?.with_context(|| {
-        format!(
-            "unable to resolve merge entrypoint under {}",
-            project_root.display()
-        )
-    })?;
-    let output =
-        run_frontend_with_sources(&entry, FrontendOptions { offline }, &project.sources())?;
-    let diagnostics = output.diagnostics;
-    let valid = !has_errors(&diagnostics);
-    Ok(SessionMergeResponse {
-        protocol_version: CLI_CONTRACT_VERSION.to_string(),
-        phase: SESSION_PHASE.to_string(),
-        command: "merge".to_string(),
-        plan: display_path(plan_path),
-        ok: valid,
-        valid,
-        entry: relativize_path(project_root, &entry),
-        merged_files: merged_files.into_iter().collect(),
-        operations,
-        conflicts,
-        diagnostics,
-    })
+    Ok(overlay)
 }
 
 pub fn format_create_text(response: &SessionCreateResponse) -> String {
@@ -910,6 +924,7 @@ pub fn format_merge_text(response: &SessionMergeResponse) -> String {
 
 #[derive(Debug, Clone)]
 struct PlanAnalysis {
+    context_revision: Option<String>,
     operations: Vec<PlannedOperation>,
     conflicts: Vec<SessionConflictEntry>,
 }
@@ -924,6 +939,7 @@ fn analyze_plan(
     let state = load_state(project_root)?;
 
     let plan = plan::normalize(project_root, plan_path)?;
+    preview::check_context(project_root, &plan)?;
     Ok(check_ordered(
         project_root,
         plan,
@@ -1126,6 +1142,9 @@ fn touched_symbols_for_document(
     let mut added = Vec::<SessionSymbol>::new();
     for operation in &document.operations {
         let target = operation.target();
+        if let Some(path) = target.file {
+            preview::validate_path(project_root, &project_root.join(path))?;
+        }
         let file = (target.file).map(|raw| relativize_path(project_root, &project_root.join(raw)));
         let is_new = matches!(
             operation,
