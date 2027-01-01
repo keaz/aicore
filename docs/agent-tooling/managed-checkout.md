@@ -7,6 +7,10 @@ client, host and filesystem has passed the managed tests. Session 1.2
 An ordinary editor can save over their work. A lease is a promise among
 clients using the protocol.
 
+Start with [the executable setup and recovery tutorial](managed-checkout-setup.md).
+It exercises clean and dirty checkouts with offline adapters. Use
+`liyana-team inspect PROJECT` for the running host's operator report.
+
 ## Run the boundary example
 
 From a source checkout with a C compiler, Git and Python 3, run
@@ -133,6 +137,7 @@ never claims isolation. A usage error exits 2.
 | `ready` | The requested mode can accept work. For managed use require both `mode=managed` and `isolated=true`. |
 | `degraded` | A check failed or is inconclusive. Stop admission and publication. |
 | `paused` | The operator or detected drift has suspended writes. Keep pending work. |
+| `draining` | Intake and renewals have stopped. Inspect results and let running checks finish before stopping or resuming. |
 | `recovering` | Reconcile the journal and previous grants before taking new work. |
 
 A worker cannot set isolation, role, project, authority or time in a tool

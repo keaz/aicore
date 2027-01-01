@@ -16,6 +16,15 @@ lives in `packages/team`. Run `make -C packages/team check` after building
 the compiler. Keep the protocol, client policies and supervisor outside
 the compiler and its standard library.
 
+The [operator tutorial](../agent-tooling/managed-checkout-setup.md)
+exercises the lifecycle in disposable checkouts. In `packages/team/src`,
+`setup.liy` owns the optional project profile and uses the same checkout
+lock as `coordinator.liy`. `doctor.liy` repeats admission checks at join.
+`overview.liy` builds the operator report from selected fields. Keep that
+report and enrollment off the participant socket. Test new tool descriptors
+with `make team-managed-check` and the [contention schedules](../agent-tooling/managed-checkout-load.md).
+Update the profile upgrade test when the catalog changes.
+
 Each part of the compiler has its own page. Write about a change on the page of the part that it changes, below the section that it belongs to and not at the end: then two changes seldom meet.
 
 | Page | Content |

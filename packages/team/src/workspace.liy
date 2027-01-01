@@ -57,6 +57,21 @@ fn ticket_envelope(ticket: JsonValue) -> JsonValue {
     put(json.object_empty(), "grant", field(ticket, "grant"))
 }
 
+// Only the launcher can attest the version on the operator socket.
+// A resumed member never inherits the previous launcher's result.
+pub fn confirm_editor(server: Server, request: JsonValue) -> JsonValue
+    effects { fs, rand } capabilities { fs, rand } {
+    let member = identify(server, ticket_envelope(request));
+    let operation = text(request, "operation");
+    let version = text(request, "client");
+    if !only(request, ["op", "grant", "client", "operation"]) || text(member, "role") != "worker"
+        || json.is_null(field(member, "editor")) || !vec.contains(["probe", "run", "replay"], operation)
+        || version == "" || string.byte_count(version) > 128 { return refusal("invalid_client", "retry_launch"); };
+    let updated = label(label(member, "client", version), "operation", operation);
+    if !save_member(server, updated) { return refusal("storage_unavailable", "inspect_storage"); };
+    success()
+}
+
 pub fn open_editor(server: Server, command: JsonValue) -> JsonValue
     effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
     let provider = text(command, "provider");

@@ -1,0 +1,221 @@
+module team.setup;
+
+import std.env;
+import std.json;
+import std.fs;
+import std.io;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.doctor;
+import team.host;
+import team.layout;
+import team.proposals;
+import team.storage;
+import team.wire;
+
+// Configuration is optional for existing checkouts. An installed profile
+// pins the exact build and MCP catalog and requires managed operation.
+fn profile(info: Admission) -> JsonValue {
+    let kind = label(label(json.object_empty(), "format", "liyana-team/1"), "mode", "managed");
+    let local = label(label(kind, "root", info.project.root), "scratch", info.project.scratch);
+    label(label(local, "compiler", info.build), "catalog", info.catalog)
+}
+
+pub fn prior_profile(dir: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    if entry_kind(dir) == 0 { return Ok(json.encode_null()); };
+    if !private_directory(dir) || canonical(dir) != dir { return Err("unsafe_store"); };
+    let file = path.join(dir, "setup.json");
+    if entry_kind(file) == 0 { return Ok(json.encode_null()); };
+    if mode_bits(file) != 384 || canonical(file) != file { return Err("unsafe_profile"); };
+    let earlier = record_at(file);
+    if !only(earlier, ["format", "mode", "root", "scratch", "compiler", "catalog"])
+        || text(earlier, "format") != "liyana-team/1" || text(earlier, "mode") != "managed"
+        || text(earlier, "root") == "" || text(earlier, "scratch") == ""
+        || !digest_id(text(earlier, "compiler")) || !digest_id(text(earlier, "catalog")) {
+        return Err("unsafe_profile");
+    };
+    Ok(earlier)
+}
+
+pub fn require_profile(info: Admission, dir: String) -> Result[Bool, String] effects { fs } capabilities { fs } {
+    let prior = prior_profile(dir)?;
+    if json.is_null(prior) { return Ok(false); };
+    if !info.check.isolated { return Err("managed_required"); };
+    if text(prior, "root") != info.project.root || text(prior, "scratch") != info.project.scratch {
+        return Err("profile_moved");
+    };
+    if text(prior, "compiler") != info.build { return Err("compiler_changed"); };
+    if text(prior, "catalog") != info.catalog { return Err("stale_catalog"); };
+    Ok(true)
+}
+
+fn ready_to_change(dir: String) -> Result[Bool, String] effects { fs } capabilities { fs } {
+    if entry_kind(path.join(dir, "pending.json")) != 0 { return Err("pending_publication"); };
+    let queue = path.join(dir, "queue.json");
+    if entry_kind(queue) != 0 {
+        let Ok(waiting) = json.array_items(record_at(queue)) else { return Err("corrupt_queue"); };
+        if waiting.len > 0 { return Err("drain_required"); };
+    };
+    if entry_kind(path.join(dir, "endpoint.json")) != 0 { return Err("stop_required"); };
+    let active = path.join(dir, "running");
+    if entry_kind(active) != 0 {
+        if !private_directory(active) { return Err("unsafe_store"); };
+        let Ok(jobs) = fs.list_dir(active) else { return Err("unsafe_store"); };
+        if jobs.len > 0 { return Err("drain_required"); };
+    };
+    // A launcher may outlive the coordinator. Never retire its settings
+    // or move its directory. It must exit before the profile changes.
+    let roster = path.join(dir, "members");
+    if entry_kind(roster) != 0 {
+        if !private_directory(roster) { return Err("unsafe_store"); };
+        let Ok(ids) = fs.list_dir(roster) else { return Err("unsafe_store"); };
+        for id in ids {
+            if valid_key(id) {
+                let person = record_at(path.join(roster, id));
+                if text(person, "id") != id { return Err("unsafe_store"); };
+                if text(person, "state") == "attached" { return Err("drain_required"); };
+                let editor = text(field(person, "editor"), "directory");
+                if editor != "" {
+                    if !private_directory(editor) || canonical(editor) != editor
+                        || !string.starts_with(path.basename(editor), ".team-") { return Err("editor_unavailable"); };
+                    let lock = path.join(editor, "owner.lock");
+                    if entry_kind(lock) != 0 {
+                        let fd = take_writer(lock);
+                        if fd < 0 || !end_reader(fd) { return Err("editor_busy"); };
+                    };
+                };
+            };
+        };
+    };
+    Ok(true)
+}
+
+// Install a new directory with a single no-replace rename. This also
+// handles a concurrent first startup that created the store while we probed.
+fn first_setup(dir: String, next: JsonValue) -> Result[Bool, String]
+    effects { fs, rand } capabilities { fs, rand } {
+    let parent = path.dirname(dir);
+    let fresh = scratch_in(parent);
+    if fresh == "" { return Err("storage_unavailable"); };
+    if !save_record(path.join(fresh, "setup.json"), next) || !move_new(fresh, dir) {
+        let _ = discard_private(fresh);
+        return Err(if entry_kind(dir) == 0 { "storage_unavailable" } else { "checkout_busy" });
+    };
+    if !fs.sync_dir(parent).unwrap_or(false) { return Err("verify_profile"); };
+    Ok(true)
+}
+
+fn change_locked(dir: String, previous: JsonValue, next: JsonValue, remove: Bool)
+    -> Result[Bool, String] effects { fs, rand } capabilities { fs, rand } {
+    if prior_profile(dir)?.raw != previous.raw { return Err("profile_changed"); };
+    let _ = ready_to_change(dir)?;
+    let marker = path.join(dir, "setup.json");
+    if remove {
+        if !fs.delete(marker).unwrap_or(false) || !fs.sync_dir(dir).unwrap_or(false) { return Err("verify_profile"); };
+    } else if !save_record(marker, next) { return Err("verify_profile"); };
+    Ok(true)
+}
+
+fn configure(info: Admission, remove: Bool, apply: Bool) -> Result[JsonValue, String]
+    effects { fs, rand } capabilities { fs, rand } {
+    let dir = path.join(info.project.git_dir, "liyana-team");
+    let prior = prior_profile(dir)?;
+    let exists = !json.is_null(prior);
+    let next = if remove { json.encode_null() } else { profile(info) };
+    if exists && text(prior, "root") != info.project.root { return Err("profile_moved"); };
+    if exists && !remove && text(prior, "scratch") != info.project.scratch { return Err("profile_moved"); };
+    let change = if prior.raw == next.raw { "unchanged" } else if remove { "remove" }
+        else if exists { "upgrade" } else { "install" };
+    let _ = ready_to_change(dir)?;
+    if apply && change != "unchanged" {
+        if entry_kind(dir) == 0 {
+            if exists || remove { return Err("profile_changed"); };
+            let _ = first_setup(dir, next)?;
+        } else {
+            let Ok(lock) = writer(dir) else { return Err("checkout_busy"); };
+            let result = change_locked(dir, prior, next, remove);
+            if !fs.file_close(lock).unwrap_or(false) { return Err("verify_profile"); };
+            let _ = result?;
+        };
+        if prior_profile(dir)?.raw != next.raw { return Err("verify_profile"); };
+    };
+    let plan = label(label(success(), "change", change), "file", path.join(dir, "setup.json"));
+    let report = put(put(plan, "before", prior), "after", next);
+    Ok(put(put(report, "apply", json.encode_bool(apply)), "preserve_work", json.encode_bool(true)))
+}
+
+pub fn guidance(reason: String) -> String {
+    match reason {
+        "stop_required" => "Ask the host to drain and stop. Restart an interrupted host to reconcile its endpoint.",
+        "checkout_busy" => "Wait for the current owner. Never remove the owner lock.",
+        "drain_required" => "Complete or cancel queued operations, then drain and stop the coordinator.",
+        "pending_publication" => "Preserve the journal and run recovery.preview with the original compiler.",
+        "recovering" => "Keep the journal and drafts. Inspect recovery.preview before resuming.",
+        "degraded" => "Keep the private store and inspect the mode record with the host operator.",
+        "paused" => "Inspect changes and resume only after the owners agree.",
+        "draining" => "Check the queue and active tests. Stop when idle or resume to admit new work.",
+        "editor" => "Complete the manual edit and inspect editor.preview before accepting it.",
+        "preserved" => "Keep both versions and review editor.preview again before accepting one.",
+        "corrupt_queue" => "Save the queue and receipts. Reconcile them before restarting.",
+        "unsafe_store" => "Inspect the private checkout state and its permissions.",
+        "unsafe_profile" => "Preserve the unknown profile. Verify its owner, format and mode before continuing.",
+        "profile_changed" => "Another operator changed the profile. Preview the current settings again.",
+        "profile_moved" => "Restore the original checkout and scratch paths before resuming drafts.",
+        "editor_busy" => "Close the managed client before changing the profile.",
+        "editor_unavailable" => "Restore the retained private directory before changing the profile.",
+        "compiler_changed" => "Restore the pinned compiler or stop all writers and review setup before upgrading.",
+        "stale_catalog" => "Restart with the pinned tools or review a profile upgrade.",
+        "managed_required" => "The installed profile requires managed operation. Verify the host boundary.",
+        "outside_edit" => "Compare editor.preview with the draft and preserve both versions until reviewed.",
+        "pending_review" => "Inspect the candidate and its test results with the reviewer.",
+        "offline" => "Start the managed coordinator for the project.",
+        "" => "",
+        _ => "Inspect the profile and run doctor before making another change.",
+    }
+}
+
+pub fn setup_command() -> Int effects { io, fs, proc, rand, env } capabilities { io, fs, proc, rand, env } {
+    let project = env.arg_at(2).unwrap_or("");
+    let mut apply = false;
+    let mut json_mode = false;
+    let mut index = 3;
+    while index < env.arg_count() {
+        let word = env.arg_at(index).unwrap_or("");
+        if word == "--apply" && !apply { apply = true; }
+        else if word == "--json" && !json_mode { json_mode = true; }
+        else { io.eprint_str("Usage: liyana-team setup|remove PROJECT [--apply] [--json]"); return 2; };
+        index = index + 1;
+    };
+    if project == "" || string.starts_with(project, "-") { io.eprint_str("Supply the checkout path."); return 2; };
+    let remove = env.arg_at(1).unwrap_or("") == "remove";
+    let info = admit(project, !remove);
+    let result = if !info.check.ready { Err(info.check.reason) } else { configure(info, remove, apply) };
+    let report = match result {
+        Ok(plan) => plan,
+        Err(problem) => refusal(problem, if info.check.ready { guidance(problem) } else { info.remediation }),
+    };
+    if json_mode { io.println_str(one_line(report)); }
+    else if flag(report, "ok") {
+        let change = text(report, "change");
+        let marker = text(report, "file");
+        let scope = if apply { "Applied" } else { "Preview" };
+        io.println_str(f"{scope} {change}\nProfile {marker}");
+        for key in ["before", "after"] {
+            let record = field(report, key);
+            if !json.is_null(record) {
+                let build = text(record, "compiler");
+                let catalog = text(record, "catalog");
+                io.println_str(f"{key} compiler {build}\n{key} catalog {catalog}");
+            };
+        };
+        io.println_str("The checkout, Git index, private drafts, credentials and receipts are preserved.");
+        if !apply && change != "unchanged" { io.println_str("Review this change and repeat with --apply to apply it."); };
+    } else {
+        let issue = field(report, "error");
+        io.eprint_str(text(issue, "kind"));
+        io.eprint_str(text(issue, "recovery"));
+    };
+    if flag(report, "ok") { 0 } else { 1 }
+}

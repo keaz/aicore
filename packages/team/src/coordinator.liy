@@ -36,6 +36,8 @@ import team.ledger;
 import team.gitplan;
 import team.history;
 import team.handover;
+import team.setup;
+import team.overview;
 import team.recovery;
 import team.workspace;
 
@@ -50,10 +52,12 @@ fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
 fn control(server: Server, command: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let op = text(command, "op");
+    if op == "inspect" && only(command, ["op"]) { return operator_status(server); };
     if op == "checkpoint.restore" && server.info.check.isolated { return restore_checkpoint(server, command); };
     if op == "recovery.preview" || op == "recovery.accept" { return recover_operator(server, command); };
     if op == "remote.revoke" { return revoke_relay(server, command); };
     if pending(server) && !vec.contains(["status", "stop"], op) { return refusal("recovery_required", "inspect_status"); };
+    if op == "client.online" && phase(server) == "ready" { return confirm_editor(server, command); };
     if string.starts_with(op, "editor.") { return editor_command(server, command); };
     if op == "proposal.withdraw" || op == "proposal.resume" { return manage_proposal(server, command); };
     if op == "schedule" {
@@ -62,6 +66,10 @@ fn control(server: Server, command: JsonValue) -> JsonValue
     };
     if op == "enroll" || op == "remote.enroll" || op == "client.prepare" {
         if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
+        match recheck(server.info) {
+            Ok(_) => {},
+            Err(why) => return refusal(why, "doctor"),
+        };
         if !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
         if op == "client.prepare" { return open_editor(server, command); };
         return observe_member(server, enroll(server, command));
@@ -258,6 +266,15 @@ pub fn start_server() -> Int
     if !info.check.ready { io.eprint_str(info.check.reason); return 1; };
     let root = path.join(info.project.git_dir, "liyana-team");
     let Ok(lock) = writer(root) else { io.eprint_str("checkout_busy"); return 3; };
+    match require_profile(info, root) {
+        Ok(_) => {},
+        Err(why) => {
+            let _ = fs.file_close(lock);
+            io.eprint_str(why);
+            io.eprint_str(guidance(why));
+            return 1;
+        },
+    };
     let base = scratch_in(canonical("/tmp"));
     if base == "" { return 1; };
     let server = Server { info: info, store: root, epoch: random_id(),

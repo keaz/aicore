@@ -18,6 +18,7 @@ Liyana is a compiled programming language for programs that AI agents write and 
 - Exploring the language: [Language Overview](#language-overview) and [Standard Library](#standard-library).
 - Looking for runnable material: [Examples](examples/README.md) and [Tests](tests/README.md).
 - Working on agent/tooling flows: [Agent tooling docs](docs/agent-tooling/README.md).
+- [Practise sharing a checkout with Codex and Claude Code](docs/agent-tooling/managed-checkout-setup.md) in a disposable Liyana project.
 - Looking for something else: the [docs index](docs/index.md).
 
 ## Stdlib + IO Quick Start
@@ -723,6 +724,7 @@ For agent-first usage guidance (feature selection, command strategy, and workflo
 
 - [Docs index](docs/index.md)
 - [Agent tooling docs index](docs/agent-tooling/README.md)
+- [Managed checkout setup and recovery](docs/agent-tooling/managed-checkout-setup.md), [MCP and review workflow](docs/agent-tooling/managed-checkout.md) and [contention tests](docs/agent-tooling/managed-checkout-load.md)
 - [Examples docs index](docs/examples/README.md)
 - [Language feature playbook](docs/agent-tooling/language-feature-playbook.md)
 - [CLI command playbook](docs/agent-tooling/liyana-command-playbook.md)

@@ -101,6 +101,7 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
     let display = if name == "" { role } else { name };
     member = label(label(label(member, "id", id), "role", role), "label", display);
     member = label(label(member, "epoch", server.epoch), "proof", crypto.sha256(key));
+    member = label(label(member, "client", ""), "operation", "");
     member = put(member, "relay", json.encode_bool(relay));
     member = label(label(member, "package", folder), "transport", transport);
     let mut session_id = "";

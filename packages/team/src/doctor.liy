@@ -76,6 +76,20 @@ pub fn admit(input: String, managed: Bool) -> Admission effects { env, fs, proc 
     admit_host(input, managed, false)
 }
 
+// A server may outlive a compiler upgrade or a sandbox configuration
+// change. Refuse the next enrollment before opening a compiler session.
+pub fn recheck(info: Admission) -> Result[Bool, String]
+    effects { env, fs, proc } capabilities { env, fs, proc } {
+    if fingerprint(info.compiler) != info.build { return Err("compiler_changed"); };
+    if info.daemon != info.compiler && fingerprint(info.daemon) != info.build { return Err("daemon_mismatch"); };
+    if canonical(info.std_root) != info.std_root || entry_kind(path.join(info.std_root, "json.liy")) != 2
+        || entry_kind(path.join(info.std_root, "io.liy")) != 2 { return Err("stdlib_missing"); };
+    if info.check.isolated && !verify_isolation(info.compiler, info.std_root, info.project.scratch) {
+        return Err("isolation_unverified");
+    };
+    Ok(true)
+}
+
 pub fn admit_host(input: String, managed: Bool, allow_recovery: Bool) -> Admission effects { env, fs, proc } capabilities { env, fs, proc } {
     let cli = executable(env.get("LIYANA").unwrap_or("liyana"));
     let daemon = executable(env.get("LIYANA_TEAM_DAEMON").unwrap_or(cli));

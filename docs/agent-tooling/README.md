@@ -44,6 +44,9 @@ Diagnostic transport note:
 
 ## Tooling workflows
 
+- [Install, inspect, upgrade and remove a managed checkout](managed-checkout-setup.md)
+- [Use the Liyana MCP server and review changes from private drafts](managed-checkout.md)
+- [Reproduce contention and measure publication latency](managed-checkout-load.md)
 - [Coordinate changes, publish a reviewed plan and resume after a lost reply](sessions.md)
 
 - LSP capabilities and examples: [`examples/agent/lsp_workflow.json`](../../examples/agent/lsp_workflow.json)

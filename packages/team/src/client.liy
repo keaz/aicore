@@ -109,7 +109,7 @@ fn announce(info: Admission, record: JsonValue, mode: String, version: String) -
 }
 
 fn launch(info: Admission, record: JsonValue, agent: ClientCage, mode: String, param: String)
-    -> Result[Bool, String] effects { fs, env, proc, io, rand } capabilities { fs, env, proc, io, rand } {
+    -> Result[Bool, String] effects { fs, env, proc, io, rand, net, time } capabilities { fs, env, proc, io, rand, net, time } {
     let provider = text(record, "provider");
     let ticket = path.join(agent.config, "worker.json");
     if !save_record(ticket, record) { return Err("ticket_unavailable"); };
@@ -152,6 +152,12 @@ fn launch(info: Admission, record: JsonValue, agent: ClientCage, mode: String, p
             };
         };
     };
+    let endpoint = record_at(path.join(info.project.git_dir, "liyana-team/endpoint.json"));
+    if text(endpoint, "epoch") != text(field(record, "grant"), "epoch")
+        || text(endpoint, "catalog") != info.catalog { return Err("coordinator_unavailable"); };
+    let online = label(label(label(json.object_empty(), "op", "client.online"), "client", version), "operation", mode);
+    let verified = exchange(text(endpoint, "control"), put(online, "grant", field(record, "grant")), 15000);
+    if !flag(verified, "ok") { return Err("coordinator_unavailable"); };
     let _ = announce(info, record, mode, version);
     if mode == "probe" { return Ok(true); };
     let mut words = vec.append(program, arguments(agent, provider, ticket, model));

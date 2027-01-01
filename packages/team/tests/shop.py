@@ -28,7 +28,7 @@ def git(root, *args):
                          "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"})
 
 
-def shop(root):
+def shop(root, *, dirty=True):
     root.mkdir(parents=True, exist_ok=True)
     workflow.copy_example(root)
     git(root, "init", "-q")
@@ -37,6 +37,8 @@ def shop(root):
     git(root, "add", ".")
     git(root, "-c", "user.name=Shop", "-c", "user.email=shop@example.invalid",
         "commit", "-qm", "shop")
+    if not dirty:
+        return root
     (root / "notes").write_text("base\nstaged\n")
     git(root, "add", "notes")
     (root / "notes").write_text("base\nstaged\nunsaved in index\n")

@@ -1,0 +1,248 @@
+module team.overview;
+
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.path;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.catalog;
+import team.channel;
+import team.command;
+import team.doctor;
+import team.drift;
+import team.gitplan;
+import team.host;
+import team.layout;
+import team.leases;
+import team.ledger;
+import team.probe;
+import team.proposals;
+import team.review;
+import team.setup;
+import team.storage;
+import team.tree;
+import team.validation;
+import team.views;
+import team.wire;
+
+// Operator reports have local paths. The participant status tool never
+// calls this module. Copy selected fields, never entire member records.
+fn pick(row: JsonValue, names: Vec[String]) -> JsonValue {
+    let mut result = json.object_empty();
+    for key in names {
+        let value = field(row, key);
+        if !json.is_null(value) { result = put(result, key, value); };
+    };
+    result
+}
+
+fn names_in(server: Server, name: String) -> Result[Vec[String], String] effects { fs } capabilities { fs } {
+    let dir = path.join(server.store, name);
+    if entry_kind(dir) == 0 { return Ok([]); };
+    if !private_directory(dir) || canonical(dir) != dir { return Err("unsafe_store"); };
+    let Ok(names) = fs.list_dir(dir) else { return Err("storage_unavailable"); };
+    Ok(vec.sort(names, |a: String, b: String| -> Bool { string.compare(a, b) < 0 }))
+}
+
+fn people(server: Server) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let mut rows: Vec[JsonValue] = [];
+    for id in names_in(server, "members")? {
+        if valid_key(id) {
+            let member = record_at(member_path(server, id));
+            if text(member, "id") != id { return Err("invalid_member"); };
+            let active = text(member, "state") == "attached" && text(member, "epoch") == server.epoch;
+            let editor = field(member, "editor");
+            let view = checked_view(server, member);
+            if active || view || !json.is_null(editor) {
+                let summary = pick(member, ["id", "role", "transport", "package", "relay"]);
+                let mut row = put(summary, "attached", json.encode_bool(active));
+                if !json.is_null(editor) {
+                    row = label(row, "provider", text(editor, "provider"));
+                    row = label(row, "origin", text(editor, "tree"));
+                    if active {
+                        row = label(label(row, "client", text(member, "client")), "operation", text(member, "operation"));
+                    };
+                };
+                if view {
+                    let draft = private_tree(draft_dir(member))?;
+                    row = label(label(row, "revision", text(view_base(member), "revision")), "tree", text(draft, "tree"));
+                    row = put(row, "changed", strings(changes(view_base(member), draft)));
+                };
+                let mut locks: Vec[JsonValue] = [];
+                if active && text(member, "lease_state") == "active" {
+                    for lock in values(field(member, "locks")) {
+                        let item = pick(field(lock, "target"), ["file", "key", "selector", "name"]);
+                        locks = vec.push(locks, count_field(item, "generation", number(lock, "generation")));
+                    };
+                    row = count_field(put(row, "paths", field(member, "paths")), "expires_ms", expires_at(member));
+                };
+                row = label(row, "lease_state", if active { text(member, "lease_state") } else { "detached" });
+                rows = vec.push(rows, put(row, "locks", entries(locks)));
+            };
+        };
+    };
+    Ok(entries(rows))
+}
+
+fn checks(server: Server) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let mut results: Vec[JsonValue] = [];
+    for name in names_in(server, "validation")? {
+        if valid_key(name) {
+            let job = job_at(server, name);
+            if text(job, "epoch") == server.epoch {
+                let row = pick(job, ["run", "state", "stage", "participant", "scope", "required", "tree", "candidate",
+                                     "started_ms", "ended_ms", "error_kind"]);
+                results = vec.push(results, row);
+            };
+        };
+    };
+    Ok(entries(results))
+}
+
+fn outstanding(server: Server) -> Result[JsonValue, String] effects { fs, time } capabilities { fs, time } {
+    let mut ids: Vec[String] = [];
+    let mut waiting: Vec[JsonValue] = [];
+    for kind in ["approvals", "git-approvals"] {
+        for name in names_in(server, kind)? {
+            if digest_id(name) {
+                let decision = if kind == "approvals" { authorization(server, name) } else { git_authorization(server, name) };
+                let reviewer = text(decision, "reviewer");
+                if valid_key(reviewer) && text(decision, "epoch") == server.epoch && time.now_ms() < number(decision, "expires_ms") {
+                    let person = record_at(member_path(server, reviewer));
+                    if text(person, "state") == "attached" && text(person, "proof") == text(decision, "connection") {
+                        let item = pick(decision, ["reviewer", "run", "review", "candidate", "publication", "expires_ms"]);
+                        let action = if kind == "approvals" { "publish" } else { "commit" };
+                        waiting = vec.push(waiting, label(label(item, "action", action), "approval", name));
+                        ids = vec.push(ids, name);
+                    };
+                };
+            };
+        };
+    };
+    if waiting.len == 0 { return Ok(entries([])); };
+    let mut used: Vec[String] = [];
+    for name in names_in(server, "outcomes")? {
+        if digest_id(name) {
+            let prior = record_at(path.join(path.join(server.store, "outcomes"), name));
+            let key = text(prior, "approval");
+            if vec.contains(ids, key) { used = vec.push(used, key); };
+        };
+    };
+    Ok(entries(vec.filter_vec(waiting, |entry: JsonValue| -> Bool { !vec.contains(used, text(entry, "approval")) })))
+}
+
+fn git_summary(server: Server) -> JsonValue effects { fs, env, proc } capabilities { fs, env, proc } {
+    let root = server.info.project.root;
+    let state = match work_state(root) {
+        Ok(record) => pick(record, ["staged", "unstaged", "untracked"]),
+        Err(why) => label(json.object_empty(), "reason", why),
+    };
+    let branch = current_branch(server).unwrap_or("detached");
+    let result = label(label(state, "branch", branch), "head", current_head(server).unwrap_or("unborn"));
+    let reason = match git_ready(server, false) { Ok(_) => "", Err(code) => code };
+    label(result, "blocked", reason)
+}
+
+fn snapshot_status(server: Server) -> Result[JsonValue, String] effects { fs, proc, env, time } capabilities { fs, proc, env, time } {
+    let info = server.info;
+    let project = info.project;
+    let profile = prior_profile(server.store)?;
+    let mode = mode_record(server);
+    let mut reason = text(mode, "reason");
+    if reason == "" && phase(server) != "ready" { reason = phase(server); };
+    let current = fingerprint(info.compiler);
+    let mut version = "";
+    if current == info.build {
+        version = output(info.compiler, ["--version"], project.root);
+    } else { reason = "compiler_changed"; };
+    let mut resources = [project.root, project.git_dir, path.join(project.git_dir, "index"), server.store, project.registry];
+    let mut queue: Vec[JsonValue] = [];
+    for entry in read_queue(server)? { queue = vec.push(queue, public_outcome(entry)); };
+    let overview = label(label(label(success(), "root", project.root), "mode", info.check.mode), "state", phase(server));
+    let mut data = put(put(overview, "isolated", json.encode_bool(info.check.isolated)), "configured", json.encode_bool(!json.is_null(profile)));
+    data = label(label(label(data, "reason", reason), "recovery", guidance(reason)), "session", "1.2");
+    data = label(label(label(data, "compiler", info.compiler), "version", version), "build", info.build);
+    data = label(label(label(data, "catalog", info.catalog), "protocol", catalog_version()), "filesystem", info.filesystem);
+    data = label(label(data, "daemon", info.daemon), "epoch", server.epoch);
+    if pending(server) {
+        data = put(data, "pending", pick(record_at(journal_path(server)), ["kind", "request", "step"]));
+    };
+    let roster = people(server)?;
+    for worker in values(roster) {
+        let dir = text(worker, "package");
+        if dir != "" {
+            resources = unique_names(resources, [path.join(dir, ".liyana-sessions"), path.join(dir, ".aic-sessions")]);
+        };
+    };
+    data = put(put(data, "participants", roster), "protected", if info.check.isolated { strings(resources) } else { strings([]) });
+    data = put(put(data, "queue", entries(queue)), "git", git_summary(server));
+    data = put(put(data, "checks", checks(server)?), "approvals", outstanding(server)?);
+    if string.byte_count(data.raw) > 950000 { return Err("overview_limit"); };
+    Ok(data)
+}
+
+pub fn operator_status(server: Server) -> JsonValue effects { fs, proc, env, time } capabilities { fs, proc, env, time } {
+    match snapshot_status(server) {
+        Ok(result) => result,
+        Err(reason) => refusal(reason, guidance(reason)),
+    }
+}
+
+fn display(report: JsonValue) -> () effects { io } capabilities { io } {
+    let root = text(report, "root");
+    let mode = text(report, "mode");
+    let state = text(report, "state");
+    let version = text(report, "version");
+    let compiler = text(report, "compiler");
+    let protocol = text(report, "protocol");
+    let build = text(report, "build");
+    let catalog = text(report, "catalog");
+    let daemon = text(report, "daemon");
+    let filesystem = text(report, "filesystem");
+    let git = field(report, "git");
+    let head = text(git, "head");
+    let branch = text(git, "branch");
+    io.println_str(f"{mode} ({state}) {root} ({filesystem})\n{version} {compiler}\nBuild {build}\nDaemon {daemon}");
+    io.println_str(f"{protocol} with Session 1.2\nCatalog {catalog}\nGit {branch} {head}");
+    if flag(report, "configured") { io.println_str("Project profile installed"); };
+    if !json.is_null(field(report, "pending")) { io.println_str(one_line(field(report, "pending"))); };
+    if text(report, "reason") != "" { io.println_str(text(report, "reason")); io.println_str(text(report, "recovery")); };
+    for key in ["protected", "participants", "queue", "approvals", "checks"] {
+        let items = values(field(report, key));
+        let count = items.len;
+        io.println_str(f"{key} ({count})");
+        for row in items { io.println_str(one_line(row)); };
+    };
+    io.println_str(one_line(git));
+}
+
+pub fn inspect_command() -> Int effects { fs, env, proc, time, net, io } capabilities { fs, env, proc, time, net, io } {
+    let source = env.arg_at(2).unwrap_or("");
+    let machine = env.arg_at(3).unwrap_or("") == "--json";
+    if source == "" || env.arg_count() != (if machine { 4 } else { 3 }) {
+        io.eprint_str("Usage: liyana-team inspect PROJECT [--json]");
+        return 2;
+    };
+    let project = locate(source, "");
+    let dir = path.join(project.git_dir, "liyana-team");
+    let mut report = refusal("offline", guidance("offline"));
+    if project.git_dir != "" && private_directory(dir) {
+        let address = record_at(path.join(dir, "endpoint.json"));
+        let socket = text(address, "control");
+        if socket != "" {
+            let result = exchange(socket, label(json.object_empty(), "op", "inspect"), 45000);
+            if !flag(result, "ok") { report = result; }
+            else if text(result, "epoch") != text(address, "epoch") || text(result, "root") != project.root {
+                report = refusal("stale_endpoint", "Check the coordinator and repeat discovery.");
+            } else { report = result; };
+        };
+    };
+    if machine { io.println_str(one_line(report)); }
+    else if flag(report, "ok") { display(report); }
+    else { io.eprint_str(text(field(report, "error"), "kind")); io.eprint_str(text(field(report, "error"), "recovery")); };
+    if flag(report, "ok") { 0 } else { 1 }
+}
