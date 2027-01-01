@@ -8,8 +8,11 @@
   "properties": {
     "protocol_version": {"const": "1.2"},
     "phase": {"const": "session"},
-    "command": {"type": "string", "enum": ["create", "list", "lock", "conflicts", "merge", "error"]},
-    "action": {"type": "string", "enum": ["acquire", "release"]},
+    "command": {
+      "type": "string",
+      "enum": ["create", "list", "lock", "conflicts", "merge", "error", "close"]
+    },
+    "action": {"type": "string", "enum": ["acquire", "release", "renew"]},
     "session": {"$ref": "#/$defs/session_summary"},
     "sessions": {"type": "array", "items": {"$ref": "#/$defs/session_summary"}},
     "locks": {"type": "array", "items": {"$ref": "#/$defs/lock"}},
@@ -29,7 +32,10 @@
     "merged_files": {"type": "array", "items": {"type": "string"}},
     "diagnostics": {"type": "array", "items": {"type": "object"}},
     "index": {"$ref": "#/$defs/index"},
-    "error": {"$ref": "#/$defs/problem"}
+    "error": {"$ref": "#/$defs/problem"},
+    "closed_ms": {"type": "integer", "minimum": 0},
+    "already_closed": {"type": "boolean"},
+    "released": {"type": "integer", "minimum": 0}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -46,7 +52,11 @@
       "required": ["plan", "ok", "valid", "entry", "merged_files", "operations", "conflicts", "diagnostics"],
       "properties": {"command": {"const": "merge"}}
     },
-    {"properties": {"command": {"const": "error"}}, "required": ["error", "ok"]}
+    {"properties": {"command": {"const": "error"}}, "required": ["error", "ok"]},
+    {
+      "properties": {"command": {"const": "close"}},
+      "required": ["ok", "session_id", "closed_ms", "released", "already_closed"]
+    }
   ],
   "$defs": {
     "session_summary": {
@@ -57,7 +67,8 @@
         "id": {"type": "string"},
         "label": {"type": "string"},
         "created_ms": {"type": "integer", "minimum": 0},
-        "active_locks": {"type": "integer", "minimum": 0}
+        "active_locks": {"type": "integer", "minimum": 0},
+        "closed_ms": {"type": "integer", "minimum": 0}
       }
     },
     "symbol": {
@@ -78,14 +89,16 @@
     "lock": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["session_id", "acquired_ms", "expires_ms", "expired", "target"],
+      "required": ["session_id", "acquired_ms", "expires_ms", "expired", "target", "handle", "generation"],
       "properties": {
         "session_id": {"type": "string"},
         "operation_id": {"type": "string"},
         "acquired_ms": {"type": "integer", "minimum": 0},
         "expires_ms": {"type": "integer", "minimum": 0},
         "expired": {"type": "boolean"},
-        "target": {"$ref": "#/$defs/symbol"}
+        "target": {"$ref": "#/$defs/symbol"},
+        "handle": {"type": "string"},
+        "generation": {"type": "integer", "minimum": 0}
       }
     },
     "operation": {

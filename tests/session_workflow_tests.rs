@@ -759,8 +759,8 @@ fn incomplete_indexes_block_strict_requests_and_recover_without_restart() {
     let b = create(root);
     let mut daemon = Daemon::start(root);
     let path = root.join("src/other.aic");
-    let original = fs::read(root.join(STATE)).unwrap();
     for bytes in [&b"module demo.other;\nfn handle_result("[..], &[0xff, 0xff]] {
+        let original = fs::read(root.join(STATE)).unwrap();
         fs::write(&path, bytes).unwrap();
         let mut params =
             json!({"session_id":b,"target":["handle_result"],"protocol":"1.2","strict":true});
@@ -798,7 +798,7 @@ fn incomplete_indexes_block_strict_requests_and_recover_without_restart() {
         schema(&warning);
         assert_eq!(warning["index"], *status);
         assert_eq!(modern(root, &["conflicts", PLAN], 0)["index"], *status);
-        session(root, &["lock", "release", &b, "--for", "handle_result"], 0);
+        assert_eq!(daemon.rpc("session.lock.release",json!({"session_id":b,"handle":warning["lock"]["handle"],"generation":warning["lock"]["generation"]}))["ok"],true);
     }
     fs::write(
         &path,
@@ -914,4 +914,145 @@ fn versioned_session_conflicts_preserve_patch_causes_and_transport_errors() {
         schema(&legacy);
     }
     assert_eq!(fs::read_to_string(root.join(ENTRY)).unwrap(), text);
+}
+
+fn acquire(root: &Path, id: &str, name: &str, now: u64, duration: u64) -> Value {
+    modern(
+        root,
+        &[
+            "lock",
+            "acquire",
+            id,
+            "--for",
+            name,
+            "--now-ms",
+            &now.to_string(),
+            "--lease-ms",
+            &duration.to_string(),
+        ],
+        0,
+    )["lock"]
+        .clone()
+}
+
+fn by_handle(id: &str, grant: &Value, now: u64) -> Value {
+    json!({"session_id":id,"handle":grant["handle"],"generation":grant["generation"],"now_ms":now,"protocol":"1.2"})
+}
+
+#[test]
+fn renewal_fences_delayed_requests_even_for_the_same_owner_after_restart() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let b = create(root);
+    let grant = acquire(root, &a, "main", 1, 8);
+    let handle = grant["handle"].as_str().unwrap();
+    let generation = grant["generation"].to_string();
+    let mut daemon = Daemon::start(root);
+    let initial = fs::read(root.join(STATE)).unwrap();
+    for (owner, now, ms, kind) in [
+        (&b, 3, 20, "lock_ownership"),
+        (&a, 9, 2, "lock_expired"),
+        (&a, 3, 0, "invalid_duration"),
+        (&a, 3, u64::MAX, "invalid_duration"),
+    ] {
+        let mut params = by_handle(owner, &grant, now);
+        params["lease_ms"] = json!(ms);
+        let result = daemon.rpc("session.lock.renew", params);
+        schema(&result);
+        assert_eq!(result["error"]["kind"], kind);
+        assert_eq!(fs::read(root.join(STATE)).unwrap(), initial);
+    }
+    let renew = args(&[
+        "session",
+        "lock",
+        "renew",
+        &a,
+        "--handle",
+        handle,
+        "--generation",
+        &generation,
+        "--now-ms",
+        "4",
+        "--lease-ms",
+        "25",
+    ]);
+    let competing = race(root, &[renew.clone(), renew]);
+    assert_eq!(competing.iter().filter(|r| r["ok"] == true).count(), 1);
+    let live = &competing.iter().find(|r| r["ok"] == true).unwrap()["lock"];
+    assert_eq!(live["expires_ms"], 29);
+    assert_eq!(live["handle"], handle);
+    assert_ne!(live["generation"], grant["generation"]);
+    drop(daemon);
+    let mut daemon = Daemon::start(root);
+    let current = fs::read(root.join(STATE)).unwrap();
+    for method in ["session.lock.release", "session.lock.renew"] {
+        let result = daemon.rpc(method, by_handle(&a, &grant, 5));
+        assert_eq!(result["error"]["kind"], "stale_generation");
+    }
+    assert_eq!(
+        modern(
+            root,
+            &["lock", "release", &a, "--for", "main", "--now-ms", "6"],
+            1
+        )["error"]["kind"],
+        "generation_required"
+    );
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), current);
+    let entry = root.join(ENTRY);
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, source.replace("fn main", "fn renamed")).unwrap();
+    assert_eq!(
+        daemon.rpc("session.lock.release", by_handle(&a, live, 6))["ok"],
+        true
+    );
+    fs::write(&entry, &source).unwrap();
+    let again = acquire(root, &a, "main", 7, 3);
+    assert_ne!(again["handle"], handle);
+    assert_eq!(
+        daemon.rpc("session.lock.release", by_handle(&a, live, 8))["error"]["kind"],
+        "unknown_handle"
+    );
+    let reclaimed = acquire(root, &b, "main", 10, 20);
+    assert_eq!(
+        daemon.rpc("session.lock.renew", by_handle(&a, &again, 11))["error"]["kind"],
+        "unknown_handle"
+    );
+    fs::remove_file(entry).unwrap();
+    assert_eq!(
+        daemon.rpc("session.lock.release", by_handle(&b, &reclaimed, 12))["ok"],
+        true
+    );
+}
+
+#[test]
+fn close_is_idempotent_and_releases_only_the_owner() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let b = create(root);
+    acquire(root, &a, "main", 1, 10);
+    acquire(root, &b, "handle_result", 1, 10);
+    acquire(root, &b, "helper_status", 1, 10);
+    let closed = modern(root, &["close", &b, "--now-ms", "2"], 0);
+    assert_eq!(closed["released"], 2);
+    let mut daemon = Daemon::start(root);
+    let state = fs::read(root.join(STATE)).unwrap();
+    let again = daemon.rpc("session.close", json!({"session_id":b,"now_ms":4}));
+    assert_eq!(again["already_closed"], true);
+    assert_eq!(again["closed_ms"], 2);
+    let list = modern(root, &["list", "--now-ms", "5"], 0);
+    assert_eq!(list["locks"].as_array().unwrap().len(), 1);
+    assert_eq!(list["locks"][0]["session_id"], a);
+    assert_eq!(list["sessions"][1]["closed_ms"], 2);
+    assert_eq!(
+        modern(root, &["lock", "acquire", &b, "--for", "helper_status"], 1)["error"]["kind"],
+        "closed_session"
+    );
+    for method in ["conflicts", "merge"] {
+        let response = modern(root, &[method, PLAN, "--now-ms", "5"], 1);
+        assert_eq!(response["conflicts"][0]["kind"], "closed_session");
+    }
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+    schema(&session(root, &["list"], 0));
 }

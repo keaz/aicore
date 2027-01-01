@@ -1,4 +1,5 @@
 mod client;
+mod leases;
 pub use client::{execute, json_failure, LockAction, SessionAction, SessionReply};
 use client::{IndexStatus, Problem, SessionIndex};
 use serde_json::json;
@@ -18,7 +19,7 @@ use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
-const SESSION_SCHEMA_VERSION: u32 = 2;
+const SESSION_SCHEMA_VERSION: u32 = 3;
 const SESSION_PHASE: &str = "session";
 const SESSIONS_DIR_NAME: &str = ".aic-sessions";
 const STATE_FILE_NAME: &str = "state.json";
@@ -31,6 +32,8 @@ const DEFAULT_LEASE_MS: u64 = 30_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionSummary {
+    #[serde(skip)]
+    pub closed_ms: Option<u64>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -57,6 +60,10 @@ pub struct SessionSymbol {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionLockView {
+    #[serde(skip)]
+    pub handle: String,
+    #[serde(skip)]
+    pub generation: u64,
     pub session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
@@ -170,12 +177,16 @@ struct SessionState {
     schema_version: u32,
     #[serde(default = "default_next_session_seq")]
     next_session_seq: u64,
+    #[serde(default)]
+    next_generation: u64,
     sessions: Vec<StoredSession>,
     locks: Vec<StoredLock>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct StoredSession {
+    #[serde(default)]
+    closed_ms: Option<u64>,
     id: String,
     label: Option<String>,
     created_ms: u64,
@@ -183,6 +194,12 @@ struct StoredSession {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct StoredLock {
+    #[serde(default)]
+    handle: String,
+    #[serde(default)]
+    generation: u64,
+    #[serde(default)]
+    requires_handle: bool,
     session_id: String,
     operation_id: Option<String>,
     acquired_ms: u64,
@@ -310,8 +327,12 @@ pub fn create_session(
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
     with_state_mut(&project_root, |state| {
         let id = format!("sess-{:04}", state.next_session_seq);
-        state.next_session_seq += 1;
+        state.next_session_seq = state
+            .next_session_seq
+            .checked_add(1)
+            .context("session sequence exhausted")?;
         state.sessions.push(StoredSession {
+            closed_ms: None,
             id: id.clone(),
             label: label.map(ToString::to_string),
             created_ms: now_ms,
@@ -323,6 +344,7 @@ pub fn create_session(
             phase: SESSION_PHASE.to_string(),
             command: "create".to_string(),
             session: SessionSummary {
+                closed_ms: None,
                 id,
                 label: label.map(ToString::to_string),
                 created_ms: now_ms,
@@ -355,6 +377,7 @@ pub fn list_sessions(
         .sessions
         .iter()
         .map(|session| SessionSummary {
+            closed_ms: session.closed_ms,
             id: session.id.clone(),
             label: session.label.clone(),
             created_ms: session.created_ms,
@@ -402,6 +425,7 @@ pub fn acquire_lock(
         operation_id,
         now_ms,
         false,
+        false,
     )?
     .0)
 }
@@ -414,11 +438,9 @@ fn acquire_indexed(
     operation_id: Option<&str>,
     now_ms: Option<u64>,
     strict: bool,
+    requires_handle: bool,
 ) -> anyhow::Result<(SessionLockResponse, IndexStatus)> {
     let project_root = session_root(project_root)?;
-    if lease_ms == 0 {
-        bail!("--lease-ms must be greater than 0");
-    }
     let session_id = session_id.trim();
     if session_id.is_empty() {
         bail!("session id must not be empty");
@@ -433,7 +455,15 @@ fn acquire_indexed(
         let index = SessionIndex::read(&project_root, strict)?;
         let target = select_cli_target(&project_root, &index.symbols, &selector)?;
         let now_ms = now_ms.unwrap_or_else(current_time_ms);
-        let grant = grant_lock(state, session_id, target, lease_ms, operation_id, now_ms)?;
+        let grant = grant_lock(
+            state,
+            session_id,
+            target,
+            lease_ms,
+            operation_id,
+            now_ms,
+            requires_handle,
+        )?;
         Ok((grant, index.status))
     })
 }
@@ -445,7 +475,9 @@ fn grant_lock(
     lease_ms: u64,
     operation_id: Option<&str>,
     now_ms: u64,
+    requires_handle: bool,
 ) -> anyhow::Result<SessionLockResponse> {
+    let expires_ms = leases::expiry(now_ms, lease_ms)?;
     let mut reclaimed_from = None;
     if let Some(index) = state
         .locks
@@ -471,17 +503,49 @@ fn grant_lock(
                 ),
             });
         }
+        if !lock_is_expired(existing, now_ms) && (existing.requires_handle || requires_handle) {
+            // Once a client opts in, even a delayed legacy release cannot
+            // surrender the grant. Re-observing it never extends its lifetime.
+            if !requires_handle {
+                return Err(Problem::new(
+                    "generation_required",
+                    "this grant requires explicit renewal with its generation",
+                    "list_leases",
+                    json!({"session_id":session_id}),
+                )
+                .into());
+            }
+            let existing = &mut state.locks[index];
+            existing.requires_handle = true;
+            return Ok(SessionLockResponse {
+                protocol_version: client::EXTENDED.into(),
+                phase: SESSION_PHASE.into(),
+                command: "lock".into(),
+                action: "acquire".into(),
+                ok: true,
+                session_id: session_id.into(),
+                target,
+                lock: Some(lock_view(existing, now_ms)),
+                denied_by: None,
+                reclaimed_from: None,
+                message: "already held. Use the handle and generation to renew".into(),
+            });
+        }
         if existing.session_id != session_id {
             reclaimed_from = Some(existing.session_id.clone());
         }
         state.locks.remove(index);
     }
 
+    let generation = state.issue_generation()?;
     let stored = StoredLock {
+        generation,
+        handle: leases::handle(generation),
+        requires_handle,
         session_id: session_id.to_string(),
         operation_id: operation_id.map(ToString::to_string),
         acquired_ms: now_ms,
-        expires_ms: now_ms + lease_ms,
+        expires_ms,
         target: target.clone(),
     };
     state.locks.push(stored.clone());
@@ -562,6 +626,15 @@ pub fn release_lock(
             });
         }
 
+        if existing.requires_handle {
+            return Err(Problem::new(
+                "generation_required",
+                "release this grant with its handle and generation",
+                "list_leases",
+                json!({"session_id":session_id}),
+            )
+            .into());
+        }
         let released = state.locks.remove(index);
         Ok(SessionLockResponse {
             protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -853,11 +926,7 @@ fn analyze_plan(
     symbols: &[SymbolRecord],
 ) -> anyhow::Result<PlanAnalysis> {
     let state = load_state(project_root)?;
-    let session_ids = state
-        .sessions
-        .iter()
-        .map(|session| session.id.clone())
-        .collect::<BTreeSet<_>>();
+
     let plan = read_plan_document(plan_path)?;
     let mut operations = Vec::new();
     let mut conflicts = Vec::new();
@@ -880,15 +949,15 @@ fn analyze_plan(
             });
             continue;
         }
-        if !session_ids.contains(&session_id) {
+        if let Err(cause) = ensure_session_exists(&state, &session_id) {
             conflicts.push(SessionConflictEntry {
-                cause: None,
-                kind: "unknown_session".to_string(),
+                kind: cause.kind.into(),
                 symbol: None,
-                sessions: vec![session_id.clone()],
-                operation_ids: vec![operation_id.clone()],
+                sessions: vec![session_id],
+                operation_ids: vec![operation_id],
                 patches: vec![patch_display],
-                message: format!("session `{session_id}` does not exist"),
+                message: cause.message.clone(),
+                cause: Some(cause),
             });
             continue;
         }
@@ -1368,26 +1437,33 @@ fn split_module_and_name(raw: &str) -> (Option<String>, String) {
     (None, raw.trim().to_string())
 }
 
-fn ensure_session_exists(state: &SessionState, session_id: &str) -> anyhow::Result<()> {
-    if state
+fn ensure_session_exists(state: &SessionState, session_id: &str) -> Result<(), Problem> {
+    let detail = json!({"session_id":session_id});
+    match state
         .sessions
         .iter()
-        .any(|session| session.id == session_id)
+        .find(|session| session.id == session_id)
     {
-        Ok(())
-    } else {
-        Err(Problem::new(
+        Some(s) if s.closed_ms.is_some() => Err(Problem::new(
+            "closed_session",
+            format!("session {session_id} is closed"),
+            "create_session",
+            detail,
+        )),
+        Some(_) => Ok(()),
+        None => Err(Problem::new(
             "unknown_session",
             format!("unknown session {session_id}"),
             "create_session",
-            json!({"session_id":session_id}),
-        )
-        .into())
+            detail,
+        )),
     }
 }
 
 fn lock_view(lock: &StoredLock, now_ms: u64) -> SessionLockView {
     SessionLockView {
+        handle: lock.handle.clone(),
+        generation: lock.generation,
         session_id: lock.session_id.clone(),
         operation_id: lock.operation_id.clone(),
         acquired_ms: lock.acquired_ms,
@@ -1461,6 +1537,7 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
         return Ok(SessionState {
             schema_version: SESSION_SCHEMA_VERSION,
             next_session_seq: default_next_session_seq(),
+            next_generation: 1,
             sessions: Vec::new(),
             locks: Vec::new(),
         });
@@ -1472,6 +1549,7 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
     if state.schema_version == 1 {
         migrate_span_keys(project_root, &mut state)?;
     }
+    state.upgrade_leases()?;
     if state.schema_version != SESSION_SCHEMA_VERSION {
         bail!(
             "unsupported session state schema version {} in {}",
@@ -1516,7 +1594,7 @@ fn migrate_span_keys(root: &Path, state: &mut SessionState) -> anyhow::Result<()
             lock.target = target;
         }
     }
-    state.schema_version = SESSION_SCHEMA_VERSION;
+    state.schema_version = 2;
     Ok(())
 }
 

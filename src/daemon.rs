@@ -239,6 +239,8 @@ pub fn run_stdio() -> anyhow::Result<()> {
             | "session.list"
             | "session.lock.acquire"
             | "session.lock.release"
+            | "session.lock.renew"
+            | "session.close"
             | "session.conflicts"
             | "session.merge" => {
                 state.stats.session_requests += 1;
@@ -697,10 +699,29 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
                 strict: flag("strict")?,
             },
         },
+        "session.close" => SessionAction::Close {
+            session: request_string(params, "session_id")?,
+        },
+        "session.lock.renew" => SessionAction::Lock {
+            command: LockAction::Renew {
+                session: request_string(params, "session_id")?,
+                handle: request_string(params, "handle")?,
+                generation: optional_u64(params, "generation")?
+                    .context("parameter 'generation' is required")?,
+                lease_ms: optional_u64(params, "lease_ms")?
+                    .unwrap_or_else(session::default_lease_ms),
+            },
+        },
         "session.lock.release" => SessionAction::Lock {
             command: LockAction::Release {
                 session: request_string(params, "session_id")?,
-                target: request_string_array(params, "target")?,
+                handle: optional("handle")?,
+                generation: optional_u64(params, "generation")?,
+                target: if params.get("target").is_some() {
+                    request_string_array(params, "target")?
+                } else {
+                    Vec::new()
+                },
             },
         },
         "session.conflicts" => SessionAction::Conflicts {

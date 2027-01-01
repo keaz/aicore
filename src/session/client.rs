@@ -13,6 +13,10 @@ pub enum SessionAction {
         label: Option<String>,
     },
     List,
+    /// Release all grants and retire a session permanently.
+    Close {
+        session: String,
+    },
     Lock {
         #[command(subcommand)]
         command: LockAction,
@@ -49,10 +53,23 @@ pub enum LockAction {
         #[arg(long)]
         strict: bool,
     },
+    Renew {
+        session: String,
+        #[arg(long)]
+        handle: String,
+        #[arg(long)]
+        generation: u64,
+        #[arg(long, default_value_t=default_lease_ms(),value_name="N")]
+        lease_ms: u64,
+    },
     Release {
         session: String,
-        #[arg(long = "for", value_name = "TARGET", num_args = 1.., required = true)]
+        #[arg(long="for",value_name="TARGET",num_args=1..,required_unless_present="handle",conflicts_with="handle")]
         target: Vec<String>,
+        #[arg(long, requires = "generation")]
+        handle: Option<String>,
+        #[arg(long, requires = "handle")]
+        generation: Option<u64>,
     },
 }
 
@@ -86,6 +103,15 @@ impl SessionReply {
 
     fn lock(r: &SessionLockResponse, extended: bool) -> anyhow::Result<Self> {
         let mut reply = Self::new(r, format_lock_text(r), r.ok)?;
+        if extended {
+            if let Some(lock) = &r.lock {
+                reply.json["lock"] = leases::wire_lock(lock);
+                reply.text.push_str(&format!(
+                    "\nhandle={} generation={}",
+                    lock.handle, lock.generation
+                ));
+            }
+        }
         if extended && !r.ok {
             let (kind, recovery) = if r.denied_by.is_some() {
                 ("lock_ownership", "wait")
@@ -261,6 +287,14 @@ impl SessionIndex {
 impl SessionAction {
     fn needs_extended(&self) -> bool {
         match self {
+            Self::Close { .. }
+            | Self::Lock {
+                command:
+                    LockAction::Renew { .. }
+                    | LockAction::Release {
+                        handle: Some(_), ..
+                    },
+            } => true,
             Self::Lock {
                 command: LockAction::Acquire { strict, .. },
             }
@@ -318,7 +352,26 @@ fn run(
         }
         List => {
             let r = list_sessions(project, now_ms)?;
-            SessionReply::new(&r, format_list_text(&r), true)
+            let mut reply = SessionReply::new(&r, format_list_text(&r), true)?;
+            if extended {
+                reply.json["locks"] =
+                    json!(r.locks.iter().map(leases::wire_lock).collect::<Vec<_>>());
+                for (i, session) in r.sessions.iter().enumerate() {
+                    if let Some(closed) = session.closed_ms {
+                        reply.json["sessions"][i]["closed_ms"] = json!(closed);
+                        reply
+                            .text
+                            .push_str(&format!("\n{} closed at {closed}", session.id));
+                    }
+                }
+                for grant in &r.locks {
+                    reply.text.push_str(&format!(
+                        "\n{} handle={} generation={}",
+                        grant.target.name, grant.handle, grant.generation
+                    ));
+                }
+            }
+            Ok(reply)
         }
         Lock {
             command:
@@ -338,13 +391,48 @@ fn run(
                 operation_id.as_deref(),
                 now_ms,
                 strict,
+                extended,
             )?;
             Ok(SessionReply::lock(&r, extended)?.with_index(&status, extended))
         }
+        Close { session } => leases::close(project, &session, now_ms),
         Lock {
-            command: LockAction::Release { session, target },
+            command:
+                LockAction::Renew {
+                    session,
+                    handle,
+                    generation,
+                    lease_ms,
+                },
         } => {
-            let r = release_lock(project, &session, &target, now_ms)?;
+            let r = leases::change_grant(
+                project,
+                &session,
+                &handle,
+                generation,
+                Some(lease_ms),
+                now_ms,
+            )?;
+            SessionReply::lock(&r, true)
+        }
+        Lock {
+            command:
+                LockAction::Release {
+                    session,
+                    target,
+                    handle,
+                    generation,
+                },
+        } => {
+            let r = match (handle, generation) {
+                (Some(handle), Some(generation)) if target.is_empty() => {
+                    leases::change_grant(project, &session, &handle, generation, None, now_ms)?
+                }
+                (None, None) if !target.is_empty() => {
+                    release_lock(project, &session, &target, now_ms)?
+                }
+                _ => bail!("parameter 'handle' requires a generation and no target"),
+            };
             SessionReply::lock(&r, extended)
         }
         Conflicts {

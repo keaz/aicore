@@ -434,7 +434,12 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         description:
             "Manage collaboration sessions, symbol locks, conflict reports, and merge validation",
         stable_flags: &[
-            "subcommands:create,list,lock,conflicts,merge",
+            "subcommands:create,list,lock,conflicts,merge,close",
+            "lock renew --handle",
+            "lock renew --generation",
+            "lock release --handle",
+            "lock release --generation",
+            "close --project",
             "--protocol",
             "lock acquire --strict",
             "conflicts --strict",

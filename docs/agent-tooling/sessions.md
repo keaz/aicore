@@ -44,3 +44,35 @@ still use JSON-RPC errors.
 | `patch_conflict` | Inspect `details.operation_index`, `details.kind` and the patch before editing it. |
 
 Recovery suggestions do not change the request or authorize a retry with revised content.
+
+## Renew, release and close
+
+A 1.2 acquisition returns `lock.handle`, `lock.generation` and `lock.expires_ms`.
+Store these with the session ID. The project clock is in milliseconds. Use
+`--now-ms` or RPC `now_ms` only for coordinated tests. At equality the lease has
+expired. A successful renewal keeps the handle, advances the generation and sets
+expiry to the request time plus the duration. A zero or overflowing duration fails.
+A repeated 1.2 acquisition observes an existing grant without extending it.
+
+```bash
+aic session lock renew "$owner" --handle "$handle" --generation "$generation" --lease-ms 30000 --json
+# Read the generation returned by renew before releasing.
+aic session lock release "$owner" --handle "$handle" --generation "$new_generation" --json
+aic session close "$owner" --json
+```
+
+For RPC, send `session.lock.renew` and `session.lock.release` with `session_id`,
+`handle`, `generation` and, for renewal, `lease_ms`. These operations need no
+source lookup, including after a rename or deletion. A stale generation, lost
+handle or foreign owner cannot change a grant. Read `session.list` with 1.2
+and consult the current owner before proceeding. `session.close` takes
+`session_id`, releases only its grants, and reports the original close time on
+repeat. A closed ID cannot validate new work.
+
+Registry version 3 assigns handles to migrated grants in key order. See the
+[legacy migration procedure](../cli-contract.md#aic-session-output-modes).
+A legacy acquisition supports selector-based release of the current legacy
+grant and reacquisition to extend it. This cannot protect delayed legacy
+requests from the same session. Acquiring under 1.2 or renewing by handle
+requires generation checks for subsequent changes. Use handle operations
+throughout a coordinated workflow.
