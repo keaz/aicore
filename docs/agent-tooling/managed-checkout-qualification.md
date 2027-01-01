@@ -120,13 +120,20 @@ as the groups.
 
 | Recorded artifact | Digest or Git object |
 | --- | --- |
-| Mac compiler SHA-256, built from `318c9cf7` | `2b22cdc4e4240ac69ba6bbfb97912c0ccaa8b6aba8a29403448243d9ebb45c76` |
+| Mac compiler SHA-256, built from `d4653e25` | `6ad1bd5a46239b71c5bb612f5c9a2a6a12656a50c1572ded09cc207d99e52f19` |
 | Standard library | `31088ad464592f32cb80445a079a22adb1f6b1275fee4ab0d3c0c68b9957b83b` |
-| Tool catalog | `ff7128c889a3aa80b94f20fe56c53bd4e6600b2eb4601860d3641861ee79bf67` |
+| Tool catalog | `98a536f6c79b829d8b5141aef857e7677bda93c3850291becd2e4bce4fae7d39` |
 | Pair Git tree | `40d46d077f8ab5b184e2c1b4d34af8b7ea6b48cc` |
 | Four-worker Git tree | `5a882617a63eb37a8ee24efe5e28fd04d54ccdd9` |
 | Recovered formatted file SHA-256 | `43aad5baf13a1c8e559b8406d93c89c722cdbd78fd59521027dab7669690fc9e` |
 | Remote `src/math.liy` SHA-256 | `6a37a58a83c69eeed9d9cf56afc261b7bb067bfdc9e6b6d043973df487377cbd` |
+
+The shop, launcher and test driver were built from
+[`e8adc189`](https://github.com/keaz/aicore/tree/e8adc189838798d53d912eefb0634c313d84c9cf).
+An [earlier run](https://github.com/keaz/aicore/tree/d629b499faa679849f96290aad4201b0959749bf/packages/team/tests/reports)
+used compiler sources from `318c9cf7`. Only the compiler and catalog
+digests changed across the 15 group and two restart records. The
+table counts the newer run once.
 
 Codex created its new note with mode `0600` and Claude Code used
 `0644` on this host. Independent reconstruction from the fixture and
