@@ -437,3 +437,45 @@ versions and the journal for inspection. Run
 `python3 -B packages/team/tests/test_drift.py` to check a timestamp-
 preserving edit, a planned handoff, an added file and independent
 branch, commit and index changes.
+
+## Connect one local MCP client
+
+Start one coordinator for the checkout. For each client run the
+following from a trusted terminal. Use a different private directory
+and enrollment for each process. Keep the private directory outside
+the project and any sandbox visible to the worker.
+
+```sh
+umask 077
+ticket_dir=$(mktemp -d)
+ticket_dir=$(cd "$ticket_dir" && pwd -P)
+printf '%s\n' '{"op":"enroll","role":"worker","label":"cart","transport":"daemon"}' |
+    liyana-team ctl "$project" > "$ticket_dir/worker.json"
+liyana-team mcp "$ticket_dir/worker.json"
+```
+
+Configure the last line as a stdio command using absolute paths. The
+adapter is a trusted bridge. Never put the ticket contents in prompts,
+tool arguments or logs. It checks a private directory and a mode 0600
+file, then verifies the role, identity and catalog against the host.
+Use `cli` for the alternate Session transport. The adapter negotiates
+MCP `2025-11-25` or `2025-06-18`, advertises tools only and keeps stderr
+separate. Input lines are limited to 1 MiB and replies to 3 MiB.
+
+Start with `liyana_status`, then `liyana_view`. Inspect the schemas in
+`tools/list` for this role and mode. Use a fresh stable `delivery` for
+each mutation. After a lost reply, ask `liyana_request_status` with
+that ID before retrying. Replaying the same arguments returns the saved
+outcome. A different request with that ID is refused. If the host
+reports an unresolved delivery, reconcile first. Domain errors carry
+a kind and a recovery action. Invalid protocol frames use JSON-RPC
+errors. Cancelling a pending `liyana_wait` requests cancellation of the
+participant's own validation. Closing stdin detaches the participant.
+For a reconnect use operator enrollment with `resume` set to the old
+participant ID, the same role and package, and a new ticket.
+
+Run `python3 -B packages/team/tests/test_mcp.py` for the offline
+protocol and interruption fixtures. With the optional Python MCP SDK
+and jsonschema installed, run `python3 -B packages/team/tests/sdk_smoke.py`
+to check two simultaneous SDK connections and their schemas. Neither
+test needs a model account.

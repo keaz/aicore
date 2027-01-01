@@ -1,0 +1,64 @@
+module team.delivery;
+
+import std.json;
+import std.crypto;
+import std.fs;
+import std.string;
+import std.vec;
+import std.path;
+import std.time;
+import team.authority;
+import team.host;
+import team.storage;
+import team.wire;
+
+// A provider's JSON-RPC id is scoped to one pipe. A delivery belongs
+// to a participant and remains inspectable after operator reconnection.
+fn record_file(server: Server, member: JsonValue, key: String) -> String {
+    let base = path.join(server.store, "deliveries");
+    path.join(path.join(base, text(member, "id")), crypto.sha256(key))
+}
+
+pub fn delivery_status(server: Server, member: JsonValue, key: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !valid_delivery(key) { return refusal("invalid_delivery", "check_arguments"); };
+    let file = record_file(server, member, key);
+    if entry_kind(file) == 0 { return label(success(), "state", "unknown"); };
+    let previous = record_at(file);
+    let state = text(previous, "state");
+    if !vec.contains(["started", "completed"], state) { return refusal("corrupt_delivery", "reconcile"); };
+    let report = label(label(success(), "state", state), "operation", text(previous, "operation"));
+    let response = put(report, "same_connection", json.encode_bool(text(previous, "proof") == text(member, "proof")));
+    if state == "completed" { put(response, "result", field(previous, "result")) }
+    else { label(response, "recovery", "reconcile") }
+}
+
+pub fn begin_delivery(server: Server, member: JsonValue, key: String, command: JsonValue) -> JsonValue
+    effects { fs, rand, time } capabilities { fs, rand, time } {
+    if !valid_delivery(key) { return refusal("invalid_delivery", "check_arguments"); };
+    let file = record_file(server, member, key);
+    let fingerprint = crypto.sha256(command.raw);
+    if entry_kind(file) != 0 {
+        let saved = record_at(file);
+        if text(saved, "digest") != fingerprint { return refusal("delivery_mismatch", "request_status"); };
+        if text(saved, "state") != "completed" { return refusal("reply_unknown", "request_status"); };
+        if text(saved, "proof") != text(member, "proof") { return refusal("earlier_connection", "request_status"); };
+        return put(field(saved, "result"), "replayed", json.encode_bool(true));
+    };
+    let dir = path.dirname(file);
+    if !ensure_private(path.dirname(dir)) || !ensure_private(dir) { return refusal("storage_unavailable", "reconcile"); };
+    let Ok(files) = fs.list_dir(dir) else { return refusal("storage_unavailable", "reconcile"); };
+    if files.len >= 2048 { return refusal("history_limit", "archive"); };
+    let item = label(label(json.object_empty(), "digest", fingerprint), "operation", text(command, "op"));
+    let stamp = count_field(label(item, "proof", text(member, "proof")), "started_ms", time.now_ms());
+    if !save_record(file, label(stamp, "state", "started")) { return refusal("storage_unavailable", "reconcile"); };
+    json.encode_null()
+}
+
+pub fn finish_delivery(server: Server, member: JsonValue, key: String, result: JsonValue) -> JsonValue
+    effects { fs, rand } capabilities { fs, rand } {
+    let file = record_file(server, member, key);
+    let before = record_at(file);
+    let record = put(label(before, "state", "completed"), "result", result);
+    if !save_record(file, record) { return refusal("reply_unknown", "request_status"); };
+    result
+}

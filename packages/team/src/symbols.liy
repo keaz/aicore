@@ -146,8 +146,8 @@ fn replace_declaration(file: String, prior: JsonValue, next: JsonValue) -> JsonV
     let start = string.index_of(body, "{").unwrap_or(-1);
     if text(prior, "kind") == "function" && text(prior, "signature") == text(next, "signature")
         && start > 0 && string.ends_with(body, "}") && !string.contains(body, "effects {")
-        && !string.contains(body, "capabilities {") && string.starts_with(old, string.substring(body, 0, start + 1)) {
-        let inside = string.substring(body, start + 1, string.char_count(body) - 1);
+        && !string.contains(body, "capabilities {") && string.starts_with(old, bytes.byte_substring(body, 0, start + 1)) {
+        let inside = bytes.byte_substring(body, start + 1, string.byte_count(body) - 1);
         if string.trim(inside) != "" && string.contains(inside, "\n") {
             let op = label(operation("replace_function_body", file), "target_function", key);
             return label(op, "new_body", string.trim(inside));

@@ -93,3 +93,14 @@ pub fn unique_names(first: Vec[String], next: Vec[String]) -> Vec[String] {
     };
     result
 }
+
+pub fn valid_delivery(key: String) -> Bool {
+    if key == "" || string.byte_count(key) > 96 { return false; };
+    let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    let mut i = 0;
+    while i < string.char_count(key) {
+        if !string.contains(allowed, string.substring(key, i, i + 1)) { return false; };
+        i = i + 1;
+    };
+    true
+}

@@ -81,3 +81,13 @@ pub fn poll_group(leader: Int, cancel: Bool) -> Int effects { proc } capabilitie
     let stop = if cancel { 1 } else { 0 };
     unsafe { team_group_poll(leader, stop) }
 }
+
+extern "C" fn team_poll_input(timeout: Int) -> Int effects { io };
+extern "C" fn team_input_bytes(size: Int) -> String effects { io };
+
+pub fn read_chunk(timeout: Int) -> Option[String] effects { io } capabilities { io } {
+    let count = unsafe { team_poll_input(timeout) };
+    if count < 0 { return None(); };
+    let part = unsafe { team_input_bytes(count) };
+    Some(f"{part}")
+}

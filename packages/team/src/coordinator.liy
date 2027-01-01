@@ -25,6 +25,8 @@ import team.proposals;
 import team.views;
 import team.wire;
 import team.drift;
+import team.delivery;
+import team.catalog;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
@@ -64,11 +66,37 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let attached = identify(server, envelope);
     if json.is_null(attached) { return refusal("retired_connection", "reconnect"); };
-    let command = field(envelope, "request");
+    let message = field(envelope, "request");
+    let op = text(message, "op");
+    if op == "request_status" && only(message, ["op", "delivery"]) {
+        return delivery_status(server, attached, text(message, "delivery"));
+    };
+    if op != "deliver" { return action(server, attached, message); };
+    if !only(message, ["op", "delivery", "command"]) { return refusal("invalid_request", "check_arguments"); };
+    let command = field(message, "command");
+    let key = text(message, "delivery");
+    let tools = definitions(text(attached, "role"), server.info.check.isolated);
+    let op_name = text(command, "op");
+    let spec = named_tool(tools, "liyana_" + string.replace(op_name, ".", "_"));
+    if !flag(spec, "mutation") || text(spec, "op") != op_name {
+        return refusal("not_authorized", "check_role");
+    };
+    let prior = begin_delivery(server, attached, key, command);
+    if !json.is_null(prior) { return prior; };
+    finish_delivery(server, attached, key, action(server, attached, command))
+}
+
+fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let op = text(command, "op");
     let role = text(attached, "role");
     if op == "status" && only(command, ["op"]) {
-        return label(label(describe(server), "role", role), "participant", text(attached, "id"));
+        let state = label(label(describe(server), "role", role), "participant", text(attached, "id"));
+        let folder = text(attached, "package");
+        let root = server.info.project.root;
+        let name = if folder == root { "." } else { string.substring(folder, string.char_count(root) + 1, string.char_count(folder)) };
+        let bound = label(label(state, "package", name), "compiler", server.info.build);
+        return label(bound, "revision", text(view_base(attached), "revision"));
     };
     if op == "leave" && only(command, ["op"]) {
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };

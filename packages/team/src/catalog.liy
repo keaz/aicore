@@ -1,0 +1,179 @@
+module team.catalog;
+
+import std.json;
+import std.crypto;
+import std.string;
+import std.vec;
+import team.wire;
+
+// The same table drives both the public schema and argument admission.
+// A trailing ? makes a field optional. Arrays contain only strings.
+fn definition(op: String, fields: String, output: String, description: String, changes: Bool) -> JsonValue {
+    let entry = label(label(label(json.object_empty(), "op", op), "fields", fields), "output", output);
+    let name = "liyana_" + string.replace(op, ".", "_");
+    put(label(label(entry, "name", name), "description", description), "mutation", json.encode_bool(changes))
+}
+
+pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
+    let mut tools = [
+        definition("status", "", "participant:s role:s mode:s ready:b state:s catalog:s", "Inspect the current participant, package, coordinator and protection mode.", false),
+        definition("request_status", "delivery:s", "state:s result:o", "Reconcile a prior delivery after a missing response. Inspect the result before retrying.", false),
+    ];
+    if role == "worker" {
+        tools = vec.append(tools, [
+            definition("view", "", "revision:s draft:o id:s changed:a", "Open or resume your private draft. Use draft.tree to guard each save.", false),
+            definition("read", "paths:a tree:s?", "contents:o tree:s revision:s", "Read up to 64 relative text paths from a single draft revision.", false),
+            definition("search", "query:s tree:s?", "matches:a tree:s revision:s", "List private draft files containing a literal string.", false),
+            definition("context", "selector:s tree:s?", "context:o tree:s revision:s", "Ask the compiler about a declaration in the private draft.", false),
+            definition("edit", "path:s content:s tree:s", "draft:o changed:a", "Save full text in your private draft, including a new file. Nothing is published.", true),
+            definition("move", "path:s to:s tree:s", "draft:o changed:a", "Move a private file to an unoccupied path.", true),
+            definition("remove", "path:s tree:s", "draft:o changed:a", "Delete a file only from your private draft.", true),
+            definition("discard", "id:s tree:s", "", "Discard this exact private view and all unsent edits. Confirm the view and tree first.", true),
+            definition("refresh", "tree:s?", "revision:s tree:s overlap:a diff:v", "Compare your base with the current checkout and inspect overlap without changing your draft.", false),
+            definition("refresh.accept", "revision:s tree:s", "draft:o revision:s", "Carry disjoint edits to the reviewed revision. Overlaps require resolution.", true),
+            definition("reserve", "selectors:a? paths:a?", "lease:s locks:v paths:a expires_ms:n", "Reserve a complete set of qualified declarations or project paths. Inspect blockers on refusal.", true),
+            definition("heartbeat", "", "lease:s locks:v lease_state:s expires_ms:n", "Inspect reservation health, expiry and generation. A new generation requires fresh review.", false),
+            definition("release", "lease:s", "lease_state:s", "Release this exact reservation set and keep the draft.", true),
+            definition("propose", "tree:s files:a? depends_on:a? previous:s?", "proposal:s diff:v operation_id:s selectors:a paths:a", "Prepare an immutable exact diff. Name whole source files in files only after explicit file-level review.", true),
+            definition("proposal", "proposal:s", "proposal:s diff:v patch:o", "Read your stored proposal independently of later draft edits.", false),
+        ]);
+        if managed {
+            tools = vec.push(tools, definition("format", "path:s tree:s", "run:s state:s", "Format one private source file and retain a diff. Poll result.", true));
+        };
+    };
+    if managed && (role == "worker" || role == "integrator") {
+        let args = if role == "worker" { "tree:s? proposals:a? required:a? timeout_ms:n?" }
+            else { "proposals:a required:a? timeout_ms:n?" };
+        tools = vec.push(tools, definition("validate", args, "run:s scope:s state:s tree:s candidate:s", "Start private check, build and test for a draft tree or combined proposals. Poll result.", true));
+    };
+    if managed {
+        tools = vec.append(tools, [
+            definition("result", "run:s", "run:s state:s results:v", "Inspect validation evidence and freshness by run ID.", false),
+            definition("wait", "run:s timeout_ms:n?", "run:s state:s results:v", "Wait for a run. Cancelling this request asks the coordinator to stop your run.", false),
+        ]);
+        if role == "worker" || role == "integrator" {
+            tools = vec.push(tools, definition("cancel", "run:s", "run:s state:s", "Stop your validation and its children. Already completed results remain available.", true));
+        };
+    };
+    tools
+}
+
+pub fn catalog_version() -> String { "liyana-team/1.0" }
+
+pub fn catalog_digest(compiler: String) -> String {
+    let mut parts = [catalog_version(), compiler];
+    for role in ["worker", "reviewer", "integrator", "git"] {
+        parts = vec.push(parts, entries(definitions(role, true)).raw);
+    };
+    crypto.sha256(string.join(parts, "\n"))
+}
+
+pub fn named_tool(tools: Vec[JsonValue], name: String) -> JsonValue {
+    for spec in tools {
+        if text(spec, "name") == name { return spec; };
+    };
+    json.encode_null()
+}
+
+fn fields_of(spec: JsonValue, output: Bool) -> Vec[String] {
+    let source = text(spec, if output { "output" } else { "fields" });
+    let mut fields: Vec[String] = [];
+    if source != "" { fields = string.split(source, " "); };
+    if output { return vec.append(["ok:b", "operation:s", "error:o", "replayed:b"], fields); };
+    if flag(spec, "mutation") { fields = vec.push(fields, "delivery:s"); };
+    fields
+}
+
+fn kind_of(code: String) -> String {
+    let raw = string.replace(code, "?", "");
+    match raw {
+        "n" => "integer",
+        "b" => "boolean",
+        "a" => "array",
+        "v" => "array",
+        "o" => "object",
+        _ => "string",
+    }
+}
+
+fn property_schema(key: String, code: String) -> JsonValue {
+    let kind = kind_of(code);
+    let mut entry = label(json.object_empty(), "type", kind);
+    if kind == "array" {
+        let item_type = if string.starts_with(code, "a") { "string" } else { "object" };
+        entry = put(entry, "items", label(json.object_empty(), "type", item_type));
+    };
+    if key == "delivery" {
+        entry = label(entry, "pattern", "^[a-zA-Z0-9_-]{1,96}$");
+        entry = label(entry, "description", "A stable unique ID for this mutation. Reuse only for identical arguments.");
+    };
+    entry
+}
+
+fn schema(spec: JsonValue, output: Bool) -> JsonValue {
+    let mut properties = json.object_empty();
+    let mut required: Vec[String] = [];
+    for token in fields_of(spec, output) {
+        let pair = string.split(token, ":");
+        let key = pair[0];
+        let code = pair[1];
+        properties = put(properties, key, property_schema(key, code));
+        if (output && (key == "ok" || key == "operation")) || (!output && !string.ends_with(code, "?")) {
+            required = vec.push(required, key);
+        };
+    };
+    let data = put(label(json.object_empty(), "type", "object"), "properties", properties);
+    put(put(data, "required", strings(required)), "additionalProperties", json.encode_bool(output))
+}
+
+pub fn list_tools(tools: Vec[JsonValue]) -> JsonValue {
+    let mut results: Vec[JsonValue] = [];
+    for spec in tools {
+        let item = label(label(json.object_empty(), "name", text(spec, "name")), "description", text(spec, "description"));
+        let known = put(put(item, "inputSchema", schema(spec, false)), "outputSchema", schema(spec, true));
+        results = vec.push(results, known);
+    };
+    put(json.object_empty(), "tools", entries(results))
+}
+
+fn matches_kind(value: JsonValue, code: String) -> Bool {
+    let kind = kind_of(code);
+    if kind == "integer" { return json.decode_int(value).is_ok(); };
+    if kind == "boolean" { return json.decode_bool(value).is_ok(); };
+    if kind == "array" {
+        let Ok(items) = json.array_items(value) else { return false; };
+        if items.len > 64 { return false; };
+        for item in items {
+            if json.decode_string(item).is_err() { return false; };
+        };
+        return true;
+    };
+    if kind == "object" { return json.object_keys(value).is_ok(); };
+    json.decode_string(value).is_ok()
+}
+
+pub fn tool_command(spec: JsonValue, args: JsonValue) -> Result[JsonValue, String] {
+    let Ok(keys) = json.object_keys(args) else { return Err("invalid_arguments"); };
+    let mut command = label(json.object_empty(), "op", text(spec, "op"));
+    let mut accepted = 0;
+    for token in fields_of(spec, false) {
+        let pair = string.split(token, ":");
+        let key = pair[0];
+        let code = pair[1];
+        if !vec.contains(keys, key) {
+            if !string.ends_with(code, "?") { return Err("missing_argument"); };
+        } else {
+            let value = field(args, key);
+            if !matches_kind(value, code) { return Err("invalid_argument"); };
+            if key == "delivery" && !valid_delivery(text(args, key)) { return Err("invalid_delivery"); };
+            if key != "delivery" || !flag(spec, "mutation") { command = put(command, key, value); };
+            accepted = accepted + 1;
+        };
+    };
+    if accepted != keys.len { return Err("unknown_argument"); };
+    if flag(spec, "mutation") {
+        let wrapped = label(label(json.object_empty(), "op", "deliver"), "delivery", text(args, "delivery"));
+        return Ok(put(wrapped, "command", command));
+    };
+    Ok(command)
+}

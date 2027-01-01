@@ -1,0 +1,287 @@
+module team.mcp;
+
+import std.bytes;
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.path;
+import std.string;
+import std.time;
+import std.vec;
+import team.catalog;
+import team.channel;
+import team.host;
+import team.storage;
+import team.wire;
+
+struct Link {
+    address: String,
+    grant: JsonValue,
+    role: String,
+    tools: Vec[JsonValue],
+}
+
+fn send_to(ticket: JsonValue, command: JsonValue, timeout: Int) -> JsonValue
+    effects { fs, env, net, time } capabilities { fs, env, net, time } {
+    let message = put(put(json.object_empty(), "grant", field(ticket, "grant")), "request", command);
+    exchange(text(ticket, "address"), message, timeout)
+}
+
+fn remote(client: Link, command: JsonValue) -> JsonValue
+    effects { fs, env, net, time } capabilities { fs, env, net, time } {
+    let message = put(put(json.object_empty(), "grant", client.grant), "request", command);
+    exchange(client.address, message, 45000)
+}
+
+fn simple(op: String) -> JsonValue { label(json.object_empty(), "op", op) }
+
+fn connect(ticket: JsonValue) -> Result[Link, String] effects { fs, env, net, time } capabilities { fs, env, net, time } {
+    if !flag(ticket, "ok") || text(ticket, "address") == "" { return Err("invalid_enrollment"); };
+    let status = send_to(ticket, simple("status"), 5000);
+    if !flag(status, "ok") { return Err("coordinator_unavailable"); };
+    let role = text(status, "role");
+    let catalog = catalog_digest(text(status, "compiler"));
+    if role != text(ticket, "role") || text(status, "participant") != text(field(ticket, "grant"), "id")
+        || text(ticket, "catalog") != catalog || text(status, "catalog") != catalog { return Err("stale_catalog"); };
+    let tools = definitions(role, flag(status, "isolated"));
+    Ok(Link { address: text(ticket, "address"), grant: field(ticket, "grant"), role: role, tools: tools })
+}
+
+fn response(id: JsonValue, result: JsonValue) -> JsonValue {
+    let head = put(label(json.object_empty(), "jsonrpc", "2.0"), "id", id);
+    put(head, "result", result)
+}
+
+fn rpc_error(id: JsonValue, code: Int, message: String) -> JsonValue {
+    let head = put(label(json.object_empty(), "jsonrpc", "2.0"), "id", id);
+    let detail = label(count_field(json.object_empty(), "code", code), "message", message);
+    put(head, "error", detail)
+}
+
+fn emit(frame: JsonValue) -> Bool effects { io } capabilities { io } {
+    let line = one_line(frame);
+    if string.byte_count(line) > 3145728 { return false; };
+    let count = io.write_stdout_stream(f"{line}\n").unwrap_or(-1);
+    io.flush_stdout();
+    count == string.byte_count(line) + 1
+}
+
+fn hello(version: String) -> JsonValue {
+    let chosen = if version == "2025-06-18" { version } else { "2025-11-25" };
+    let tools = put(json.object_empty(), "listChanged", json.encode_bool(false));
+    let caps = put(json.object_empty(), "tools", tools);
+    let about = label(label(json.object_empty(), "name", "liyana-team"), "version", "1.0.0");
+    let init = put(put(json.object_empty(), "capabilities", caps), "serverInfo", about);
+    label(label(init, "protocolVersion", chosen), "instructions",
+          "Inspect liyana_status and liyana_view. Keep a stable delivery ID for each mutation. On a lost reply use liyana_request_status before retrying.")
+}
+
+// Compiler diagnostics can contain absolute paths and source excerpts.
+// Return the typed refusal and a narrow set of safe conflict facts.
+pub fn safe_result(op: String, raw: JsonValue) -> JsonValue {
+    if flag(raw, "ok") {
+        let mut result = raw;
+        if op == "request_status" && !json.is_null(field(raw, "result")) {
+            let previous = text(raw, "operation");
+            if previous == "request_status" { return refusal("invalid_delivery", "reconcile"); };
+            result = put(result, "result", safe_result(previous, field(raw, "result")));
+            result = label(result, "previous_operation", previous);
+        };
+        return label(result, "operation", op);
+    };
+    let error = field(raw, "error");
+    let mut kind = text(error, "kind");
+    let mut next = text(error, "recovery");
+    let mut conflicts: Vec[JsonValue] = [];
+    for item in values(field(raw, "blockers")) {
+        let facts = field(item, "details");
+        if kind == "" { kind = text(item, "kind"); };
+        if next == "" { next = text(item, "recovery"); };
+        let mut safe = label(json.object_empty(), "kind", text(item, "kind"));
+        for key in ["owner", "expires_ms", "selector", "path", "generation"] {
+            if !json.is_null(field(facts, key)) { safe = put(safe, key, field(facts, key)); };
+        };
+        let target = field(facts, "target");
+        if !json.is_null(target) {
+            let name = text(target, "name");
+            let unit = text(target, "module");
+            safe = label(safe, "selector", if unit == "" { name } else { f"{unit}.{name}" });
+        };
+        conflicts = vec.push(conflicts, safe);
+    };
+    if kind == "" { kind = "refused"; };
+    if next == "" { next = "inspect_status"; };
+    let mut reply = label(refusal(kind, next), "operation", op);
+    if conflicts.len != 0 { reply = put(reply, "blockers", entries(conflicts)); };
+    if text(raw, "revision") != "" { reply = label(reply, "revision", text(raw, "revision")); };
+    reply
+}
+
+fn tool_reply(id: JsonValue, op: String, raw: JsonValue) -> JsonValue {
+    let result = safe_result(op, raw);
+    let item = label(label(json.object_empty(), "type", "text"), "text", one_line(result));
+    let output = put(put(json.object_empty(), "content", entries([item])), "structuredContent", result);
+    response(id, put(output, "isError", json.encode_bool(!flag(result, "ok"))))
+}
+
+fn accepted_id(id: JsonValue) -> Bool {
+    (json.decode_string(id).is_ok() || json.decode_int(id).is_ok()) && string.byte_count(id.raw) <= 192
+}
+
+fn optional_object(body: JsonValue, key: String) -> JsonValue {
+    if !vec.contains(json.object_keys(body).unwrap_or([]), key) { return json.object_empty(); };
+    field(body, key)
+}
+
+fn tool_call(client: Link, state: JsonValue, id: JsonValue, params: JsonValue) -> JsonValue
+    effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    let tool = named_tool(client.tools, text(params, "name"));
+    if json.is_null(tool) || !only(params, ["name", "arguments", "_meta"]) {
+        let _ = emit(rpc_error(id, -32602, "Unknown tool or invalid parameters"));
+        return state;
+    };
+    let op = text(tool, "op");
+    let args = optional_object(params, "arguments");
+    let command = match tool_command(tool, args) {
+        Ok(value) => value,
+        Err(kind) => {
+            let _ = emit(tool_reply(id, op, refusal(kind, "check_arguments")));
+            return state;
+        },
+    };
+    if op == "wait" {
+        let timeout = if json.is_null(field(command, "timeout_ms")) { 30000 } else { number(command, "timeout_ms") };
+        if timeout < 100 || timeout > 120000 || !json.is_null(field(state, "pending")) {
+            let _ = emit(tool_reply(id, op, refusal("wait_unavailable", "result")));
+            return state;
+        };
+        let pending = put(label(json.object_empty(), "run", text(command, "run")), "id", id);
+        return put(state, "pending", count_field(pending, "deadline", time.monotonic_ms() + timeout));
+    };
+    let reply = remote(client, command);
+    if !emit(tool_reply(id, op, reply)) { return json.encode_null(); };
+    state
+}
+
+fn frame(client: Link, state: JsonValue, line: String) -> JsonValue
+    effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    let Ok(body) = json.parse(line) else {
+        let _ = emit(rpc_error(json.encode_null(), -32700, "Parse error"));
+        return state;
+    };
+    let id = field(body, "id");
+    let method = text(body, "method");
+    let params = optional_object(body, "params");
+    let keys = json.object_keys(body).unwrap_or([]);
+    let notification = !vec.contains(keys, "id");
+    let current = text(state, "phase");
+    if text(body, "jsonrpc") != "2.0" || method == "" || !only(body, ["jsonrpc", "method", "params", "id"])
+        || (!notification && !accepted_id(id)) {
+        let _ = emit(rpc_error(json.encode_null(), -32600, "Invalid request"));
+        return state;
+    };
+    if notification {
+        if current == "initializing" && method == "notifications/initialized" {
+            return label(state, "phase", "ready");
+        };
+        let pending = field(state, "pending");
+        if method == "notifications/cancelled" && !json.is_null(pending)
+            && field(params, "requestId").raw == field(pending, "id").raw {
+            let _ = remote(client, label(simple("cancel"), "run", text(pending, "run")));
+            return put(state, "pending", json.encode_null());
+        };
+        return state;
+    };
+    if method == "ping" {
+        let _ = emit(response(id, json.object_empty()));
+        return state;
+    };
+    if method == "initialize" && current == "new" {
+        let client_info = field(params, "clientInfo");
+        if text(params, "protocolVersion") == "" || json.object_keys(field(params, "capabilities")).is_err()
+            || text(client_info, "name") == "" || text(client_info, "version") == "" {
+            let _ = emit(rpc_error(id, -32602, "Invalid initialization"));
+            return state;
+        };
+        let _ = emit(response(id, hello(text(params, "protocolVersion"))));
+        return label(state, "phase", "initializing");
+    };
+    if current != "ready" || method == "initialize" {
+        let _ = emit(rpc_error(id, -32600, "Invalid lifecycle state"));
+        return state;
+    };
+    if method == "tools/list" {
+        if !only(params, ["_meta", "cursor"]) || text(params, "cursor") != "" {
+            let _ = emit(rpc_error(id, -32602, "Invalid list parameters"));
+        } else { let _ = emit(response(id, list_tools(client.tools))); };
+        return state;
+    };
+    if method == "tools/call" { return tool_call(client, state, id, params); };
+    let _ = emit(rpc_error(id, -32601, "Method not found"));
+    state
+}
+
+fn check_wait(client: Link, state: JsonValue) -> JsonValue
+    effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    let pending = field(state, "pending");
+    if json.is_null(pending) { return state; };
+    let id = field(pending, "id");
+    let report = remote(client, label(simple("result"), "run", text(pending, "run")));
+    if text(report, "state") == "running" && time.monotonic_ms() < number(pending, "deadline") { return state; };
+    let _ = emit(tool_reply(id, "wait", report));
+    put(state, "pending", json.encode_null())
+}
+
+fn serve(client: Link) -> Int effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    let mut state = label(json.object_empty(), "phase", "new");
+    let mut next = time.monotonic_ms() + 2000;
+    let mut buffer = bytes.from_string("");
+    let mut oversized = false;
+    let start = time.monotonic_ms();
+    while !json.is_null(state) {
+        let Some(part) = read_chunk(150) else { break; };
+        let mut left = part;
+        while string.byte_count(left) > 0 {
+            let index = string.index_of(left, "\n");
+            let size = index.unwrap_or(string.byte_count(left));
+            if bytes.byte_len(buffer) + size > 1048576 { oversized = true; };
+            if !oversized { buffer = bytes.concat(buffer, bytes.from_string(bytes.byte_substring(left, 0, size))); };
+            if index.is_none() { break; };
+            if oversized || !bytes.is_valid_utf8(buffer) {
+                let _ = emit(rpc_error(json.encode_null(), -32700, "Invalid or oversized frame"));
+            } else {
+                state = frame(client, state, bytes.to_string(buffer).unwrap_or(""));
+            };
+            oversized = false;
+            buffer = bytes.from_string("");
+            left = bytes.byte_substring(left, size + 1, string.byte_count(left));
+            if json.is_null(state) { break; };
+        };
+        if text(state, "phase") != "ready" && time.monotonic_ms() - start >= 30000 { break; };
+        state = check_wait(client, state);
+        if client.role == "worker" && time.monotonic_ms() >= next && text(state, "phase") == "ready" {
+            let heartbeat = remote(client, simple("heartbeat"));
+            if text(field(heartbeat, "error"), "kind") == "retired_connection" { break; };
+            next = time.monotonic_ms() + 2000;
+        };
+    };
+    let _ = remote(client, simple("leave"));
+    0
+}
+
+pub fn run_adapter(ticket: JsonValue) -> Int effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    match connect(ticket) {
+        Ok(client) => serve(client),
+        Err(reason) => { io.eprint_str(reason); 1 },
+    }
+}
+
+pub fn mcp_stdio() -> Int effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    let file = env.arg_at(2).unwrap_or("");
+    if env.arg_count() != 3 || !private_directory(path.dirname(file)) || canonical(file) != file
+        || mode_bits(file) != 384 { io.eprint_str("private_ticket_required"); return 2; };
+    let Ok(meta) = fs.metadata(file) else { return 2; };
+    if meta.size > 8192 { return 2; };
+    run_adapter(record_at(file))
+}

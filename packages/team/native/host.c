@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -254,4 +255,23 @@ int64_t team_group_poll(int64_t value, int64_t cancel) {
         if (errno != EINTR) return -2;
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+// std.io.read_line cannot enforce a maximum line length or a deadline.
+// Return just the available bytes. The Liyana caller handles framing.
+static _Thread_local char received[16384];
+int64_t team_poll_input(int64_t timeout) {
+    if (timeout < 0 || timeout > 30000) return -1;
+    struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+    int result = poll(&input, 1, (int)timeout);
+    if (result == 0 || (result < 0 && errno == EINTR)) return 0;
+    if (result < 0) return -1;
+    ssize_t n = read(input.fd, received, sizeof(received));
+    if (n < 0 && (errno == EINTR || errno == EAGAIN)) return 0;
+    return n > 0 ? n : -1;
+}
+
+View team_input_bytes(int64_t count) {
+    if (count <= 0 || count > (int64_t)sizeof(received)) return view("");
+    return (View){ received, count, 0 };
 }

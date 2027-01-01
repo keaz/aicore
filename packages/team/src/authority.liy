@@ -112,7 +112,8 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
         return refusal("registration_failed", "inspect_storage");
     };
     let grant = label(label(label(json.object_empty(), "id", id), "key", key), "epoch", server.epoch);
-    put(label(label(success(), "role", role), "address", server.address), "grant", grant)
+    let ticket = put(label(label(success(), "role", role), "address", server.address), "grant", grant);
+    label(ticket, "catalog", server.info.catalog)
 }
 
 pub fn retire_previous(server: Server) -> Bool effects { env, fs, proc, rand } capabilities { env, fs, proc, rand } {
