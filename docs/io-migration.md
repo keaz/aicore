@@ -1,6 +1,6 @@
 # IO Migration Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide covers migration to the current IO runtime surface in `std.io`, `std.fs`, `std.env`, `std.path`, `std.proc`, `std.net`, `std.time`, and `std.rand`.
 
@@ -9,8 +9,8 @@ This guide covers migration to the current IO runtime surface in `std.io`, `std.
 Capture the current standard-library snapshot before and after migration work:
 
 ```bash
-cargo run --quiet --bin aic -- std-compat > docs/std-api-baseline.json
-cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseline.json
+cargo run --quiet --bin liyana -- std-compat > docs/std-api-baseline.json
+cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
 ```
 
 ## Intrinsic verification gate
@@ -18,7 +18,7 @@ cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseli
 Before merging runtime-bound std changes, validate intrinsic declarations:
 
 ```bash
-cargo run --quiet --bin aic -- verify-intrinsics std --json
+cargo run --quiet --bin liyana -- verify-intrinsics std --json
 ```
 
 This check fails for missing lowering mappings, signature drift, or unsupported intrinsic ABI metadata.
@@ -174,7 +174,7 @@ Behavior that changes without an error:
 - **A process runs on when its `ProcHandle` goes away,** as before.
 - **A write to a TLS peer that has closed the connection** returns `ConnectionClosed`. Before, it could end the program with the signal `SIGPIPE`.
 - **`async_accept`, `async_tcp_send`, `async_tcp_recv`, `tls_async_send` and `tls_async_recv` that time out** cancel their operation. Before, the operation stayed, 512 of them stopped all later ones, and data that came later was lost. After a send that timed out, the peer can have a part of the data, as with `tcp_send_timeout`. To wait again, use the `_submit` functions.
-- **Files, sockets, TLS streams and processes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one.
+- **Files, sockets, TLS streams and processes have no fixed limit.** The variables `LIYANA_RT_LIMIT_FS_FILES`, `LIYANA_RT_LIMIT_PROC_HANDLES`, `LIYANA_RT_LIMIT_NET_HANDLES` and `LIYANA_RT_LIMIT_TLS_HANDLES` still set one.
 
 ### 10. Tasks, atomics, thread-locals and async operations end by themselves
 
@@ -182,7 +182,7 @@ Behavior that changes without an error:
 
 - **A task that nobody joins drops its result at its end.** Before, the result and the thread stayed until the program ended. A `spawn(...)` whose result nobody uses is fine now, also in a loop.
 - **Only a copy keeps the object.** A program that kept the number of a task or a counter has to keep the value itself, see [section 11](#11-only-std-makes-handles).
-- **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `AIC_RT_LIMIT_CONC_TASKS=128`.
+- **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `LIYANA_RT_LIMIT_CONC_TASKS=128`.
 - **`tl_get` of a thread-local that does not exist** ends the program with a panic: a `requires` clause of `tl_get` is false then. Before, it called itself for ever.
 - **`scope_join_all` returns an error once.** A second call returns `Ok(true)` when no other task failed since then.
 
@@ -204,7 +204,7 @@ A program can no longer make a handle out of a number, and it can no longer read
 
 The rule holds for `FileHandle`, the sockets, `TlsServer`, `TlsStream`, `AsyncReadySet`, `ProcHandle`, `ByteBuffer`, `Secret`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, and the async operations. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
 
-`aic diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
+`liyana diag apply-fixes main.liy` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
 
 | Before | Now |
 |---|---|
@@ -254,7 +254,7 @@ With `verify_server: true` and no `server_name`, a client accepted the certifica
 
 ### 14. HTTP and routing are packages
 
-`std.http`, `std.http_server` and `std.router` are gone (#554). HTTP is one protocol of many, and a router is a library, so both are packages now: [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). An `import` of the old modules is `E2100`, and its help has the address of the package. Add the packages to `aic.toml`:
+`std.http`, `std.http_server` and `std.router` are gone (#554). HTTP is one protocol of many, and a router is a library, so both are packages now: [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). An `import` of the old modules is `E2100`, and its help has the address of the package. Add the packages to `liyana.toml`:
 
 ```toml
 [dependencies]
@@ -291,7 +291,7 @@ Behavior that is different: the server gives each connection a task, it answers 
 | Before | Now |
 |---|---|
 | `url.parse(text)` and `url.net_addr(..)` before a request | `client.get(text, client.default_config())` of the package `http` |
-| `url.parse(text)` for another address, such as `db://localhost:5432/notes` | `string.split_first(text, "://")`, and `net.net_parse_host_port(place)` for the host and the port: [`examples/data/address_parts.aic`](../examples/data/address_parts.aic) |
+| `url.parse(text)` for another address, such as `db://localhost:5432/notes` | `string.split_first(text, "://")`, and `net.net_parse_host_port(place)` for the host and the port: [`examples/data/address_parts.liy`](../examples/data/address_parts.liy) |
 | `url.net_addr(..)` for a listener, such as `tcp://127.0.0.1:0` | the address itself: `net.tcp_listen("127.0.0.1:0")`. `net.net_format_host_port(host, port)` joins the two |
 | `url.normalize(..)` | nothing. A program that compares addresses decides which ones are the same |
 
@@ -301,14 +301,14 @@ Behavior that is different: the server gives each connection a task, it answers 
 
 | Before | Now |
 |---|---|
-| `import std.pool;` | `pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import pool;` |
+| `import std.pool;` | `pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }` in `[dependencies]` of `liyana.toml`, and `import pool;` |
 | `import std.retry;` | `retry = { git = "https://github.com/keaz/aicore-retry", tag = "v0.1.0" }` and `import retry;` |
 | a function with `new_pool` | the same with `time` in `effects` and `capabilities`, because the package measures its limits with a clock |
 | a function with `pool_stats` or `close_pool` | the same with `capabilities { concurrency }`, because these functions open a channel |
 | a function with `acquire` | the same with `time` in `effects`, and `capabilities { concurrency, time }`, because `acquire` measures its limit with a clock |
 | `close_pool` destroys the connections in use too | each of them works until `release` or `discard`, which destroys it then |
 | a function with `with_timeout` | the same with `capabilities { time }` |
-| `secure_errors.tls_error_info(err).code` and the like | a `match` on the `TlsError`, `CryptoError` or `BufferError`. A program that needs one type for all of them has it as `FlowError` in `examples/io/postgres_tls_scram_reference.aic`. The file `secure-networking-error-contract.v1.json` is gone too. |
+| `secure_errors.tls_error_info(err).code` and the like | a `match` on the `TlsError`, `CryptoError` or `BufferError`. A program that needs one type for all of them has it as `FlowError` in `examples/io/postgres_tls_scram_reference.liy`. The file `secure-networking-error-contract.v1.json` is gone too. |
 
 The names and the types of the two packages are those of the modules. The file `CHANGELOG.md` of each package lists all differences in the rules.
 
@@ -318,12 +318,12 @@ The names and the types of the two packages are those of the modules. The file `
 
 | Before | Now |
 |---|---|
-| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
+| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `liyana.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
 | `import std.log;` | `log = { git = "https://github.com/keaz/aicore-log", tag = "v0.1.0" }` and `import log;` |
 | `info("text")`, and the same for `debug`, `warn` and `error` | `info(logger, "text")`. The logger is an argument of the function, or a part of a struct that the function has. |
 | `log(Info(), "text")` | `log(logger, Info, "text")` |
 | `set_level(Warn()); set_json_output(true);` | `let logger = stderr_logger(Warn, Json);` |
-| the variables `AIC_LOG_LEVEL`, `AIC_LOG_JSON` and `AIC_TRACE_ID` | `let logger = env_logger();`. The other loggers do not read them. |
+| the variables `LIYANA_LOG_LEVEL`, `LIYANA_LOG_JSON` and `LIYANA_TRACE_ID` | `let logger = env_logger();`. The other loggers do not read them. |
 | a function that writes a log has `effects { io } capabilities { io }` | `effects { io, time }` without a capability. The function that makes the logger has `capabilities { io, time }`. |
 
 The form of a line is the same, and lines of several tasks still do not mix.
@@ -336,7 +336,7 @@ What changes for a program:
 
 - **A program that reads its own file** through the path, while the handle for writing is open, can get less text:
 
-  ```aic fragment
+  ```liyana fragment
   fs.file_write_str(file, "total 7\n")?;
   let text = fs.read_text("report.txt")?;   // before 0.2.0: with the line. Now: maybe without it
   ```
@@ -367,16 +367,16 @@ Migration action:
 
 Use these maintained examples as migration anchors:
 
-- `examples/io/interactive_greeter.aic`
-- `examples/io/file_processor.aic`
-- `examples/io/log_tee.aic`
-- `examples/io/env_config.aic`
-- `examples/io/subprocess_pipeline.aic`
+- `examples/io/interactive_greeter.liy`
+- `examples/io/file_processor.liy`
+- `examples/io/log_tee.liy`
+- `examples/io/env_config.liy`
+- `examples/io/subprocess_pipeline.liy`
 
 ## Migration Checklist
 
 1. Align function signatures with `docs/io-api-reference.md`.
 2. Add missing effects and re-run typecheck.
 3. Add typed `Result` handling for all new fallible APIs.
-4. Update examples to compile (`aic check`) and run where deterministic.
+4. Update examples to compile (`liyana check`) and run where deterministic.
 5. Re-run docs/examples checks.

@@ -1,8 +1,8 @@
 # IO Agent Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
-This guide is for autonomous agents implementing AIC programs that touch IO runtime modules.
+This guide is for autonomous agents implementing Liyana programs that touch IO runtime modules.
 It is intentionally deterministic and aligned with current runtime/codegen behavior.
 
 ## 1. Preflight
@@ -41,7 +41,7 @@ Treat error enums as control-flow boundaries, not exceptions.
 - For filesystem: do not retry `InvalidInput`; retries are only for explicit transient policy.
 - For process/network: evaluate `status` and typed errors independently.
 - For time parsing: branch by `TimeError` to separate format defects from data defects.
-- For secure networking (`std.buffer`, `std.crypto`, `std.tls`): match on the error enum of each module. A program that needs one error type for all steps defines it, as `FlowError` in `examples/io/postgres_tls_scram_reference.aic`.
+- For secure networking (`std.buffer`, `std.crypto`, `std.tls`): match on the error enum of each module. A program that needs one error type for all steps defines it, as `FlowError` in `examples/io/postgres_tls_scram_reference.liy`.
 
 ## 4. Platform Matrix (Current Runtime)
 
@@ -49,17 +49,17 @@ Treat error enums as control-flow boundaries, not exceptions.
   - full runtime behavior for documented `std.io/fs/env/path/time/rand`.
   - `std.proc`, `std.net`, and `std.concurrent` implementations are active.
 - Windows:
-  - `aic build --target x86_64-windows` allows non-std `net`/`tls` usage; the backend links `ws2_32` and uses the shared proc/net/concurrency runtime.
+  - `liyana build --target x86_64-windows` allows non-std `net`/`tls` usage; the backend links `ws2_32` and uses the shared proc/net/concurrency runtime.
   - Windows CI smoke covers `std.proc` lifecycle paths, TCP loopback, async wait failure paths, and deterministic worker-pool behavior.
   - The smoke-backed `std.net` subset is TCP loopback plus async accept/recv wait/cancel/shutdown client-transport flows.
   - UDP, DNS, socket-tuning, peer-address, and shutdown-tuning helpers share the runtime backend but are not yet covered by Windows CI smoke; keep typed `NetError` branches in libraries that target those paths on Windows.
   - Unsupported socket-option paths return `NetError::Io`; invalid-handle/type misuse remains `NetError::InvalidInput`.
   - `std.proc` operations can still surface `ProcError::Io` and `ProcError::UnknownProcess`.
-  - `std.tls` uses OpenSSL: a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. Other programs, also those that only import `std.tls`, load no OpenSSL.
+  - `std.tls` uses OpenSSL: a program that opens TLS connections needs OpenSSL when `liyana` compiles it, and without it `liyana build` stops with `E5040`. Other programs, also those that only import `std.tls`, load no OpenSSL.
   - Supported OpenSSL versions are 3.x and 4.x. Host name checks use `subjectAltName` DNS entries only, so a CN-only certificate fails with `TlsError::HostnameMismatch`; generate test certificates with `-addext subjectAltName=DNS:<host>` (see `docs/std-api/tls.md`).
   - On supported TLS builds, async TLS APIs are fully surfaced, and `tls_async_runtime_pressure` reports occupied-slot depth and configured slot limit rather than a reactor queue.
   - `std.signal` remains unsupported and returns `SignalError::UnsupportedPlatform`.
-- Postgres TLS/SCRAM replay reference (`examples/io/postgres_tls_scram_reference.aic`):
+- Postgres TLS/SCRAM replay reference (`examples/io/postgres_tls_scram_reference.liy`):
   - deterministic and CI-safe (no external network dependency).
   - its error type `FlowError` with `code`, `category` and `retryable` belongs to the example.
 - Pools of connections and retries are packages: see `docs/io-runtime/connection-pool.md` and `docs/examples/retry-workflow.md`.
@@ -69,9 +69,9 @@ Treat error enums as control-flow boundaries, not exceptions.
 
 - Close every `FileHandle` with `file_close`.
 - Give a function a `Dir` or a `ReadDir` when it works in one directory, above all when a name comes from outside of the program. It needs no `capabilities { fs }` then, and no name leads out of the directory ([One directory only](../io-filesystem.md#one-directory-only)).
-- Use `fs.scratch_dir()` for temporary files. It works in `aic test`, and the directory goes away with its value.
+- Use `fs.scratch_dir()` for temporary files. It works in `liyana test`, and the directory goes away with its value.
 - Sockets, listeners and TLS streams close with their owner, on success and error paths. Call `tcp_close`, `udp_close` or `tls_close` only to close one early.
-- Give a task its own stream by moving it into the closure. For a listener that several tasks use, put it into an `Arc` with `try_arc_new`, give each task a `try_arc_clone`, and call `arc_get` in the task (`examples/io/shared_listener.aic`). When the task has to close the socket or wait for a process, send the value to it through a channel.
+- Give a task its own stream by moving it into the closure. For a listener that several tasks use, put it into an `Arc` with `try_arc_new`, give each task a `try_arc_clone`, and call `arc_get` in the task (`examples/io/shared_listener.liy`). When the task has to close the socket or wait for a process, send the value to it through a channel.
 - A program cannot make a handle (`FileHandle { handle: 0 }`) or read its number: `E2102`. After a failure, return the `Result`, or leave with `let Ok(file) = open_read(path) else { return 1; };`.
 - Use `default_tls_config()` unless a ticket explicitly requires unsafe override mode. Give it to `tls_connect_addr`, `tls_connect` or `tls_upgrade`, which know the host. `tls_connect_with_config` and `tls_connect_timeout` need a `server_name` in the configuration, and return `TlsError::ServerNameMissing` without one. Do not set `verify_server: false` to get rid of this error.
 - Unsafe override mode must be explicit via `unsafe_insecure_tls_config(...)` and is auditable via `AIC_TLS_POLICY_UNSAFE` warning output.
@@ -83,35 +83,35 @@ Treat error enums as control-flow boundaries, not exceptions.
 Use these checks in order:
 
 ```bash
-cargo run --quiet --bin aic -- check <file.aic>
-cargo run --quiet --bin aic -- run <file.aic>
-cargo run --quiet --bin aic -- explain E2001
-cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseline.json
+cargo run --quiet --bin liyana -- check <file.liy>
+cargo run --quiet --bin liyana -- run <file.liy>
+cargo run --quiet --bin liyana -- explain E2001
+cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
 ```
 
 For issue-owned examples in this repository:
 
 ```bash
-cargo run --quiet --bin aic -- check examples/io/interactive_greeter.aic
-cargo run --quiet --bin aic -- check examples/io/file_processor.aic
-cargo run --quiet --bin aic -- check examples/io/log_tee.aic
-cargo run --quiet --bin aic -- check examples/io/env_config.aic
-cargo run --quiet --bin aic -- check examples/io/subprocess_pipeline.aic
-cargo run --quiet --bin aic -- check examples/io/tls_connect.aic
-cargo run --quiet --bin aic -- check examples/io/tls_policy_defaults.aic
-cargo run --quiet --bin aic -- check examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- bad-cert
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- auth-failure
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- timeout
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- pool-exhausted
+cargo run --quiet --bin liyana -- check examples/io/interactive_greeter.liy
+cargo run --quiet --bin liyana -- check examples/io/file_processor.liy
+cargo run --quiet --bin liyana -- check examples/io/log_tee.liy
+cargo run --quiet --bin liyana -- check examples/io/env_config.liy
+cargo run --quiet --bin liyana -- check examples/io/subprocess_pipeline.liy
+cargo run --quiet --bin liyana -- check examples/io/tls_connect.liy
+cargo run --quiet --bin liyana -- check examples/io/tls_policy_defaults.liy
+cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.liy
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy -- bad-cert
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy -- auth-failure
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy -- timeout
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy -- pool-exhausted
 ```
 
 ## 7. Upgrade Hygiene
 
-When `std/*.aic` changes (for example #122 API work):
+When `std/*.liy` changes (for example #122 API work):
 
 1. Regenerate baseline:
-   - `cargo run --quiet --bin aic -- std-compat > docs/std-api-baseline.json`
+   - `cargo run --quiet --bin liyana -- std-compat > docs/std-api-baseline.json`
 2. Re-run docs/examples checks.
 3. Update signatures in `docs/io-api-reference.md` and recipe references as needed.

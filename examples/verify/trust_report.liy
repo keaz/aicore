@@ -1,0 +1,56 @@
+// What a program believes without a proof.
+//
+//     liyana check examples/verify/trust_report.liy --trust
+//
+// names the C functions with their clauses and calls, the `unsafe` code, the accepted places
+// and the checks that stay. `--json` has the same for a tool.
+module verify.trust_report;
+
+import std.io;
+import std.vec;
+
+// The compiler does not see what C code does. It believes that `labs` has no effects, and the
+// program checks the clauses at each call.
+extern "C" fn labs(value: Int) -> Int effects { }
+    requires value > -9_223_372_036_854_775_808
+    ensures result >= 0;
+
+// A declaration without a clause: nothing checks its calls.
+extern "C" fn toupper(letter: Int32) -> Int32 effects { };
+
+// Whoever calls an `unsafe fn` promises something that the compiler cannot check.
+unsafe fn upper(letter: Int32) -> Int32 {
+    toupper(letter)
+}
+
+fn distance(from: Int, to: Int) -> Int requires from >= 0 && to >= 0 {
+    unsafe {
+        labs(from - to)
+    }
+}
+
+// The function accepts this place, and says why it is right.
+#[may_panic(overflow, reason = "the points of one game are small")]
+fn add_points(points: Int, more: Int) -> Int {
+    points + more
+}
+
+// Nothing says that the index is in the list, so the check stays.
+fn pick(values: Vec[Int], index: Int) -> Int {
+    values[index]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // Here the C function is a value. The report has this place, and not the calls of `size`.
+    let size = unsafe {
+        labs
+    };
+    println_int(size(-4));
+    println_int(distance(3, 10));
+    println_int(add_points(40, 2));
+    println_int(pick([3, 8, 5], 1));
+    println_int(unsafe {
+        upper(97)
+    } as Int);
+    0
+}

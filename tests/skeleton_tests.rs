@@ -1,4 +1,4 @@
-//! `aic scaffold` and `aic synthesize` write programs that compile.
+//! `liyana scaffold` and `liyana synthesize` write programs that compile.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use tempfile::{tempdir, TempDir};
 mod support;
 
 fn run_aic(args: &[&str], dir: &Path) -> (bool, String, String) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .output()
@@ -29,11 +29,11 @@ fn project(source: &str, specs: &str) -> TempDir {
         fs::write(path, text).expect("write");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
-    write("src/main.aic", source);
-    write("specs/all.aic", specs);
+    write("src/main.liy", source);
+    write("specs/all.liy", specs);
     dir
 }
 
@@ -57,7 +57,7 @@ fn run_fixtures(responses: &[Value]) {
     let dir = tempdir().expect("tempdir");
     for (index, response) in responses.iter().enumerate() {
         let fixture = content(response, "attribute-test-fixture");
-        fs::write(dir.path().join(format!("case_{index}.aic")), fixture).expect("write");
+        fs::write(dir.path().join(format!("case_{index}.liy")), fixture).expect("write");
     }
     let (is_ok, stdout, stderr) = run_aic(&["test", ".", "--json"], dir.path());
     assert!(is_ok, "{stdout}\n{stderr}");
@@ -94,8 +94,8 @@ fn skeletons_of_each_primitive_type_compile() {
         program.push_str(&stdout);
         specs.push_str(&format!("spec fn s{index}(x: {ty}) -> {ty} {{\n}}\n"));
     }
-    fs::write(dir.path().join("main.aic"), program).expect("write");
-    let (is_ok, stdout, stderr) = run_aic(&["check", "main.aic"], dir.path());
+    fs::write(dir.path().join("main.liy"), program).expect("write");
+    let (is_ok, stdout, stderr) = run_aic(&["check", "main.liy"], dir.path());
     assert!(is_ok, "{stdout}\n{stderr}");
 
     let app = project("module app.main;\nfn main() -> Int { 0 }\n", &specs);
@@ -154,8 +154,8 @@ spec fn half(x: Float) -> Float {
 fn the_specs_of_the_example_have_tests_that_run() {
     let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/e7/spec_first");
     let read = |name: &str| fs::read_to_string(example.join(name)).expect("read");
-    let project = project(&read("src/main.aic"), &read("specs/price_after.aic"));
-    let path = "specs/validate_user.aic";
+    let project = project(&read("src/main.liy"), &read("specs/price_after.liy"));
+    let path = "specs/validate_user.liy";
     fs::write(project.path().join(path), read(path)).expect("write");
     let responses = ["price_after", "validate_user"].map(|name| emit(project.path(), name));
     let forms = responses.each_ref().map(form);
@@ -235,7 +235,7 @@ spec fn missing(x: Int) -> Int {
 #[test]
 fn the_tests_of_a_spec_call_the_function_of_the_project() {
     let project = project("module app.main;\nfn main() -> Int { 0 }\n", SHOP_SPECS);
-    let shop = project.path().join("src/shop.aic");
+    let shop = project.path().join("src/shop.liy");
     fs::write(&shop, SHOP).expect("write");
     let names = ["half", "older", "stored", "named", "hidden", "missing"];
     // The second round has the files of the first one.
@@ -251,13 +251,13 @@ fn the_tests_of_a_spec_call_the_function_of_the_project() {
         );
         assert_eq!(failed_tests(project.path()), [""; 0]);
         for name in names {
-            let file = format!("tests/generated/{name}_spec_tests.aic");
+            let file = format!("tests/generated/{name}_spec_tests.liy");
             let (is_ok, stdout, stderr) = run_aic(&["check", &file, "--json"], project.path());
             assert!(is_ok && !stdout.contains("warning"), "{stdout}{stderr}");
         }
     }
     let written = |name: &str| project.path().join("src/generated").join(name).exists();
-    assert!(written("missing.aic") && !written("half.aic"));
+    assert!(written("missing.liy") && !written("half.liy"));
 
     // A function that breaks its contract has a test that fails.
     let wrong = [
@@ -288,7 +288,7 @@ fn the_tests_of_a_spec_call_the_function_of_the_project() {
 fn a_written_function_is_not_replaced() {
     let project = project("module app.main;\nfn main() -> Int { 0 }\n", SHOP_SPECS);
     emit(project.path(), "missing");
-    let path = project.path().join("src/generated/missing.aic");
+    let path = project.path().join("src/generated/missing.liy");
     let real =
         "module app.generated.missing;\npub fn missing(x: Int) -> Int requires x > 4 { x + 1 }\n";
     fs::write(&path, real).expect("write");
@@ -296,7 +296,7 @@ fn a_written_function_is_not_replaced() {
     assert_eq!(fs::read_to_string(&path).expect("read"), real);
     let notes = response["notes"].to_string();
     assert!(
-        notes.contains("did not write `src/generated/missing.aic`"),
+        notes.contains("did not write `src/generated/missing.liy`"),
         "{notes}"
     );
 }
@@ -347,13 +347,13 @@ spec fn evens(low: Int, high: Int) -> Int {
 #[test]
 fn a_comparison_of_two_parameters_has_tests_that_break_only_it() {
     let project = project("module app.main;\nfn main() -> Int { 0 }\n", PAIR_SPECS);
-    let pairs = project.path().join("src/pairs.aic");
+    let pairs = project.path().join("src/pairs.liy");
     fs::write(&pairs, PAIRS).expect("write");
     let names = ["ways", "share", "length", "pages", "seats", "rest", "evens"];
     let responses = names.map(|name| emit(project.path(), name));
     for (name, response) in names.iter().zip(&responses) {
         assert_eq!(form(response), "imports-project", "{response:#}");
-        let note = format!("did not write `src/generated/{name}.aic`: src/pairs.aic has `{name}`");
+        let note = format!("did not write `src/generated/{name}.liy`: src/pairs.liy has `{name}`");
         assert_eq!(response["notes"], serde_json::json!([note]));
     }
     let ways = content(&responses[0], "attribute-test-fixture");
@@ -454,7 +454,7 @@ spec fn alone(n: Int, m: Int) -> Int {
 ";
     let project = project(source, specs);
     for (name, expected) in [
-        // The search of `aic testgen` finds a text without "-".
+        // The search of `liyana testgen` finds a text without "-".
         ("cut", &["step >= 0"][..]),
         ("run", &["n * n >= 0"]),
         ("alone", &["twice(n) <= m", "twice(result) >= 0"]),
@@ -480,7 +480,7 @@ spec fn alone(n: Int, m: Int) -> Int {
 
 /// Runs the tests of `response` in the project.
 fn run_fixtures_of(dir: &Path, response: &Value) {
-    let path = dir.join("tests/generated/one.aic");
+    let path = dir.join("tests/generated/one.liy");
     fs::create_dir_all(path.parent().expect("folder")).expect("make folder");
     fs::write(&path, content(response, "attribute-test-fixture")).expect("write");
     assert_eq!(failed_tests(dir), [""; 0]);

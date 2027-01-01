@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://aicore.dev/schemas/agent/validate-call-response-1.0.schema.json",
-  "title": "AIC Validate Call Response v1.0",
+  "title": "Liyana Validate Call Response v1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -348,7 +348,7 @@
             "certain",
             "guess"
           ],
-          "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
+          "description": "`certain`: `liyana diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
         }
       }
     },

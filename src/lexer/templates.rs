@@ -583,7 +583,7 @@ mod tests {
     use super::{template_expressions, tokens_in_template};
 
     fn template(source: &str) -> (Token, String) {
-        let (tokens, diagnostics) = lex(source, "test.aic");
+        let (tokens, diagnostics) = lex(source, "test.liy");
         assert!(diagnostics.is_empty(), "{source}: {diagnostics:#?}");
         let TokenKind::Template(raw) = tokens[0].kind.clone() else {
             panic!("{source}: {tokens:#?}");
@@ -671,7 +671,7 @@ mod tests {
 
     /// Checks the first error of `source`, and gives the number of errors and the tokens.
     fn first_error(source: &str, message: &str, place: &str) -> (usize, Vec<Token>) {
-        let (tokens, diagnostics) = lex(source, "test.aic");
+        let (tokens, diagnostics) = lex(source, "test.liy");
         let first = &diagnostics[0];
         assert_eq!(first.code, "E1001", "{source}: {diagnostics:#?}");
         assert!(first.message.contains(message), "{source}: {first:#?}");
@@ -712,7 +712,7 @@ mod tests {
         ] {
             first_error(source, message, place);
         }
-        let open = lex("f\"a {b\nc\"", "test.aic").1;
+        let open = lex("f\"a {b\nc\"", "test.liy").1;
         assert_eq!(open[0].code, "E0006", "{open:#?}");
     }
 }

@@ -6,12 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::codegen::{ArtifactKind, LinkOptions};
-use aicore::cost::events::Trace;
-use aicore::cost::model::{Costs, Operation, Unknown};
-use aicore::cost::summary::{Answer, Fact, Summaries, Witness, MOST_STEPS};
-use aicore::cost::{analyze, Settings};
-use aicore::driver::has_errors;
+use liyana::codegen::{ArtifactKind, LinkOptions};
+use liyana::cost::events::Trace;
+use liyana::cost::model::{Costs, Operation, Unknown};
+use liyana::cost::summary::{Answer, Fact, Summaries, Witness, MOST_STEPS};
+use liyana::cost::{analyze, Settings};
+use liyana::driver::has_errors;
 use tempfile::TempDir;
 
 mod support;
@@ -31,8 +31,8 @@ impl Package {
             folder: tempfile::tempdir().expect("a folder"),
         };
         let manifest =
-            "[package]\nname = \"costs\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
-        fs::write(package.folder.path().join("aic.toml"), manifest).expect("write the manifest");
+            "[package]\nname = \"costs\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
+        fs::write(package.folder.path().join("liyana.toml"), manifest).expect("write the manifest");
         for (path, text) in files {
             package.write(path, text);
         }
@@ -46,7 +46,7 @@ impl Package {
     }
 
     fn main(&self) -> PathBuf {
-        self.folder.path().join("src/main.aic")
+        self.folder.path().join("src/main.liy")
     }
 
     fn costs(&self) -> Summaries {
@@ -81,7 +81,7 @@ fn costs_with_link(
 }
 
 fn costs(source: &str) -> Summaries {
-    Package::new(&[("main.aic", source)]).costs()
+    Package::new(&[("main.liy", source)]).costs()
 }
 
 /// The one instance of `function`.
@@ -120,7 +120,7 @@ fn unknown(summaries: &Summaries, function: &str, operation: Operation) -> BTree
     }
 }
 
-/// `main.aic:4 wrap` for each step.
+/// `main.liy:4 wrap` for each step.
 fn places(witness: &Witness) -> Vec<String> {
     let steps = witness.steps.iter();
     steps
@@ -175,11 +175,11 @@ fn main() -> Int {
 #[test]
 fn a_wrapper_has_the_costs_of_a_function_in_another_module() {
     let package = Package::new(&[
-        ("main.aic", USE_OF_LABEL),
-        ("text/label.aic", LABEL_THAT_ALLOCATES),
+        ("main.liy", USE_OF_LABEL),
+        ("text/label.liy", LABEL_THAT_ALLOCATES),
     ]);
     let summaries = package.costs();
-    let expected = ["main.aic:4 wrap", "label.aic:6 of", "label.aic:10 inner"];
+    let expected = ["main.liy:4 wrap", "label.liy:6 of", "label.liy:10 inner"];
     assert_eq!(places(&possible(&summaries, "wrap", Allocate)), expected);
     assert_eq!(places(&possible(&summaries, "main", Allocate)).len(), 4);
     assert!(is_absent(&summaries, "other", Allocate));
@@ -190,7 +190,7 @@ fn a_wrapper_has_the_costs_of_a_function_in_another_module() {
         assert_eq!(answers[0], answers[1]);
     }
 
-    package.write("text/label.aic", LABEL_WITHOUT);
+    package.write("text/label.liy", LABEL_WITHOUT);
     let after = package.costs();
     for function in ["main", "wrap", "of", "inner"] {
         assert!(is_absent(&after, function, Allocate), "{function}");
@@ -263,7 +263,7 @@ fn a_function_value_costs_what_its_function_does() {
 #[test]
 fn a_function_value_in_a_library_is_unknown() {
     let library =
-        |source: &str| Package::new(&[("main.aic", source)]).costs_for(ArtifactKind::Lib, false);
+        |source: &str| Package::new(&[("main.liy", source)]).costs_for(ArtifactKind::Lib, false);
     let hidden = library(FUNCTION_VALUES);
     assert_eq!(
         unknown(&hidden, "twice", CrossThread),
@@ -293,7 +293,7 @@ fn a_function_value_in_a_module_without_main_is_unknown() {
 #[test]
 fn a_function_value_from_c_code_in_a_program_is_unknown() {
     let source = FUNCTION_VALUES.replace("fn twice", "pub fn twice");
-    let package = Package::new(&[("main.aic", &source)]);
+    let package = Package::new(&[("main.liy", &source)]);
     // The compiler looks for the names of its functions in the object files.
     let costs = |name: &str, content: &str| {
         let object = package.folder.path().join(name);
@@ -364,7 +364,7 @@ fn a_release_asks_for_memory_only_when_its_type_has_no_known_end() {
 /// A type without a circle can be too deep as well.
 #[test]
 fn the_analysis_counts_how_deep_a_release_goes() {
-    let limit = aicore::cost::runtime().nested_releases;
+    let limit = liyana::cost::runtime().nested_releases;
     let mut source = String::from("import std.vec;\n\nstruct S1 { items: Vec[String] }\n");
     for level in 2..=limit {
         source.push_str(&format!(
@@ -546,9 +546,9 @@ async fn main() -> Int { await counts(1) + await labels(2) }
 #[test]
 fn the_example_says_which_functions_ask_for_memory() {
     let folder = Path::new("examples/core/costs_of_calls/src");
-    let summaries = costs_of(&folder.join("main.aic"), ArtifactKind::Exe, false);
+    let summaries = costs_of(&folder.join("main.liy"), ArtifactKind::Exe, false);
     let mut count = 0;
-    for file in ["main.aic", "text/label.aic"] {
+    for file in ["main.liy", "text/label.liy"] {
         let text = fs::read_to_string(folder.join(file)).expect("read the example");
         let mut lines = text.lines();
         while let Some(line) = lines.next() {
@@ -600,7 +600,7 @@ fn main() -> Int {
     );
 }
 
-/// `aic check` looks at functions that `main` does not use.
+/// `liyana check` looks at functions that `main` does not use.
 #[test]
 fn a_function_that_nothing_calls_has_costs() {
     let summaries = costs(
@@ -624,7 +624,7 @@ fn main() -> Int { 0 }
 fn an_exported_function_of_a_library_releases_its_parameter() {
     let source = "import std.string;\n\npub fn size(text: String) -> Int { text.len() }\n\n\
                   fn main() -> Int { size(\"a\") }\n";
-    let package = Package::new(&[("main.aic", source)]);
+    let package = Package::new(&[("main.liy", source)]);
     assert!(is_absent(&package.costs(), "size", Release));
     possible(
         &package.costs_for(ArtifactKind::Lib, false),
@@ -642,7 +642,7 @@ fn label(n: Int) -> Int { f"{n}".len() }
 
 fn main() -> Int { sum(1, label(2)) }
 "#;
-    let summaries = Package::new(&[("main.aic", source)]).costs_for(ArtifactKind::Exe, true);
+    let summaries = Package::new(&[("main.liy", source)]).costs_for(ArtifactKind::Exe, true);
     assert!(is_absent(&summaries, "sum", Allocate));
     assert_eq!(
         unknown(&summaries, "label", Allocate),
@@ -717,7 +717,7 @@ fn the_search_finds_what_joining_until_stable_finds() {
     let mut files: Vec<PathBuf> = fs::read_dir("tests/cost_model/cases")
         .expect("read the cases")
         .map(|entry| entry.expect("a case").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "aic"))
+        .filter(|path| support::corpus::is_source(path))
         .collect();
     files.extend(
         [
@@ -725,7 +725,7 @@ fn the_search_finds_what_joining_until_stable_finds() {
             "dyn_trait_objects",
             "generic_iterators",
         ]
-        .map(|name| PathBuf::from(format!("examples/core/{name}.aic"))),
+        .map(|name| PathBuf::from(format!("examples/core/{name}.liy"))),
     );
     for file in files {
         for artifact in [ArtifactKind::Exe, ArtifactKind::Lib] {
@@ -788,7 +788,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 /// and without the optimizer. One with `allocate` does.
 #[test]
 fn the_program_allocates_only_where_the_answer_says_so() {
-    let package = Package::new(&[("main.aic", WORK)]);
+    let package = Package::new(&[("main.liy", WORK)]);
     let summaries = package.costs();
     assert!(is_absent(&summaries, "without", Allocate));
     possible(&summaries, "with", Allocate);
@@ -796,12 +796,12 @@ fn the_program_allocates_only_where_the_answer_says_so() {
         // The program counts the letters of its first argument. It looks whether there is
         // a second one.
         let allocations = |arguments: &[&str]| -> u64 {
-            let output = Command::new(support::aic())
+            let output = Command::new(support::liyana())
                 .args(["run", "--check-leaks", level])
                 .arg(package.main())
                 .arg("--")
                 .args(arguments)
-                .env("AIC_LEAK_STATS", "1")
+                .env("LIYANA_LEAK_STATS", "1")
                 .output()
                 .expect("run the program");
             let errors = String::from_utf8_lossy(&output.stderr).into_owned();

@@ -4,7 +4,7 @@
 //! runner compiles the file one time and starts the program one time for each test. A
 //! panic, a time limit or an `exit` ends only the process of its own test.
 //!
-//! The builder first checks the file with the rules of `aic check`, so both commands report
+//! The builder first checks the file with the rules of `liyana check`, so both commands report
 //! the same errors (#544). An error in one test must not stop the others, so the program
 //! leaves out each test with an error. An error at another place is the result of all tests.
 
@@ -31,7 +31,7 @@ use crate::test_program::{RunError, RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
 /// The number of the test that the program runs.
-const CASE_VARIABLE: &str = "AIC_TEST_CASE";
+const CASE_VARIABLE: &str = "LIYANA_TEST_CASE";
 
 /// `main` asks this C function for the number. It has no name with the prefix `aic_`,
 /// because the compiler has those for itself. The variable is gone before the program
@@ -43,10 +43,10 @@ const SELECTED_RUNTIME: &str = "#include <stdint.h>
 static int64_t selected = -1;
 
 __attribute__((constructor)) static void select_case_of_test_runner(void) {
-    const char* text = getenv(\"AIC_TEST_CASE\");
+    const char* text = getenv(\"LIYANA_TEST_CASE\");
     if (text != NULL) {
         selected = strtoll(text, NULL, 10);
-        unsetenv(\"AIC_TEST_CASE\");
+        unsetenv(\"LIYANA_TEST_CASE\");
     }
 }
 
@@ -258,7 +258,7 @@ impl Builder<'_> {
         if options.keeps_folder {
             work.keep();
         }
-        let file = work.path().join("test_case.aic");
+        let file = work.path().join("test_case.liy");
         fs::write(&file, &program.text).map_err(|error| other(error.to_string()))?;
         let front = self.load(&program, &calls, left_out, Tests::LeftOut)?;
         let runtime = work.path().join("cases.c");
@@ -478,7 +478,7 @@ mod tests {
     /// test, or the messages of the errors.
     fn programs(source: &str) -> Vec<(String, Result<usize, Vec<String>>)> {
         let folder = tempdir().expect("tempdir");
-        let file = folder.path().join("tests.aic");
+        let file = folder.path().join("tests.liy");
         fs::write(&file, source).expect("write tests");
         let tests = TestFile::new(source);
         let cases = tests.functions().iter().enumerate();
@@ -489,7 +489,7 @@ mod tests {
         let options = SuiteOptions {
             file: &file,
             imports: &["std.io"],
-            folder: "aicore-suite-test",
+            folder: "liyana-suite-test",
             keeps_folder: false,
             settings: &RunSettings::default(),
         };
@@ -614,9 +614,9 @@ fn stays() -> () { assert(true); }
         let folder = tempdir().expect("tempdir");
         let settings = RunSettings::default();
         let options = SuiteOptions {
-            file: &folder.path().join("tests.aic"),
+            file: &folder.path().join("tests.liy"),
             imports: &["std.io"],
-            folder: "aicore-suite-test",
+            folder: "liyana-suite-test",
             keeps_folder: false,
             settings: &settings,
         };

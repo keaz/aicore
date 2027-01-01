@@ -2,7 +2,7 @@
   "operations": [
     {
       "kind": "add_function",
-      "target_file": "src/model.aic",
+      "target_file": "src/model.liy",
       "after_symbol": "usage_text",
       "function": {
         "name": "storage_hint",

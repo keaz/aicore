@@ -1,6 +1,6 @@
 //! Functions that fail when they run (`E4026` to `E4028`).
 //!
-//! `aic check` runs the functions of the checked package that have no effects, with a few
+//! `liyana check` runs the functions of the checked package that have no effects, with a few
 //! small arguments, in [`solver::evaluate`]. It reports three things:
 //!
 //! - a function without parameters always stops the program (`E4026`);
@@ -8,7 +8,7 @@
 //! - a function stops for each tried call (`E4028`).
 //!
 //! A function that stops for some of the calls is no error: it can have a condition that
-//! nobody wrote down. `aic check --show-panics` has these functions, and the reason for
+//! nobody wrote down. `liyana check --show-panics` has these functions, and the reason for
 //! each function that did not run. Nothing here says that a function is right.
 //!
 //! The limits are numbers of steps and no time, so a check ends in the same way on each
@@ -67,7 +67,7 @@ const MIN_CALLS: usize = 8;
 /// The longest text of a value in a message.
 const MAX_TEXT: usize = 200;
 
-/// What the runs of one function have shown, for `aic check --show-panics`.
+/// What the runs of one function have shown, for `liyana check --show-panics`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Trial {
     pub function: String,
@@ -345,7 +345,7 @@ impl<'p, 'a> Trials<'p, 'a> {
                 trial.reason = Some(match (calls.accepted, calls.is_limited) {
                     (0, _) => "`requires` allows none of the tried arguments".to_string(),
                     (_, true) => "the calls need too many steps".to_string(),
-                    (_, false) => "it uses something that a run in `aic check` cannot do".into(),
+                    (_, false) => "it uses something that a run in `liyana check` cannot do".into(),
                 });
             }
             return Some(trial);
@@ -381,7 +381,7 @@ impl<'p, 'a> Trials<'p, 'a> {
         let program = self.typed_program();
         let types = types_of(program, func)?;
         let known = Known::of_functions(&[(program, func)]);
-        let no_values = |name| format!("`aic check` makes no values of the type `{name}`");
+        let no_values = |name| format!("`liyana check` makes no values of the type `{name}`");
         let short = values_for(program, &self.known, func, &known, false).map_err(no_values)?;
         let lists = short.iter().map(|it| it.values.clone()).collect::<Vec<_>>();
         let count = lists
@@ -538,7 +538,7 @@ impl<'p, 'a> Trials<'p, 'a> {
             }
             _ => (
                 format!(
-                    "'{name}' stops the program for each argument that `aic check` tried, such \
+                    "'{name}' stops the program for each argument that `liyana check` tried, such \
                      as {args}: {reason}"
                 ),
                 "change the code that leads to this place, or say with `requires` which \
@@ -718,7 +718,7 @@ fn broken_reason(broken: &Broken) -> String {
     }
 }
 
-/// The lines of `aic check --show-panics`.
+/// The lines of `liyana check --show-panics`.
 pub fn render(trials: &[Trial]) -> String {
     let mut text = String::new();
     let mut line = |line: String| {

@@ -1,4 +1,4 @@
-//! Contracts with the solver `z3` (`aic check --solver`).
+//! Contracts with the solver `z3` (`liyana check --solver`).
 //!
 //! The interval verifier leaves clauses open that need more than the limits of a
 //! value. For each of them, [`walk`] writes down the condition under which the

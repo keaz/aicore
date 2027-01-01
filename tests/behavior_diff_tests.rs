@@ -1,4 +1,4 @@
-//! `aic diff --behavior` calls two versions of a function with the same arguments (#587).
+//! `liyana diff --behavior` calls two versions of a function with the same arguments (#587).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
@@ -27,7 +27,7 @@ impl Versions {
             } else {
                 "\nfn main() -> Int { 0 }\n"
             };
-            let file = dir.path().join(format!("{version}.aic"));
+            let file = dir.path().join(format!("{version}.liy"));
             std::fs::write(file, format!("{source}{main}")).expect("write source");
         }
         std::fs::create_dir(dir.path().join("empty")).expect("make folder");
@@ -42,11 +42,11 @@ impl Versions {
         self
     }
 
-    /// The code, the output and the errors of `aic diff --behavior`.
+    /// The code, the output and the errors of `liyana diff --behavior`.
     fn run(&self, options: &[&str]) -> (Option<i32>, String, String) {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
-            .args(["diff", "--behavior", "old.aic", "new.aic"])
+            .args(["diff", "--behavior", "old.liy", "new.liy"])
             .args(options)
             .current_dir(self.dir.path());
         if !self.has_solver {
@@ -394,7 +394,8 @@ fn a_change_of_requires_is_a_change_of_the_contract() {
     );
     let (code, text, _) = versions.run(&["--fail-on-difference"]);
     assert_eq!(code, Some(0), "{text}");
-    let note = "a change of the contract does not count for `--fail-on-difference`; use `aic diff \
+    let note =
+        "a change of the contract does not count for `--fail-on-difference`; use `liyana diff \
          --semantic --fail-on-breaking`";
     assert!(text.contains(note), "{text}");
     assert!(
@@ -454,7 +455,7 @@ fn never(n: Int) -> Int requires n < 5 { n }
         ]
     );
     let (_, text, _) = versions.run(&[]);
-    let line = "new.aic:3: 'says' was not compared: it has effects: `io`";
+    let line = "new.liy:3: 'says' was not compared: it has effects: `io`";
     assert!(text.contains(line), "{text}");
 }
 
@@ -538,20 +539,20 @@ fn projects_are_compared_with_their_modules() {
             std::fs::write(file, text).expect("write");
         };
         write(
-            "aic.toml",
-            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            "liyana.toml",
+            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         );
         write(
-            "src/main.aic",
+            "src/main.liy",
             "module shop.main;\nimport shop.price;\n\
              fn both(n: Int) -> Int { price.of(n) + 1 }\nfn main() -> Int { both(1) }\n",
         );
         let price = format!("module shop.price;\npub fn of(n: Int) -> Int {{ {body} }}\n");
-        write("src/price.aic", &price);
+        write("src/price.liy", &price);
         root
     };
     let (old, new) = (project("old", "n * 3"), project("new", "n * 4"));
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["diff", "--behavior", "--json"])
         .args([&old, &new])
         .output()
@@ -570,9 +571,9 @@ fn projects_are_compared_with_their_modules() {
     assert_eq!(
         functions.collect::<Vec<_>>(),
         [
-            ("main.aic", "both", "different"),
-            ("main.aic", "main", "different"),
-            ("price.aic", "of", "different"),
+            ("main.liy", "both", "different"),
+            ("main.liy", "main", "different"),
+            ("price.liy", "of", "different"),
         ]
     );
 }

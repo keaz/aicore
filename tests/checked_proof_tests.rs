@@ -1,22 +1,22 @@
-//! `AIC_CHECK_PROOFS=1`: a program keeps the checks that the compiler proves, and says that
+//! `LIYANA_CHECK_PROOFS=1`: a program keeps the checks that the compiler proves, and says that
 //! the proof is wrong when one of them fails.
 //!
 //! No proof of the compiler is known to be wrong. So most tests use
-//! `AIC_CHECK_PROOFS=wrong`, which says that each place is proved. Then each check that fails
+//! `LIYANA_CHECK_PROOFS=wrong`, which says that each place is proved. Then each check that fails
 //! is a wrong proof, and the program must say so.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::codegen::{emit_llvm, ArtifactKind, LinkOptions};
+use liyana::codegen::{emit_llvm, ArtifactKind, LinkOptions};
 use tempfile::{tempdir, TempDir};
 
 mod support;
 
 use support::library::driver::run_frontend;
 
-const WRONG_PROOF: &str = "AICore compiler error: a proof is wrong at ";
+const WRONG_PROOF: &str = "Liyana compiler error: a proof is wrong at ";
 
 /// The first argument says which place stops the program.
 const EVERY_KIND: &str = r#"import std.env;
@@ -271,10 +271,10 @@ struct Program {
     file: PathBuf,
 }
 
-/// Builds `source` with `AIC_CHECK_PROOFS=mode`, or without the variable.
+/// Builds `source` with `LIYANA_CHECK_PROOFS=mode`, or without the variable.
 fn build(source: &str, mode: Option<&str>) -> Program {
     let folder = tempdir().expect("a folder");
-    let source_file = folder.path().join("main.aic");
+    let source_file = folder.path().join("main.liy");
     fs::write(&source_file, source).expect("write the program");
     let file = folder.path().join("program");
     let out = aic(&["build"], &source_file, mode)
@@ -290,10 +290,14 @@ fn build(source: &str, mode: Option<&str>) -> Program {
 }
 
 fn aic(args: &[&str], file: &Path, mode: Option<&str>) -> Command {
-    let mut command = Command::new(support::aic());
-    command.args(args).arg(file).env_remove("AIC_CHECK_PROOFS");
+    let mut command = Command::new(support::liyana());
+    command
+        .args(args)
+        .arg(file)
+        .env_remove("LIYANA_CHECK_PROOFS")
+        .env_remove("AIC_CHECK_PROOFS");
     if let Some(mode) = mode {
-        command.env("AIC_CHECK_PROOFS", mode);
+        command.env("LIYANA_CHECK_PROOFS", mode);
     }
     command
 }
@@ -302,7 +306,7 @@ impl Program {
     fn run(&self, args: &[&str]) -> Output {
         Command::new(&self.file)
             .args(args)
-            .env("AIC_BACKTRACE", "0")
+            .env("LIYANA_BACKTRACE", "0")
             .output()
             .expect("run the program")
     }
@@ -321,7 +325,7 @@ fn a_wrong_proof_of_each_kind_is_found() {
         let out = program.run(&[&case.to_string()]);
         let text = text(&out);
         assert!(text.contains(WRONG_PROOF), "case {case}: {text}");
-        assert!(text.contains("main.aic:"), "case {case}: {text}");
+        assert!(text.contains("main.liy:"), "case {case}: {text}");
         // It is a defect of the compiler and no panic, so it has not the exit code of one.
         assert_eq!(out.status.code(), None, "case {case}: {text}");
     }
@@ -375,11 +379,11 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 #[test]
 fn a_normal_program_has_nothing_for_the_proofs() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, PROVED).expect("write the program");
     let front = run_frontend(&file).expect("the program");
     let program = front.lowered_for(ArtifactKind::Exe, &LinkOptions::default());
-    let ir = emit_llvm(&program, "main.aic").expect("the IR").llvm_ir;
+    let ir = emit_llvm(&program, "main.liy").expect("the IR").llvm_ir;
     assert!(ir.contains("aic_rt_panic"), "{ir}");
     assert!(!ir.contains("proved_call"), "{ir}");
     assert!(!ir.contains("checked_panic"), "{ir}");

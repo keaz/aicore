@@ -1,6 +1,6 @@
-//! The semantic difference of two whole projects, for `aic review`.
+//! The semantic difference of two whole projects, for `liyana review`.
 //!
-//! `aic diff --semantic` starts at one file and follows its imports. A project can have
+//! `liyana diff --semantic` starts at one file and follows its imports. A project can have
 //! several programs and tests, and a module that no program imports any more is still there.
 //! So here the caller gives all files, with the programs that it compiled already.
 

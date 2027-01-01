@@ -9,14 +9,14 @@ and panic checks must all agree with [ADR 0004](../../../docs/adr/0004-cost-mode
 
 From the repository root on macOS or Linux, use the normal Rust build tools,
 Python 3 and a clean standard library. The large case is the compiler in
-`compiler/aicc/`, as input only. A release build in a temporary directory
+`compiler/liyanac/` (`compiler/aicc/` before `#779`), as input only. A release build in a temporary directory
 can take several minutes.
 
 ```sh
 probe=benchmarks/comparison/cost-emission
 python3 "$probe/test_trial.py"
-cargo build --locked --release --bin aic
-python3 "$probe/trial.py" --reference target/release/aic --large --runs 15 --output target/emission.json
+cargo build --locked --release --bin liyana
+python3 "$probe/trial.py" --reference target/release/liyana --large --runs 15 --output target/emission.json
 python3 "$probe/report.py" target/emission.json
 ```
 

@@ -8,8 +8,8 @@
     edit-builds.py --json times.json        writes all runs to a file
     edit-builds.py --compiler-work         record exclusive phases and work counts
 
-The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is
-written in AICore. The script changes copies of them. Each run has another edit, so an
+The small program is `benchmarks/speed/orders.liy`. The large one is the compiler that is
+written in Liyana. The script changes copies of them. Each run has another edit, so an
 object of the run before it does not help:
 
     clean      a build without the build cache
@@ -39,6 +39,7 @@ from pathlib import Path
 
 import compiler_work as work
 import example_programs as examples
+import liyana_names
 
 PROFILES = {"debug": [], "release": ["--release"], "debug-info": ["--debug-info"]}
 EDITS = ["clean", "unchanged", "body", "line", "type"]
@@ -61,8 +62,8 @@ class Input:
 INPUTS = {
     "small": Input(
         "benchmarks/speed",
-        "orders.aic",
-        "orders.aic",
+        "orders.liy",
+        "orders.liy",
         {
             "body": [('city: "Colombo"', 'city: "Colombo {n}"')],
             "line": [
@@ -78,11 +79,11 @@ INPUTS = {
         },
     ),
     "large": Input(
-        "compiler/aicc",
-        "tools/aicc",
-        "libs/parser/src/functions.aic",
+        "compiler/liyanac",
+        "tools/liyanac",
+        "libs/parser/src/functions.liy",
         {
-            "body": [('println_str(f"aicc {COMPILER_VERSION}")', 'print_str("edit-{n}")')],
+            "body": [('println_str(f"liyanac {COMPILER_VERSION}")', 'print_str("edit-{n}")')],
             "line": [
                 (
                     "        let block = self.parse_block()?;\n",
@@ -103,7 +104,7 @@ INPUTS = {
                 ),
             ],
         },
-        body_file="tools/aicc/src/main.aic",
+        body_file="tools/liyanac/src/main.liy",
     ),
 }
 
@@ -135,19 +136,18 @@ def build(aic: str, program: Path, output: Path, options: list[str], cache: str,
     environment = {
         **os.environ,
         "TMPDIR": str(output.parent),
-        "AIC_BUILD_CACHE": cache,
-        "AIC_TELEMETRY_PATH": str(telemetry),
+        **liyana_names.for_any_compiler({"BUILD_CACHE": cache, "TELEMETRY_PATH": str(telemetry)}),
     }
     if compiler_work:
         events = output.parent / "compiler-work.jsonl"
         events.unlink(missing_ok=True)
-        environment["AIC_COMPILER_WORK_PATH"] = str(events)
+        environment |= liyana_names.for_any_compiler({"COMPILER_WORK_PATH": str(events)})
     log = output.parent / "log.txt"
     command = [aic, "build", str(program), "-o", str(output), *options]
     with log.open("wb") as file:
         started = time.monotonic()
         process = subprocess.Popen(command, env=environment, stdout=file, stderr=file)
-        # The numbers are for `aic` and all programs that it started.
+        # The numbers are for `liyana` and all programs that it started.
         _, status, usage = os.wait4(process.pid, 0)
         seconds = time.monotonic() - started
     process.returncode = os.waitstatus_to_exitcode(status)
@@ -236,7 +236,7 @@ def measure(aic: str, name: str, profile: str, options: argparse.Namespace) -> l
     source = INPUTS[name]
     flags = PROFILES[profile]
     rows = []
-    with tempfile.TemporaryDirectory(prefix="aic-edit-builds.") as folder:
+    with tempfile.TemporaryDirectory(prefix="liyana-edit-builds.") as folder:
         scratch = Path(folder)
         copy = scratch / "source"
         shutil.copytree(examples.ROOT / source.folder, copy)
@@ -304,7 +304,9 @@ def text_of(row: dict) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--aic", help="use this compiler instead of building one")
+    parser.add_argument(
+        "--liyana", "--aic", dest="aic", help="use this compiler instead of building one"
+    )
     parser.add_argument("--input", action="append", choices=INPUTS)
     parser.add_argument("--profile", action="append", choices=PROFILES)
     parser.add_argument("--edit", action="append", choices=EDITS)

@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::allocation_limit::{not_counted, AllocationLimit, Allocations};
 use crate::diagnostics::Diagnostic;
 use crate::driver::diagnostics_pretty;
+use crate::settings;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
-use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_sources, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::RunSettings;
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
@@ -22,7 +23,7 @@ type CaseResult = (Result<String, Failure>, Option<Allocations>);
 const ATTRIBUTES_CASE: &str = "<attributes>";
 
 fn env_truthy(name: &str, default: bool) -> bool {
-    let Some(raw) = std::env::var_os(name) else {
+    let Some(raw) = settings::var_os(name) else {
         return default;
     };
     let text = raw.to_string_lossy();
@@ -67,7 +68,7 @@ pub fn run_attribute_tests_with_settings(
     settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
-    collect_aic_files(root, &mut files)?;
+    collect_sources(root, &mut files)?;
     files.sort();
 
     let mut discovered = Vec::new();
@@ -255,8 +256,8 @@ fn build_program(
     let options = SuiteOptions {
         file,
         imports,
-        folder: "aicore-attr-test",
-        keeps_folder: env_truthy("AIC_TEST_KEEP_HARNESS", false),
+        folder: "liyana-attr-test",
+        keeps_folder: env_truthy("LIYANA_TEST_KEEP_HARNESS", false),
         settings,
     };
     let programs = test_suite::build(&calls.collect::<Vec<_>>(), &options);
@@ -309,24 +310,24 @@ fn run_attribute_case(
     seed: u64,
 ) -> anyhow::Result<String> {
     let mut command = program.command();
-    command.env("AIC_TEST_MODE", "1");
-    command.env("AIC_TEST_SEED", seed.to_string());
-    if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-        command.env("AIC_TEST_TIME_MS", "1767225600000");
+    settings::give(&mut command, "LIYANA_TEST_MODE", "1");
+    settings::give(&mut command, "LIYANA_TEST_SEED", seed.to_string());
+    if settings::var_os("LIYANA_TEST_TIME_MS").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_TIME_MS", "1767225600000");
     }
-    let no_real_io_enabled = env_truthy("AIC_TEST_NO_REAL_IO", true);
-    if std::env::var_os("AIC_TEST_NO_REAL_IO").is_none() {
-        command.env("AIC_TEST_NO_REAL_IO", "1");
+    let no_real_io_enabled = env_truthy("LIYANA_TEST_NO_REAL_IO", true);
+    if settings::var_os("LIYANA_TEST_NO_REAL_IO").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_NO_REAL_IO", "1");
     }
-    if std::env::var_os("AIC_TEST_IO_CAPTURE").is_none() {
-        command.env("AIC_TEST_IO_CAPTURE", "1");
+    if settings::var_os("LIYANA_TEST_IO_CAPTURE").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_IO_CAPTURE", "1");
     }
     if no_real_io_enabled {
-        if std::env::var_os("AIC_SANDBOX_DIAGNOSTIC_JSON").is_none() {
-            command.env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
+        if settings::var_os("LIYANA_SANDBOX_DIAGNOSTIC_JSON").is_none() {
+            settings::give(&mut command, "LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1");
         }
-        if std::env::var_os("AIC_SANDBOX_PROFILE").is_none() {
-            command.env("AIC_SANDBOX_PROFILE", "mock-isolation");
+        if settings::var_os("LIYANA_SANDBOX_PROFILE").is_none() {
+            settings::give(&mut command, "LIYANA_SANDBOX_PROFILE", "mock-isolation");
         }
     }
 
@@ -383,7 +384,7 @@ fn test_addition() -> () { assert_eq(1 + 1, 2); }
 #[should_panic]
 fn test_fails() -> () { assert_eq(1, 2); }
 "#;
-        let discovered = discover_attribute_tests(source, std::path::Path::new("tests.aic"));
+        let discovered = discover_attribute_tests(source, std::path::Path::new("tests.liy"));
         assert_eq!(discovered.len(), 2);
         assert_eq!(discovered[0].name, "test_addition");
         assert!(!discovered[0].should_panic);
@@ -410,12 +411,12 @@ fn test_sum() -> () {
 
 #[test] fn test_own() -> () { assert(false); }
 "#;
-        fs::write(dir.path().join("panics.aic"), source).expect("write tests");
+        fs::write(dir.path().join("panics.liy"), source).expect("write tests");
         let report = run_attribute_tests(dir.path(), None, 7).expect("run tests");
         assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
         for (name, position) in [
-            ("test_sum", "at panics.aic:12:15: "),
-            ("test_own", "at panics.aic:6:22: mine"),
+            ("test_sum", "at panics.liy:12:15: "),
+            ("test_own", "at panics.liy:6:22: mine"),
         ] {
             let case = report.cases.iter().find(|it| it.file.ends_with(name));
             let details = &case.expect("case").details;
@@ -444,15 +445,15 @@ fn main() -> Int { let z = 0; 2 / z }
 #[test] fn argument() -> () { assert_eq(below_5(1), below_5(5)); }
 #[test] fn function_value() -> () { assert(true); call(assert); }
 "#;
-        fs::write(dir.path().join("panics.aic"), source).expect("write tests");
+        fs::write(dir.path().join("panics.liy"), source).expect("write tests");
         let report = run_attribute_tests(dir.path(), None, 7).expect("run tests");
         let expected = [
-            ("first_line", " at panics.aic:1:65: division_by_zero"),
-            ("of_main", " at panics.aic:9:31: division_by_zero"),
-            ("on_one_line", " at panics.aic:12:45: assert failed"),
-            ("generic", " at panics.aic:13:44: assert_ne failed"),
-            ("with_eq", " at panics.aic:14:30: assert_eq failed"),
-            ("argument", " at panics.aic:7:37: division_by_zero"),
+            ("first_line", " at panics.liy:1:65: division_by_zero"),
+            ("of_main", " at panics.liy:9:31: division_by_zero"),
+            ("on_one_line", " at panics.liy:12:45: assert failed"),
+            ("generic", " at panics.liy:13:44: assert_ne failed"),
+            ("with_eq", " at panics.liy:14:30: assert_eq failed"),
+            ("argument", " at panics.liy:7:37: division_by_zero"),
             // The function value does not know who calls it.
             ("function_value", ": assert failed"),
         ];
@@ -460,7 +461,7 @@ fn main() -> Int { let z = 0; 2 / z }
         for (name, position) in expected {
             let case = report.cases.iter().find(|it| it.file.ends_with(name));
             let details = &case.expect("case").details;
-            let message = format!("AICore panic{position}");
+            let message = format!("Liyana panic{position}");
             assert!(details.contains(&message), "{name}: {details}");
         }
     }
@@ -468,7 +469,7 @@ fn main() -> Int { let z = 0; 2 / z }
     #[test]
     fn runs_attribute_tests_with_filter_and_should_panic() {
         let dir = tempdir().expect("tempdir");
-        let test_file = dir.path().join("tests.aic");
+        let test_file = dir.path().join("tests.liy");
         fs::write(
             &test_file,
             r#"
@@ -513,7 +514,7 @@ fn after_main() -> () { assert_eq(again(1), 7); }
 #[property(iterations = 3)]
 fn prop_of_total(n: Int32) -> () { assert_eq(total(Shop { main: n as Int }), 2 * (n as Int)); }
 "#;
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         fs::write(&file, source).expect("write source");
         let report = run_attribute_tests(dir.path(), None, 0).expect("run");
         assert_eq!((report.total, report.failed), (2, 0), "{report:#?}");
@@ -535,7 +536,7 @@ fn prop_of_total(n: Int32) -> () { assert_eq(total(Shop { main: n as Int }), 2 *
         let source = |test: &str| {
             format!("fn pos(x: Int) -> Int requires x >= 0 {{ x }}\n{test}\nfn breaks() -> () {{ let _ = pos(-1); }}\n")
         };
-        let file = dir.path().join("a.aic");
+        let file = dir.path().join("a.liy");
         fs::write(&file, source("#[test]\n#[should_panic]")).expect("write source");
         let report = run_attribute_tests(dir.path(), None, 0).expect("run");
         assert_eq!((report.total, report.failed), (1, 0), "{report:#?}");
@@ -585,7 +586,7 @@ fn more() -> String { """
 fn helper() -> () { }
 "#;
         let dir = tempdir().expect("tempdir");
-        fs::write(dir.path().join("a.aic"), source).expect("write source");
+        fs::write(dir.path().join("a.liy"), source).expect("write source");
         let report = run_attribute_tests(dir.path(), None, 0).expect("run");
         let name = |file: &str| file.rsplit("::").next().unwrap_or_default().to_string();
         let names = |passed: bool| {
@@ -617,12 +618,12 @@ fn helper() -> () { }
     fn a_file_with_an_unknown_attribute_has_a_failed_case() {
         let dir = tempdir().expect("tempdir");
         let source = "#[tset]\nfn adds() -> () { assert_eq(1, 1); }\n";
-        fs::write(dir.path().join("a.aic"), source).expect("write source");
+        fs::write(dir.path().join("a.liy"), source).expect("write source");
         let source = "#[test]\nfn starts_the_file() { assert_eq(1, 1); }\n";
-        fs::write(dir.path().join("b.aic"), source).expect("write source");
+        fs::write(dir.path().join("b.liy"), source).expect("write source");
         let report = run_attribute_tests(dir.path(), None, 0).expect("run");
         assert_eq!((report.total, report.failed), (2, 1), "{report:#?}");
-        assert!(report.cases[0].file.ends_with("a.aic::<attributes>"));
+        assert!(report.cases[0].file.ends_with("a.liy::<attributes>"));
         assert!(
             report.cases[0].details.contains("did you mean `#[test]`?"),
             "{report:#?}"
@@ -638,19 +639,19 @@ fn helper() -> () { }
     fn runs_attribute_tests_with_package_local_imports() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"sample\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"sample\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
         fs::create_dir_all(dir.path().join("src/pg")).expect("mkdir src");
         fs::create_dir_all(dir.path().join("tests")).expect("mkdir tests");
         fs::write(
-            dir.path().join("src/pg/util.aic"),
+            dir.path().join("src/pg/util.liy"),
             "module pg.util;\npub fn answer() -> Int { 42 }\n",
         )
         .expect("write module");
         fs::write(
-            dir.path().join("tests/core_tests.aic"),
+            dir.path().join("tests/core_tests.liy"),
             r#"
 import pg.util;
 

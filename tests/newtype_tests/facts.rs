@@ -18,12 +18,12 @@ struct Range { lo: Int, hi: Int } invariant lo <= hi
 fn messages_of(functions: &str, args: &[&str]) -> Vec<(String, String, String)> {
     let source = format!("{TYPES}{functions}fn main() -> Int {{ 0 }}\n");
     let (_dir, entry) = project(&[("main", &source)]);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["check", "--json"])
         .args(args)
         .arg(entry)
         .output()
-        .expect("run aic check");
+        .expect("run liyana check");
     let messages: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
     let messages = messages.as_array().expect("a list").iter();
     let text = format!("module main;\n{source}");

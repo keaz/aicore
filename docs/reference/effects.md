@@ -55,7 +55,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 
 `effects { fs }` says that a function uses files. **`capabilities { fs }` says that it can use every file of the computer.** A function that works only on values it gets, such as an open file, has the effect and needs no capability (VERIFY-T11, #497):
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 import std.string;
@@ -97,9 +97,9 @@ The other rules:
 - **An `extern` function has no clause**, so each of its effects needs the capability at the caller. The same holds for an intrinsic outside of `std`.
 - For a [declared effect](#declared-effects) the author decides: the function that does the work has `capabilities { db }`, or it has only `effects { db }` when everybody may call it.
 - `panic` and `diverge` are no capabilities (`E2007`).
-- **A clause that is too large is valid.** `aic check --warn-unused` reports it (`E2030`), and the fix makes it smaller. It does not report the methods of traits and declared effects.
+- **A clause that is too large is valid.** `liyana check --warn-unused` reports it (`E2030`), and the fix makes it smaller. It does not report the methods of traits and declared effects.
 
-```aic error=E2009
+```liyana error=E2009
 import std.fs;
 
 fn is_there(path: String) -> Bool effects { fs } { fs.exists(path) }
@@ -112,15 +112,15 @@ fn ask(check: Fn() -> Bool effects { fs }) -> Bool effects { fs } { check() }
 fn main() -> Int { 0 }
 ```
 
-`aic diag apply-fixes` writes the missing clauses, also the one in the trait.
+`liyana diag apply-fixes` writes the missing clauses, also the one in the trait.
 
-**The clause protects against mistakes, not against hostile code.** `extern "C" fn unlink(path: String) -> Int32 effects { };` lets a function without any effect delete a file, because the compiler cannot look into C. `aic run` refuses such a program when its [sandbox](../security-ops/sandbox-operations.md#c-code-is-refused) denies something (`E5041`). Read [what the sandbox does not stop](../security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) before you run code that you do not trust.
+**The clause protects against mistakes, not against hostile code.** `extern "C" fn unlink(path: String) -> Int32 effects { };` lets a function without any effect delete a file, because the compiler cannot look into C. `liyana run` refuses such a program when its [sandbox](../security-ops/sandbox-operations.md#c-code-is-refused) denies something (`E5041`). Read [what the sandbox does not stop](../security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) before you run code that you do not trust.
 
 ### A directory as a value
 
 `Dir` and `ReadDir` of `std.fs` are open directories. **A function with a `Dir` can use the files below this directory and no others**, so it needs no `capabilities { fs }`. A `ReadDir` has no method that writes (`E1228`).
 
-```aic
+```liyana
 import std.fs;
 
 fn save(data: Dir, text: String) -> Result[Bool, FsError] effects { fs } {
@@ -140,7 +140,7 @@ fn main() -> Int effects { fs } capabilities { fs } {
 }
 ```
 
-- Only two functions make a `Dir` from nothing. `fs.open_dir(path)` has `capabilities { fs }`, because any path is possible. `fs.scratch_dir()` has none: it makes a new, empty directory for temporary files, and it works in `aic test` too.
+- Only two functions make a `Dir` from nothing. `fs.open_dir(path)` has `capabilities { fs }`, because any path is possible. `fs.scratch_dir()` has none: it makes a new, empty directory for temporary files, and it works in `liyana test` too.
 - `dir.subdir(name)` gives a smaller right, and `dir.read_only()` one that only reads. There is no way back (`E1202`, `E2102`).
 - **The program checks the name when it runs.** `..`, an absolute path or a link that leads out of the directory gives `Err(PermissionDenied())`. The operating system does this check at each step of the name, so it also holds when another program changes a link at the same time.
 - A `Dir` keeps no path. It stays the same directory when somebody renames it, and `env.set_cwd` does not change it.
@@ -148,17 +148,17 @@ fn main() -> Int effects { fs } capabilities { fs } {
 - A hard link or a mounted disk below the directory counts as a part of it.
 - macOS and Linux 5.6 or newer have the check. On another system `open_dir` and `scratch_dir` return `Err(Io())`, and never a weaker check.
 
-`examples/io/scoped_directory.aic` runs, and `examples/io/scoped_directory_invalid.aic` shows the errors.
+`examples/io/scoped_directory.liy` runs, and `examples/io/scoped_directory_invalid.liy` shows the errors.
 
 ### Values of your own
 
-A program can protect values of its own in the same way: a `pub struct` with private fields, and one function with a clause that makes it. The decision behind these rules is in [ADR 0003](../adr/0003-capabilities.md). `examples/core/capability_clause.aic` runs, and `examples/core/capability_clause_invalid.aic` shows the errors.
+A program can protect values of its own in the same way: a `pub struct` with private fields, and one function with a clause that makes it. The decision behind these rules is in [ADR 0003](../adr/0003-capabilities.md). `examples/core/capability_clause.liy` runs, and `examples/core/capability_clause_invalid.liy` shows the errors.
 
 ## Declared effects
 
 The effects of the language say which part of the system a function touches. A program can declare effects of its own for what matters to it, such as its database, its payments or its audit log (VERIFY-T8, #493):
 
-```aic
+```liyana
 import std.io;
 
 /// Reads or changes the rows of the order database.
@@ -178,7 +178,7 @@ fn main() -> Int effects { db, io } capabilities { db, io } {
 - `effect db;` stands at the top level of a file, with `pub` or `pub(crate)` before it if needed. It has a name and nothing else (`E2021`). `effect` is a word of the language only there, so a function or a variable can have the name `effect`.
 - Every rule on this page treats a declared effect like one of the language: `E2001`, `E2005`, contracts (`E2002`), `extern` functions, methods and trait methods. It is allowed in a `total fn`, because it does not say how control leaves a function.
 - It is a capability too. When a function has `capabilities { db }`, each function that uses it needs the clause (`E2009`).
-- A declared effect does not include another one. A function that writes to the database over the network has `effects { db, net }`. The effect `db` alone says that a function touches the database, and `aic check` does not know how.
+- A declared effect does not include another one. A function that writes to the database over the network has `effects { db, net }`. The effect `db` alone says that a function touches the database, and `liyana check` does not know how.
 - The compiler cannot see on its own that a function has a declared effect. It comes from the clauses of the functions that do the work: give them `effects { db }`, and the rules carry it to every caller.
 - The names of the language cannot be declared again (`E2022`). Two declarations of one name in a module are `E1100`. Effects have a namespace of their own, so a function or a type can have the name of an effect.
 
@@ -188,12 +188,12 @@ An effect belongs to the module that declares it, and its name follows the rules
 
 - Without a modifier only its module can name it. `pub(crate) effect db;` is for the modules of the package, and `pub effect db;` for all.
 - Another module imports the module of the effect and writes the short name, or a path: `effects { db }`, `effects { storage.db }`, `effects { app.storage.db }`. Without the import the name is `E2102`, and the fix adds the import.
-- Two modules can declare effects with one name. They are two effects: `billing.db` does not allow a call that needs `storage.db`. When a module sees both, the short name is `E2104`, and a path tells them apart. The own declaration of a module goes before an imported one. `aic` prints an effect with its module when the program has several with that name.
+- Two modules can declare effects with one name. They are two effects: `billing.db` does not allow a call that needs `storage.db`. When a module sees both, the short name is `E2104`, and a path tells them apart. The own declaration of a module goes before an imported one. `liyana` prints an effect with its module when the program has several with that name.
 - Whoever can call a function must be able to write its effects. So a function that is more visible than one of its effects is `E2023`: a `pub fn` with a private effect, for example. This counts for free functions, `extern` functions, `pub` methods, and the methods of a `pub` trait. The fix changes the declaration of the effect.
 - That holds over packages too. If `app` depends on `a`, and `a` on `b`, a function of `a` can have an effect of `b`. `app` can `import` the module of `b` that declares it, without `b` in its own manifest.
 - The fixes for `E2001`, `E2005` and `E2009` write the name that is right in the file, and add the import when it is missing.
 
-```aic error=E2023
+```liyana error=E2023
 effect cache;
 
 pub fn cached_total() -> Int effects { cache } capabilities { cache } { 40 }
@@ -201,15 +201,15 @@ pub fn cached_total() -> Int effects { cache } capabilities { cache } { 40 }
 fn main() -> Int { 0 }
 ```
 
-`aic check --warn-unused` reports an effect that no function has (`E2024`). A `///` comment before the declaration is its documentation: `aic doc`, `aic context` and the hover of the language server show it at every function with the effect.
+`liyana check --warn-unused` reports an effect that no function has (`E2024`). A `///` comment before the declaration is its documentation: `liyana doc`, `liyana context` and the hover of the language server show it at every function with the effect.
 
-`examples/core/user_effects/` is a runnable project with two effects in two modules; its `main_invalid.aic` shows the errors.
+`examples/core/user_effects/` is a runnable project with two effects in two modules; its `main_invalid.liy` shows the errors.
 
 ## Effects in function types
 
 The type of a function value says which effects a call of the value can have (#492):
 
-```aic
+```liyana
 import std.io;
 
 fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }
@@ -240,7 +240,7 @@ The paths of an `if` or a `match`, the `break` values of a `loop` and the elemen
 
 **A clause after the return type of a function belongs to that function.** Parentheses give it to a `Fn` type that is returned:
 
-```aic
+```liyana
 import std.io;
 
 fn printer(prefix: Int) -> (Fn(Int) -> Int effects { io }) capabilities { io } {
@@ -255,9 +255,9 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A `Fn` type has no `capabilities` clause. `printer` needs the capability, because it writes the closure. Whoever calls the value needs only the effects, see [Capabilities](#capabilities).
 
-`E2016` has a fix that adds the effects to the type of a parameter or a `let` in the same file. When the function does not have them itself yet, a second run of `aic diag apply-fixes` adds its clause.
+`E2016` has a fix that adds the effects to the type of a parameter or a `let` in the same file. When the function does not have them itself yet, a second run of `liyana diag apply-fixes` adds its clause.
 
-```aic error=E2016
+```liyana error=E2016
 import std.io;
 
 fn twice(f: Fn(Int) -> Int) -> Int { f(1) + f(2) }
@@ -271,7 +271,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A function that calls a value for its caller often does not care which effects the value has. It says so with an effect variable, `effect E`, after its type parameters:
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -301,13 +301,13 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `iter.map` and `iter.filter` of `std.iterator` take pure closures only: the iterator that they return keeps the closure in a field, and a field has no effect variable. Use a `for` loop.
 
-`examples/core/effect_polymorphism.aic` runs, and `examples/core/effect_polymorphism_invalid.aic` shows the errors.
+`examples/core/effect_polymorphism.liy` runs, and `examples/core/effect_polymorphism_invalid.liy` shows the errors.
 
 ### The effect `change`
 
 `Fn() -> Int` without a clause promises that two calls have the same result and leave nothing behind. A closure that changes something it captured cannot promise this. Its type has the effect `change` (#549):
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -341,7 +341,7 @@ A function without effects can still move the position of a `ByteBuffer` of its 
 
 No call in the program names a [`drop` method](memory.md#ownership-of-resource-handles). The owner of the value runs it, so **a function needs the effects of every `drop` method that runs in it** (#492). `E2001` stands at the place, with the name of the variable and the type that has the method:
 
-```aic error=E2001
+```liyana error=E2001
 import std.io;
 
 trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
@@ -391,7 +391,7 @@ A clause solves it, as for a call: `fn quiet() -> Int effects { io } capabilitie
 - A named function that is used as a value owns its arguments, also the ones that it only reads. So `desk` of the table has the type `Fn(Lease) -> Int effects { io }` in `Some(make()).map(desk)`, although a call `desk(l)` needs no effect.
 - A value can become a `dyn` value only when a method of the trait, or of one of its supertraits, declares the effects of its `drop` method. Otherwise it is `E2018`.
 
-```aic error=E2018
+```liyana error=E2018
 import std.io;
 
 trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
@@ -409,7 +409,7 @@ fn main() -> Int { 0 }
 
 **Limit:** a function that gets such a function value or `dyn` value, never calls it and lets it go runs the `drop` method without the effect in its own clause. The effect is in the type of its parameter then. To need it in the clause too would be wrong for nearly every function with a callback.
 
-`examples/core/drop_effects.aic` runs, and `examples/core/drop_effects_invalid.aic` shows the errors.
+`examples/core/drop_effects.liy` runs, and `examples/core/drop_effects_invalid.liy` shows the errors.
 
 ## Foreign (`extern`) functions
 
@@ -424,7 +424,7 @@ The checker cannot see inside C code, so an `extern` declaration must state its 
 
 Design note: the alternative was one implicit `ffi` effect on every extern call. Declared per-function effects were chosen because they reuse the existing effect and capability names, let a pure C helper stay callable from pure code, and tell callers what the foreign code actually does (`io`, `fs`, `net`, ...) instead of one opaque bucket.
 
-```aic
+```liyana
 extern "C" fn putchar(c: Int32) -> Int32 effects { io };
 extern "C" fn abs(x: Int32) -> Int32 effects { };
 
@@ -437,7 +437,7 @@ fn newline() -> Int32 effects { io } capabilities { io } {
 }
 ```
 
-Runnable example: `examples/core/extern_effects.aic`.
+Runnable example: `examples/core/extern_effects.liy`.
 
 ## Panic and divergence
 
@@ -448,9 +448,9 @@ Two effects describe how control can leave a function instead of what it touches
 
 Neither effect is a capability. Both are rejected in contracts like any other effect (`E2002`).
 
-`unreachable(msg)` is a builtin for code that must never run: it needs no import, never returns (so it fits any expected type, for example a `match` arm) and panics with `msg` when it does run. It has the `panic` effect. The machine-applicable fix for a non-exhaustive `match` adds arms that call it (DIAG-T2, #465); see `aic diag apply-fixes` in `docs/cli-contract.md`.
+`unreachable(msg)` is a builtin for code that must never run: it needs no import, never returns (so it fits any expected type, for example a `match` arm) and panics with `msg` when it does run. It has the `panic` effect. The machine-applicable fix for a non-exhaustive `match` adds arms that call it (DIAG-T2, #465); see `liyana diag apply-fixes` in `docs/cli-contract.md`.
 
-```aic
+```liyana
 import std.io;
 
 fn checked(x: Int) -> Int effects { panic } {
@@ -481,7 +481,7 @@ The checker accepts a total function only when every part of its body is known t
 
 Overflow and division are proven with the facts code generation uses to drop checks: integer literals, the declared type of a local or parameter (`UInt8` is `0..=255`), a cast of a local (`b as Int`), division or remainder by a literal, and `requires` bounds on parameters that the body never rebinds or assigns (`requires n >= 0 && n <= 1000`). The compiler also uses the conditions on the way to the operation, and the invariants of loops: `i += 1` is fine below `while i < n`, and `a % b` after `if b <= 0 { return a; }`. A field and a call result count with their type's full range. Write `wrapping_*`, `checked_*` or `saturating_*` when no such bound exists.
 
-```aic
+```liyana
 total fn clamp(x: Int, lo: Int, hi: Int) -> Int {
     if x < lo { lo } else if x > hi { hi } else { x }
 }
@@ -513,10 +513,10 @@ total fn count_to(n: Int) -> Int {
 
 Limits of the current rules, each tracked by a later roadmap item:
 
-- A measure that only a check at run time could confirm is not enough, also when `aic check --solver` proves it.
-- A call of a function with `requires` clauses needs a proof of the compiler, as in `half_or_zero` above. A proof by `aic check --solver` does not count. The called function still checks its clauses at run time, but the check cannot fail there. The compiler knows what the conditions, the `requires` clauses and the `ensures` clauses of called functions say about integers, and what a pattern says about the names in it, such as `x` in `Some(x @ 1..=9)`. For another clause, such as `requires name.len() > 0`, an `Option` or a `Result` as the return type is the way to say that an argument is wrong.
+- A measure that only a check at run time could confirm is not enough, also when `liyana check --solver` proves it.
+- A call of a function with `requires` clauses needs a proof of the compiler, as in `half_or_zero` above. A proof by `liyana check --solver` does not count. The called function still checks its clauses at run time, but the check cannot fail there. The compiler knows what the conditions, the `requires` clauses and the `ensures` clauses of called functions say about integers, and what a pattern says about the names in it, such as `x` in `Some(x @ 1..=9)`. For another clause, such as `requires name.len() > 0`, an `Option` or a `Result` as the return type is the way to say that an argument is wrong.
 - The compiler does not take the `invariant` of an argument as a fact, because a panic can leave a struct that breaks it.
 - In std only the `Option` and `Result` methods that take no closure are `total` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`). Collection and string functions are backed by runtime intrinsics, which cannot be marked `total`, so total code works on integers, `Bool`, `Char`, `Option`, `Result`, and user structs and enums.
 - Allocation failure and stack exhaustion still stop the program.
 
-Runnable example: `examples/core/total_functions.aic`. The errors about `drop` methods are in `examples/core/total_drop_invalid.aic`.
+Runnable example: `examples/core/total_functions.liy`. The errors about `drop` methods are in `examples/core/total_drop_invalid.liy`.

@@ -245,7 +245,7 @@ fn a_removal_that_leaves_a_use_behind_names_it() {
         let (index, kind, message) = refused(SHAPES, json!([remove(symbol)]));
         assert_eq!((index, kind.as_str()), (0, "validate_semantics"));
         assert!(message.contains(name), "{symbol}: {message}");
-        assert!(message.contains("src/main.aic:"), "{symbol}: {message}");
+        assert!(message.contains("src/main.liy:"), "{symbol}: {message}");
     }
     let import = json!({ "kind": "remove_item", "import": "std.io" });
     let (_, kind, message) = refused(SHAPES, json!([import]));
@@ -555,7 +555,7 @@ fn main() -> Int {
     if is_even(4) { 0 } else { 1 }
 }
 ";
-    let project = Project::new(&[("src/demo/even.aic", even), (MAIN, main)]);
+    let project = Project::new(&[("src/demo/even.liy", even), (MAIN, main)]);
     let params = json!([{ "name": "n", "ty": "Int" }, { "name": "step", "ty": "Int" }]);
     let contract = "n >= 0 && step == 1";
     let parts = json!({ "params": params, "requires": contract });
@@ -579,10 +579,10 @@ fn main() -> Int {
     assert_eq!(project.conflict(without).kind, "validate_semantics");
 
     let document = project.previewed(json!(all));
-    assert_eq!(project.text("src/demo/even.aic"), even);
+    assert_eq!(project.text("src/demo/even.liy"), even);
     let response = project.guarded(&document);
     assert!(response.ok, "{:#?}", response.conflicts);
-    let new = project.text("src/demo/even.aic");
+    let new = project.text("src/demo/even.liy");
     assert!(
         new.contains("pub fn is_even(n: Int, step: Int) -> Bool requires n >= 0 && step == 1 {"),
         "{new}"
@@ -599,27 +599,27 @@ fn a_test_that_uses_the_old_form_refuses_the_patch() {
     let test = "import demo.main;\n#[test]\nfn it_is_one() -> () {\n    assert_eq(one(1), 1);\n}\n";
     let broken =
         "import demo.main;\n// About one.\n#[test]\nfn it_is_two() -> () {\n    assert_eq(2, two());\n}\n";
-    let manifest = "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n";
+    let manifest = "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n";
     let project = Project::new(&[
-        ("aic.toml", manifest),
+        ("liyana.toml", manifest),
         (MAIN, library),
-        ("tests/one_test.aic", test),
+        ("tests/one_test.liy", test),
         // It has an error already, so it says nothing about the patch.
-        ("tests/broken_test.aic", broken),
+        ("tests/broken_test.liy", broken),
         // An error is what this one is for.
-        ("tests/compile-fail/one.aic", test),
+        ("tests/compile-fail/one.liy", test),
     ]);
     let params = json!([{ "name": "a", "ty": "Int" }, { "name": "b", "ty": "Int" }]);
     let change = signature_of("one", json!({ "params": params }));
     let conflict = project.conflict(json!([change]));
     assert_eq!(conflict.kind, "validate_semantics");
     assert!(
-        conflict.message.contains("tests/one_test.aic"),
+        conflict.message.contains("tests/one_test.liy"),
         "{}",
         conflict.message
     );
 
-    let fixed = json!({ "kind": "replace_function_body", "target_file": "tests/one_test.aic", "target_function": "it_is_one", "new_body": "assert_eq(one(1, 2), 1);" });
+    let fixed = json!({ "kind": "replace_function_body", "target_file": "tests/one_test.liy", "target_function": "it_is_one", "new_body": "assert_eq(one(1, 2), 1);" });
     let response = project.patch(PatchMode::Apply, json!([change, fixed]));
     assert!(response.ok, "{:#?}", response.conflicts);
 }
@@ -632,16 +632,16 @@ fn a_receipt_has_the_tests_that_the_patch_looked_at() {
     let test = "import demo.main;\n#[test]\nfn it_is_one() -> () {\n    assert_eq(one(1), 1);\n}\n";
     let project = Project::new(&[
         (
-            "aic.toml",
-            "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
+            "liyana.toml",
+            "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n",
         ),
         (MAIN, library),
-        ("tests/one_test.aic", test),
+        ("tests/one_test.liy", test),
     ]);
     let clause = signature_of("one", json!({ "requires": "a > 0" }));
     let document = project.previewed(json!([clause]));
     fs::write(
-        project.path("tests/one_test.aic"),
+        project.path("tests/one_test.liy"),
         test.replace("1), 1", "0), 0"),
     )
     .expect("write in the meantime");

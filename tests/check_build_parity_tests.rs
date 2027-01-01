@@ -4,8 +4,8 @@
 //! checker must also lower through code generation without an `E5xxx`
 //! diagnostic, except the codes in `REACHABLE_CODEGEN_CODES`, which are
 //! documented in `docs/diagnostic-codes.md` as reachable after a clean
-//! `aic check`, and the generated module must not use `void` as a value
-//! type (clang rejects it). Agents rely on `aic check` as the fast gate, so
+//! `liyana check`, and the generated module must not use `void` as a value
+//! type (clang rejects it). Agents rely on `liyana check` as the fast gate, so
 //! a program it accepts must build.
 
 use std::fs;
@@ -13,17 +13,17 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use aicore::codegen::{
+use liyana::codegen::{
     emit_llvm_with_resolution_and_options, CodegenOptions, EnumStorage, FunctionSet,
 };
-use aicore::diagnostics::Severity;
-use aicore::driver::has_errors;
+use liyana::diagnostics::Severity;
+use liyana::driver::has_errors;
 
 mod support;
 
 use support::library::driver::run_frontend;
 
-/// The code generator also looks at the functions that nothing calls, as `aic check` does.
+/// The code generator also looks at the functions that nothing calls, as `liyana check` does.
 const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
     debug_info: false,
     debug_variables: false,
@@ -31,7 +31,7 @@ const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
     enums: EnumStorage::Pointers64,
 };
 
-/// Codegen diagnostics that may follow a clean `aic check`, with the reason
+/// Codegen diagnostics that may follow a clean `liyana check`, with the reason
 /// in `docs/diagnostic-codes.md`. Keep this list in sync with that page.
 const REACHABLE_CODEGEN_CODES: &[&str] = &[
     // Mutual polymorphic recursion (`f[T]` -> `g[Option[T]]` -> `f`), which
@@ -55,7 +55,7 @@ fn collect_sources(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             collect_sources(&path, out);
-        } else if path.extension().map(|ext| ext == "aic").unwrap_or(false) {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }
@@ -160,7 +160,7 @@ fn every_source_that_passes_check_also_lowers_in_codegen() {
     violations.sort();
     assert!(
         violations.is_empty(),
-        "{} source(s) pass `aic check` but fail in codegen:\n{}",
+        "{} source(s) pass `liyana check` but fail in codegen:\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -168,15 +168,15 @@ fn every_source_that_passes_check_also_lowers_in_codegen() {
 
 fn frontend_for_source(
     source: &str,
-) -> (aicore::driver::FrontendOutput, PathBuf, tempfile::TempDir) {
+) -> (liyana::driver::FrontendOutput, PathBuf, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_frontend(&path).expect("frontend");
     (front, path, dir)
 }
 
-fn error_codes(front: &aicore::driver::FrontendOutput) -> Vec<String> {
+fn error_codes(front: &liyana::driver::FrontendOutput) -> Vec<String> {
     front
         .diagnostics
         .iter()
@@ -185,7 +185,7 @@ fn error_codes(front: &aicore::driver::FrontendOutput) -> Vec<String> {
         .collect()
 }
 
-fn codegen_error_codes(front: &aicore::driver::FrontendOutput, path: &Path) -> Vec<String> {
+fn codegen_error_codes(front: &liyana::driver::FrontendOutput, path: &Path) -> Vec<String> {
     let lowered = front.lowered();
     match emit_llvm_with_resolution_and_options(
         &lowered,
@@ -201,7 +201,7 @@ fn codegen_error_codes(front: &aicore::driver::FrontendOutput, path: &Path) -> V
 #[test]
 fn an_error_of_a_build_names_the_file_of_the_function() {
     // `E5037` is an error that only a build finds. Each file has it on another line. An
-    // instance of a function in `main.aic` is made while `loops.aic` is generated.
+    // instance of a function in `main.liy` is made while `loops.liy` is generated.
     let looping = |name: &str| {
         format!(
             "pub fn {name}[T](x: T, n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ {name}_next(Some(x), n - 1) }} }}\nfn {name}_next[T](x: T, n: Int) -> Int {{ {name}(x, n) }}\n"
@@ -212,18 +212,18 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
     fs::create_dir_all(&src).expect("create src");
     let files = [
         (
-            "aic.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n".to_string(),
+            "liyana.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n".to_string(),
         ),
         (
-            "src/loops.aic",
+            "src/loops.liy",
             format!(
                 "module app.loops;\n\n// This file is longer.\n{}\npub trait Step[S] {{ fn step(self: S) -> Int; }}\npub fn run[S: Step](s: S) -> Int {{ s.step() }}\n",
                 looping("far")
             ),
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             format!(
                 "module app.main;\nimport app.loops;\n{}struct One[T] {{ value: T }}\nimpl[T] Step[One[T]] {{ fn step(self: One[T]) -> Int {{ near(self.value, 1) }} }}\nfn main() -> Int {{ far(1, 1) + run(One {{ value: 1 }}) }}\n",
                 looping("near")
@@ -233,7 +233,7 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
     for (name, text) in &files {
         fs::write(dir.path().join(name), text).expect("write file");
     }
-    let main = src.join("main.aic");
+    let main = src.join("main.liy");
     for input in [main.as_path(), dir.path()] {
         let front = run_frontend(input).expect("frontend");
         assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
@@ -259,8 +259,8 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
         assert_eq!(
             found,
             [
-                ("E5037", "loops.aic".into(), "far_next".to_string()),
-                ("E5037", "main.aic".into(), "near_next".to_string())
+                ("E5037", "loops.liy".into(), "far_next".to_string()),
+                ("E5037", "main.liy".into(), "near_next".to_string())
             ],
             "{errors:#?}"
         );
@@ -309,7 +309,7 @@ fn resolved_typed_holes_build() {
 fn block_bodied_match_arms_ending_in_constructors_build() {
     // A match arm `{ ...; Ctor(..) }` passes the arm's expected type on to the
     // block's tail. Before, `Ok(y)` and `Err(m)` lowered without it and
-    // codegen reported E5016 on a program `aic check` accepts.
+    // codegen reported E5016 on a program `liyana check` accepts.
     let (front, path, _dir) = frontend_for_source(
         "fn pick(o: Option[Int]) -> Result[Int, String] {\n    let x = match o {\n        Some(v) => { let y = v + 1; Ok(y) },\n        None => { let m = \"none\"; Err(m) },\n    };\n    x\n}\n\nfn wrap(o: Option[Int]) -> Option[Int] {\n    let x: Option[Int] = match o {\n        None => { let z = 0; None },\n        Some(v) => { let y = v * 2; Some(y) },\n    };\n    x\n}\n\nfn main() -> Int {\n    match pick(wrap(Some(20))) { Ok(v) => v, Err(_) => 0 }\n}\n",
     );
@@ -419,7 +419,7 @@ fn calls_typed_by_their_context_through_try_and_match_build() {
 
 #[test]
 fn calls_that_nothing_types_fail_check_once() {
-    // These passed `aic check`. Code generation failed, or took the instance
+    // These passed `liyana check`. Code generation failed, or took the instance
     // of another call.
     let bodies = [
         (
@@ -474,7 +474,7 @@ fn calls_that_nothing_types_fail_check_once() {
 #[test]
 fn type_parameters_that_only_the_call_can_name_have_to_be_written() {
     let items = "import std.vec;\ntrait Tag[T] { fn tag(self: T) -> Int; }\nimpl Tag[Int] { fn tag(self: Int) -> Int { 1 } }\ntrait Conv[T] { fn conv[B](self: T, n: Int) -> Int; fn keep[B](self: T, n: Int) -> Int; }\nimpl Conv[Int] { fn conv[B](self: Int, n: Int) -> Int { size::[B]() } fn keep[B](self: Int, n: Int) -> Int { n } }\nfn size[T]() -> Int { let v: Vec[T] = vec.new_vec(); vec.vec_len(v) }\nfn bounded[T: Tag](n: Int) -> Int { n }\nfn in_clause[T](n: Int) -> Int requires size::[T]() == 0 { n }\nfn unused[T](n: Int) -> Int { n }\nstruct Mark[T] { n: Int }\nfn kind[T](m: Mark[T]) -> Int { size::[T]() }\nfn has[T](o: Option[T]) -> Int { size::[T]() }\n";
-    // `aic check` accepted these. Code generation took `Int`, or the instance
+    // `liyana check` accepted these. Code generation took `Int`, or the instance
     // of another call.
     let refused = [
         ("bounded(3)", "E1212", "`bounded::[Int](..)`"),
@@ -638,7 +638,7 @@ const FLOAT_WIDTH_ITEMS: &str = "import std.vec;\ntrait Width { fn width(self) -
 
 #[test]
 fn float_literals_take_the_type_of_their_suffix_and_sign() {
-    // `aic check` took `1.5f32` for a `Float64`, and `-0.5` did not take the
+    // `liyana check` took `1.5f32` for a `Float64`, and `-0.5` did not take the
     // expected type: these gave `E1204`, `E1214` and others, or failed in the
     // build.
     let bodies = [
@@ -776,7 +776,7 @@ fn closure_pattern_bindings_stay_in_their_arm() {
 fn fstrings_build_whatever_the_file_imports() {
     // #507: an f-string lowered to `std.string`'s `format` and `std.vec`'s
     // `Vec` intrinsics, so with neither module loaded an unannotated `let`
-    // passed `aic check` and failed in codegen (E5001, plus E5012 with only
+    // passed `liyana check` and failed in codegen (E5001, plus E5012 with only
     // `import std.vec;`).
     let bodies = [
         // The program from the issue: `m` is not reached from `main`.
@@ -825,7 +825,7 @@ fn fstrings_still_reject_values_they_cannot_show() {
 #[test]
 fn integer_width_in_type_arguments_fails_check() {
     // #508: lossless integer widening was applied inside type arguments, so
-    // a `Vec[UInt8]` passed `aic check` where a `Vec[Int]` was expected and
+    // a `Vec[UInt8]` passed `liyana check` where a `Vec[Int]` was expected and
     // failed in codegen (E5007, E5014, E5004, E5035). Type arguments are now
     // invariant in their integer width at every position.
     let cases = [
@@ -890,7 +890,7 @@ fn integer_width_in_type_arguments_fails_check() {
 fn integer_values_widen_where_the_type_argument_is_fixed() {
     // Lossless widening still converts a value whose expected type is fixed
     // by the context, an earlier generic binding or a field declaration.
-    // Each case passes `aic check` and lowers without a codegen error.
+    // Each case passes `liyana check` and lowers without a codegen error.
     let cases = [
         "fn take(o: Option[Int]) -> Int { match o { Some(v) => v, None => 0 } }\nfn get(a: UInt8) -> Option[Int] { Some(a) }\nfn main() -> Int {\n    let a: UInt8 = 3;\n    let o: Option[Int] = if a > 1u8 { Some(a) } else { None };\n    let small: Option[UInt8] = Some(7);\n    let wide: Option[Int64] = Some(5);\n    take(Some(a)) + take(get(a)) + take(o)\n}\n",
         "fn f(flag: Bool) -> Result[Int, Int] {\n    let ok: UInt8 = 1;\n    let err: Int8 = -3;\n    if flag { Ok(ok) } else { Err(err) }\n}\nfn main() -> Int { match f(false) { Ok(v) => v, Err(e) => e } }\n",
@@ -920,7 +920,7 @@ fn literals_and_narrow_integers_at_builtin_calls_build() {
     // generation lowers directly) generated their arguments without the
     // parameter type. An untyped literal passed to a fixed-width parameter
     // was lowered as `Int`, and a narrower integer the checker widens was
-    // passed as is; both failed with E5011 after a clean `aic check`.
+    // passed as is; both failed with E5011 after a clean `liyana check`.
     let buffer_cases = [
         // The program from the issue.
         "let r = buffer.buf_write_u8(buf, 1);",
@@ -1054,7 +1054,7 @@ fn void_value_uses(llvm_ir: &str) -> Vec<String> {
     bad
 }
 
-fn llvm_ir_for(front: &aicore::driver::FrontendOutput, path: &Path) -> String {
+fn llvm_ir_for(front: &liyana::driver::FrontendOutput, path: &Path) -> String {
     let lowered = front.lowered();
     emit_llvm_with_resolution_and_options(
         &lowered,
@@ -1084,7 +1084,7 @@ fn void_value_uses_finds_only_value_positions() {
 #[test]
 fn unit_values_in_locals_parameters_fields_and_tuples_lower_without_void_values() {
     // #510: a `()` local, parameter, struct field or tuple element passed
-    // `aic check`, and codegen emitted `alloca void`, `void %arg0` or
+    // `liyana check`, and codegen emitted `alloca void`, `void %arg0` or
     // `{ void }`, which clang rejects. A `()` slot is now an `i8` holding 0.
     let cases = [
         // The four programs from the issue.
@@ -1167,9 +1167,9 @@ fn unit_values_keep_their_check_errors() {
 
 #[test]
 fn type_arguments_on_non_generic_types_fail_check() {
-    // #511: `Int[Bool]` passed `aic check`, and `aic build` failed with
+    // #511: `Int[Bool]` passed `liyana check`, and `liyana build` failed with
     // `E5019` (unsupported type) and `E5012`; an unused struct field or alias
-    // of that type built. `aic check` now reports `E1250` for every one.
+    // of that type built. `liyana check` now reports `E1250` for every one.
     let cases = [
         // The programs from the issue.
         "fn f(x: Int[Bool]) -> Int { x }\nfn main() -> Int { f(1) }\n",
@@ -1226,9 +1226,9 @@ fn generic_types_next_to_non_generic_ones_still_build() {
 #[test]
 fn try_error_types_that_only_widen_fail_check() {
     // #512: `?` on a `Result[Int, Int8]` in a function returning
-    // `Result[Int, Int]` passed `aic check`, and `aic build` failed with
+    // `Result[Int, Int]` passed `liyana check`, and `liyana build` failed with
     // `E5022` and two `E5001`s. `?` returns the error unchanged, so the error
-    // types must be identical; `aic check` now reports `E1262`.
+    // types must be identical; `liyana check` now reports `E1262`.
     let cases = [
         // The program from the issue.
         "fn a(r: Result[Int, Int8]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
@@ -1296,7 +1296,7 @@ fn try_with_identical_or_converted_error_types_builds() {
 #[test]
 fn lets_typed_by_a_later_use_build() {
     // #513: an unannotated `let` whose initializer type has holes took its
-    // type from a later use in `aic check`, but code generation lowered the
+    // type from a later use in `liyana check`, but code generation lowered the
     // initializer without that type: `vec.new_vec()` failed with `E5012`
     // (`aic_vec_new_intrinsic`) and every later use with `E5001`. The
     // checker now checks the initializer again with the fixed type, and
@@ -1380,7 +1380,7 @@ fn payloads_typed_by_their_variant_build() {
 
 #[test]
 fn lets_no_later_use_types_still_fail_check() {
-    // A binding whose type nothing fixes is still `E1204` in `aic check`;
+    // A binding whose type nothing fixes is still `E1204` in `liyana check`;
     // before #513, a binding hidden by a new one of the same name before any
     // use passed the checker and failed the build with `E5012`.
     let cases = [
@@ -1402,7 +1402,7 @@ fn bound_trait_methods_build_whatever_the_parameter_is_called() {
     // type parameter had the trait's parameter name: with `trait Show[T]`,
     // `fn s[X: Show](y: X) -> Int { y.show() }` was `E1214` (`receiver for
     // 'Show::show' expected 'T', found 'X'`). Each program must now pass
-    // `aic check` and lower in code generation.
+    // `liyana check` and lower in code generation.
     const TRAITS: &str = "trait Show[T] { fn show(self: T) -> Int; }\n\
          trait Combine[T] { fn combine(self: T, other: T) -> T; fn wrap(self: T) -> Option[T]; }\n\
          struct Meter { value: Int }\n\
@@ -1459,8 +1459,8 @@ fn bound_trait_methods_build_whatever_the_parameter_is_called() {
 fn bounded_struct_and_enum_parameters_agree_between_check_and_build() {
     // #515: bounds on struct and enum parameters were parsed and ignored, so
     // `struct S[T: Nope]` and `S { v: 1 }` for `struct S[T: Show]` without
-    // `impl Show[Int]` passed `aic check`. Valid programs must pass `aic
-    // check` and lower in code generation; invalid ones fail `aic check`.
+    // `impl Show[Int]` passed `liyana check`. Valid programs must pass `aic
+    // check` and lower in code generation; invalid ones fail `liyana check`.
     const DECLS: &str = "trait Show[T] { fn show(self: T) -> Int; }\n\
          struct Meter { value: Int }\n\
          impl Show[Int] { fn show(self: Int) -> Int { self } }\n\
@@ -1521,8 +1521,8 @@ fn bounded_struct_and_enum_parameters_agree_between_check_and_build() {
 #[test]
 fn integer_literals_above_int64_max_check_and_build_alike() {
     // #516: literals up to `UInt64`'s maximum and down to `Int64`'s minimum
-    // were E0004 in the lexer. Every program `aic check` accepts must lower;
-    // a literal outside its type fails `aic check` with a stable code.
+    // were E0004 in the lexer. Every program `liyana check` accepts must lower;
+    // a literal outside its type fails `liyana check` with a stable code.
     let valid = [
         "fn main() -> Int { let x: UInt64 = 18446744073709551615u64; 0 }\n",
         "fn main() -> Int { let x: USize = 9223372036854775808; 0 }\n",
@@ -1577,31 +1577,31 @@ fn integer_literals_above_int64_max_check_and_build_alike() {
 
 #[test]
 fn imports_sharing_a_last_segment_build_through_full_paths() {
-    // `import a.util; import b.util;` used to fail `aic check` with E2104
+    // `import a.util; import b.util;` used to fail `liyana check` with E2104
     // at the imports, whatever the calls were. Full-path calls now check
     // and build, also when both modules declare a function of the same
     // name and when the shared tail is a std module's (`std.vec`).
     let dir = tempfile::tempdir().expect("tempdir");
     let files = [
         (
-            "main.aic",
+            "main.liy",
             "import std.vec;\nimport app.vec;\nimport a.util;\nimport b.util;\n\nfn main() -> Int {\n    let v: Vec[Int] = std.vec.new_vec();\n    let w = std.vec.push(v, a.util.same());\n    std.vec.vec_len(w) + app.vec.extra() + b.util.same()\n}\n",
         ),
-        ("a/util.aic", "module a.util;\n\npub fn same() -> Int {\n    1\n}\n"),
-        ("b/util.aic", "module b.util;\n\npub fn same() -> Int {\n    2\n}\n"),
-        ("app/vec.aic", "module app.vec;\n\npub fn extra() -> Int {\n    39\n}\n"),
+        ("a/util.liy", "module a.util;\n\npub fn same() -> Int {\n    1\n}\n"),
+        ("b/util.liy", "module b.util;\n\npub fn same() -> Int {\n    2\n}\n"),
+        ("app/vec.liy", "module app.vec;\n\npub fn extra() -> Int {\n    39\n}\n"),
     ];
     for (path, text) in files {
         let file = dir.path().join(path);
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         fs::write(&file, text).expect("write module");
     }
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let front = run_frontend(&path).expect("frontend");
     assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
     assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
 
-    // The short alias stays an error in `aic check`, so it never reaches
+    // The short alias stays an error in `liyana check`, so it never reaches
     // code generation.
     fs::write(
         &path,
@@ -1617,8 +1617,8 @@ fn a_path_that_names_no_function_value_is_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
     let module = "module a.util;\n\npub fn one() -> Int { 1 }\nfn hidden() -> Int { 1 }\npub fn same[T](x: T) -> T { x }\n";
     fs::create_dir_all(dir.path().join("a")).expect("mkdir");
-    fs::write(dir.path().join("a/util.aic"), module).expect("write module");
-    let path = dir.path().join("main.aic");
+    fs::write(dir.path().join("a/util.liy"), module).expect("write module");
+    let path = dir.path().join("main.liy");
     let cases = [
         ("a.util.on", "E1208", "unknown symbol 'a.util.on'"),
         ("a.util", "E1208", "'a.util' is a module, not a value"),
@@ -1655,9 +1655,9 @@ fn a_path_that_names_no_function_value_is_an_error() {
 fn char_and_fixed_width_integer_ranges_check_and_build_alike() {
     // #518: `for c in 'a'..'c'` was E1230 (`Char + Int` in the counter
     // step), and a `Range[Char]` or `Range[UInt8]` value was E1214 plus
-    // E1269 on the hidden `aic_for_iter_0`. Every program `aic check`
+    // E1269 on the hidden `aic_for_iter_0`. Every program `liyana check`
     // accepts must lower; a range of values that cannot be counted fails
-    // `aic check` with a stable code.
+    // `liyana check` with a stable code.
     let valid = [
         "fn main() -> Int { let mut n = 0; for c in 'a'..'c' { n = n + 1; }; for c in 'a'..='z' { n = n + 1; }; n }\n",
         "import std.range;\nfn main() -> Int { let r = 'a'..'c'; for ch in r { () }; 0 }\n",

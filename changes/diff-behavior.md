@@ -1,1 +1,1 @@
-- A comparison of what two versions return: `aic diff --behavior` calls the changed functions with the same arguments, and shows the shortest ones with two different results ([guide](../docs/agent-tooling/commands/aic-diff.md#compare-the-results-of-functions)).
+- A comparison of what two versions return: `aic diff --behavior` calls the changed functions with the same arguments, and shows the shortest ones with two different results ([guide](../docs/agent-tooling/commands/liyana-diff.md#compare-the-results-of-functions)).

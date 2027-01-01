@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn instructions_get_the_place_of_the_last_mark() {
-        let path = std::env::temp_dir().join(format!("aic-debug-info-{}.aic", std::process::id()));
+        let path = std::env::temp_dir().join(format!("aic-debug-info-{}.liy", std::process::id()));
         fs::write(&path, "fn main() -> Int {\n    f(1)\n}\n").expect("write source");
         let mut info = DebugInfo::new(path.to_str().expect("path"), BTreeMap::new(), false);
         let scope = info.scope(None, "main", "aic_main", 0).expect("scope");

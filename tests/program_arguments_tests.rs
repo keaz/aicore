@@ -76,9 +76,9 @@ fn output_with(body: &str, options: &[&str]) -> String {
     fs::create_dir(dir.join("folder")).expect("make a folder");
     write_script(&dir.join("folder/local"), "#!/bin/sh\npwd -P\n", 0o755);
     fs::write(dir.join("folder/data"), "text of data").expect("write a file");
-    let file = dir.join("main.aic");
+    let file = dir.join("main.liy");
     fs::write(&file, format!("{PRELUDE}\n{MAIN} {{\n{body}\n0\n}}\n")).expect("write a program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .args(options)
@@ -313,11 +313,11 @@ fn a_program_cannot_give_its_children_other_limits() {
     fs::write(&file, rules).expect("write a policy");
     let output = output_with(
         r#"
-    let opened = options("", "", ["TEA=green", "AIC_SANDBOX_ALLOW_NET=1"], 0);
+    let opened = options("", "", ["TEA=green", "LIYANA_SANDBOX_ALLOW_NET=1"], 0);
     println_str(text(run_program_with("echo", ["a"], opened)));
     println_str(text(pipe_programs_with([["echo", "a"], ["cat"]], opened)));
     println_str(ending(spawn_program_with("echo", ["a"], opened)));
-    let show = "echo $TEA $AIC_SANDBOX_ALLOW_NET";
+    let show = "echo $TEA $LIYANA_SANDBOX_ALLOW_NET";
     println_str(text(run_program_with("sh", ["-c", show], options("", "", ["TEA=green"], 0))));
 "#,
         &["--sandbox-config", file.to_str().expect("UTF-8")],

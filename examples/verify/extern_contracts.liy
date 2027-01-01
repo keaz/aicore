@@ -1,0 +1,38 @@
+module examples.verify.extern_contracts;
+
+import std.io;
+
+// The compiler does not see what C code does. The clauses of an `extern` declaration
+// say what it needs and what it gives back, and the program checks them at each call:
+// `requires` before the C function runs, `ensures` right after it.
+
+// `abs` has no result for the smallest `Int32`, so C does not define what happens.
+extern "C" fn abs(x: Int32) -> Int32 effects { } requires x > -2_147_483_648 ensures result >= 0;
+
+// `putchar` writes one byte.
+extern "C" fn putchar(byte: Int32) -> Int32 effects { io }
+    requires byte >= 0 && byte < 256
+    ensures result == byte;
+
+// The check of `abs` makes `abs(x) >= 0` a fact, so the compiler knows that this
+// division is right. `liyana check --show-checks=all` says that it is proved.
+fn share(total: Int, x: Int32) -> Int requires x > -100 {
+    let distance = unsafe {
+        abs(x)
+    };
+    total / (distance as Int + 1)
+}
+
+fn write(byte: Int32) -> () effects { io } capabilities { io } {
+    let _ = unsafe {
+        putchar(byte)
+    };
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    write(79);
+    write(75);
+    write(10);
+    println_int(share(42, -6));
+    0
+}

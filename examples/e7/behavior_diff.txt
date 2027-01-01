@@ -1,12 +1,12 @@
 behavior: 4 changed functions compared, 2 not compared, 1 unchanged
-  examples/e7/behavior_diff_v2.aic:16: 'sum': 85 calls gave no difference, which is no proof
-  examples/e7/behavior_diff_v2.aic:25: 'shipping' differs in 1 of 13 calls
+  examples/e7/behavior_diff_v2.liy:16: 'sum': 85 calls gave no difference, which is no proof
+  examples/e7/behavior_diff_v2.liy:25: 'shipping' differs in 1 of 13 calls
     for `total = 50`
       old returns `0`
       new returns `5`
-  examples/e7/behavior_diff_v2.aic:33: 'to_pay': 111 calls gave no difference, which is no proof (it uses 'sum', which changed)
-  examples/e7/behavior_diff_v2.aic:39: 'share': 123 calls gave no difference, which is no proof
+  examples/e7/behavior_diff_v2.liy:33: 'to_pay': 111 calls gave no difference, which is no proof (it uses 'sum', which changed)
+  examples/e7/behavior_diff_v2.liy:39: 'share': 123 calls gave no difference, which is no proof
     contract: only the new version accepts 30 calls, the first for `total = 0` and `people = 0`
-  examples/e7/behavior_diff_v2.aic:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
-  examples/e7/behavior_diff_v2.aic:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
-note: a change of the contract does not count for `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`
+  examples/e7/behavior_diff_v2.liy:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
+  examples/e7/behavior_diff_v2.liy:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
+note: a change of the contract does not count for `--fail-on-difference`; use `liyana diff --semantic --fail-on-breaking`

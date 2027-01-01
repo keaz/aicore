@@ -603,11 +603,11 @@ fn main() -> Int { 0 }
 "#,
     );
     let (_dir, entry) = project(&[("main", &source)]);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["check", "--solver"])
         .arg(entry)
         .output()
-        .expect("run aic check --solver");
+        .expect("run liyana check --solver");
     let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
     for expected in [
         "error[E4007]",
@@ -675,7 +675,7 @@ fn main() -> Int { 0 }
     let (dir, entry) = project(&[("main", source)]);
     let root = dir.path().to_str().expect("path of the project");
     let aic = |args: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         let output = command.args(args).output().expect("run aic");
         let error = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "args={args:?}\nstderr={error}");

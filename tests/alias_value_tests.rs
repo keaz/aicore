@@ -11,22 +11,22 @@ mod support;
 /// module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"aliases\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"aliases\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     let source_dir = dir.path().join("src");
     std::fs::create_dir_all(&source_dir).expect("create folder");
     for (module, source) in files {
-        let file = source_dir.join(format!("{module}.aic"));
+        let file = source_dir.join(format!("{module}.liy"));
         std::fs::write(file, format!("module {module};\n{source}")).expect("write source");
     }
-    let entry = source_dir.join("main.aic");
+    let entry = source_dir.join("main.liy");
     (dir, entry)
 }
 
 fn aic(args: &[&str], entry: &Path) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).arg(entry);
-    command.env("AIC_LEAK_TRACE", "1");
+    command.env("LIYANA_LEAK_TRACE", "1");
     command.output().expect("run aic")
 }
 
@@ -571,7 +571,7 @@ fn an_alias_opens_no_private_field() {
     assert_errors_of(&files, &expected);
 }
 
-/// `aic patch` finds an arm by the alias and checks the new one.
+/// `liyana patch` finds an arm by the alias and checks the new one.
 #[test]
 fn a_patch_can_name_the_alias() {
     let items = "enum Kind { One(Int), Two }\ntype Sort = Kind;\nfn size(kind: Kind) -> Int {\n    match kind {\n        Sort::One(n) => n,\n        Sort::Two => 0,\n    }\n}";
@@ -585,11 +585,11 @@ fn a_patch_can_name_the_alias() {
         "before_pattern": "Sort::One(n)", "arm_pattern": "Sort::One(1)", "body": "7"
     }]}"#;
     std::fs::write(&patch, operations).expect("write");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["patch", "--apply", "--project"])
         .args([&entry, &patch])
         .output()
-        .expect("aic patch");
+        .expect("liyana patch");
     assert!(output.status.success(), "{output:?}");
     let output = aic(&["run"], &entry);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n", "{output:?}");

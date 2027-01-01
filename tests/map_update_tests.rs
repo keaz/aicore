@@ -40,18 +40,18 @@ impl Eq[Same] { fn eq(self: Same, other: Same) -> Bool { self.id == other.id } }
 "#;
 
 fn aic(args: &[&str], parts: &str, file: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(file)
-        .env("AIC_LEAK_TRACE", "1")
-        .env("AIC_BUILD_PARTS", parts)
+        .env("LIYANA_LEAK_TRACE", "1")
+        .env("LIYANA_BUILD_PARTS", parts)
         .output()
         .expect("run aic")
 }
 
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
     for (option, parts) in [("--check-leaks", "1"), ("--release", "1"), ("-O0", "16")] {
         let output = aic(&["run", option], parts, &file);
@@ -476,15 +476,15 @@ fn a_list_in_a_map_changes_without_a_copy() {
     );
     let allocations = |source: &str| {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         std::fs::write(&file, source).expect("write source");
         let shares = aic(&["check", "--report-shares"], "1", &file);
         let shares = String::from_utf8_lossy(&shares.stdout).into_owned();
         assert!(shares.contains("shares: none"), "{shares}");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["run", "--check-leaks"])
             .arg(&file)
-            .env("AIC_LEAK_STATS", "1")
+            .env("LIYANA_LEAK_STATS", "1")
             .output()
             .expect("run aic");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "1000\n");

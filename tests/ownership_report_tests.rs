@@ -1,4 +1,4 @@
-//! `aic check --report-ownership`: what the functions of a package cost, for tools.
+//! `liyana check --report-ownership`: what the functions of a package cost, for tools.
 
 use std::fs;
 use std::path::Path;
@@ -20,7 +20,7 @@ fn write(root: &Path, file: &str, text: &str) {
 }
 
 fn check(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("check")
         .args(args)
         .current_dir(folder)
@@ -64,7 +64,7 @@ fn function<'r>(report: &'r Value, key: &str) -> &'r Value {
 }
 
 /// The report without the version of the compiler and without the hash, which also covers
-/// `std`. `AIC_BLESS=1` writes the expected file.
+/// `std`. `LIYANA_BLESS=1` writes the expected file.
 fn compare(name: &str, mut report: Value) {
     // Reports with no drain hints have the exact same fields as the 2.0 fixtures.
     assert_eq!(report["schema_version"], "2.1");
@@ -76,19 +76,19 @@ fn compare(name: &str, mut report: Value) {
     }
     let text = serde_json::to_string_pretty(&report).expect("JSON") + "\n";
     let path = Path::new("tests/golden/ownership").join(format!("{name}.json"));
-    if std::env::var_os("AIC_BLESS").is_some() {
+    if std::env::var_os("LIYANA_BLESS").is_some() {
         write(Path::new("."), path.to_str().expect("UTF-8"), &text);
     }
     let expected = fs::read_to_string(&path).unwrap_or_default();
     assert_eq!(expected, text, "{}", path.display());
 }
 
-const MANIFEST: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+const MANIFEST: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
 
 /// A package with the given files.
 fn package(files: &[(&str, &str)]) -> TempDir {
     let folder = tempfile::tempdir().expect("a folder");
-    write(folder.path(), "aic.toml", MANIFEST);
+    write(folder.path(), "liyana.toml", MANIFEST);
     for (file, text) in files {
         write(folder.path(), file, text);
     }
@@ -97,7 +97,7 @@ fn package(files: &[(&str, &str)]) -> TempDir {
 
 const SHOP: &[(&str, &str)] = &[
     (
-        "src/main.aic",
+        "src/main.liy",
         r#"module shop.main;
 import shop.orders;
 import prices.table;
@@ -110,7 +110,7 @@ fn main() -> Int {
 "#,
     ),
     (
-        "src/orders.aic",
+        "src/orders.liy",
         r#"module shop.orders;
 import std.vec;
 
@@ -155,11 +155,11 @@ pub fn nobody_uses[T](item: T) -> T { item }
 "#,
     ),
     (
-        "libs/prices/aic.toml",
-        "[package]\nname = \"prices\"\nversion = \"0.1.0\"\nmain = \"src/table.aic\"\n",
+        "libs/prices/liyana.toml",
+        "[package]\nname = \"prices\"\nversion = \"0.1.0\"\nmain = \"src/table.liy\"\n",
     ),
     (
-        "libs/prices/src/table.aic",
+        "libs/prices/src/table.liy",
         "module prices.table;\n\nimport std.string;\n\npub fn price_of(name: String) -> Int { name.len() }\n",
     ),
 ];
@@ -167,14 +167,14 @@ pub fn nobody_uses[T](item: T) -> T { item }
 fn shop() -> TempDir {
     let shop = package(SHOP);
     let manifest = format!("{MANIFEST}\n[dependencies]\nprices = {{ path = \"libs/prices\" }}\n");
-    write(shop.path(), "aic.toml", &manifest);
+    write(shop.path(), "liyana.toml", &manifest);
     shop
 }
 
 #[test]
 fn a_function_without_costs_says_so() {
     let package = package(&[(
-        "src/main.aic",
+        "src/main.liy",
         "module shop.main;\n\nfn double(x: Int) -> Int { x * 2 }\n\nfn main() -> Int { double(0) }\n",
     )]);
     let (report, code) = report(package.path(), &["--report-ownership"]);
@@ -185,7 +185,7 @@ fn a_function_without_costs_says_so() {
     assert_eq!(
         *function(&report, "shop.main::double"),
         json!({
-            "key": "shop.main::double", "file": "src/main.aic", "line": 3,
+            "key": "shop.main::double", "file": "src/main.liy", "line": 3,
             "possible": [], "unknown": [], "share_count": 0,
         })
     );
@@ -198,7 +198,7 @@ fn a_function_has_the_costs_of_its_calls_and_each_instance_is_there() {
     let (report, code) = report(shop.path(), &["--report-ownership"]);
     assert_eq!(code, Some(0));
     assert_eq!(report["programs"][0]["package"], "shop");
-    assert_eq!(report["programs"][0]["input"], "src/main.aic");
+    assert_eq!(report["programs"][0]["input"], "src/main.liy");
     assert_eq!(
         keys(&report),
         [
@@ -264,7 +264,7 @@ fn one_function_has_its_places_and_the_ways_to_a_cost() {
     assert_eq!(steps[0]["function"], "shop.main::main");
     assert_eq!(steps[0]["site"], "operator:gt#1");
     assert_eq!(steps[1]["function"], "shop.orders::label");
-    assert_eq!(steps[1]["at"]["file"], "src/orders.aic");
+    assert_eq!(steps[1]["at"]["file"], "src/orders.liy");
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn a_function_of_another_package_is_there_on_request() {
     let of = |name: &str| report(shop.path(), &["--report-ownership", "--function", name]).0;
     let price = of("prices.table::price_of");
     let function = function(&price, "prices.table::price_of");
-    assert_eq!(function["file"], "libs/prices/src/table.aic");
+    assert_eq!(function["file"], "libs/prices/src/table.liy");
     let both = of("shop.orders::first");
     assert_eq!(
         keys(&both),
@@ -282,7 +282,7 @@ fn a_function_of_another_package_is_there_on_request() {
     let one = of("shop.orders::first[Int]");
     assert_eq!(keys(&one), ["shop.orders::first[Int]"]);
     let of_std = of("std.vec::vec_len[String]");
-    assert_eq!(functions(&of_std)[0]["file"], "std/vec.aic");
+    assert_eq!(functions(&of_std)[0]["file"], "std/vec.liy");
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn a_place_keeps_its_name_when_lines_move() {
     let (before, _) = report(shop.path(), &args);
     let (_, orders) = SHOP[1];
     let moved = orders.replace("pub fn", "// One more line.\n\npub fn");
-    write(shop.path(), "src/orders.aic", &moved);
+    write(shop.path(), "src/orders.liy", &moved);
     let (after, _) = report(shop.path(), &args);
     assert_eq!(places(&before), places(&after));
     assert_ne!(
@@ -354,7 +354,7 @@ fn a_place_keeps_its_name_when_lines_move() {
 #[test]
 fn a_method_of_a_list_has_the_name_of_its_module() {
     let package = package(&[(
-        "src/main.aic",
+        "src/main.liy",
         "module shop.main;\n\nimport std.vec;\n\n\
          fn more(items: Vec[Int]) -> Vec[Int] { items.push(1) }\n\
          fn main() -> Int { more([]).len() }\n",
@@ -373,7 +373,7 @@ fn a_method_of_a_list_has_the_name_of_its_module() {
 #[test]
 fn a_program_with_errors_has_no_answers() {
     let package = package(&[(
-        "src/main.aic",
+        "src/main.liy",
         "module shop.main;\n\nfn main() -> Int { \"no number\" }\n",
     )]);
     let (report, code) = report(package.path(), &["--report-ownership"]);
@@ -383,7 +383,7 @@ fn a_program_with_errors_has_no_answers() {
     assert_eq!(report["programs"], Value::Null);
     let first = &report["diagnostics"][0];
     assert_eq!(first["severity"], "error");
-    assert_eq!(first["spans"][0]["file"], "src/main.aic");
+    assert_eq!(first["spans"][0]["file"], "src/main.liy");
     let out = check(package.path(), &["--report-ownership"]);
     assert_eq!(out.status.code(), Some(1));
     let text = String::from_utf8_lossy(&out.stdout);
@@ -405,7 +405,7 @@ fn an_unknown_function_is_an_error_with_a_similar_name() {
 #[test]
 fn code_that_the_compiler_does_not_know_has_a_reason() {
     let package = package(&[(
-        "src/main.aic",
+        "src/main.liy",
         r#"module shop.main;
 
 extern "C" fn labs(x: Int) -> Int effects { };
@@ -436,7 +436,7 @@ fn main() -> Int { size(0) }
 #[test]
 fn an_invariant_has_its_own_costs_and_a_constant_has_none() {
     let package = package(&[(
-        "src/main.aic",
+        "src/main.liy",
         r#"module shop.main;
 
 import std.string;
@@ -530,8 +530,8 @@ fn main() -> Int {
     numbers.twice() + texts.twice() + sizes + both(1) + both("a")
 }
 "#;
-    write(folder.path(), "keys.aic", source);
-    let (first, code) = report(folder.path(), &["keys.aic", "--report-ownership=full"]);
+    write(folder.path(), "keys.liy", source);
+    let (first, code) = report(folder.path(), &["keys.liy", "--report-ownership=full"]);
     assert_eq!(code, Some(0), "{first:#}");
     let expected = [
         "Show::twice::closure#1[Vec[Int]]",
@@ -561,13 +561,13 @@ fn main() -> Int {
     let lines = source
         .replace("; ", ";\n    ")
         .replace("{ let", "{\n    let");
-    write(folder.path(), "keys.aic", &lines);
-    let (second, _) = report(folder.path(), &["keys.aic", "--report-ownership=full"]);
+    write(folder.path(), "keys.liy", &lines);
+    let (second, _) = report(folder.path(), &["keys.liy", "--report-ownership=full"]);
     assert_eq!(keys(&second), keys(&first));
 
     // A name gives all functions that have it, and a key one of them.
     for (name, count) in [("Stack::total", 2), ("keys::Stack[Int]::total", 1)] {
-        let args = ["keys.aic", "--report-ownership", "--function", name];
+        let args = ["keys.liy", "--report-ownership", "--function", name];
         assert_eq!(keys(&report(folder.path(), &args).0).len(), count, "{name}");
     }
 }
@@ -814,9 +814,9 @@ impl Filled {
 }
 
 fn output_of(folder: &Path, source: &str) -> String {
-    write(folder, "lists.aic", source);
-    let out = Command::new(support::aic())
-        .args(["run", "lists.aic"])
+    write(folder, "lists.liy", source);
+    let out = Command::new(support::liyana())
+        .args(["run", "lists.liy"])
         .current_dir(folder)
         .output()
         .expect("run aic");
@@ -866,8 +866,8 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
         source += &it.function(it.body);
     }
     let folder = tempfile::tempdir().expect("a folder");
-    write(folder.path(), "lists.aic", &source);
-    let (full, code) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    write(folder.path(), "lists.liy", &source);
+    let (full, code) = report(folder.path(), &["lists.liy", "--report-ownership=full"]);
     assert_eq!(code, Some(0), "{:#}", full["diagnostics"]);
     let mut advised = source.clone();
     for (it, line) in FILLED.iter().zip(lines) {
@@ -913,8 +913,8 @@ fn a_method_reserve_of_the_program_is_not_the_one_to_call() {
              for i in 0..8 {{ v = v.push(i); }};\n    print_int(v.len());\n    0\n}}\n"
         )
     };
-    write(folder.path(), "lists.aic", &source(""));
-    let (full, _) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    write(folder.path(), "lists.liy", &source(""));
+    let (full, _) = report(folder.path(), &["lists.liy", "--report-ownership=full"]);
     let list = &function(&full, "main")["lists"][0];
     assert_eq!(list["suggestion"], "v = std.vec.reserve(v, 8);");
     let advised = source("    v = std.vec.reserve(v, 8);\n");
@@ -933,14 +933,14 @@ fn the_largest_advice_compiles() {
              {statement}\n    for i in 0..1099511627775 {{ v = v.push(i); }};\n    v.len()\n}}\n"
         )
     };
-    write(folder.path(), "lists.aic", &source(""));
-    let (full, _) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    write(folder.path(), "lists.liy", &source(""));
+    let (full, _) = report(folder.path(), &["lists.liy", "--report-ownership=full"]);
     let list = &function(&full, "main")["lists"][0];
     let suggestion = "v = v.reserve(1099511627775);";
     assert_eq!(list["suggestion"], suggestion);
     assert_eq!(list["elements"], 1_099_511_627_775_u64);
-    write(folder.path(), "lists.aic", &source(suggestion));
-    assert_eq!(check(folder.path(), &["lists.aic"]).status.code(), Some(0));
+    write(folder.path(), "lists.liy", &source(suggestion));
+    assert_eq!(check(folder.path(), &["lists.liy"]).status.code(), Some(0));
 }
 
 #[test]
@@ -948,7 +948,7 @@ fn a_loop_in_a_closure_belongs_to_the_function_and_a_type_parameter_keeps_its_na
     let folder = tempfile::tempdir().expect("a folder");
     write(
         folder.path(),
-        "lists.aic",
+        "lists.liy",
         r#"module lists;
 import std.vec;
 
@@ -968,7 +968,7 @@ fn main() -> Int {
 }
 "#,
     );
-    let (full, code) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    let (full, code) = report(folder.path(), &["lists.liy", "--report-ownership=full"]);
     assert_eq!(code, Some(0));
     let list = json!([{
         "list": "v",
@@ -993,13 +993,13 @@ fn main() -> Int {
             "{instance}"
         );
     }
-    let text = check(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    let text = check(folder.path(), &["lists.liy", "--report-ownership=full"]);
     let text = String::from_utf8_lossy(&text.stdout);
     let line =
         "  13:9 a loop fills 'v' with exactly 1000; before the loop: v = vec.reserve(v, 1000);\n";
     assert!(text.contains(line), "{text}");
     // The short form has no places.
-    let (short, _) = report(folder.path(), &["lists.aic", "--report-ownership"]);
+    let (short, _) = report(folder.path(), &["lists.liy", "--report-ownership"]);
     assert_eq!(function(&short, "lists::main").get("lists"), None);
 }
 
@@ -1048,12 +1048,12 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     let folder = tempfile::tempdir().expect("a folder");
     let root = folder.path();
-    write(root, "drains.aic", source);
-    let args = &["drains.aic", "--report-ownership=full"];
+    write(root, "drains.liy", source);
+    let args = &["drains.liy", "--report-ownership=full"];
     let (full, exit) = report(root, args);
     assert_eq!(exit, Some(0), "{:#}", full["diagnostics"]);
     assert_eq!(full["schema_version"], "2.1");
-    let (short, _) = report(root, &["drains.aic", "--report-ownership"]);
+    let (short, _) = report(root, &["drains.liy", "--report-ownership"]);
     assert!(functions(&short).iter().all(|f| f.get("drains").is_none()));
     let offset = |line: &Value, column: &Value| {
         let mut lines = source.split_inclusive('\n');
@@ -1103,9 +1103,9 @@ fn main() -> Int effects { io } capabilities { io } {
     }
     assert!(advised.contains("// Keep the order visible."));
     let run = |text: &str| {
-        write(root, "drains.aic", text);
-        let out = Command::new(support::aic())
-            .args(["run", "--check-leaks", "drains.aic"])
+        write(root, "drains.liy", text);
+        let out = Command::new(support::liyana())
+            .args(["run", "--check-leaks", "drains.liy"])
             .current_dir(root)
             .output()
             .expect("run");
@@ -1214,8 +1214,8 @@ fn EXAMPLE() -> Int {
         }
         source.push_str(&example);
     }
-    write(folder.path(), "main.aic", &source);
-    let (full, exit) = report(folder.path(), &["main.aic", "--report-ownership=full"]);
+    write(folder.path(), "main.liy", &source);
+    let (full, exit) = report(folder.path(), &["main.liy", "--report-ownership=full"]);
     assert_eq!(exit, Some(0), "{:#}", full["diagnostics"]);
     for entry in functions(&full) {
         assert!(entry.get("drains").is_none(), "{entry:#}");

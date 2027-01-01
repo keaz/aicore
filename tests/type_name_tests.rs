@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
 
-use aicore::ast;
-use aicore::diagnostics::Severity;
-use aicore::package_loader::{PackageLoadResult, ON_DISK};
-use aicore::type_names::{self, separate, Modules};
+use liyana::ast;
+use liyana::diagnostics::Severity;
+use liyana::package_loader::{PackageLoadResult, ON_DISK};
+use liyana::type_names::{self, separate, Modules};
 
 mod support;
 
@@ -27,8 +27,8 @@ fn repo_file(path: &str) -> PathBuf {
 /// A project with these files under `src/`.
 fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"names\"\nmain = \"src/main.aic\"\n";
-    fs::write(dir.path().join("aic.toml"), manifest).expect("write manifest");
+    let manifest = "[package]\nname = \"names\"\nmain = \"src/main.liy\"\n";
+    fs::write(dir.path().join("liyana.toml"), manifest).expect("write manifest");
     for (file, source) in files {
         let path = dir.path().join("src").join(file);
         fs::create_dir_all(path.parent().expect("folder")).expect("create folder");
@@ -40,7 +40,7 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
 /// The errors of a program, as `CODE message`.
 fn errors(files: &[(&str, &str)]) -> Vec<String> {
     let dir = project(files);
-    let main = dir.path().join("src/main.aic");
+    let main = dir.path().join("src/main.liy");
     let front = run_on_compiler_stack("type-names", move || run_frontend(&main))
         .expect("compiler thread")
         .expect("frontend");
@@ -51,7 +51,7 @@ fn errors(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .output()
@@ -68,7 +68,7 @@ fn succeeded(output: Output) -> String {
 /// What the program prints. No value is released twice or never.
 fn printed(files: &[(&str, &str)]) -> Vec<String> {
     let dir = project(files);
-    let output = aic(&["run", "src/main.aic", "--check-leaks"], dir.path());
+    let output = aic(&["run", "src/main.liy", "--check-leaks"], dir.path());
     succeeded(output).lines().map(str::to_string).collect()
 }
 
@@ -211,13 +211,13 @@ fn library_files(modules: &[&[(&str, &str)]]) -> Vec<(String, String)> {
         let module = values[0].1;
         imports += &format!("import {module}.util;\n");
         body += &filled(LIBRARY_MAIN, values);
-        files.push((format!("{module}/util.aic"), filled(LIBRARY, values)));
+        files.push((format!("{module}/util.liy"), filled(LIBRARY, values)));
     }
     let main = format!(
         "module app.main;\nimport std.io;\n{imports}\
          fn main() -> Int effects {{ io }} capabilities {{ io }} {{{body}    0\n}}\n"
     );
-    files.push(("main.aic".to_string(), main));
+    files.push(("main.liy".to_string(), main));
     files
 }
 
@@ -277,12 +277,12 @@ fn a_program_can_declare_a_type_with_any_name_that_the_compiler_knows() {
         .filter(|name| !prelude.contains(name))
         .collect();
     let source = program(&others, "String", "\"tag\"", "println_str");
-    let found = printed(&[("main.aic", &source)]);
+    let found = printed(&[("main.liy", &source)]);
     assert_eq!(found, expected(&others, "tag"));
     // A program can hide the types that need no import too.
     let prelude: Vec<_> = prelude.into_iter().collect();
     let source = program(&prelude, "Int", "8", "println_int");
-    let found = printed(&[("main.aic", &source)]);
+    let found = printed(&[("main.liy", &source)]);
     assert_eq!(found, expected(&prelude, "8"));
 }
 
@@ -316,7 +316,7 @@ struct Reader { name: String }
 pub fn reader(name: String) -> Reader { Reader { name: name } }
 pub fn name_of(reader: Reader) -> String { match reader { Reader { name } => name } }
 "#;
-    let found = printed(&[("main.aic", main), ("other.aic", other)]);
+    let found = printed(&[("main.liy", main), ("other.liy", other)]);
     assert_eq!(found, ["other", "mine", "close mine"]);
 }
 
@@ -328,17 +328,17 @@ fn declared_types(program: &ast::Program) -> impl Iterator<Item = &str> {
     })
 }
 
-fn aic_files(dir: &Path, files: &mut Vec<PathBuf>, extension: &str) {
+fn files_in(dir: &Path, files: &mut Vec<PathBuf>, is_wanted: fn(&Path) -> bool) {
     for entry in fs::read_dir(dir).expect("read folder") {
         let entry = entry.expect("entry");
-        // Tests that run at the same time change caches such as `.aic-cache`.
+        // Tests that run at the same time change caches such as `.liyana-cache`.
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let path = entry.path();
         if path.is_dir() {
-            aic_files(&path, files, extension);
-        } else if path.extension().is_some_and(|found| found == extension) {
+            files_in(&path, files, is_wanted);
+        } else if is_wanted(&path) {
             files.push(path);
         }
     }
@@ -351,7 +351,8 @@ fn aic_files(dir: &Path, files: &mut Vec<PathBuf>, extension: &str) {
 #[test]
 fn the_lists_have_every_type_of_std_that_the_compiler_names() {
     let mut files = Vec::new();
-    aic_files(&repo_file("std"), &mut files, "aic");
+    files_in(&repo_file("std"), &mut files, support::corpus::is_source);
+    assert!(files.len() > 30);
     let mut of_std = BTreeSet::new();
     for file in files {
         let source = fs::read_to_string(&file).expect("read std");
@@ -362,7 +363,9 @@ fn the_lists_have_every_type_of_std_that_the_compiler_names() {
     let known: BTreeSet<_> = type_names::known_types().collect();
     let mut files = Vec::new();
     for part in ["codegen", "ownership", "typecheck"] {
-        aic_files(&repo_file("src").join(part), &mut files, "rs");
+        files_in(&repo_file("src").join(part), &mut files, |file| {
+            file.extension().is_some_and(|ending| ending == "rs")
+        });
     }
     for part in [
         "contracts",
@@ -411,7 +414,11 @@ fn separated(load: &PackageLoadResult, file: &str) -> Option<ast::Program> {
 #[test]
 fn a_program_without_equal_names_stays_as_it_is() {
     let mut files = Vec::new();
-    aic_files(&repo_file("examples"), &mut files, "aic");
+    files_in(
+        &repo_file("examples"),
+        &mut files,
+        support::corpus::is_source,
+    );
     assert!(files.len() > 200);
     let mut changed = BTreeSet::new();
     for file in &files {
@@ -437,16 +444,16 @@ fn a_program_without_equal_names_stays_as_it_is() {
 /// `capabilities` of `effect_polymorphism_invalid` and `change` in `changed_maps_invalid`. `math_functions` names a constant by
 /// its path, `math.PI`.
 const WITH_EQUAL_NAMES: [&str; 11] = [
-    "core/changed_maps_invalid.aic",
-    "core/derive_invalid.aic",
-    "core/effect_polymorphism_invalid.aic",
-    "core/element_references.aic",
+    "core/changed_maps_invalid.liy",
+    "core/derive_invalid.liy",
+    "core/effect_polymorphism_invalid.liy",
+    "core/element_references.liy",
     "core/equal_type_names/",
-    "core/generic_argument_inference.aic",
-    "core/user_effects/main_invalid.aic",
-    "data/math_functions.aic",
-    "e3/generic_id.aic",
-    "e3/result_payloads.aic",
+    "core/generic_argument_inference.liy",
+    "core/user_effects/main_invalid.liy",
+    "data/math_functions.liy",
+    "e3/generic_id.liy",
+    "e3/result_payloads.liy",
     "e7/task_cli_tooling/",
 ];
 
@@ -482,9 +489,9 @@ fn with_utils(main: &str) -> Vec<(String, String)> {
         }
     };
     vec![
-        ("a/util.aic".to_string(), filled(UTIL, &a)),
-        ("b/util.aic".to_string(), filled(UTIL, &b)),
-        ("main.aic".to_string(), main),
+        ("a/util.liy".to_string(), filled(UTIL, &a)),
+        ("b/util.liy".to_string(), filled(UTIL, &b)),
+        ("main.liy".to_string(), main),
     ]
 }
 
@@ -628,18 +635,18 @@ fn messages_name_the_module_of_an_equal_name() {
     let main = "import std.box;\nstruct Box { v: Int }\nfn f(b: Box) -> Int { b.v }\n\
                 fn main() -> Int { f(box.new_box(3)) }\n";
     assert_eq!(
-        errors(&[("main.aic", main)]),
+        errors(&[("main.liy", main)]),
         ["E1214 argument 1 to 'f' expected '<root>.Box', found 'Box[Int]'"]
     );
     // A name of its own that no reader has to see.
     let main = "struct Task { v: Int }\nfn f(t: Task) -> Int { t.v }\nfn main() -> Int { f(3) }\n";
     assert_eq!(
-        errors(&[("main.aic", main)]),
+        errors(&[("main.liy", main)]),
         ["E1214 argument 1 to 'f' expected 'Task', found 'Int'"]
     );
     let main = "struct Tuple { v: Int }\nfn main() -> Int { 0 }\n";
     let expected = "E1100 'Tuple' is a type of the language, so a program cannot declare it";
-    assert_eq!(errors(&[("main.aic", main)]), [expected]);
+    assert_eq!(errors(&[("main.liy", main)]), [expected]);
 }
 
 /// The compiler gives two types with one name the letters of `MARKS`. No tool
@@ -647,7 +654,7 @@ fn messages_name_the_module_of_an_equal_name() {
 #[test]
 fn no_tool_shows_the_names_that_only_the_compiler_has() {
     let dir = project(&as_files(&library_files(&[A, B])));
-    let main = "src/main.aic";
+    let main = "src/main.liy";
     let run = |args: &[&str]| {
         let output = succeeded(aic(args, dir.path()));
         let marked = output.lines().find(|line| line.contains(MARKS));
@@ -730,7 +737,7 @@ fn has_name_of_the_compiler(bytes: &[u8]) -> bool {
 fn a_source_cannot_write_a_name_of_the_compiler() {
     let name = "Id\u{01C0}a\u{01C1}util\u{01C2}";
     let main = format!("struct {name} {{ n: Int }}\nfn main() -> Int {{ 0 }}\n");
-    let found = errors(&[("main.aic", &main)]);
+    let found = errors(&[("main.liy", &main)]);
     assert!(
         found.iter().any(|error| error.starts_with("E0")),
         "{found:?}"
@@ -740,7 +747,7 @@ fn a_source_cannot_write_a_name_of_the_compiler() {
     let main = format!(
         "import std.io;\nfn main() -> Int effects {{ io }} capabilities {{ io }} {{ println_str(\"{text}\"); 0 }}\n"
     );
-    assert_eq!(printed(&[("main.aic", &main)]), [text]);
+    assert_eq!(printed(&[("main.liy", &main)]), [text]);
     assert_eq!(type_names::shown(text), text);
     assert_eq!(type_names::shown(name), "a.util.Id");
     assert_eq!(type_names::written(name), "Id");
@@ -751,28 +758,28 @@ fn a_source_cannot_write_a_name_of_the_compiler() {
 #[test]
 fn two_packages_cannot_have_a_module_of_the_same_name() {
     let dir = project(&[(
-        "main.aic",
+        "main.liy",
         "module app.main;\nimport one.main;\nimport two.main;\n\
          fn main() -> Int { one.main.get() + two.main.get() }\n",
     )]);
-    let manifest = "[package]\nname = \"names\"\nmain = \"src/main.aic\"\n\n[dependencies]\n\
+    let manifest = "[package]\nname = \"names\"\nmain = \"src/main.liy\"\n\n[dependencies]\n\
                     one = { path = \"deps/one\" }\ntwo = { path = \"deps/two\" }\n";
-    fs::write(dir.path().join("aic.toml"), manifest).expect("write manifest");
+    fs::write(dir.path().join("liyana.toml"), manifest).expect("write manifest");
     for name in ["one", "two"] {
         let package = dir.path().join("deps").join(name);
         fs::create_dir_all(package.join("src/shared")).expect("create folder");
-        let manifest = format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\n");
-        fs::write(package.join("aic.toml"), manifest).expect("write manifest");
+        let manifest = format!("[package]\nname = \"{name}\"\nmain = \"src/main.liy\"\n");
+        fs::write(package.join("liyana.toml"), manifest).expect("write manifest");
         let main = format!(
             "module {name}.main;\nimport shared.util;\npub fn get() -> Int {{ shared.util.make().{name} }}\n"
         );
-        fs::write(package.join("src/main.aic"), main).expect("write source");
+        fs::write(package.join("src/main.liy"), main).expect("write source");
         let util = format!(
             "module shared.util;\npub struct Id {{ pub {name}: Int }}\npub fn make() -> Id {{ Id {{ {name}: 1 }} }}\n"
         );
-        fs::write(package.join("src/shared/util.aic"), util).expect("write source");
+        fs::write(package.join("src/shared/util.liy"), util).expect("write source");
     }
-    let main = dir.path().join("src/main.aic");
+    let main = dir.path().join("src/main.liy");
     let front = run_on_compiler_stack("packages", move || run_frontend(&main));
     let front = front.expect("compiler thread").expect("frontend");
     let codes: Vec<_> = (front.diagnostics.iter().filter(|it| it.is_error()))
@@ -877,10 +884,10 @@ fn with_paths(main: &str) -> Vec<(String, String)> {
     let a = [("m", "a"), ("f", "a"), ("k", "3"), ("num", "Int")];
     let b = [("m", "b"), ("f", "b"), ("k", "5"), ("num", "String")];
     vec![
-        ("a/util.aic".to_string(), filled(PATHS_UTIL, &a)),
-        ("b/util.aic".to_string(), filled(PATHS_UTIL, &b)),
-        ("a/only.aic".to_string(), PATHS_ONLY.to_string()),
-        ("main.aic".to_string(), main.to_string()),
+        ("a/util.liy".to_string(), filled(PATHS_UTIL, &a)),
+        ("b/util.liy".to_string(), filled(PATHS_UTIL, &b)),
+        ("a/only.liy".to_string(), PATHS_ONLY.to_string()),
+        ("main.liy".to_string(), main.to_string()),
     ]
 }
 
@@ -895,9 +902,9 @@ fn a_path_names_the_declaration_of_one_module() {
     assert_eq!(printed(&as_files(&with_paths(PATHS_MAIN))), expected);
     // The formatter keeps the paths.
     let dir = project(&as_files(&with_paths(PATHS_MAIN)));
-    succeeded(aic(&["fmt", "src/main.aic"], dir.path()));
-    succeeded(aic(&["fmt", "src/main.aic", "--check"], dir.path()));
-    let formatted = fs::read_to_string(dir.path().join("src/main.aic")).expect("read source");
+    succeeded(aic(&["fmt", "src/main.liy"], dir.path()));
+    succeeded(aic(&["fmt", "src/main.liy", "--check"], dir.path()));
+    let formatted = fs::read_to_string(dir.path().join("src/main.liy")).expect("read source");
     assert_eq!(printed(&as_files(&with_paths(&formatted))), expected);
 }
 
@@ -985,11 +992,11 @@ fn a_cast_names_the_type_of_its_module() {
                 \x20   0\n\
                 }\n";
     assert_eq!(
-        printed(&[("kinds.aic", kinds), ("main.aic", main)]),
+        printed(&[("kinds.liy", kinds), ("main.liy", main)]),
         ["3.5 6"]
     );
     let main = "module app.main;\nimport kinds;\nfn main() -> Int { true as kinds.Count }\n";
-    let errors = errors(&[("kinds.aic", kinds), ("main.aic", main)]);
+    let errors = errors(&[("kinds.liy", kinds), ("main.liy", main)]);
     assert_eq!(
         errors,
         ["E1305 `as` converts between numeric types only, found 'Bool' as 'kinds.Count'"]
@@ -1010,7 +1017,7 @@ fn a_type_with_a_short_name_in_capitals_is_no_type_parameter() {
                  fn same[P](x: P) -> P {{ let f: Fn(P) -> P = |y| y; f(x) }}\n\
                  fn main() -> Int {{ {main} }}\n"
             );
-            let errors = errors(&[("main.aic", &source)]);
+            let errors = errors(&[("main.liy", &source)]);
             errors
                 .iter()
                 .map(|error| error[..5].to_string())

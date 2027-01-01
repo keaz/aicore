@@ -2,17 +2,17 @@
   "operations": [
     {
       "kind": "create_file",
-      "target_file": "src/demo/limits.aic",
+      "target_file": "src/demo/limits.liy",
       "content": "module demo.limits;\n"
     },
     {
       "kind": "add_item",
-      "target_file": "src/demo/limits.aic",
+      "target_file": "src/demo/limits.liy",
       "source": "const LIMIT: Int = 100;"
     },
     {
       "kind": "add_function",
-      "target_file": "src/demo/limits.aic",
+      "target_file": "src/demo/limits.liy",
       "function": {
         "name": "clamp",
         "visibility": "pub",
@@ -28,7 +28,7 @@
     },
     {
       "kind": "add_import",
-      "target_file": "src/main.aic",
+      "target_file": "src/main.liy",
       "module": "demo.limits"
     },
     {

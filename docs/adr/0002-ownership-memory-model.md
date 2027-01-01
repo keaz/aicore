@@ -227,7 +227,7 @@ The examples marked as today's behavior were run with a MEM-T3 build of `aic`. T
 
 ### Accepted: borrowed twice, then handed over
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -257,7 +257,7 @@ It prints `Ada (1)`, `Ada (1)`, `Ada (2)`, today and in the new model.
 
 ### Accepted: a real second owner
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -279,7 +279,7 @@ main.aic:6:22: 'base' gets a second owner here: 'vec.push' keeps it, and it is r
 
 ### Accepted: an accumulator in a tail call
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 

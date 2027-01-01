@@ -9,21 +9,21 @@ use tempfile::{tempdir, TempDir};
 
 mod support;
 
-/// The file `limits.aic` with `text`, in a folder of its own.
+/// The file `limits.liy` with `text`, in a folder of its own.
 fn project(text: &str) -> TempDir {
     let project = tempdir().expect("tempdir");
-    fs::write(project.path().join("limits.aic"), text).expect("write file");
+    fs::write(project.path().join("limits.liy"), text).expect("write file");
     project
 }
 
 fn aic(project: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(project);
-    command.env("AIC_BACKTRACE", "0");
+    command.env("LIYANA_BACKTRACE", "0");
     command.output().expect("run aic")
 }
 
-/// The report of `aic test --json`.
+/// The report of `liyana test --json`.
 fn report(project: &Path, args: &[&str]) -> Value {
     let output = aic(project, &[&["test", ".", "--json"], args].concat());
     serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
@@ -132,7 +132,7 @@ fn four_places() {{
     let (_, message) = stdout.split_once("-> ").expect("a message");
     let (message, _) = message.split_once("\nreplay").expect("a replay");
     // The line in `std` moves with each change of the file, so look it up.
-    let line = include_str!("../std/string.aic")
+    let line = include_str!("../std/string.liy")
         .lines()
         .position(|line| line.contains("aic_string_repeat_intrinsic(s, count)"))
         .expect("the body of `repeat`")
@@ -141,11 +141,11 @@ fn four_places() {{
         message,
         format!(
             "error[E1388]: the test requested 300 bytes of memory, and its limit is 100
-  --> ./limits.aic:16:1
+  --> ./limits.liy:16:1
       = most of them come from:
-        240 bytes: limits.aic:9:22 in `numbers`
-        41 bytes: std/string.aic:{line}:5 in `repeat`
-        16 bytes: limits.aic:18:17 in `four_places`"
+        240 bytes: limits.liy:9:22 in `numbers`
+        41 bytes: std/string.liy:{line}:5 in `repeat`
+        16 bytes: limits.liy:18:17 in `four_places`"
         )
     );
 
@@ -154,7 +154,7 @@ fn four_places() {{
     assert_eq!(allocations["limit_bytes"], 100);
     assert_eq!(allocations["complete"], true);
     let first = json!({
-        "file": "limits.aic", "line": 9, "column": 22, "function": "numbers", "bytes": 240
+        "file": "limits.liy", "line": 9, "column": 22, "function": "numbers", "bytes": 240
     });
     assert_eq!(allocations["places"][0], first);
     assert_eq!(allocations["places"].as_array().map(Vec::len), Some(3));
@@ -284,7 +284,7 @@ fn d_leaves_one_and_has_too_much() {effects} {{
         panic!("{report:#}");
     };
     assert!(a.passed, "{texts:#?}");
-    assert!(texts[1].contains("8000 bytes: limits.aic:9:22 in `numbers`"));
+    assert!(texts[1].contains("8000 bytes: limits.liy:9:22 in `numbers`"));
     assert!(texts[2].starts_with(
         "error[E1389]: nobody knows how much memory the test requested: other threads still ran at its end"
     ));
@@ -342,7 +342,7 @@ fn check_finds_wrong_limits_and_test_reports_them() {
 fn main() -> Int { b() }
 ";
     let project = project(wrong);
-    let output = aic(project.path(), &["check", "limits.aic"]);
+    let output = aic(project.path(), &["check", "limits.liy"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert_eq!(stdout.matches("error[E1387]").count(), 3, "{stdout}");
@@ -366,20 +366,23 @@ fn is_set(name: String) -> Bool effects {{ env }} capabilities {{ env }} {{
 #[test] fn a_plain() {{ assert_eq(numbers(10).len(), 10); }}
 #[test] #[allocation_limit(100)]
 fn b_counts() -> () effects {{ panic, env }} capabilities {{ env }} {{
-    assert(!is_set(\"AIC_COUNT_MEMORY_OUTPUT\") && !is_set(\"AIC_TEST_CASE\"));
+    assert(!is_set(\"LIYANA_COUNT_MEMORY_OUTPUT\") && !is_set(\"LIYANA_TEST_CASE\"));
 }}
 "
     ));
     let harness = |filter: &str| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(["test", ".", "--filter", filter]);
         command.current_dir(project.path());
         let kept = tempdir().expect("tempdir");
-        command.env("AIC_TEST_KEEP_HARNESS", "1");
+        command.env("LIYANA_TEST_KEEP_HARNESS", "1");
         command.env("TMPDIR", kept.path());
         let output = command.output().expect("run aic");
         assert!(output.status.success(), "{output:?}");
-        let mut folders = vec![kept.path().to_path_buf(), project.path().join(".aic-cache")];
+        let mut folders = vec![
+            kept.path().to_path_buf(),
+            project.path().join(".liyana-cache"),
+        ];
         let mut programs = Vec::new();
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder).into_iter().flatten().flatten() {

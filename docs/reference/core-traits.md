@@ -48,7 +48,7 @@ A program can declare a trait with the name of a core trait, such as its own `Eq
 
 `#[derive(..)]` before a struct or enum gives it core traits by its parts, by the same rule as for a tuple or an `Option`:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -105,7 +105,7 @@ A derive adds no code to a program that does not use the trait.
 
 ## Implementing a core trait
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -149,7 +149,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A type that contains itself through a [`Box`](./types.md#box-and-recursive-types) or a `Vec` has `==` by itself, like every other struct or enum. `#[derive(Ord)]` gives it an order by its parts too. An `impl` calls the same method for the parts:
 
-```aic
+```liyana
 import std.box;
 import std.io;
 import std.traits;
@@ -189,7 +189,7 @@ How deep the value can be:
 
 ## Memory
 
-Comparing, hashing and formatting only borrow their operands. They make no second owner, so `aic check --report-shares` lists nothing for them, and they are allowed in a `#[no_share]` function.
+Comparing, hashing and formatting only borrow their operands. They make no second owner, so `liyana check --report-shares` lists nothing for them, and they are allowed in a `#[no_share]` function.
 
 - This also holds for a value with one owner. A struct with a `drop` method or with a `Map` field has `==` like any other struct. A struct with a file handle has `==` when its author writes `impl Eq`.
 - A method of an `impl` may only borrow the values with one owner. A method that keeps, returns or ends its parameter is `E1357`. For data it may do so; the caller then keeps its own reference.
@@ -218,7 +218,7 @@ A struct or enum needs `#[derive(Debug)]` or an `impl Debug` to be shown inside 
 
 `x?` on a `Result` returns the error of `x` from the function. When the function returns another error type, an `impl IntoError` says how the error converts:
 
-```aic
+```liyana
 import std.traits;
 
 enum ParseError { Empty, TooLong(Int) }
@@ -263,7 +263,7 @@ The trait is `trait IntoError[E, Target] { fn into_error(self: E) -> Target; }`.
 
 `std` has no `impl IntoError` for its own error types. A conversion between them can lose the reason: `from_fs_error` of `std.io` turns `FsError.NotFound` into `IoError.EndOfInput`. Such a conversion stays visible in the program: `read_text(path).map_err(from_fs_error)?`. A program can write an `impl` for its own error type that keeps the reason: `impl IntoError[FsError, AppError]`.
 
-[`error_conversion.aic`](../../examples/core/error_conversion.aic) is a runnable program, and [`error_conversion_invalid.aic`](../../examples/core/error_conversion_invalid.aic) shows the errors.
+[`error_conversion.liy`](../../examples/core/error_conversion.liy) is a runnable program, and [`error_conversion_invalid.liy`](../../examples/core/error_conversion_invalid.liy) shows the errors.
 
 ## Diagnostics
 
@@ -284,4 +284,4 @@ The trait is `trait IntoError[E, Target] { fn into_error(self: E) -> Target; }`.
 | `E1262` | `?` on an error of another type, without an `impl IntoError` for the two types. |
 | `E1365` | An `impl IntoError` between two types that are not structs or enums of the program. |
 
-[`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules, and [`derive.aic`](../../examples/core/derive.aic) and [`derive_invalid.aic`](../../examples/core/derive_invalid.aic) those of a derive. [`derived_generators.aic`](../../examples/test/derived_generators.aic) uses `#[derive(Arbitrary)]` in property tests.
+[`box_expression_ast.liy`](../../examples/core/box_expression_ast.liy) uses the traits on a tree. The programs [`core_traits.liy`](../../examples/core/core_traits.liy) and [`core_traits_invalid.liy`](../../examples/core/core_traits_invalid.liy) show the rules, and [`derive.liy`](../../examples/core/derive.liy) and [`derive_invalid.liy`](../../examples/core/derive_invalid.liy) those of a derive. [`derived_generators.liy`](../../examples/test/derived_generators.liy) uses `#[derive(Arbitrary)]` in property tests.

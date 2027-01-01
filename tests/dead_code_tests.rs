@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Output};
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
-use aicore::driver::has_errors;
+use liyana::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
+use liyana::driver::has_errors;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -32,12 +32,12 @@ impl Project {
     }
 
     fn aic(&self, args: &[&str]) -> Output {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         let command = command.args(args).current_dir(self.root.path());
         command.output().expect("run aic")
     }
 
-    /// Runs `aic` and gives what it writes to stdout.
+    /// Runs `liyana` and gives what it writes to stdout.
     fn succeeds(&self, args: &[&str]) -> String {
         let output = self.aic(args);
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:#?}");
@@ -90,28 +90,28 @@ fn a_program_has_the_functions_that_it_uses_and_no_others() {
     let shapes = "module shapes.area;\n\npub fn area(side: Int) -> Int { square(side) }\nfn square(side: Int) -> Int { side * side }\npub fn volume(side: Int) -> Int { cube(side) }\nfn cube(side: Int) -> Int { side * square(side) }\npub fn first_of[T](first: T, _second: T) -> T { first }\n";
     let project = Project::new(&[
         (
-            "aic.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[dependencies]\nshapes = { path = \"deps/shapes\" }\n",
+            "liyana.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[dependencies]\nshapes = { path = \"deps/shapes\" }\n",
         ),
         (
-            "deps/shapes/aic.toml",
-            "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nmain = \"src/area.aic\"\n",
+            "deps/shapes/liyana.toml",
+            "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nmain = \"src/area.liy\"\n",
         ),
-        ("deps/shapes/src/area.aic", shapes),
-        ("src/one.aic", &main("", "println_int(7);")),
+        ("deps/shapes/src/area.liy", shapes),
+        ("src/one.liy", &main("", "println_int(7);")),
         (
-            "src/import.aic",
+            "src/import.liy",
             &main("import std.fs;\nimport std.string;\nimport shapes.area;\n", "println_int(7);"),
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             &main(
                 "import std.time;\nimport shapes.area;\n",
                 "println_int(time.days_in_year(area.area(3)));",
             ),
         ),
         (
-            "src/generic.aic",
+            "src/generic.liy",
             &main(
                 "import shapes.area;\n\nfn unused() -> String { area.first_of(\"a\", \"b\") }\n",
                 "println_int(area.first_of(3, 4));",
@@ -120,13 +120,13 @@ fn a_program_has_the_functions_that_it_uses_and_no_others() {
     ]);
     project.succeeds(&["lock", "."]);
 
-    let small = project.functions("src/one.aic");
+    let small = project.functions("src/one.liy");
     assert_eq!(small, names(["aic_main", "main"]));
     // An import without a use adds nothing.
-    assert_eq!(project.functions("src/import.aic"), small);
+    assert_eq!(project.functions("src/import.liy"), small);
     // One function of `std` and one of a package, with the functions that they call.
     assert_eq!(
-        project.functions("src/main.aic"),
+        project.functions("src/main.liy"),
         names([
             "aic_area",
             "aic_days_in_year",
@@ -138,10 +138,10 @@ fn a_program_has_the_functions_that_it_uses_and_no_others() {
     );
     // A generic function for the one type that the program reaches.
     assert_eq!(
-        project.functions("src/generic.aic"),
+        project.functions("src/generic.liy"),
         names(["aic_fn_first__of_SInt", "aic_main", "main"])
     );
-    project.succeeds(&["build", "src/main.aic", "-o", "app"]);
+    project.succeeds(&["build", "src/main.liy", "-o", "app"]);
 }
 
 /// `Circle`, `Lamp` and `thrice` have no use that `main` reaches.
@@ -196,12 +196,12 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn a_function_that_only_data_refers_to_stays() {
-    let project = Project::new(&[("data.aic", ONLY_DATA_REFERS_TO_THEM)]);
+    let project = Project::new(&[("data.liy", ONLY_DATA_REFERS_TO_THEM)]);
     for level in ["-O0", "-O2"] {
-        let args = ["run", "data.aic", "--check-leaks", level];
+        let args = ["run", "data.liy", "--check-leaks", level];
         assert_eq!(project.succeeds(&args), "9\n8\n105\n7\n");
     }
-    let found = project.functions("data.aic");
+    let found = project.functions("data.liy");
     for name in [
         // Through the table of `dyn Shape`, a function value, a closure, and the
         // routine that releases a `Box`.
@@ -230,9 +230,9 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn a_program_that_prints_a_number_is_small() {
-    let project = Project::new(&[("one.aic", PRINTS_ONE_NUMBER)]);
+    let project = Project::new(&[("one.liy", PRINTS_ONE_NUMBER)]);
     for level in ["-O0", "-O2"] {
-        project.succeeds(&["build", "one.aic", level, "-o", "one"]);
+        project.succeeds(&["build", "one.liy", level, "-o", "one"]);
         let run = Command::new(project.root.path().join("one")).output();
         assert_eq!(run.expect("run the program").stdout, b"7\n");
         let size = project.size("one");
@@ -248,7 +248,7 @@ fn a_program_that_prints_a_number_is_small() {
             let Some((_, name)) = line.split_once(" r aic_rt_") else {
                 continue;
             };
-            let used = ["stack_overflow_message", "two_digits"];
+            let used = ["setting.present", "stack_overflow_message", "two_digits"];
             assert!(used.contains(&name), "{level}: aic_rt_{name}");
         }
     }
@@ -256,14 +256,14 @@ fn a_program_that_prints_a_number_is_small() {
 
 #[test]
 fn two_builds_of_a_program_have_equal_bytes() {
-    let project = Project::new(&[("data.aic", ONLY_DATA_REFERS_TO_THEM)]);
+    let project = Project::new(&[("data.liy", ONLY_DATA_REFERS_TO_THEM)]);
     for level in ["-O0", "-O2"] {
         // macOS signs a program with its name.
         let build = |folder: &str| {
             let output = project.root.path().join(folder).join("data");
             fs::create_dir_all(output.parent().expect("folder")).expect("create folder");
             let path = output.to_str().expect("path");
-            project.succeeds(&["build", "data.aic", level, "-o", path]);
+            project.succeeds(&["build", "data.liy", level, "-o", path]);
             fs::read(output).expect("read the program")
         };
         assert!(build("first") == build("second"), "{level}");
@@ -305,9 +305,9 @@ long aic_answer(long);
 long aic_trim(long);
 int main(void) { printf(\"%ld %ld\\n\", aic_answer(20), aic_trim(1234)); return 0; }
 ";
-    let project = Project::new(&[("api.aic", LIBRARY), ("caller.c", caller)]);
+    let project = Project::new(&[("api.liy", LIBRARY), ("caller.c", caller)]);
     for (artifact, file) in [("lib", "libapi.a"), ("obj", "api.o")] {
-        project.succeeds(&["build", "api.aic", "--artifact", artifact, "-o", file]);
+        project.succeeds(&["build", "api.liy", "--artifact", artifact, "-o", file]);
         let symbols = project.symbols(file);
         let visible = visible_functions(&symbols);
         assert_eq!(visible, ["aic_answer", "aic_trim"].into(), "{file}");
@@ -347,11 +347,11 @@ long sum_of_twice(long n) { long sum = 0; while (n) sum += aic_twice(n--); retur
 long unused_in_c(long n) { return unused_table[n]; }
 ";
     let manifest = |native: &str| {
-        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\n{native}\n")
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[native]\n{native}\n")
     };
     let project = Project::new(&[
-        ("aic.toml", ""),
-        ("src/main.aic", main),
+        ("liyana.toml", ""),
+        ("src/main.liy", main),
         ("used.c", used),
         ("both.c", &format!("{used}{unused}")),
         ("lib/readme.txt", ""),
@@ -396,7 +396,8 @@ long unused_in_c(long n) { return unused_table[n]; }
         "libs = [\"both\"]\nsearch_paths = [\"lib\"]",
         "libs = [\"shared\"]\nsearch_paths = [\"lib\"]",
     ] {
-        fs::write(project.root.path().join("aic.toml"), manifest(native)).expect("write manifest");
+        fs::write(project.root.path().join("liyana.toml"), manifest(native))
+            .expect("write manifest");
         for level in ["-O0", "-O2"] {
             project.succeeds(&["build", ".", level, "-o", "app"]);
             let mut app = Command::new(project.root.path().join("app"));
@@ -428,10 +429,10 @@ fn main() -> Int effects { io } capabilities { io } {
     let c_code = "char* aic_rt_string_clone(const char* text, long len);
 long first_byte_of_a_copy(void) { return aic_rt_string_clone(\"7\", 1)[0]; }
 ";
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\nobjects = [\"copy.o\"]\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[native]\nobjects = [\"copy.o\"]\n";
     let project = Project::new(&[
-        ("aic.toml", manifest),
-        ("src/main.aic", main),
+        ("liyana.toml", manifest),
+        ("src/main.liy", main),
         ("copy.c", c_code),
     ]);
     let mut clang = Command::new("clang");
@@ -449,8 +450,8 @@ long first_byte_of_a_copy(void) { return aic_rt_string_clone(\"7\", 1)[0]; }
 /// The one of the runtime has to replace it.
 #[test]
 fn the_panic_function_of_a_library_stays_weak_and_visible() {
-    let project = Project::new(&[("api.aic", LIBRARY)]);
-    project.succeeds(&["build", "api.aic", "--artifact", "obj", "-o", "api.o"]);
+    let project = Project::new(&[("api.liy", LIBRARY)]);
+    project.succeeds(&["build", "api.liy", "--artifact", "obj", "-o", "api.o"]);
     let mut nm = Command::new("nm");
     if cfg!(target_os = "macos") {
         nm.arg("-m");
@@ -476,14 +477,14 @@ fn near[T](x: T, n: Int) -> Int { far(x, n) }
 fn unused() -> Int { far(1, 2) }
 fn main() -> Int { 0 }
 ";
-    let project = Project::new(&[("wrong.aic", wrong), ("endless.aic", endless)]);
+    let project = Project::new(&[("wrong.liy", wrong), ("endless.liy", endless)]);
     for command in ["check", "build"] {
-        let output = project.aic(&[command, "wrong.aic"]);
+        let output = project.aic(&[command, "wrong.liy"]);
         assert_eq!(output.status.code(), Some(1), "{output:#?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("error[E1202]"));
     }
-    project.succeeds(&["build", "endless.aic", "-o", "endless"]);
-    let output = project.aic(&["build", "endless.aic", "--all-functions", "-o", "all"]);
+    project.succeeds(&["build", "endless.liy", "-o", "endless"]);
+    let output = project.aic(&["build", "endless.liy", "--all-functions", "-o", "all"]);
     assert_eq!(output.status.code(), Some(1), "{output:#?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("error[E5037]"));
 }
@@ -502,9 +503,9 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     0
 }
 "#;
-    let project = Project::new(&[("main.aic", main)]);
-    project.succeeds(&["build", "main.aic", "-O1", "-o", "called"]);
-    project.succeeds(&["build", "main.aic", "--release", "-o", "joined"]);
+    let project = Project::new(&[("main.liy", main)]);
+    project.succeeds(&["build", "main.liy", "-O1", "-o", "called"]);
+    project.succeeds(&["build", "main.liy", "--release", "-o", "joined"]);
     assert!(project.symbols("called").contains("aic_rt_math_sqrt"));
     let symbols = project.symbols("joined");
     assert!(!symbols.contains("aic_rt_math_sqrt"), "{symbols}");

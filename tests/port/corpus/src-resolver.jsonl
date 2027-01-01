@@ -1,7 +1,7 @@
-{"files": {"main.aic": "fn a() -> Int { 1 }\nfn a() -> Int { 2 }"}, "id": "0f8d51631da38e40bc18"}
-{"files": {"main.aic": "trait Order[T]; impl Order[Int]; impl Order[Int];"}, "id": "5fce6096becd6b1650e8"}
-{"files": {"main.aic": "import a.util;\nfn main() -> Int { 0 }"}, "id": "6518604ba5c007cfaa47"}
-{"files": {"main.aic": "fn a() -> Int { 1 }\nstruct S { x: Int }\nenum E { A, B }"}, "id": "93ac36493df4a21484f4"}
-{"files": {"main.aic": "struct Token { x: Int }\nenum Token { A }"}, "id": "c512a321a4e962cb7dff"}
-{"files": {"main.aic": "struct Token { x: Int }\nfn Token(x: Int) -> Int { x }"}, "id": "d310fb86d6bf959fea86"}
-{"files": {"main.aic": "import a.util;\nimport b.util;\nimport c.other;\nfn main() -> Int { 0 }"}, "id": "d9ab9dab4a797f685086"}
+{"files": {"main.liy": "fn a() -> Int { 1 }\nstruct S { x: Int }\nenum E { A, B }"}, "id": "4f71bf761c580c68f77f"}
+{"files": {"main.liy": "import a.util;\nimport b.util;\nimport c.other;\nfn main() -> Int { 0 }"}, "id": "674bd42ca1f28cacacc8"}
+{"files": {"main.liy": "struct Token { x: Int }\nfn Token(x: Int) -> Int { x }"}, "id": "7c8ca1475cc3fe7ff996"}
+{"files": {"main.liy": "fn a() -> Int { 1 }\nfn a() -> Int { 2 }"}, "id": "adceae9cb9318f879348"}
+{"files": {"main.liy": "import a.util;\nfn main() -> Int { 0 }"}, "id": "b843ee37a8686e0d2155"}
+{"files": {"main.liy": "struct Token { x: Int }\nenum Token { A }"}, "id": "c037e59dd8cdc93cbb29"}
+{"files": {"main.liy": "trait Order[T]; impl Order[Int]; impl Order[Int];"}, "id": "f34b65558cfcb03b33f2"}

@@ -1,0 +1,6 @@
+[package]
+name = "pub_crate_app"
+main = "src/main.liy"
+
+[dependencies]
+shapes = { path = "../shapes" }

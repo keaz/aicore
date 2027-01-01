@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import liyana_names
+
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "scripts/ci/example-results.txt"
 LINE = re.compile(r"(\S+) ([a-z]+)(?: (\S.*))?")
@@ -26,7 +28,7 @@ KINDS = {
     "fmt": False,
     "formatted": False,
 }
-# `aic check` passes for the examples of these lines.
+# `liyana check` passes for the examples of these lines.
 PASSING = {"prints", "exits", "runs", "check"}
 
 
@@ -56,8 +58,8 @@ def read_results(root: Path = ROOT, text: str | None = None) -> tuple[list[Resul
         result = Result(match[1], match[2], match[3] or "")
         if not (root / result.path).exists():
             problems.append(f"{place}: {result.path} does not exist")
-        if result.kind == "fails" and result.path.endswith(".aic"):
-            problems.append(f"{place}: a file that fails `aic check` has its line, with the "
+        if result.kind == "fails" and liyana_names.is_source(result.path):
+            problems.append(f"{place}: a file that fails `liyana check` has its line, with the "
                             "codes, in example-check-failures.txt")
         if (result.path, result.kind) in seen:
             problems.append(f"{place}: {result.path} has two lines with `{result.kind}`")

@@ -5,6 +5,7 @@
 mod c_source;
 #[path = "cost_model/mod.rs"]
 mod cost_model;
+mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -12,10 +13,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use aicore::codegen::ArtifactKind;
-use aicore::cost;
-use aicore::cost::calls::{unknown_callbacks, Subject};
-use aicore::ownership::{KeptValue, Mode};
 use c_source::Question;
 use cost_model::events::{Event, Origin, Trace};
 use cost_model::llvm::{Module, Place};
@@ -24,6 +21,10 @@ use cost_model::runtime::Runtime;
 use cost_model::summary::Summaries;
 use cost_model::trace::{compile, same_file, Compiled, FileSites, Sites};
 use cost_model::{model, runtime};
+use liyana::codegen::ArtifactKind;
+use liyana::cost;
+use liyana::cost::calls::{unknown_callbacks, Subject};
+use liyana::ownership::{KeptValue, Mode};
 
 const CASES: &str = "tests/cost_model/cases";
 
@@ -31,7 +32,7 @@ fn cases() -> Vec<PathBuf> {
     let mut cases: Vec<PathBuf> = fs::read_dir(CASES)
         .expect("read the cases")
         .map(|entry| entry.expect("a case").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "aic"))
+        .filter(|path| support::corpus::is_source(path))
         .collect();
     cases.sort();
     assert!(!cases.is_empty());
@@ -561,11 +562,11 @@ fn the_compiler_has_what_the_c_source_says() {
     }
 }
 
-/// Set `AIC_BLESS=1` to write the expected files.
+/// Set `LIYANA_BLESS=1` to write the expected files.
 #[test]
 fn each_case_has_the_expected_operations() {
     let runtime = cost::runtime();
-    let bless = std::env::var_os("AIC_BLESS").is_some();
+    let bless = std::env::var_os("LIYANA_BLESS").is_some();
     for case in cases() {
         let text = trace_of(&case, ArtifactKind::Exe, runtime).text();
         let expected = case.with_extension("txt");
@@ -644,7 +645,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
             .filter(|event| calls.contains(&format!("@{}(", event.callee).as_str()))
             .count();
         assert!(
-            in_text > 0 || case.ends_with("panics.aic"),
+            in_text > 0 || case.ends_with("panics.liy"),
             "{}",
             case.display()
         );
@@ -656,7 +657,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
 fn text_that_grows_is_allocated_and_copied_without_a_share() {
     let runtime = cost::runtime();
     let traced = trace_of(
-        &Path::new(CASES).join("growing_text.aic"),
+        &Path::new(CASES).join("growing_text.liy"),
         ArtifactKind::Exe,
         runtime,
     );
@@ -691,7 +692,7 @@ fn text_that_grows_is_allocated_and_copied_without_a_share() {
 fn a_panic_is_not_counted_but_its_text_is() {
     let runtime = cost::runtime();
     let traced = trace_of(
-        &Path::new(CASES).join("panics.aic"),
+        &Path::new(CASES).join("panics.liy"),
         ArtifactKind::Exe,
         runtime,
     );
@@ -704,7 +705,7 @@ fn a_panic_is_not_counted_but_its_text_is() {
 #[test]
 fn a_function_of_a_library_releases_what_a_function_of_a_program_borrows() {
     let runtime = cost::runtime();
-    let case = Path::new(CASES).join("repeated_read.aic");
+    let case = Path::new(CASES).join("repeated_read.liy");
     let in_program = trace_of(&case, ArtifactKind::Exe, runtime).costs_of("total");
     let in_library = trace_of(&case, ArtifactKind::Obj, runtime).costs_of("total");
     assert_eq!(in_program, Costs::default());
@@ -762,7 +763,7 @@ fn programs(folder: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.expect("an entry").path();
         if path.is_dir() {
             programs(&path, out);
-        } else if path.extension().is_some_and(|extension| extension == "aic") {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }

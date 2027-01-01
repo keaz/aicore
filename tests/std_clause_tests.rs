@@ -1,7 +1,7 @@
 //! What `std` says about the results of its functions in C: each `ensures` clause of an
 //! `intrinsic fn` is right for many arguments.
 //!
-//! `aic check --show-checks` believes these clauses, because there is no code in AICore to
+//! `liyana check --show-checks` believes these clauses, because there is no code in Liyana to
 //! prove them with. So the test makes a copy of `std` in which no intrinsic function has a
 //! clause. A new function calls the intrinsic function and has its clauses, and a program
 //! checks the clauses of such a function when it returns. The program calls each of them with
@@ -353,12 +353,12 @@ fn the_clauses_of_functions_in_c_are_right_and_each_mistake_is_found() {
     // functions in the order of the modules.
     let paths: BTreeSet<_> = entries.map(|it| it.expect("an entry").path()).collect();
     for path in paths {
-        let Some(name) = path.file_name().and_then(|it| it.to_str()) else {
+        let Some(name) = path.file_stem().and_then(|it| it.to_str()) else {
             continue;
         };
-        let Some(name) = name.strip_suffix(".aic") else {
+        if !support::corpus::is_source(&path) {
             continue;
-        };
+        }
         let source = fs::read_to_string(&path).expect("read a module");
         match MODULES.iter().find(|module| **module == name) {
             Some(module) => {
@@ -452,13 +452,13 @@ fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{
     for (module, plain) in sources {
         let own = checked.iter().filter(|it| it.intrinsic.module == module);
         let source = plain + &own.map(Checked::declaration).collect::<String>();
-        fs::write(copy.join(format!("{module}.aic")), source).expect("write a module");
+        fs::write(copy.join(format!("{module}.liy")), source).expect("write a module");
     }
-    let out = Command::new(support::aic())
-        .args(["run", "main.aic"])
+    let out = Command::new(support::liyana())
+        .args(["run", "main.liy"])
         .current_dir(folder.path())
-        .env("AIC_STD_ROOT", &copy)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_STD_ROOT", &copy)
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic");
     let printed = stdout(&out);
@@ -529,19 +529,19 @@ fn a_text_has_at_most_as_many_characters_as_bytes() {
 "#
     );
     let folder = program(&text);
-    let out = proofs::aic(&folder, &["run", "main.aic"], None);
+    let out = proofs::aic(&folder, &["run", "main.liy"], None);
     let errors = String::from_utf8_lossy(&out.stderr);
     assert_eq!(stdout(&out), "0 true true true\n", "{errors}");
 }
 
-/// People read about the public function, so `aic doc` shows there what `std` says about the
+/// People read about the public function, so `liyana doc` shows there what `std` says about the
 /// function in C.
 #[test]
 fn aic_doc_shows_the_clauses_at_the_public_function() {
     let folder = program(
         "import std.bytes;\nimport std.vec;\n\nfn main() -> Int {\n    vec.vec_of(1).len()\n}\n",
     );
-    let args = ["doc", "main.aic", "--format", "json", "-o", "api"];
+    let args = ["doc", "main.liy", "--format", "json", "-o", "api"];
     let out = proofs::aic(&folder, &args, None);
     assert!(out.status.success(), "{}", stdout(&out));
     let docs = fs::read_to_string(folder.path().join("api/api.json")).expect("the documentation");

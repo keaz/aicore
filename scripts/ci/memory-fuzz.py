@@ -82,7 +82,7 @@ NORMAL_CASES = 10
 OVERWRITE_RELEASED = {"MallocScribble": "1", "MALLOC_PERTURB_": "165"}
 
 # The compiler then does not divide a large program.
-ONE_PART = {"AIC_BUILD_PARTS": "1"}
+ONE_PART = {"LIYANA_BUILD_PARTS": "1"}
 
 # Clang itself stops at some large functions with AddressSanitizer and without
 # optimization ("Incomplete scavenging after 2nd pass"). Such a program is built
@@ -98,7 +98,7 @@ RECORD = re.compile(
 )
 
 # The name of an error in such a line, or in a message of the compiler.
-NAME = re.compile(r'error\[E\d+\]|"kind":"\w+"|"code":"\w+"|AICore panic|AddressSanitizer: [\w-]+')
+NAME = re.compile(r'error\[E\d+\]|"kind":"\w+"|"code":"\w+"|Liyana panic|AddressSanitizer: [\w-]+')
 
 # The value of a `dyn` type can hide a `drop` method. A name for such a value
 # borrows it or shares it, so `drop` can run earlier or later. The programs
@@ -147,8 +147,8 @@ class Runner:
         return with_panics(source, self.panics) if self.panics else source
 
     def run(self, source: str, flags: tuple[str, ...]) -> Run:
-        with examples.scratch_folder("aic-memory-fuzz.") as scratch:
-            file = scratch / "case.aic"
+        with examples.scratch_folder("liyana-memory-fuzz.") as scratch:
+            file = scratch / "case.liy"
             file.write_text(source, encoding="utf-8")
             env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"} | self.env
             if flags in NORMAL:
@@ -160,9 +160,9 @@ class Runner:
                     self.retried.add(source)
                     timeout = CLANG_RETRY_TIMEOUT_SECONDS
                     env |= {
-                        "AIC_CLANG": str(examples.ROOT / "scripts/ci/clang-with-last-flag.sh"),
-                        "AIC_REAL_CLANG": os.environ.get("AIC_CLANG") or "clang",
-                        "AIC_CLANG_LAST_FLAG": CLANG_RETRY_FLAG,
+                        "LIYANA_CLANG": str(examples.ROOT / "scripts/ci/clang-with-last-flag.sh"),
+                        "LIYANA_REAL_CLANG": os.environ.get("LIYANA_CLANG") or "clang",
+                        "LIYANA_CLANG_LAST_FLAG": CLANG_RETRY_FLAG,
                     }
                     result = self.run_file(file, flags, env, timeout)
             except subprocess.TimeoutExpired:
@@ -323,7 +323,7 @@ def reduce(
 
 def save(runner: Runner, name: str, cases: list[Case], prelude: str, output: Path) -> Path:
     output.mkdir(parents=True, exist_ok=True)
-    file = output / f"{name}-{runner.panics}.aic" if runner.panics else output / f"{name}.aic"
+    file = output / (f"{name}-{runner.panics}.liy" if runner.panics else f"{name}.liy")
     file.write_text(indented(runner.source(cases, prelude)), encoding="utf-8")
     return file
 

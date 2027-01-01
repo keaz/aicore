@@ -1,6 +1,6 @@
 # Channel Slot Reclamation
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: resolved by #500 (CORR-T12). This page records the design and the
 evidence. User-facing rules are in
@@ -115,4 +115,4 @@ Execution tests in `tests/execution_tests.rs`:
 - `exec_channel_blocked_receiver_releases_slot_after_close`: 150 rounds of a task
   blocked in `recv_timeout` woken by `close_sender`.
 
-Example: `examples/io/channel_slot_reuse.aic` (prints `42`).
+Example: `examples/io/channel_slot_reuse.liy` (prints `42`).

@@ -1,10 +1,10 @@
 # Iterators
 
-AICore supports iterator-driven `for-in` loops and lazy adapter pipelines through `std.iterator`. The protocol is defined in `std/iterator.aic`. The compiler lowers `for` loops in `src/parser.rs` (`desugar_for_iter`, `desugar_for_range`) and checks them in `src/typecheck.rs`.
+Liyana supports iterator-driven `for-in` loops and lazy adapter pipelines through `std.iterator`. The protocol is defined in `std/iterator.liy`. The compiler lowers `for` loops in `src/parser.rs` (`desugar_for_iter`, `desugar_for_range`) and checks them in `src/typecheck.rs`.
 
 ## Import
 
-```aic
+```liyana
 import std.iterator;
 ```
 
@@ -34,7 +34,7 @@ Built-in implementations:
 
 `for value in a..b { ... }` and `for value in a..=b { ... }`, with the range written in the loop head, count directly from `a` to `b` and need no import. The bounds are integers of any type (`Int`, `Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`) or `Char`s, and `value` has the bounds' type. `..` excludes `b` and `..=` includes it; when `a` is past the end the body never runs. An inclusive range up to the type's maximum ends there without overflow (`for b in 0u8..=255u8` runs 256 times, `for c in '\u{10FFFE}'..='\u{10FFFF}'` twice). A `Char` range skips the surrogate code points U+D800 to U+DFFF, which are not `Char` values: after `'\u{D7FF}'` comes `'\u{E000}'`. Bounds of any other type cannot be counted (`for x in 0.5..2.5` is `E1311`, as for a range value).
 
-```aic
+```liyana
 fn letters() -> Int {
     let mut count = 0;
     for c in 'a'..='z' {
@@ -59,7 +59,7 @@ A `Vec` of shared values needs no iterator state: the loop reads the items where
 
 So `for` works on collections (`iter`), on iterator states (`next`), and on `Range` values (`let r = 0..3; for i in r { .. }`, with `import std.range`). A `Range[Int]` uses std's `Iterator` impl; a `Range` of any other integer type or of `Char` is stepped by the compiler in the same way, as the loop head does it (`..` and `..=`, empty ranges, the type's maximum, the surrogate gap). The range can be stored in a variable, borrowed (`for c in &r`), passed to a function and returned from one:
 
-```aic
+```liyana
 import std.range;
 
 fn count_all(r: Range[Char]) -> Int {
@@ -100,7 +100,7 @@ A `Range` whose elements cannot be counted is not iterable (`E1228`): `range.new
 
 Example:
 
-```aic
+```liyana
 import std.iterator;
 import std.vec;
 
@@ -130,7 +130,7 @@ Here `out` is `[4, 6]` and `main` returns `10`.
 
 `I: Iterator` and `C: Iterable` are bounds as any other one. `I::Item` is the type of the items, `where I::Item: Display` asks for a trait of them, and `I: Iterator[Item = Int]` accepts only iterators over `Int`:
 
-```aic
+```liyana
 import std.io;
 import std.iterator;
 import std.option;
@@ -184,14 +184,14 @@ fn main() -> Int effects { io } capabilities { io } {
 - With both bounds, `for` starts with `iter`, as for a type that has both. When another bound has a method `next` or `iter` too, the loop takes the one of `std.iterator`.
 - A loop over a type parameter without one of the bounds is `E1228`, and the help says which bound to add.
 - `let step = items.next();` steps by hand: `step.item` is the item and `step.iter` the iterator for the rest.
-- An iterator can hold another one: `struct Peeked[I: Iterator] { rest: I, next: Option[I::Item] }`. `examples/core/generic_iterators.aic` has a complete one.
+- An iterator can hold another one: `struct Peeked[I: Iterator] { rest: I, next: Option[I::Item] }`. `examples/core/generic_iterators.liy` has a complete one.
 - `Range[Int]` is the only range with `Iterator`. A loop can step other ranges, such as `0u8..=255u8`, but a generic function cannot take them.
 
 ## Custom Iterator Example
 
 A custom type takes part in `for-in` when it implements `Iterator` (a `next` method) or `Iterable` (an `iter` method):
 
-```aic
+```liyana
 import std.iterator;
 
 struct Counter {
@@ -237,7 +237,7 @@ fn main() -> Int {
 
 The adapters start with `iter`, so an own iterator has them when it implements `Iterable` too:
 
-```aic
+```liyana
 import std.io;
 import std.iterator;
 
@@ -275,9 +275,9 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-A struct literal in the `for` head must be in parentheses, as in every [head](./syntax.md#expressions). The `{` after a name starts the loop body there. `aic diag apply-fixes` adds the parentheses:
+A struct literal in the `for` head must be in parentheses, as in every [head](./syntax.md#expressions). The `{` after a name starts the loop body there. `liyana diag apply-fixes` adds the parentheses:
 
-```aic error=E1377
+```liyana error=E1377
 struct Counter {
     current: Int,
     limit: Int,
@@ -296,7 +296,7 @@ fn main() -> Int {
 
 Until the traits had associated types, the type of the items was a type argument, and the methods had two type parameters without a use:
 
-```aic error=E1345
+```liyana error=E1345
 import std.iterator;
 
 struct Counter {
@@ -310,7 +310,7 @@ impl Iterator[Counter, Int] {
 }
 ```
 
-This form is `E1345`. `aic diag apply-fixes <file>` rewrites each such `impl` of `Iterator` and `Iterable`: the types go from the head into the block, and the type parameters of the method go away. The method itself does not change. By hand:
+This form is `E1345`. `liyana diag apply-fixes <file>` rewrites each such `impl` of `Iterator` and `Iterable`: the types go from the head into the block, and the type parameters of the method go away. The method itself does not change. By hand:
 
 | Before | Now |
 |---|---|

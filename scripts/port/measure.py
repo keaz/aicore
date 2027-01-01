@@ -36,7 +36,8 @@ def least_peak():
 def run(side, given, seconds, output, error):
     """The exit code (or `timeout`), the time and the peak memory of one program."""
     command = [*side["command"], given]
-    variables = {**os.environ, "AIC_STD_ROOT": side["std"]}
+    # The present name, and the one that an older compiler reads.
+    variables = {**os.environ, "LIYANA_STD_ROOT": side["std"], "AIC_STD_ROOT": side["std"]}
     for file in (output, error):
         os.ftruncate(file, 0)
         os.lseek(file, 0, os.SEEK_SET)

@@ -14,7 +14,7 @@ names: 2 different, ada 2
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -46,7 +46,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -79,7 +79,7 @@ empty 0 0 a 0
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -104,7 +104,7 @@ fn make_report(title: String, words: Vec[String]) -> Report {
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.io;
 import std.map;
 import std.vec;

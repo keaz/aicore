@@ -22,7 +22,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -44,7 +44,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 ## Check
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -79,7 +79,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 ## Answer
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -115,7 +115,7 @@ fn sum_of(parts: Vec[Vec[Int]]) -> Result[Int, ConcurrencyError] effects { concu
 
 ## Mistake
 
-```aic does not end
+```liyana does not end
 import std.concurrent;
 import std.io;
 import std.vec;

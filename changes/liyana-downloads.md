@@ -1,0 +1,1 @@
+| The archive of a release is called `liyana-<version>-<system>.tar.gz`, and so is the folder in it. It has the programs `liyana` and `aic`. | Change the name in a script that downloads it, and copy both programs ([commands](../docs/release/verify-download.md)). Older releases keep their files. |

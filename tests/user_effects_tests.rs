@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
-use aicore::driver::FrontendOptions;
-use aicore::unused_analysis::analyze_unused_warnings;
+use liyana::diagnostics::Diagnostic;
+use liyana::driver::FrontendOptions;
+use liyana::unused_analysis::analyze_unused_warnings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -19,16 +19,16 @@ use support::library::formatter::format_source;
 /// entry is the module `app.main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"app\"\nmain = \"src/app/main.aic\"\n";
-    write(&dir.path().join("aic.toml"), manifest);
+    let manifest = "[package]\nname = \"app\"\nmain = \"src/app/main.liy\"\n";
+    write(&dir.path().join("liyana.toml"), manifest);
     for (module, source) in files {
-        let file = format!("src/{}.aic", module.replace('.', "/"));
+        let file = format!("src/{}.liy", module.replace('.', "/"));
         write(
             &dir.path().join(file),
             &format!("module {module};\n{source}"),
         );
     }
-    let entry = dir.path().join("src/app/main.aic");
+    let entry = dir.path().join("src/app/main.liy");
     (dir, entry)
 }
 
@@ -57,7 +57,7 @@ fn messages(source: &str) -> Vec<String> {
 }
 
 fn aic(args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).output().expect("run aic")
 }
 
@@ -150,14 +150,14 @@ fn the_formatter_sorts_effects_by_name_and_then_by_module() {
     let source = "module app.main;\n\n/// The database.\npub(crate)   effect db ;\n\n\
                   effect cache;\n\n\
                   fn f() -> Int effects { storage.db, io, app.billing.db } capabilities { io, cache } {\n    0\n}\n";
-    let printed = format_source(source, "main.aic").expect("format");
+    let printed = format_source(source, "main.liy").expect("format");
     assert_eq!(
         printed,
         "module app.main;\n\n/// The database.\npub(crate) effect db;\n\neffect cache;\n\n\
          fn f() -> Int effects { app.billing.db, storage.db, io } capabilities { cache, io } {\n    0\n}\n"
     );
     assert_eq!(
-        format_source(&printed, "main.aic").expect("format"),
+        format_source(&printed, "main.liy").expect("format"),
         printed
     );
 }
@@ -316,7 +316,7 @@ fn an_effect_needs_the_import_of_its_module() {
     );
 }
 
-/// `aic diag apply-fixes` writes the effect of a function two calls away, and the
+/// `liyana diag apply-fixes` writes the effect of a function two calls away, and the
 /// import that its name needs.
 #[test]
 fn fixes_write_the_effect_and_its_import() {
@@ -356,11 +356,11 @@ fn a_program_can_name_the_effect_of_an_indirect_dependency() {
     let package = |name: &str, dependency: &str, source: &str| {
         let folder = dir.path().join(name);
         let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[dependencies]\n{dependency}"
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n[dependencies]\n{dependency}"
         );
-        write(&folder.join("aic.toml"), &manifest);
-        write(&folder.join("src/main.aic"), source);
-        folder.join("src/main.aic")
+        write(&folder.join("liyana.toml"), &manifest);
+        write(&folder.join("src/main.liy"), source);
+        folder.join("src/main.liy")
     };
     package(
         "b",

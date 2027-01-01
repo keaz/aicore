@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -36,7 +36,7 @@ fn main() -> Int { 0 }
 
 fn write_program(source: &str) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write program");
     (dir, file)
 }
@@ -710,15 +710,15 @@ fn the_clause_of_the_impl_counts() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// Runs the program with `aic run` and returns what it prints.
+/// Runs the program with `liyana run` and returns what it prints.
 fn run(source: &str) -> String {
     let (dir, file) = write_program(source);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .current_dir(dir.path())
         .env(
-            "AIC_STD_ROOT",
+            "LIYANA_STD_ROOT",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("std"),
         )
         .output()

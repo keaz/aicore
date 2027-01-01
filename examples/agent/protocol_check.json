@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0",
   "phase": "check",
-  "input": "examples/agent/fixable_imports.aic",
+  "input": "examples/agent/fixable_imports.liy",
   "ok": false,
   "cache_hit": false,
-  "fingerprint": "input=examples/agent/fixable_imports.aic\nproject_root=examples/agent\noffline=false\nself=sha256:<redacted>\nlockfile_used=false",
+  "fingerprint": "input=examples/agent/fixable_imports.liy\nproject_root=examples/agent\noffline=false\nself=sha256:<redacted>\nlockfile_used=false",
   "has_errors": true,
   "diagnostics": [
     {
@@ -13,7 +13,7 @@
       "message": "expected ';' after let binding",
       "spans": [
         {
-          "file": "examples/agent/fixable_imports.aic",
+          "file": "examples/agent/fixable_imports.liy",
           "start": 38,
           "end": 39,
           "label": null
@@ -56,9 +56,9 @@
         ],
         "next_actions": [
           "Apply the suggested semicolon fix.",
-          "Re-run `aic check --json` after the syntax repair to discard recovery noise.",
+          "Re-run `liyana check --json` after the syntax repair to discard recovery noise.",
           "fix the token sequence around the highlighted span",
-          "prefer building incrementally and re-running `aic check`"
+          "prefer building incrementally and re-running `liyana check`"
         ],
         "spec_refs": [
           "docs/reference/syntax.md"

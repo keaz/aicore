@@ -2,16 +2,16 @@ use std::fs;
 use std::path::Path;
 use std::{collections::BTreeSet, path::PathBuf};
 
-use aicore::codegen::emit_llvm;
-use aicore::contracts::verify_static;
-use aicore::diagnostics::Severity;
-use aicore::driver::has_errors;
-use aicore::formatter::format_program;
-use aicore::ir_builder::build;
-use aicore::project::init_project;
-use aicore::resolver::resolve;
-use aicore::toolchain::ENV_AIC_STD_ROOT;
-use aicore::typecheck::check;
+use liyana::codegen::emit_llvm;
+use liyana::contracts::verify_static;
+use liyana::diagnostics::Severity;
+use liyana::driver::has_errors;
+use liyana::formatter::format_program;
+use liyana::ir_builder::build;
+use liyana::project::init_project;
+use liyana::resolver::resolve;
+use liyana::toolchain::ENV_STD_ROOT;
+use liyana::typecheck::check;
 use tempfile::tempdir;
 
 #[path = "support/example_checks.rs"]
@@ -21,23 +21,23 @@ mod support;
 use support::library::driver::run_frontend;
 use support::library::parser::parse;
 
-fn lower(source: &str) -> aicore::ir::Program {
-    let (program, diags) = parse(source, "unit.aic");
+fn lower(source: &str) -> liyana::ir::Program {
+    let (program, diags) = parse(source, "unit.liy");
     assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
     build(&program.expect("program"))
 }
 
-fn symbol_ids(ir: &aicore::ir::Program) -> Vec<u32> {
+fn symbol_ids(ir: &liyana::ir::Program) -> Vec<u32> {
     ir.symbols.iter().map(|s| s.id.0).collect()
 }
 
-fn type_ids(ir: &aicore::ir::Program) -> Vec<u32> {
+fn type_ids(ir: &liyana::ir::Program) -> Vec<u32> {
     ir.types.iter().map(|t| t.id.0).collect()
 }
 
 fn protocol_replay_tests_enabled() -> bool {
     matches!(
-        std::env::var("AIC_ENABLE_PROTOCOL_REPLAY"),
+        std::env::var("LIYANA_ENABLE_PROTOCOL_REPLAY"),
         Ok(value) if value == "1" || value.eq_ignore_ascii_case("true")
     )
 }
@@ -57,7 +57,7 @@ fn assert_delegate_call(
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(function) if function.name == function_name => {
+            liyana::ast::Item::Function(function) if function.name == function_name => {
                 Some(function)
             }
             _ => None,
@@ -75,21 +75,21 @@ fn assert_delegate_call(
         .unwrap_or_else(|| panic!("`{function_name}` should have a tail expression"));
     // A wrapper that makes the owner of a handle matches on the delegated call.
     let tail = match &tail.kind {
-        aicore::ast::ExprKind::Match { expr, .. } => expr,
+        liyana::ast::ExprKind::Match { expr, .. } => expr,
         _ => tail,
     };
 
     match &tail.kind {
-        aicore::ast::ExprKind::Call { callee, args, .. } => {
+        liyana::ast::ExprKind::Call { callee, args, .. } => {
             match &callee.kind {
-                aicore::ast::ExprKind::Var(name) => {
+                liyana::ast::ExprKind::Var(name) => {
                     assert_eq!(
                         name, delegate_name,
                         "`{function_name}` should call `{delegate_name}`"
                     );
                 }
-                aicore::ast::ExprKind::FieldAccess { base, field } => match &base.kind {
-                    aicore::ast::ExprKind::Var(module_name) => {
+                liyana::ast::ExprKind::FieldAccess { base, field } => match &base.kind {
+                    liyana::ast::ExprKind::Var(module_name) => {
                         assert_eq!(
                             format!("{module_name}.{field}"),
                             delegate_name,
@@ -112,18 +112,18 @@ fn assert_delegate_call(
     }
 }
 
-fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
+fn collect_ir_call_paths(expr: &liyana::ir::Expr, out: &mut Vec<String>) {
     match &expr.kind {
-        aicore::ir::ExprKind::Call { callee, args, .. } => {
+        liyana::ir::ExprKind::Call { callee, args, .. } => {
             let mut segments = Vec::new();
             let mut current = &callee.kind;
             loop {
                 match current {
-                    aicore::ir::ExprKind::Var(name) => {
+                    liyana::ir::ExprKind::Var(name) => {
                         segments.push(name.clone());
                         break;
                     }
-                    aicore::ir::ExprKind::FieldAccess { base, field } => {
+                    liyana::ir::ExprKind::FieldAccess { base, field } => {
                         segments.push(field.clone());
                         current = &base.kind;
                     }
@@ -139,17 +139,17 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
                 collect_ir_call_paths(arg, out);
             }
         }
-        aicore::ir::ExprKind::TemplateLiteral { args, .. } => {
+        liyana::ir::ExprKind::TemplateLiteral { args, .. } => {
             for arg in args {
                 collect_ir_call_paths(arg, out);
             }
         }
-        aicore::ir::ExprKind::Closure { body, .. }
-        | aicore::ir::ExprKind::UnsafeBlock { block: body }
-        | aicore::ir::ExprKind::Block { block: body } => {
+        liyana::ir::ExprKind::Closure { body, .. }
+        | liyana::ir::ExprKind::UnsafeBlock { block: body }
+        | liyana::ir::ExprKind::Block { block: body } => {
             collect_ir_call_paths_in_block(body, out);
         }
-        aicore::ir::ExprKind::If {
+        liyana::ir::ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -158,30 +158,30 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
             collect_ir_call_paths_in_block(then_block, out);
             collect_ir_call_paths_in_block(else_block, out);
         }
-        aicore::ir::ExprKind::While { cond, body, .. } => {
+        liyana::ir::ExprKind::While { cond, body, .. } => {
             collect_ir_call_paths(cond, out);
             collect_ir_call_paths_in_block(body, out);
         }
-        aicore::ir::ExprKind::Loop { body, .. } => collect_ir_call_paths_in_block(body, out),
-        aicore::ir::ExprKind::Break {
+        liyana::ir::ExprKind::Loop { body, .. } => collect_ir_call_paths_in_block(body, out),
+        liyana::ir::ExprKind::Break {
             expr: Some(inner), ..
         }
-        | aicore::ir::ExprKind::Return { expr: Some(inner) }
-        | aicore::ir::ExprKind::Borrow { expr: inner, .. }
-        | aicore::ir::ExprKind::Await { expr: inner }
-        | aicore::ir::ExprKind::Try { expr: inner }
-        | aicore::ir::ExprKind::Unary { expr: inner, .. } => collect_ir_call_paths(inner, out),
-        aicore::ir::ExprKind::Break { expr: None, .. }
-        | aicore::ir::ExprKind::Return { expr: None }
-        | aicore::ir::ExprKind::Continue { .. }
-        | aicore::ir::ExprKind::Int(..)
-        | aicore::ir::ExprKind::Float(..)
-        | aicore::ir::ExprKind::Bool(_)
-        | aicore::ir::ExprKind::Char(_)
-        | aicore::ir::ExprKind::String(_)
-        | aicore::ir::ExprKind::Unit
-        | aicore::ir::ExprKind::Var(_) => {}
-        aicore::ir::ExprKind::Match { expr, arms } => {
+        | liyana::ir::ExprKind::Return { expr: Some(inner) }
+        | liyana::ir::ExprKind::Borrow { expr: inner, .. }
+        | liyana::ir::ExprKind::Await { expr: inner }
+        | liyana::ir::ExprKind::Try { expr: inner }
+        | liyana::ir::ExprKind::Unary { expr: inner, .. } => collect_ir_call_paths(inner, out),
+        liyana::ir::ExprKind::Break { expr: None, .. }
+        | liyana::ir::ExprKind::Return { expr: None }
+        | liyana::ir::ExprKind::Continue { .. }
+        | liyana::ir::ExprKind::Int(..)
+        | liyana::ir::ExprKind::Float(..)
+        | liyana::ir::ExprKind::Bool(_)
+        | liyana::ir::ExprKind::Char(_)
+        | liyana::ir::ExprKind::String(_)
+        | liyana::ir::ExprKind::Unit
+        | liyana::ir::ExprKind::Var(_) => {}
+        liyana::ir::ExprKind::Match { expr, arms } => {
             collect_ir_call_paths(expr, out);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
@@ -190,25 +190,25 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
                 collect_ir_call_paths(&arm.body, out);
             }
         }
-        aicore::ir::ExprKind::Binary { lhs, rhs, .. } => {
+        liyana::ir::ExprKind::Binary { lhs, rhs, .. } => {
             collect_ir_call_paths(lhs, out);
             collect_ir_call_paths(rhs, out);
         }
-        aicore::ir::ExprKind::StructInit { fields, .. } => {
+        liyana::ir::ExprKind::StructInit { fields, .. } => {
             for (_, value, _) in fields {
                 collect_ir_call_paths(value, out);
             }
         }
-        aicore::ir::ExprKind::FieldAccess { base, .. } => collect_ir_call_paths(base, out),
+        liyana::ir::ExprKind::FieldAccess { base, .. } => collect_ir_call_paths(base, out),
     }
 }
 
 fn collect_ir_call_paths_and_symbols(
-    expr: &aicore::ir::Expr,
-    out: &mut Vec<(String, Option<aicore::ir::SymbolId>)>,
+    expr: &liyana::ir::Expr,
+    out: &mut Vec<(String, Option<liyana::ir::SymbolId>)>,
 ) {
     match &expr.kind {
-        aicore::ir::ExprKind::Call {
+        liyana::ir::ExprKind::Call {
             callee,
             args,
             symbol,
@@ -218,11 +218,11 @@ fn collect_ir_call_paths_and_symbols(
             let mut current = &callee.kind;
             loop {
                 match current {
-                    aicore::ir::ExprKind::Var(name) => {
+                    liyana::ir::ExprKind::Var(name) => {
                         segments.push(name.clone());
                         break;
                     }
-                    aicore::ir::ExprKind::FieldAccess { base, field } => {
+                    liyana::ir::ExprKind::FieldAccess { base, field } => {
                         segments.push(field.clone());
                         current = &base.kind;
                     }
@@ -238,17 +238,17 @@ fn collect_ir_call_paths_and_symbols(
                 collect_ir_call_paths_and_symbols(arg, out);
             }
         }
-        aicore::ir::ExprKind::TemplateLiteral { args, .. } => {
+        liyana::ir::ExprKind::TemplateLiteral { args, .. } => {
             for arg in args {
                 collect_ir_call_paths_and_symbols(arg, out);
             }
         }
-        aicore::ir::ExprKind::Closure { body, .. }
-        | aicore::ir::ExprKind::UnsafeBlock { block: body }
-        | aicore::ir::ExprKind::Block { block: body } => {
+        liyana::ir::ExprKind::Closure { body, .. }
+        | liyana::ir::ExprKind::UnsafeBlock { block: body }
+        | liyana::ir::ExprKind::Block { block: body } => {
             collect_ir_call_paths_and_symbols_in_block(body, out);
         }
-        aicore::ir::ExprKind::If {
+        liyana::ir::ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -257,34 +257,34 @@ fn collect_ir_call_paths_and_symbols(
             collect_ir_call_paths_and_symbols_in_block(then_block, out);
             collect_ir_call_paths_and_symbols_in_block(else_block, out);
         }
-        aicore::ir::ExprKind::While { cond, body, .. } => {
+        liyana::ir::ExprKind::While { cond, body, .. } => {
             collect_ir_call_paths_and_symbols(cond, out);
             collect_ir_call_paths_and_symbols_in_block(body, out);
         }
-        aicore::ir::ExprKind::Loop { body, .. } => {
+        liyana::ir::ExprKind::Loop { body, .. } => {
             collect_ir_call_paths_and_symbols_in_block(body, out)
         }
-        aicore::ir::ExprKind::Break {
+        liyana::ir::ExprKind::Break {
             expr: Some(inner), ..
         }
-        | aicore::ir::ExprKind::Return { expr: Some(inner) }
-        | aicore::ir::ExprKind::Borrow { expr: inner, .. }
-        | aicore::ir::ExprKind::Await { expr: inner }
-        | aicore::ir::ExprKind::Try { expr: inner }
-        | aicore::ir::ExprKind::Unary { expr: inner, .. } => {
+        | liyana::ir::ExprKind::Return { expr: Some(inner) }
+        | liyana::ir::ExprKind::Borrow { expr: inner, .. }
+        | liyana::ir::ExprKind::Await { expr: inner }
+        | liyana::ir::ExprKind::Try { expr: inner }
+        | liyana::ir::ExprKind::Unary { expr: inner, .. } => {
             collect_ir_call_paths_and_symbols(inner, out)
         }
-        aicore::ir::ExprKind::Break { expr: None, .. }
-        | aicore::ir::ExprKind::Return { expr: None }
-        | aicore::ir::ExprKind::Continue { .. }
-        | aicore::ir::ExprKind::Int(..)
-        | aicore::ir::ExprKind::Float(..)
-        | aicore::ir::ExprKind::Bool(_)
-        | aicore::ir::ExprKind::Char(_)
-        | aicore::ir::ExprKind::String(_)
-        | aicore::ir::ExprKind::Unit
-        | aicore::ir::ExprKind::Var(_) => {}
-        aicore::ir::ExprKind::Match { expr, arms } => {
+        liyana::ir::ExprKind::Break { expr: None, .. }
+        | liyana::ir::ExprKind::Return { expr: None }
+        | liyana::ir::ExprKind::Continue { .. }
+        | liyana::ir::ExprKind::Int(..)
+        | liyana::ir::ExprKind::Float(..)
+        | liyana::ir::ExprKind::Bool(_)
+        | liyana::ir::ExprKind::Char(_)
+        | liyana::ir::ExprKind::String(_)
+        | liyana::ir::ExprKind::Unit
+        | liyana::ir::ExprKind::Var(_) => {}
+        liyana::ir::ExprKind::Match { expr, arms } => {
             collect_ir_call_paths_and_symbols(expr, out);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
@@ -293,32 +293,32 @@ fn collect_ir_call_paths_and_symbols(
                 collect_ir_call_paths_and_symbols(&arm.body, out);
             }
         }
-        aicore::ir::ExprKind::Binary { lhs, rhs, .. } => {
+        liyana::ir::ExprKind::Binary { lhs, rhs, .. } => {
             collect_ir_call_paths_and_symbols(lhs, out);
             collect_ir_call_paths_and_symbols(rhs, out);
         }
-        aicore::ir::ExprKind::StructInit { fields, .. } => {
+        liyana::ir::ExprKind::StructInit { fields, .. } => {
             for (_, value, _) in fields {
                 collect_ir_call_paths_and_symbols(value, out);
             }
         }
-        aicore::ir::ExprKind::FieldAccess { base, .. } => {
+        liyana::ir::ExprKind::FieldAccess { base, .. } => {
             collect_ir_call_paths_and_symbols(base, out)
         }
     }
 }
 
-fn collect_ir_call_paths_in_block(block: &aicore::ir::Block, out: &mut Vec<String>) {
+fn collect_ir_call_paths_in_block(block: &liyana::ir::Block, out: &mut Vec<String>) {
     for stmt in &block.stmts {
         match stmt {
-            aicore::ir::Stmt::Let { expr, .. }
-            | aicore::ir::Stmt::Assign { expr, .. }
-            | aicore::ir::Stmt::Expr { expr, .. }
-            | aicore::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths(expr, out),
-            aicore::ir::Stmt::Return {
+            liyana::ir::Stmt::Let { expr, .. }
+            | liyana::ir::Stmt::Assign { expr, .. }
+            | liyana::ir::Stmt::Expr { expr, .. }
+            | liyana::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths(expr, out),
+            liyana::ir::Stmt::Return {
                 expr: Some(expr), ..
             } => collect_ir_call_paths(expr, out),
-            aicore::ir::Stmt::Return { expr: None, .. } => {}
+            liyana::ir::Stmt::Return { expr: None, .. } => {}
         }
     }
     if let Some(tail) = &block.tail {
@@ -327,19 +327,19 @@ fn collect_ir_call_paths_in_block(block: &aicore::ir::Block, out: &mut Vec<Strin
 }
 
 fn collect_ir_call_paths_and_symbols_in_block(
-    block: &aicore::ir::Block,
-    out: &mut Vec<(String, Option<aicore::ir::SymbolId>)>,
+    block: &liyana::ir::Block,
+    out: &mut Vec<(String, Option<liyana::ir::SymbolId>)>,
 ) {
     for stmt in &block.stmts {
         match stmt {
-            aicore::ir::Stmt::Let { expr, .. }
-            | aicore::ir::Stmt::Assign { expr, .. }
-            | aicore::ir::Stmt::Expr { expr, .. }
-            | aicore::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths_and_symbols(expr, out),
-            aicore::ir::Stmt::Return {
+            liyana::ir::Stmt::Let { expr, .. }
+            | liyana::ir::Stmt::Assign { expr, .. }
+            | liyana::ir::Stmt::Expr { expr, .. }
+            | liyana::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths_and_symbols(expr, out),
+            liyana::ir::Stmt::Return {
                 expr: Some(expr), ..
             } => collect_ir_call_paths_and_symbols(expr, out),
-            aicore::ir::Stmt::Return { expr: None, .. } => {}
+            liyana::ir::Stmt::Return { expr: None, .. } => {}
         }
     }
     if let Some(tail) = &block.tail {
@@ -356,7 +356,7 @@ fn assert_intrinsic_declaration(source: &str, file: &str, function_name: &str, a
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(function) if function.name == function_name => {
+            liyana::ast::Item::Function(function) if function.name == function_name => {
                 Some(function)
             }
             _ => None,
@@ -381,7 +381,7 @@ fn assert_intrinsic_declaration(source: &str, file: &str, function_name: &str, a
 #[test]
 fn unit_parse_module_and_imports() {
     let src = "module a.b; import std.io; fn main() -> Int { 0 }";
-    let (program, diags) = parse(src, "unit.aic");
+    let (program, diags) = parse(src, "unit.liy");
     assert!(diags.is_empty());
     let program = program.expect("program");
     assert!(program.module.is_some());
@@ -391,11 +391,11 @@ fn unit_parse_module_and_imports() {
 #[test]
 fn unit_parse_function_generics() {
     let src = "fn id[T](x: T) -> T { x }";
-    let (program, diags) = parse(src, "unit.aic");
+    let (program, diags) = parse(src, "unit.liy");
     assert!(diags.is_empty());
     let program = program.expect("program");
     match &program.items[0] {
-        aicore::ast::Item::Function(f) => assert_eq!(f.generics.len(), 1),
+        liyana::ast::Item::Function(f) => assert_eq!(f.generics.len(), 1),
         _ => panic!("expected fn"),
     }
 }
@@ -410,9 +410,9 @@ intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool effects { fs };
 fn main() -> Int { 0 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 
     let ir_json = serde_json::to_value(&ir).expect("serialize ir");
@@ -433,14 +433,14 @@ fn main() -> Int { 0 }
 #[test]
 fn unit_intrinsic_declaration_with_body_reports_e1093() {
     let src = r#"intrinsic fn aic_bad_intrinsic() -> Int { 1 }"#;
-    let (_program, diags) = parse(src, "unit.aic");
+    let (_program, diags) = parse(src, "unit.liy");
     assert!(diags.iter().any(|d| d.code == "E1093"), "diags={diags:#?}");
 }
 #[test]
 fn unit_intrinsic_declaration_refuses_requires_and_decreases() {
     for (clause, code) in [("requires n > 0", "E1093"), ("decreases n", "E4011")] {
         let src = format!("intrinsic fn aic_bad_intrinsic(n: Int) -> Int {clause};");
-        let (_program, diags) = parse(&src, "unit.aic");
+        let (_program, diags) = parse(&src, "unit.liy");
         let codes = diags.iter().map(|d| d.code.as_str()).collect::<Vec<_>>();
         assert_eq!(codes, [code], "{clause}");
     }
@@ -459,7 +459,7 @@ fn unit_only_std_writes_an_ensures_clause_of_an_intrinsic_declaration() {
 fn unit_formatter_prints_the_clauses_of_an_intrinsic_declaration() {
     let src =
         "intrinsic fn aic_a_intrinsic(n: Int) -> Int ensures result >= 0 ensures result <= n;\n";
-    let (program, diags) = parse(src, "unit.aic");
+    let (program, diags) = parse(src, "unit.liy");
     assert!(diags.is_empty(), "diags={diags:#?}");
     let formatted = format_program(&build(&program.expect("program")));
     assert_eq!(formatted, src);
@@ -468,7 +468,7 @@ fn unit_formatter_prints_the_clauses_of_an_intrinsic_declaration() {
 #[test]
 fn unit_parse_struct_literal_expression() {
     let src = "struct S { x: Int } fn f() -> Int { let s = S { x: 1 }; s.x }";
-    let (program, diags) = parse(src, "unit.aic");
+    let (program, diags) = parse(src, "unit.liy");
     assert!(diags.is_empty(), "diags={diags:#?}");
     assert!(program.is_some());
 }
@@ -495,9 +495,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -530,9 +530,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -582,9 +582,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -592,7 +592,7 @@ fn main() -> Int {
 fn unit_resolver_duplicate_field() {
     let src = "struct S { x: Int, x: Int }";
     let ir = lower(src);
-    let (_res, diags) = resolve(&ir, "unit.aic");
+    let (_res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.iter().any(|d| d.code == "E1101"));
 }
 
@@ -600,15 +600,15 @@ fn unit_resolver_duplicate_field() {
 fn unit_typecheck_unknown_symbol() {
     let src = "fn f() -> Int { missing }";
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1208"));
 }
 
 #[test]
 fn unit_module_qualified_function_call_infers_return_type_for_let_binding() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(
         &source_path,
         r#"
@@ -651,7 +651,7 @@ fn f(text: String, offset: Int) -> Int {
 #[test]
 fn unit_exhaustive_option_match_with_vec_get_is_accepted() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(
         &source_path,
         r#"
@@ -689,9 +689,9 @@ fn last_or_zero(values: Vec[Int]) -> Int {
 fn unit_typecheck_rejects_implicit_int_float_coercion() {
     let src = "fn bad() -> Float { 1 + 2.0 }";
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E1230"),
         "diags={:#?}",
@@ -718,9 +718,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -735,9 +735,9 @@ fn sample(a: Float32, b: Float64) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics
             .iter()
@@ -769,9 +769,9 @@ fn main() -> Bool {
 }
 "#;
     let ir = lower(ok);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.is_error()),
         "diags={:#?}",
@@ -784,9 +784,9 @@ fn main() -> Bool {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E1232"
             && d.message
@@ -811,9 +811,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     let e1204_count = out.diagnostics.iter().filter(|d| d.code == "E1204").count();
     assert!(e1204_count >= 2, "diags={:#?}", out.diagnostics);
     assert!(
@@ -850,9 +850,9 @@ fn demo() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E1258"),
         "diags={:#?}",
@@ -875,9 +875,9 @@ fn demo() -> Bool {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1258"));
 }
 
@@ -904,15 +904,15 @@ fn main() -> Int {
     eval(Meter { value: 41 })
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -939,15 +939,15 @@ async fn main() -> Int {
     await eval(Worker { base: 41 })
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -974,15 +974,15 @@ async fn main() -> Int {
     await score(Worker { base: 41 })
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1007,9 +1007,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| {
             d.code == "E1370"
@@ -1042,9 +1042,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| {
             d.code == "E1370"
@@ -1068,14 +1068,14 @@ struct Meter { value: Int }
 impl Score[Meter] {
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     let mut all_diags = resolve_diags;
     all_diags.extend(out.diagnostics);
     assert!(
@@ -1103,14 +1103,14 @@ impl Score[Meter] {
     }
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     let mut all_diags = resolve_diags;
     all_diags.extend(out.diagnostics);
     assert!(
@@ -1145,15 +1145,15 @@ fn main() -> Int {
     probe.id
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1169,14 +1169,14 @@ struct Probe { id: Int }
 impl Drop[Probe] {
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     let mut all_diags = resolve_diags;
     all_diags.extend(out.diagnostics);
     assert!(
@@ -1203,14 +1203,14 @@ impl Drop[Probe] {
     }
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(
         parse_diags.is_empty(),
         "parse diagnostics: {parse_diags:#?}"
     );
     let ir = build(&program.expect("program"));
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     let mut all_diags = resolve_diags;
     all_diags.extend(out.diagnostics);
     assert!(
@@ -1238,9 +1238,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1260,9 +1260,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1258"));
 }
 
@@ -1278,8 +1278,8 @@ async fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -1296,8 +1296,8 @@ async fn ping() -> Int { 1 }
 fn bad() -> Int { await ping() }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1256"));
 }
 
@@ -1309,8 +1309,8 @@ async fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1257"));
 }
 
@@ -1345,8 +1345,8 @@ async fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -1403,8 +1403,8 @@ async fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -1478,8 +1478,8 @@ async fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -1502,9 +1502,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1521,9 +1521,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E1280"),
         "diags={:#?}",
@@ -1543,9 +1543,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1563,9 +1563,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1582,9 +1582,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E1280"),
         "diags={:#?}",
@@ -1605,9 +1605,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -1619,8 +1619,8 @@ fn bad() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1275"));
 }
 
@@ -1632,8 +1632,8 @@ fn bad() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1276"));
 }
 
@@ -1648,8 +1648,8 @@ fn bad() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1273"));
 }
 
@@ -1668,8 +1668,8 @@ fn bad() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1274"));
 }
 
@@ -1695,16 +1695,16 @@ fn sum(n: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
 #[test]
 fn unit_for_range_function_loop_infers_int_binding() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -1731,7 +1731,7 @@ fn sum(n: Int) -> Int {
 #[test]
 fn unit_template_literal_shows_scalars_and_rejects_other_values() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -1774,7 +1774,7 @@ fn sample(pair: (Int, Int)) -> String {
 #[test]
 fn unit_for_vec_loop_binding_type_is_checked() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -1807,9 +1807,9 @@ fn wrap(x: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     let Some(diag) = out.diagnostics.iter().find(|d| d.code == "E2122") else {
         panic!("expected E2122, got {:#?}", out.diagnostics);
     };
@@ -1829,9 +1829,9 @@ fn wrap(x: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E2122"),
         "diags={:#?}",
@@ -1848,9 +1848,9 @@ fn wrap(x: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     let Some(diag) = out.diagnostics.iter().find(|d| d.code == "E2120") else {
         panic!("expected E2120, got {:#?}", out.diagnostics);
     };
@@ -1862,7 +1862,7 @@ fn wrap(x: Int) -> Int {
 
 fn extern_effect_frontend_codes(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(&source_path, source).expect("write source");
     let out = run_frontend(&source_path).expect("frontend");
     out.diagnostics
@@ -2007,7 +2007,7 @@ fn main() -> Int {
     0
 }
 "#;
-    let (program, diags) = parse(src, "fmt.aic");
+    let (program, diags) = parse(src, "fmt.liy");
     assert!(diags.is_empty(), "diags={diags:#?}");
     let ir = build(&program.expect("program"));
     let formatted = format_program(&ir);
@@ -2019,7 +2019,7 @@ fn main() -> Int {
         formatted.contains("extern \"C\" fn abs(x: Int32) -> Int32 effects { };"),
         "formatted={formatted}"
     );
-    let (reparsed, rediags) = parse(&formatted, "fmt.aic");
+    let (reparsed, rediags) = parse(&formatted, "fmt.liy");
     assert!(rediags.is_empty(), "rediags={rediags:#?}");
     assert!(reparsed.is_some());
 }
@@ -2034,9 +2034,9 @@ fn wrap(s: String) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -2050,9 +2050,9 @@ fn wrap() -> String {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -2065,9 +2065,9 @@ extern "C" fn c_value(x: dyn Handler) -> Int effects { };
 fn main() -> Int { 0 }
 "#,
     );
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2123"));
 }
 
@@ -2080,9 +2080,9 @@ fn wrap(s: Bytes) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2123"));
 }
 
@@ -2093,10 +2093,10 @@ extern "C" fn c_strlen_view(s: String) -> Int effects { };
 
 fn main() -> Int { unsafe { c_strlen_view("text") } }
 "#;
-    let (program, diags) = parse(src, "extern_string_view.aic");
+    let (program, diags) = parse(src, "extern_string_view.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
-    let output = emit_llvm(&ir, "extern_string_view.aic").expect("llvm");
+    let output = emit_llvm(&ir, "extern_string_view.liy").expect("llvm");
     assert!(output
         .llvm_ir
         .contains("declare i64 @c_strlen_view(i8*, i64, i64)"));
@@ -2117,9 +2117,9 @@ fn wrap(x: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2122"));
 }
 
@@ -2135,9 +2135,9 @@ fn wrap(x: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E2122"),
         "diags={:#?}",
@@ -2158,8 +2158,8 @@ fn bump(x: Int) -> Result[Int, Int] {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -2178,8 +2178,8 @@ fn bad() -> Result[Int, Int] {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1260"));
 }
 
@@ -2195,8 +2195,8 @@ fn bad(x: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1261"));
 }
 
@@ -2213,8 +2213,8 @@ fn bad(x: Int) -> Result[Int, Int] {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1262"));
 }
 
@@ -2228,8 +2228,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -2249,8 +2249,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1266"));
 }
 
@@ -2266,8 +2266,8 @@ fn unit_paths_of_an_expression_become_a_dyn_value() {
              fn main() -> Int {{ 0 }}\n"
         );
         let ir = lower(&src);
-        let (res, _) = resolve(&ir, "unit.aic");
-        let out = check(&ir, &res, "unit.aic");
+        let (res, _) = resolve(&ir, "unit.liy");
+        let out = check(&ir, &res, "unit.liy");
         let errors = out.diagnostics.iter().filter(|d| d.is_error());
         errors
             .map(|d| (d.code.clone(), d.help.join(" ")))
@@ -2330,8 +2330,8 @@ fn unit_contracts_that_change_a_value_report_e2002() {
              fn main() -> Int {{ 0 }}\n"
         );
         let ir = lower(&src);
-        let (res, _) = resolve(&ir, "unit.aic");
-        let out = check(&ir, &res, "unit.aic");
+        let (res, _) = resolve(&ir, "unit.liy");
+        let out = check(&ir, &res, "unit.liy");
         let errors = out.diagnostics.iter().filter(|d| d.is_error());
         errors.map(|d| d.code.clone()).collect::<Vec<_>>()
     };
@@ -2375,8 +2375,8 @@ fn unit_names_without_let_mut_report_e1266() {
              fn main() -> Int {{\n    let p = Some(P {{ x: 1 }});\n    {body}\n    0\n}}\n"
         );
         let ir = lower(&src);
-        let (res, _) = resolve(&ir, "unit.aic");
-        let out = check(&ir, &res, "unit.aic");
+        let (res, _) = resolve(&ir, "unit.liy");
+        let out = check(&ir, &res, "unit.liy");
         let found = out.diagnostics.iter().filter(|d| d.is_error());
         found
             .map(|d| (d.code.clone(), d.message.clone(), d.help.join(" ")))
@@ -2434,8 +2434,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1269"));
 }
 
@@ -2450,8 +2450,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1263"));
 }
 
@@ -2466,8 +2466,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1264"));
 }
 
@@ -2482,8 +2482,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1265"));
 }
 
@@ -2497,8 +2497,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1267"));
 }
 
@@ -2511,8 +2511,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1268"));
 }
 
@@ -2532,8 +2532,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E1265"),
         "diags={:#?}",
@@ -2556,8 +2556,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1277"));
 }
 
@@ -2581,8 +2581,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1277"));
 }
 
@@ -2609,8 +2609,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1277"));
 }
 
@@ -2630,8 +2630,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1278"));
 }
 
@@ -2654,8 +2654,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E1277"),
         "diags={:#?}",
@@ -2682,8 +2682,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E1278"),
         "diags={:#?}",
@@ -2711,8 +2711,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| matches!(
             d.code.as_str(),
@@ -2746,8 +2746,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| d.code == "E1277"),
         "diags={:#?}",
@@ -2768,8 +2768,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1263"));
 }
 
@@ -2786,8 +2786,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1265"));
 }
 
@@ -2808,8 +2808,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics.iter().any(|d| matches!(
             d.code.as_str(),
@@ -2845,8 +2845,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !out.diagnostics
             .iter()
@@ -2870,8 +2870,8 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1263"));
 }
 
@@ -2885,8 +2885,8 @@ fn f(x: Option[Int]) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1247"));
 }
 
@@ -2894,15 +2894,15 @@ fn f(x: Option[Int]) -> Int {
 fn unit_contract_must_be_bool() {
     let src = "fn f() -> Int ensures 1 { 1 }";
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1201"));
 }
 
 /// The codes that the frontend reports for a program of one file.
 fn frontend_codes(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_frontend(&path).expect("frontend");
     front.diagnostics.into_iter().map(|it| it.code).collect()
@@ -2923,7 +2923,7 @@ fn unit_effect_decl_duplicate() {
 #[test]
 fn unit_frontend_canonicalizes_effect_signature_order() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(
         &source_path,
         r#"
@@ -2945,7 +2945,7 @@ fn main() -> Int effects { time, io, fs } capabilities { time, io, fs } {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("main function");
@@ -2958,7 +2958,7 @@ fn main() -> Int effects { time, io, fs } capabilities { time, io, fs } {
 #[test]
 fn unit_frontend_reports_transitive_effect_path() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(
         &source_path,
         r#"
@@ -2992,7 +2992,7 @@ fn top() -> () {
 fn unit_contract_static_false() {
     let src = "fn f() -> Int requires false { 1 }";
     let ir = lower(src);
-    let diags = verify_static(&ir, "unit.aic");
+    let diags = verify_static(&ir, "unit.liy");
     assert!(diags.iter().any(|d| d.code == "E4001"));
 }
 
@@ -3020,13 +3020,13 @@ fn none(x: Int) -> Int {
 }
 "#;
 
-fn ast_function<'a>(program: &'a aicore::ast::Program, name: &str) -> &'a aicore::ast::Function {
+fn ast_function<'a>(program: &'a liyana::ast::Program, name: &str) -> &'a liyana::ast::Function {
     program
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(func) if func.name == name => Some(func),
-            aicore::ast::Item::Impl(impl_def) => {
+            liyana::ast::Item::Function(func) if func.name == name => Some(func),
+            liyana::ast::Item::Impl(impl_def) => {
                 impl_def.methods.iter().find(|method| method.name == name)
             }
             _ => None,
@@ -3034,7 +3034,7 @@ fn ast_function<'a>(program: &'a aicore::ast::Program, name: &str) -> &'a aicore
         .unwrap_or_else(|| panic!("missing function {name}"))
 }
 
-fn clause_texts<'a>(source: &'a str, clauses: &[&aicore::ast::Expr]) -> Vec<&'a str> {
+fn clause_texts<'a>(source: &'a str, clauses: &[&liyana::ast::Expr]) -> Vec<&'a str> {
     clauses
         .iter()
         .map(|clause| &source[clause.span.start..clause.span.end])
@@ -3043,7 +3043,7 @@ fn clause_texts<'a>(source: &'a str, clauses: &[&aicore::ast::Expr]) -> Vec<&'a 
 
 #[test]
 fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
-    let (program, diags) = parse(REPEATED_CONTRACTS_SRC, "unit.aic");
+    let (program, diags) = parse(REPEATED_CONTRACTS_SRC, "unit.liy");
     assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
     let program = program.expect("program");
 
@@ -3061,8 +3061,8 @@ fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
     // The folded contract is one `&&` chain, so every consumer that reads
     // `requires` as a whole sees all three clauses.
     match &f.requires.as_ref().expect("requires").kind {
-        aicore::ast::ExprKind::Binary {
-            op: aicore::ast::BinOp::And,
+        liyana::ast::ExprKind::Binary {
+            op: liyana::ast::BinOp::And,
             lhs,
             rhs,
         } => {
@@ -3072,8 +3072,8 @@ fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
             );
             assert!(matches!(
                 lhs.kind,
-                aicore::ast::ExprKind::Binary {
-                    op: aicore::ast::BinOp::And,
+                liyana::ast::ExprKind::Binary {
+                    op: liyana::ast::BinOp::And,
                     ..
                 }
             ));
@@ -3109,7 +3109,7 @@ fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
     assert_eq!(
         clause_texts(
             REPEATED_CONTRACTS_SRC,
-            &aicore::ast::contract_clauses(whole, 7)
+            &liyana::ast::contract_clauses(whole, 7)
         ),
         vec!["x > 0", "x < 5"]
     );
@@ -3120,8 +3120,8 @@ fn unit_typecheck_checks_every_repeated_contract_clause_is_bool() {
     let src =
         "fn f(x: Int) -> Int requires x + 1 requires x > 0 ensures 5 ensures result > 0 { x }";
     let ir = lower(src);
-    let (res, _) = resolve(&ir, "unit.aic");
-    let out = check(&ir, &res, "unit.aic");
+    let (res, _) = resolve(&ir, "unit.liy");
+    let out = check(&ir, &res, "unit.liy");
     let errors = out
         .diagnostics
         .iter()
@@ -3136,7 +3136,7 @@ fn unit_contract_static_checks_every_repeated_clause() {
     let src =
         "fn f(x: Int) -> Int requires false requires x > 0 ensures false ensures result > 0 { x }";
     let ir = lower(src);
-    let diags = verify_static(&ir, "unit.aic");
+    let diags = verify_static(&ir, "unit.liy");
     let found = diags
         .iter()
         .map(|d| (d.code.as_str(), &src[d.spans[0].start..d.spans[0].end]))
@@ -3189,7 +3189,7 @@ fn unit_formatter_keeps_repeated_contract_clauses() {
 #[test]
 fn unit_symbols_quote_repeated_contract_clauses_as_one_expression() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, REPEATED_CONTRACTS_SRC).expect("write source");
     let symbols = support::library::symbol_query::list_symbols(&path).expect("symbols");
     let contracts_of = |name: &str| {
@@ -3257,11 +3257,11 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("main function");
-    let aicore::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
+    let liyana::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
         panic!("expected let statement");
     };
     let expr_meta = expr
@@ -3270,7 +3270,7 @@ fn main() -> Int {
     assert_eq!(expr_meta.suffix_text, "u8");
 
     let match_expr = main_fn.body.tail.as_ref().expect("tail match");
-    let aicore::ir::ExprKind::Match { arms, .. } = &match_expr.kind else {
+    let liyana::ir::ExprKind::Match { arms, .. } = &match_expr.kind else {
         panic!("expected match expression");
     };
     let pattern_meta = arms[0]
@@ -3302,11 +3302,11 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("main function");
-    let aicore::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
+    let liyana::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
         panic!("expected let statement");
     };
     let expr_meta = expr
@@ -3317,7 +3317,7 @@ fn main() -> Int {
         expr_meta.raw_literal_text,
         "340282366920938463463374607431768211455"
     );
-    assert_eq!(expr_meta.kind.width, aicore::ir::IntLiteralWidth::W128);
+    assert_eq!(expr_meta.kind.width, liyana::ir::IntLiteralWidth::W128);
 
     let formatted = format_program(&ir);
     assert!(
@@ -3344,9 +3344,9 @@ fn sample(signed: ISize, narrow: UInt32) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 }
 
@@ -3361,9 +3361,9 @@ fn sample(a: USize, b: Int) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E1204"),
         "diags={:#?}",
@@ -3394,15 +3394,15 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.is_empty(),
         "typecheck diags={:#?}",
         out.diagnostics
     );
-    let llvm = emit_llvm(&ir, "unit.aic").expect("emit llvm");
+    let llvm = emit_llvm(&ir, "unit.liy").expect("emit llvm");
     assert!(llvm
         .llvm_ir
         .contains("define internal i64 @aic_keep_isize(i64"));
@@ -3424,7 +3424,7 @@ fn unit_ir_interns_single_int_type() {
 
 #[test]
 fn unit_syntax_showcase_parses_cleanly() {
-    let path = Path::new("examples/e1/syntax_showcase.aic");
+    let path = Path::new("examples/e1/syntax_showcase.liy");
     let source = fs::read_to_string(path).expect("read syntax showcase");
     let (program, diags) = parse(&source, &path.to_string_lossy());
     assert!(diags.is_empty(), "diags={diags:#?}");
@@ -3434,8 +3434,8 @@ fn unit_syntax_showcase_parses_cleanly() {
 #[test]
 fn unit_numeric_examples_parse_cleanly() {
     for path in [
-        Path::new("examples/types/bigint_factorial.aic"),
-        Path::new("examples/types/decimal_invoice_total.aic"),
+        Path::new("examples/types/bigint_factorial.liy"),
+        Path::new("examples/types/decimal_invoice_total.liy"),
     ] {
         let source = fs::read_to_string(path).expect("read numeric example");
         let (program, diags) = parse(&source, &path.to_string_lossy());
@@ -3448,7 +3448,7 @@ fn unit_numeric_examples_parse_cleanly() {
 fn unit_undocumented_function_form_fails_with_stable_code() {
     // Return type arrow is mandatory in frozen grammar v1.
     let src = "fn missing_arrow() { 0 }";
-    let (_program, diags) = parse(src, "unit.aic");
+    let (_program, diags) = parse(src, "unit.liy");
     assert!(diags.iter().any(|d| d.code == "E1006"), "diags={diags:#?}");
 }
 
@@ -3482,7 +3482,7 @@ fn beta(b: Int) -> Int { let y = b; y }
 
 #[test]
 fn unit_formatter_idempotent_for_syntax_showcase() {
-    let path = Path::new("examples/e1/syntax_showcase.aic");
+    let path = Path::new("examples/e1/syntax_showcase.liy");
     let source = fs::read_to_string(path).expect("read showcase");
     let ir = lower(&source);
     let once = format_program(&ir);
@@ -3501,7 +3501,7 @@ fn unit_init_project_emits_canonical_source() {
         !project.join("std").exists(),
         "init should no longer copy std into each project"
     );
-    let main = project.join("src/main.aic");
+    let main = project.join("src/main.liy");
     let source = fs::read_to_string(&main).expect("read main");
     let ir = lower(&source);
     let formatted = format_program(&ir);
@@ -3510,202 +3510,202 @@ fn unit_init_project_emits_canonical_source() {
 
 #[test]
 fn unit_std_io_public_apis_delegate_to_runtime_intrinsics() {
-    let io_source = fs::read_to_string("std/io.aic").expect("read std/io.aic");
+    let io_source = fs::read_to_string("std/io.liy").expect("read std/io.liy");
 
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "print_int",
         "aic_io_print_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "print_str",
         "aic_io_print_str_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "print_float",
         "aic_io_print_float_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "read_line",
         "aic_io_read_line_intrinsic",
         0,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "read_int",
         "aic_io_read_int_intrinsic",
         0,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "read_char",
         "aic_io_read_char_intrinsic",
         0,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "prompt",
         "aic_io_prompt_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "eprint_str",
         "aic_io_eprint_str_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "eprint_int",
         "aic_io_eprint_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "println_str",
         "aic_io_println_str_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "println_int",
         "aic_io_println_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "print_bool",
         "aic_io_print_bool_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "println_bool",
         "aic_io_println_bool_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "flush_stdout",
         "aic_io_flush_stdout_intrinsic",
         0,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "flush_stderr",
         "aic_io_flush_stderr_intrinsic",
         0,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "panic",
         "aic_io_panic_intrinsic",
         1,
     );
     assert_delegate_call(
         &io_source,
-        "std/io.aic",
+        "std/io.liy",
         "install_mock_reader",
         "aic_io_mock_reader_install_intrinsic",
         1,
     );
     assert!(
         io_source.contains("aic_io_mock_writer_take_stdout_intrinsic"),
-        "std/io.aic must expose stdout mock capture intrinsic"
+        "std/io.liy must expose stdout mock capture intrinsic"
     );
     assert!(
         io_source.contains("aic_io_mock_writer_take_stderr_intrinsic"),
-        "std/io.aic must expose stderr mock capture intrinsic"
+        "std/io.liy must expose stderr mock capture intrinsic"
     );
 }
 
 #[test]
 fn unit_std_fs_public_apis_delegate_to_runtime_intrinsics() {
-    let fs_source = fs::read_to_string("std/fs.aic").expect("read std/fs.aic");
+    let fs_source = fs::read_to_string("std/fs.liy").expect("read std/fs.liy");
 
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "exists",
         "aic_fs_exists_intrinsic",
         1,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "read_text",
         "aic_fs_read_text_intrinsic",
         1,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "write_text",
         "aic_fs_write_text_intrinsic",
         2,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "append_text",
         "aic_fs_append_text_intrinsic",
         2,
     );
-    assert_delegate_call(&fs_source, "std/fs.aic", "copy", "aic_fs_copy_intrinsic", 2);
-    assert_delegate_call(&fs_source, "std/fs.aic", "move", "aic_fs_move_intrinsic", 2);
+    assert_delegate_call(&fs_source, "std/fs.liy", "copy", "aic_fs_copy_intrinsic", 2);
+    assert_delegate_call(&fs_source, "std/fs.liy", "move", "aic_fs_move_intrinsic", 2);
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "delete",
         "aic_fs_delete_intrinsic",
         1,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "metadata",
         "aic_fs_metadata_intrinsic",
         1,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "walk_dir",
         "aic_fs_walk_dir_intrinsic",
         1,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "temp_file",
         "aic_fs_temp_file_intrinsic",
         1,
     );
     assert_delegate_call(
         &fs_source,
-        "std/fs.aic",
+        "std/fs.liy",
         "temp_dir",
         "aic_fs_temp_dir_intrinsic",
         1,
@@ -3714,7 +3714,7 @@ fn unit_std_fs_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_fs_task_async_helpers_are_declared() {
-    let fs_source = fs::read_to_string("std/fs.aic").expect("read std/fs.aic");
+    let fs_source = fs::read_to_string("std/fs.liy").expect("read std/fs.liy");
 
     assert!(fs_source.contains("Timeout,"));
     assert!(fs_source.contains("Cancelled,"));
@@ -3762,7 +3762,7 @@ fn unit_std_fs_task_async_helpers_are_declared() {
     ] {
         assert!(
             fs_source.contains(surface),
-            "std/fs.aic must expose task-backed async helper surface: {surface}"
+            "std/fs.liy must expose task-backed async helper surface: {surface}"
         );
     }
 
@@ -3789,134 +3789,134 @@ fn unit_std_fs_task_async_helpers_are_declared() {
     ] {
         assert!(
             fs_source.contains(lowering),
-            "std/fs.aic task-backed async helper must keep service submissions separate from explicit tasks: {lowering}"
+            "std/fs.liy task-backed async helper must keep service submissions separate from explicit tasks: {lowering}"
         );
     }
 }
 
 #[test]
 fn unit_std_env_public_apis_delegate_to_runtime_intrinsics() {
-    let env_source = fs::read_to_string("std/env.aic").expect("read std/env.aic");
+    let env_source = fs::read_to_string("std/env.liy").expect("read std/env.liy");
 
     assert_delegate_call(
         &env_source,
-        "std/env.aic",
+        "std/env.liy",
         "get",
         "aic_env_get_intrinsic",
         1,
     );
     assert_delegate_call(
         &env_source,
-        "std/env.aic",
+        "std/env.liy",
         "set",
         "aic_env_set_intrinsic",
         2,
     );
     assert_delegate_call(
         &env_source,
-        "std/env.aic",
+        "std/env.liy",
         "remove",
         "aic_env_remove_intrinsic",
         1,
     );
     assert_delegate_call(
         &env_source,
-        "std/env.aic",
+        "std/env.liy",
         "cwd",
         "aic_env_cwd_intrinsic",
         0,
     );
     assert_delegate_call(
         &env_source,
-        "std/env.aic",
+        "std/env.liy",
         "set_cwd",
         "aic_env_set_cwd_intrinsic",
         1,
     );
     assert!(
         env_source.contains("fn exit(code: Int32) -> () effects { env }"),
-        "std/env.aic exit must expose bounded Int32 status codes"
+        "std/env.liy exit must expose bounded Int32 status codes"
     );
     assert!(
         env_source.contains("fn env_i32_to_int(value: Int32) -> Int"),
-        "std/env.aic must expose Int32->Int exit bridge helper"
+        "std/env.liy must expose Int32->Int exit bridge helper"
     );
     assert!(
         env_source.contains("    value as Int\n"),
-        "std/env.aic must widen Int32 exit codes to Int with a lossless cast"
+        "std/env.liy must widen Int32 exit codes to Int with a lossless cast"
     );
 }
 
 #[test]
 fn unit_std_map_public_apis_delegate_to_runtime_intrinsics() {
-    let map_source = fs::read_to_string("std/map.aic").expect("read std/map.aic");
+    let map_source = fs::read_to_string("std/map.liy").expect("read std/map.liy");
 
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "new_map",
         "aic_map_new_intrinsic",
         0,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "insert",
         "aic_map_insert_intrinsic",
         3,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "get",
         "aic_map_get_intrinsic",
         2,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "contains_key",
         "aic_map_contains_key_intrinsic",
         2,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "remove",
         "aic_map_remove_intrinsic",
         2,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "clear",
         "aic_map_clear_intrinsic",
         1,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "size",
         "aic_map_size_intrinsic",
         1,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "keys",
         "aic_map_keys_intrinsic",
         1,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "values",
         "aic_map_values_intrinsic",
         1,
     );
     assert_delegate_call(
         &map_source,
-        "std/map.aic",
+        "std/map.liy",
         "entries",
         "aic_map_entries_intrinsic",
         1,
@@ -3925,151 +3925,151 @@ fn unit_std_map_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_vec_public_apis_delegate_to_runtime_intrinsics() {
-    let vec_source = fs::read_to_string("std/vec.aic").expect("read std/vec.aic");
+    let vec_source = fs::read_to_string("std/vec.liy").expect("read std/vec.liy");
 
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "new_vec",
         "aic_vec_new_intrinsic",
         0,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "new_vec_with_capacity",
         "aic_vec_new_with_capacity_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "vec_of",
         "aic_vec_of_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "get",
         "aic_vec_get_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "first",
         "aic_vec_first_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "last",
         "aic_vec_last_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "push",
         "aic_vec_push_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "pop",
         "aic_vec_pop_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "set",
         "aic_vec_set_intrinsic",
         3,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "insert",
         "aic_vec_insert_intrinsic",
         3,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "remove_at",
         "aic_vec_remove_at_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "take_at",
         "aic_vec_take_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "swap_remove",
         "aic_vec_swap_remove_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "contains",
         "aic_vec_contains_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "index_of",
         "aic_vec_index_of_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "reverse",
         "aic_vec_reverse_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "slice",
         "aic_vec_slice_intrinsic",
         3,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "append",
         "aic_vec_append_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "clear",
         "aic_vec_clear_intrinsic",
         1,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "reserve",
         "aic_vec_reserve_intrinsic",
         2,
     );
     assert_delegate_call(
         &vec_source,
-        "std/vec.aic",
+        "std/vec.liy",
         "shrink_to_fit",
         "aic_vec_shrink_to_fit_intrinsic",
         1,
@@ -4078,39 +4078,39 @@ fn unit_std_vec_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_path_public_apis_delegate_to_runtime_intrinsics() {
-    let path_source = fs::read_to_string("std/path.aic").expect("read std/path.aic");
+    let path_source = fs::read_to_string("std/path.liy").expect("read std/path.liy");
 
     assert_delegate_call(
         &path_source,
-        "std/path.aic",
+        "std/path.liy",
         "join",
         "aic_path_join_intrinsic",
         2,
     );
     assert_delegate_call(
         &path_source,
-        "std/path.aic",
+        "std/path.liy",
         "basename",
         "aic_path_basename_intrinsic",
         1,
     );
     assert_delegate_call(
         &path_source,
-        "std/path.aic",
+        "std/path.liy",
         "dirname",
         "aic_path_dirname_intrinsic",
         1,
     );
     assert_delegate_call(
         &path_source,
-        "std/path.aic",
+        "std/path.liy",
         "extension",
         "aic_path_extension_intrinsic",
         1,
     );
     assert_delegate_call(
         &path_source,
-        "std/path.aic",
+        "std/path.liy",
         "is_abs",
         "aic_path_is_abs_intrinsic",
         1,
@@ -4119,49 +4119,49 @@ fn unit_std_path_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_proc_public_apis_delegate_to_runtime_intrinsics() {
-    let proc_source = fs::read_to_string("std/proc.aic").expect("read std/proc.aic");
+    let proc_source = fs::read_to_string("std/proc.liy").expect("read std/proc.liy");
 
     assert!(
         proc_source.contains("struct ProcHandle {"),
-        "std/proc.aic must expose the owner of a process"
+        "std/proc.liy must expose the owner of a process"
     );
     assert!(
         proc_source.contains("type ProcExitStatus = Int32;"),
-        "std/proc.aic must expose bounded process exit status type"
+        "std/proc.liy must expose bounded process exit status type"
     );
     assert!(
         proc_source.contains("struct ProcResult {"),
-        "std/proc.aic must expose bounded public process output model"
+        "std/proc.liy must expose bounded public process output model"
     );
     assert!(
         proc_source.contains("fn spawn(command: String) -> Result[ProcHandle, ProcError]"),
-        "std/proc.aic spawn API must return the owner of the process"
+        "std/proc.liy spawn API must return the owner of the process"
     );
     assert!(
         proc_source.contains("fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError]"),
-        "std/proc.aic wait API must return bounded Int32 exit statuses"
+        "std/proc.liy wait API must return bounded Int32 exit statuses"
     );
     assert!(
         proc_source.contains("fn current_pid() -> Result[UInt32, ProcError] effects { proc }"),
-        "std/proc.aic current_pid API must return a bounded process number"
+        "std/proc.liy current_pid API must return a bounded process number"
     );
     assert!(
         proc_source.contains("fn proc_pid_from_int(value: Int) -> Result[UInt32, ProcError]"),
-        "std/proc.aic must validate Int->UInt32 runtime boundary conversions"
+        "std/proc.liy must validate Int->UInt32 runtime boundary conversions"
     );
     assert!(
         proc_source.contains(
             "fn proc_exit_status_from_int(value: Int) -> Result[ProcExitStatus, ProcError]"
         ),
-        "std/proc.aic must validate Int->Int32 runtime boundary conversions"
+        "std/proc.liy must validate Int->Int32 runtime boundary conversions"
     );
     assert!(
         proc_source.contains("match value.checked_to_u32()"),
-        "std/proc.aic must enforce UInt32 handle bounds"
+        "std/proc.liy must enforce UInt32 handle bounds"
     );
     assert!(
         proc_source.contains("match value.checked_to_i32()"),
-        "std/proc.aic must enforce Int32 exit-status bounds (including the minimum)"
+        "std/proc.liy must enforce Int32 exit-status bounds (including the minimum)"
     );
 
     for (name, arity) in [
@@ -4178,23 +4178,23 @@ fn unit_std_proc_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_proc_run_programs_intrinsic", 2usize),
         ("aic_proc_spawn_program_intrinsic", 3usize),
     ] {
-        assert_intrinsic_declaration(&proc_source, "std/proc.aic", name, arity);
+        assert_intrinsic_declaration(&proc_source, "std/proc.liy", name, arity);
     }
 }
 #[test]
 fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
-    let net_source = fs::read_to_string("std/net.aic").expect("read std/net.aic");
+    let net_source = fs::read_to_string("std/net.liy").expect("read std/net.liy");
 
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_listen",
         "aic_net_tcp_listen_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_local_addr",
         "socket.socket_addr",
         0,
@@ -4208,28 +4208,28 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_accept",
         "aic_net_tcp_accept_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_connect",
         "aic_net_tcp_connect_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_send",
         "aic_net_tcp_send_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_close",
         "socket.close_socket",
         0,
@@ -4243,28 +4243,28 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_set_nodelay",
         "aic_net_tcp_set_nodelay_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_get_nodelay",
         "aic_net_tcp_get_nodelay_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_set_keepalive",
         "aic_net_tcp_set_keepalive_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_get_keepalive",
         "aic_net_tcp_get_keepalive_intrinsic",
         1,
@@ -4273,108 +4273,108 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
         net_source.contains(
             "fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width keepalive idle setter wrapper"
+        "std/net.liy must expose fixed-width keepalive idle setter wrapper"
     );
     assert!(
         net_source.contains("match net_u32_to_int(idle_secs)"),
-        "std/net.aic fixed-width keepalive idle setter must validate UInt32->Int conversion"
+        "std/net.liy fixed-width keepalive idle setter must validate UInt32->Int conversion"
     );
     assert!(
         net_source.contains(
             "fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width keepalive idle getter wrapper"
+        "std/net.liy must expose fixed-width keepalive idle getter wrapper"
     );
     assert!(
         net_source.contains("Ok(idle_secs) => net_int_to_u32(idle_secs),"),
-        "std/net.aic fixed-width keepalive idle getter must validate Int->UInt32 conversion"
+        "std/net.liy fixed-width keepalive idle getter must validate Int->UInt32 conversion"
     );
     assert!(
         net_source.contains(
             "fn tcp_set_keepalive_interval_secs_u32(\n    stream: TcpStream,\n    interval_secs: UInt32,\n) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width keepalive interval setter wrapper"
+        "std/net.liy must expose fixed-width keepalive interval setter wrapper"
     );
     assert!(
         net_source.contains("match net_u32_to_int(interval_secs)"),
-        "std/net.aic fixed-width keepalive interval setter must validate UInt32->Int conversion"
+        "std/net.liy fixed-width keepalive interval setter must validate UInt32->Int conversion"
     );
     assert!(
         net_source.contains(
             "fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width keepalive interval getter wrapper"
+        "std/net.liy must expose fixed-width keepalive interval getter wrapper"
     );
     assert!(
         net_source.contains("Ok(interval_secs) => net_int_to_u32(interval_secs),"),
-        "std/net.aic fixed-width keepalive interval getter must validate Int->UInt32 conversion"
+        "std/net.liy fixed-width keepalive interval getter must validate Int->UInt32 conversion"
     );
     assert!(
         net_source.contains(
             "fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width keepalive probe-count setter wrapper"
+        "std/net.liy must expose fixed-width keepalive probe-count setter wrapper"
     );
     assert!(
         net_source.contains("match net_u32_to_int(probe_count)"),
-        "std/net.aic fixed-width keepalive probe-count setter must validate UInt32->Int conversion"
+        "std/net.liy fixed-width keepalive probe-count setter must validate UInt32->Int conversion"
     );
     assert!(
         net_source.contains(
             "fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width keepalive probe-count getter wrapper"
+        "std/net.liy must expose fixed-width keepalive probe-count getter wrapper"
     );
     assert!(
         net_source.contains("Ok(probe_count) => net_int_to_u32(probe_count),"),
-        "std/net.aic fixed-width keepalive probe-count getter must validate Int->UInt32 conversion"
+        "std/net.liy fixed-width keepalive probe-count getter must validate Int->UInt32 conversion"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_set_keepalive_idle_secs_intrinsic(handle: Int, idle_secs: Int) -> Result[Bool, NetError] effects { net };"
         ),
-        "std/net.aic keepalive idle intrinsic must keep Int runtime boundary signature"
+        "std/net.liy keepalive idle intrinsic must keep Int runtime boundary signature"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_get_keepalive_idle_secs_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };"
         ),
-        "std/net.aic keepalive idle getter intrinsic must keep Int runtime boundary signature"
+        "std/net.liy keepalive idle getter intrinsic must keep Int runtime boundary signature"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_set_keepalive_interval_secs_intrinsic(handle: Int, interval_secs: Int) -> Result[Bool, NetError] effects { net };"
         ),
-        "std/net.aic keepalive interval intrinsic must keep Int runtime boundary signature"
+        "std/net.liy keepalive interval intrinsic must keep Int runtime boundary signature"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_get_keepalive_interval_secs_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };"
         ),
-        "std/net.aic keepalive interval getter intrinsic must keep Int runtime boundary signature"
+        "std/net.liy keepalive interval getter intrinsic must keep Int runtime boundary signature"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_set_keepalive_count_intrinsic(handle: Int, probe_count: Int) -> Result[Bool, NetError] effects { net };"
         ),
-        "std/net.aic keepalive count intrinsic must keep Int runtime boundary signature"
+        "std/net.liy keepalive count intrinsic must keep Int runtime boundary signature"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_get_keepalive_count_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };"
         ),
-        "std/net.aic keepalive count getter intrinsic must keep Int runtime boundary signature"
+        "std/net.liy keepalive count getter intrinsic must keep Int runtime boundary signature"
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_set_send_buffer_size",
         "aic_net_tcp_set_send_buffer_size_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_get_send_buffer_size",
         "aic_net_tcp_get_send_buffer_size_intrinsic",
         1,
@@ -4383,28 +4383,28 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
         net_source.contains(
             "fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width send-buffer getter wrapper"
+        "std/net.liy must expose fixed-width send-buffer getter wrapper"
     );
     assert!(
         net_source.contains("match tcp_get_send_buffer_size(stream) {"),
-        "std/net.aic fixed-width send-buffer getter must delegate through Int getter for deterministic conversion"
+        "std/net.liy fixed-width send-buffer getter must delegate through Int getter for deterministic conversion"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_get_send_buffer_size_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };"
         ),
-        "std/net.aic send-buffer getter intrinsic must keep Int runtime boundary signature"
+        "std/net.liy send-buffer getter intrinsic must keep Int runtime boundary signature"
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_set_recv_buffer_size",
         "aic_net_tcp_set_recv_buffer_size_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "tcp_get_recv_buffer_size",
         "aic_net_tcp_get_recv_buffer_size_intrinsic",
         1,
@@ -4413,141 +4413,141 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
         net_source.contains(
             "fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
         ),
-        "std/net.aic must expose fixed-width recv-buffer getter wrapper"
+        "std/net.liy must expose fixed-width recv-buffer getter wrapper"
     );
     assert!(
         net_source.contains("match tcp_get_recv_buffer_size(stream) {"),
-        "std/net.aic fixed-width recv-buffer getter must delegate through Int getter for deterministic conversion"
+        "std/net.liy fixed-width recv-buffer getter must delegate through Int getter for deterministic conversion"
     );
     assert!(
         net_source.contains(
             "intrinsic fn aic_net_tcp_get_recv_buffer_size_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };"
         ),
-        "std/net.aic recv-buffer getter intrinsic must keep Int runtime boundary signature"
+        "std/net.liy recv-buffer getter intrinsic must keep Int runtime boundary signature"
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "udp_bind",
         "aic_net_udp_bind_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "udp_local_addr",
         "aic_net_udp_local_addr_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "udp_send_to",
         "aic_net_udp_send_to_intrinsic",
         3,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "udp_recv_from",
         "aic_net_udp_recv_from_intrinsic",
         3,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "udp_close",
         "aic_net_udp_close_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "dns_lookup",
         "aic_net_dns_lookup_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "dns_lookup_all",
         "aic_net_dns_lookup_all_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "dns_reverse",
         "aic_net_dns_reverse_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_accept_submit",
         "aic_net_async_accept_submit_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_tcp_send_submit",
         "aic_net_async_send_submit_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_tcp_recv_submit",
         "aic_net_async_recv_submit_intrinsic",
         3,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_wait_int",
         "aic_net_async_wait_int_intrinsic",
         2,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_cancel_int",
         "aic_net_async_cancel_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_cancel_string",
         "aic_net_async_cancel_string_intrinsic",
         1,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_shutdown",
         "aic_net_async_shutdown_intrinsic",
         0,
     );
     assert_delegate_call(
         &net_source,
-        "std/net.aic",
+        "std/net.liy",
         "async_runtime_pressure",
         "aic_net_async_pressure_intrinsic",
         0,
     );
     assert!(
         net_source.contains("fn tcp_recv_u32("),
-        "std/net.aic must expose fixed-width tcp_recv wrapper"
+        "std/net.liy must expose fixed-width tcp_recv wrapper"
     );
     assert!(
         net_source.contains("fn udp_recv_from_u32("),
-        "std/net.aic must expose fixed-width udp_recv_from wrapper"
+        "std/net.liy must expose fixed-width udp_recv_from wrapper"
     );
     assert!(
         net_source.contains("fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency }"),
-        "std/net.aic must expose fixed-width async pressure wrapper"
+        "std/net.liy must expose fixed-width async pressure wrapper"
     );
 
     for (name, arity) in [
@@ -4584,17 +4584,17 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_net_async_shutdown_intrinsic", 0usize),
         ("aic_net_async_pressure_intrinsic", 0usize),
     ] {
-        assert_intrinsic_declaration(&net_source, "std/net.aic", name, arity);
+        assert_intrinsic_declaration(&net_source, "std/net.liy", name, arity);
     }
 }
 
 #[test]
 fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
-    let net_source = fs::read_to_string("std/net.aic").expect("read std/net.aic");
+    let net_source = fs::read_to_string("std/net.liy").expect("read std/net.liy");
 
     assert!(
         net_source.contains("type NetPortU16 = UInt16;"),
-        "std/net.aic must expose NetPortU16 alias for typed port domains"
+        "std/net.liy must expose NetPortU16 alias for typed port domains"
     );
 
     for signature in [
@@ -4605,7 +4605,7 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     ] {
         assert!(
             net_source.contains(signature),
-            "std/net.aic must expose typed endpoint wrapper: {signature}"
+            "std/net.liy must expose typed endpoint wrapper: {signature}"
         );
     }
 
@@ -4614,14 +4614,14 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     );
     assert!(
         parse_helper_declared,
-        "std/net.aic must expose a public typed endpoint parse helper returning host + UInt16 port"
+        "std/net.liy must expose a public typed endpoint parse helper returning host + UInt16 port"
     );
 
     let format_helper_declared =
         net_source.contains("fn net_format_host_port(host: String, port: NetPortU16) -> String");
     assert!(
         format_helper_declared,
-        "std/net.aic must expose a public typed endpoint format helper using UInt16 port domains"
+        "std/net.liy must expose a public typed endpoint format helper using UInt16 port domains"
     );
 
     let int_to_u16_boundary_declared = net_source
@@ -4629,7 +4629,7 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
         || net_source.contains("fn net_int_to_u16(value: Int) -> Result[UInt16, NetError]");
     assert!(
         int_to_u16_boundary_declared,
-        "std/net.aic must expose Int->UInt16 conversion helper for compatibility boundaries"
+        "std/net.liy must expose Int->UInt16 conversion helper for compatibility boundaries"
     );
 
     let u16_to_int_boundary_declared = net_source
@@ -4637,16 +4637,16 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
         || net_source.contains("fn net_u16_to_int(value: UInt16) -> Int");
     assert!(
         u16_to_int_boundary_declared,
-        "std/net.aic must expose UInt16->Int conversion helper for runtime compatibility boundaries"
+        "std/net.liy must expose UInt16->Int conversion helper for runtime compatibility boundaries"
     );
 
     assert!(
         net_source.contains("match value.checked_to_u16()"),
-        "std/net.aic typed endpoint conversion boundary must reject negative and out-of-range Int values"
+        "std/net.liy typed endpoint conversion boundary must reject negative and out-of-range Int values"
     );
     assert!(
         net_source.contains("Err(InvalidInput())"),
-        "std/net.aic endpoint parse/format conversion boundaries must return explicit InvalidInput"
+        "std/net.liy endpoint parse/format conversion boundaries must return explicit InvalidInput"
     );
 
     for legacy_signature in [
@@ -4657,7 +4657,7 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     ] {
         assert!(
             net_source.contains(legacy_signature),
-            "std/net.aic must preserve legacy string endpoint API: {legacy_signature}"
+            "std/net.liy must preserve legacy string endpoint API: {legacy_signature}"
         );
     }
 
@@ -4669,7 +4669,7 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     ] {
         assert!(
             net_source.contains(legacy_delegate),
-            "std/net.aic legacy string endpoint APIs must continue delegating to runtime intrinsics: {legacy_delegate}"
+            "std/net.liy legacy string endpoint APIs must continue delegating to runtime intrinsics: {legacy_delegate}"
         );
     }
 
@@ -4682,232 +4682,232 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     ] {
         assert!(
             net_source.contains(typed_delegate),
-            "std/net.aic typed endpoint wrappers must delegate through explicit parse/format helpers: {typed_delegate}"
+            "std/net.liy typed endpoint wrappers must delegate through explicit parse/format helpers: {typed_delegate}"
         );
     }
 }
 
 #[test]
 fn unit_std_net_tcp_stream_adapter_delegates_to_tcp_byte_apis() {
-    let net_source = fs::read_to_string("std/net.aic").expect("read std/net.aic");
+    let net_source = fs::read_to_string("std/net.liy").expect("read std/net.liy");
 
     assert!(
         net_source.contains("struct TcpStream {"),
-        "std/net.aic must expose TcpStream handle wrapper"
+        "std/net.liy must expose TcpStream handle wrapper"
     );
     assert!(
         !net_source.contains("fn tcp_stream(handle: Int) -> TcpStream"),
-        "std/net.aic must not make a connection out of a number"
+        "std/net.liy must not make a connection out of a number"
     );
     assert!(
         net_source.contains("fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }"),
-        "std/net.aic must expose tcp_stream_send adapter API"
+        "std/net.liy must expose tcp_stream_send adapter API"
     );
     assert!(
         net_source.contains("fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"),
-        "std/net.aic must expose tcp_stream_recv adapter API"
+        "std/net.liy must expose tcp_stream_recv adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_close adapter API"
+        "std/net.liy must expose tcp_stream_close adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_nodelay adapter API"
+        "std/net.liy must expose tcp_stream_set_nodelay adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_get_nodelay adapter API"
+        "std/net.liy must expose tcp_stream_get_nodelay adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_keepalive adapter API"
+        "std/net.liy must expose tcp_stream_set_keepalive adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_get_keepalive adapter API"
+        "std/net.liy must expose tcp_stream_get_keepalive adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_keepalive_idle_secs_u32(\n    stream: TcpStream,\n    idle_secs: UInt32,\n) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_keepalive_idle_secs_u32 adapter API"
+        "std/net.liy must expose tcp_stream_set_keepalive_idle_secs_u32 adapter API"
     );
     assert!(
         net_source.contains("fn tcp_stream_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
-        "std/net.aic must expose tcp_stream_get_keepalive_idle_secs_u32 adapter API"
+        "std/net.liy must expose tcp_stream_get_keepalive_idle_secs_u32 adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_keepalive_interval_secs_u32(\n    stream: TcpStream,\n    interval_secs: UInt32,\n) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_keepalive_interval_secs_u32 adapter API"
+        "std/net.liy must expose tcp_stream_set_keepalive_interval_secs_u32 adapter API"
     );
     assert!(
         net_source.contains("fn tcp_stream_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
-        "std/net.aic must expose tcp_stream_get_keepalive_interval_secs_u32 adapter API"
+        "std/net.liy must expose tcp_stream_get_keepalive_interval_secs_u32 adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_keepalive_count_u32(\n    stream: TcpStream,\n    probe_count: UInt32,\n) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_keepalive_count_u32 adapter API"
+        "std/net.liy must expose tcp_stream_set_keepalive_count_u32 adapter API"
     );
     assert!(
         net_source.contains("fn tcp_stream_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
-        "std/net.aic must expose tcp_stream_get_keepalive_count_u32 adapter API"
+        "std/net.liy must expose tcp_stream_get_keepalive_count_u32 adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_send_buffer_size adapter API"
+        "std/net.liy must expose tcp_stream_set_send_buffer_size adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_get_send_buffer_size adapter API"
+        "std/net.liy must expose tcp_stream_get_send_buffer_size adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_get_send_buffer_size_u32 adapter API"
+        "std/net.liy must expose tcp_stream_get_send_buffer_size_u32 adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_set_recv_buffer_size adapter API"
+        "std/net.liy must expose tcp_stream_set_recv_buffer_size adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_get_recv_buffer_size adapter API"
+        "std/net.liy must expose tcp_stream_get_recv_buffer_size adapter API"
     );
     assert!(
         net_source.contains(
             "fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
         ),
-        "std/net.aic must expose tcp_stream_get_recv_buffer_size_u32 adapter API"
+        "std/net.liy must expose tcp_stream_get_recv_buffer_size_u32 adapter API"
     );
     assert!(
         net_source.contains("tcp_send(stream, payload)"),
-        "std/net.aic tcp_stream_send must delegate to tcp_send"
+        "std/net.liy tcp_stream_send must delegate to tcp_send"
     );
     assert!(
         net_source.contains("tcp_recv(stream, max_bytes, timeout_ms)"),
-        "std/net.aic tcp_stream_recv must delegate to tcp_recv"
+        "std/net.liy tcp_stream_recv must delegate to tcp_recv"
     );
     assert!(
         net_source.contains("tcp_close(stream)"),
-        "std/net.aic tcp_stream_close must delegate to tcp_close"
+        "std/net.liy tcp_stream_close must delegate to tcp_close"
     );
     assert!(
         net_source.contains("tcp_set_nodelay(stream, enabled)"),
-        "std/net.aic tcp_stream_set_nodelay must delegate to tcp_set_nodelay"
+        "std/net.liy tcp_stream_set_nodelay must delegate to tcp_set_nodelay"
     );
     assert!(
         net_source.contains("tcp_get_nodelay(stream)"),
-        "std/net.aic tcp_stream_get_nodelay must delegate to tcp_get_nodelay"
+        "std/net.liy tcp_stream_get_nodelay must delegate to tcp_get_nodelay"
     );
     assert!(
         net_source.contains("tcp_set_keepalive(stream, enabled)"),
-        "std/net.aic tcp_stream_set_keepalive must delegate to tcp_set_keepalive"
+        "std/net.liy tcp_stream_set_keepalive must delegate to tcp_set_keepalive"
     );
     assert!(
         net_source.contains("tcp_get_keepalive(stream)"),
-        "std/net.aic tcp_stream_get_keepalive must delegate to tcp_get_keepalive"
+        "std/net.liy tcp_stream_get_keepalive must delegate to tcp_get_keepalive"
     );
     assert!(
         net_source.contains("tcp_set_keepalive_idle_secs_u32(stream, idle_secs)"),
-        "std/net.aic tcp_stream_set_keepalive_idle_secs_u32 must delegate to tcp_set_keepalive_idle_secs_u32"
+        "std/net.liy tcp_stream_set_keepalive_idle_secs_u32 must delegate to tcp_set_keepalive_idle_secs_u32"
     );
     assert!(
         net_source.contains("tcp_get_keepalive_idle_secs_u32(stream)"),
-        "std/net.aic tcp_stream_get_keepalive_idle_secs_u32 must delegate to tcp_get_keepalive_idle_secs_u32"
+        "std/net.liy tcp_stream_get_keepalive_idle_secs_u32 must delegate to tcp_get_keepalive_idle_secs_u32"
     );
     assert!(
         net_source.contains("tcp_set_keepalive_interval_secs_u32(stream, interval_secs)"),
-        "std/net.aic tcp_stream_set_keepalive_interval_secs_u32 must delegate to tcp_set_keepalive_interval_secs_u32"
+        "std/net.liy tcp_stream_set_keepalive_interval_secs_u32 must delegate to tcp_set_keepalive_interval_secs_u32"
     );
     assert!(
         net_source.contains("tcp_get_keepalive_interval_secs_u32(stream)"),
-        "std/net.aic tcp_stream_get_keepalive_interval_secs_u32 must delegate to tcp_get_keepalive_interval_secs_u32"
+        "std/net.liy tcp_stream_get_keepalive_interval_secs_u32 must delegate to tcp_get_keepalive_interval_secs_u32"
     );
     assert!(
         net_source.contains("tcp_set_keepalive_count_u32(stream, probe_count)"),
-        "std/net.aic tcp_stream_set_keepalive_count_u32 must delegate to tcp_set_keepalive_count_u32"
+        "std/net.liy tcp_stream_set_keepalive_count_u32 must delegate to tcp_set_keepalive_count_u32"
     );
     assert!(
         net_source.contains("tcp_get_keepalive_count_u32(stream)"),
-        "std/net.aic tcp_stream_get_keepalive_count_u32 must delegate to tcp_get_keepalive_count_u32"
+        "std/net.liy tcp_stream_get_keepalive_count_u32 must delegate to tcp_get_keepalive_count_u32"
     );
     assert!(
         net_source.contains("tcp_set_send_buffer_size(stream, size_bytes)"),
-        "std/net.aic tcp_stream_set_send_buffer_size must delegate to tcp_set_send_buffer_size"
+        "std/net.liy tcp_stream_set_send_buffer_size must delegate to tcp_set_send_buffer_size"
     );
     assert!(
         net_source.contains("tcp_get_send_buffer_size(stream)"),
-        "std/net.aic tcp_stream_get_send_buffer_size must delegate to tcp_get_send_buffer_size"
+        "std/net.liy tcp_stream_get_send_buffer_size must delegate to tcp_get_send_buffer_size"
     );
     assert!(
         net_source.contains("tcp_get_send_buffer_size_u32(stream)"),
-        "std/net.aic tcp_stream_get_send_buffer_size_u32 must delegate to tcp_get_send_buffer_size_u32"
+        "std/net.liy tcp_stream_get_send_buffer_size_u32 must delegate to tcp_get_send_buffer_size_u32"
     );
     assert!(
         net_source.contains("tcp_set_recv_buffer_size(stream, size_bytes)"),
-        "std/net.aic tcp_stream_set_recv_buffer_size must delegate to tcp_set_recv_buffer_size"
+        "std/net.liy tcp_stream_set_recv_buffer_size must delegate to tcp_set_recv_buffer_size"
     );
     assert!(
         net_source.contains("tcp_get_recv_buffer_size(stream)"),
-        "std/net.aic tcp_stream_get_recv_buffer_size must delegate to tcp_get_recv_buffer_size"
+        "std/net.liy tcp_stream_get_recv_buffer_size must delegate to tcp_get_recv_buffer_size"
     );
     assert!(
         net_source.contains("tcp_get_recv_buffer_size_u32(stream)"),
-        "std/net.aic tcp_stream_get_recv_buffer_size_u32 must delegate to tcp_get_recv_buffer_size_u32"
+        "std/net.liy tcp_stream_get_recv_buffer_size_u32 must delegate to tcp_get_recv_buffer_size_u32"
     );
 }
 
 #[test]
 fn unit_std_net_tcp_stream_exact_reads_are_deadline_based() {
-    let source = fs::read_to_string("std/net.aic").expect("read std/net.aic");
+    let source = fs::read_to_string("std/net.liy").expect("read std/net.liy");
 
     assert!(
         source.contains(
             "fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
         ),
-        "std/net.aic must expose deadline-based exact stream reads"
+        "std/net.liy must expose deadline-based exact stream reads"
     );
     assert!(
         source.contains(
             "fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
         ),
-        "std/net.aic must expose timeout-based exact stream reads"
+        "std/net.liy must expose timeout-based exact stream reads"
     );
     assert!(
         source.contains("own_deadline(timeout_ms)"),
-        "std/net.aic timeout wrappers must build monotonic deadlines"
+        "std/net.liy timeout wrappers must build monotonic deadlines"
     );
     assert!(
         source.contains("own_time_left(deadline_ms)"),
-        "std/net.aic deadline APIs must pass the remaining budget to the runtime"
+        "std/net.liy deadline APIs must pass the remaining budget to the runtime"
     );
     assert!(
         source.contains("fn tcp_stream_recv_exact_u32("),
-        "std/net.aic must expose fixed-width exact stream-read wrapper"
+        "std/net.liy must expose fixed-width exact stream-read wrapper"
     );
     assert!(
         source.contains(
@@ -4919,53 +4919,53 @@ fn unit_std_net_tcp_stream_exact_reads_are_deadline_based() {
 
 #[test]
 fn unit_std_crypto_public_apis_delegate_to_runtime_intrinsics() {
-    let source = fs::read_to_string("std/crypto.aic").expect("read std/crypto.aic");
+    let source = fs::read_to_string("std/crypto.liy").expect("read std/crypto.liy");
 
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "md5",
         "aic_crypto_md5_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "md5_bytes",
         "aic_crypto_md5_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "sha256",
         "aic_crypto_sha256_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "hmac_sha256",
         "aic_crypto_hmac_sha256_intrinsic",
         2,
     );
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "hex_encode",
         "aic_crypto_hex_encode_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "base64_encode",
         "aic_crypto_base64_encode_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/crypto.aic",
+        "std/crypto.liy",
         "secure_eq",
         "aic_crypto_secure_eq_intrinsic",
         2,
@@ -4985,200 +4985,200 @@ fn unit_std_crypto_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_crypto_random_bytes_intrinsic", 1usize),
         ("aic_crypto_secure_eq_intrinsic", 2usize),
     ] {
-        assert_intrinsic_declaration(&source, "std/crypto.aic", intrinsic, arity);
+        assert_intrinsic_declaration(&source, "std/crypto.liy", intrinsic, arity);
     }
 }
 
 #[test]
 fn unit_std_crypto_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
-    let source = fs::read_to_string("std/crypto.aic").expect("read std/crypto.aic");
+    let source = fs::read_to_string("std/crypto.liy").expect("read std/crypto.liy");
 
     assert!(
         source.contains("aic_crypto_sha256_raw_intrinsic(data)"),
-        "std/crypto.aic sha256_raw must delegate to raw intrinsic"
+        "std/crypto.liy sha256_raw must delegate to raw intrinsic"
     );
     assert!(
         source.contains("aic_crypto_hmac_sha256_raw_intrinsic(key.data, message.data)"),
-        "std/crypto.aic hmac_sha256_raw must pass Bytes.data into intrinsic boundary"
+        "std/crypto.liy hmac_sha256_raw must pass Bytes.data into intrinsic boundary"
     );
     assert!(
         source.contains(
             "aic_crypto_pbkdf2_sha256_intrinsic(password, salt.data, iterations, key_length)"
         ),
-        "std/crypto.aic pbkdf2_sha256 must pass salt Bytes.data into intrinsic boundary"
+        "std/crypto.liy pbkdf2_sha256 must pass salt Bytes.data into intrinsic boundary"
     );
     assert!(
         source.contains("aic_crypto_hex_encode_intrinsic(data.data)"),
-        "std/crypto.aic hex_encode must pass Bytes.data"
+        "std/crypto.liy hex_encode must pass Bytes.data"
     );
     assert!(
         source.contains("aic_crypto_base64_encode_intrinsic(data.data)"),
-        "std/crypto.aic base64_encode must pass Bytes.data"
+        "std/crypto.liy base64_encode must pass Bytes.data"
     );
     assert!(
         source.contains("data: aic_crypto_random_bytes_intrinsic(count)"),
-        "std/crypto.aic random_bytes must bridge runtime bytes into Bytes wrapper"
+        "std/crypto.liy random_bytes must bridge runtime bytes into Bytes wrapper"
     );
     assert!(
         source.contains("fn random_bytes(count: Int) -> Bytes effects { rand }"),
-        "std/crypto.aic random_bytes must require rand effect"
+        "std/crypto.liy random_bytes must require rand effect"
     );
     assert!(
         source.contains("aic_crypto_secure_eq_intrinsic(a.data, b.data)"),
-        "std/crypto.aic secure_eq must compare raw byte payloads"
+        "std/crypto.liy secure_eq must compare raw byte payloads"
     );
     assert!(
         !source.contains("fn aic_crypto_md5_intrinsic(data: String) -> String {"),
-        "std/crypto.aic intrinsic declarations must remain declaration-only"
+        "std/crypto.liy intrinsic declarations must remain declaration-only"
     );
 }
 
 #[test]
 fn unit_std_tls_public_apis_delegate_to_runtime_intrinsics() {
-    let source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
+    let source = fs::read_to_string("std/tls.liy").expect("read std/tls.liy");
 
     assert!(
         source.contains("fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig)"),
-        "std/tls.aic must expose hostname-aware tls_connect wrapper"
+        "std/tls.liy must expose hostname-aware tls_connect wrapper"
     );
     assert!(
         source.contains("fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig)"),
-        "std/tls.aic must expose explicit tls_upgrade helper"
+        "std/tls.liy must expose explicit tls_upgrade helper"
     );
     assert!(
         source.contains("fn tls_connect_with_config(stream: TcpStream, config: TlsConfig)"),
-        "std/tls.aic must preserve direct config-based TLS wrap helper"
+        "std/tls.liy must preserve direct config-based TLS wrap helper"
     );
     assert!(
         source.contains("let raw = aic_tls_connect_intrinsic("),
-        "std/tls.aic connect helper must call the TLS connect intrinsic"
+        "std/tls.liy connect helper must call the TLS connect intrinsic"
     );
     assert!(
         source.contains("let raw = aic_tls_connect_addr_intrinsic("),
-        "std/tls.aic tls_connect_addr must call the TLS connect-addr intrinsic"
+        "std/tls.liy tls_connect_addr must call the TLS connect-addr intrinsic"
     );
     assert!(
         source.contains("let raw = aic_tls_accept_intrinsic("),
-        "std/tls.aic tls_accept_timeout must call the TLS accept intrinsic"
+        "std/tls.liy tls_accept_timeout must call the TLS accept intrinsic"
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_send",
         "aic_tls_send_intrinsic",
         2,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_send_bytes",
         "aic_tls_send_intrinsic",
         2,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_recv",
         "aic_tls_recv_intrinsic",
         3,
     );
     assert!(
         source.contains("let raw = aic_tls_recv_intrinsic(stream.handle, max_bytes, timeout_ms);"),
-        "std/tls.aic tls_recv_bytes must call the TLS recv intrinsic"
+        "std/tls.liy tls_recv_bytes must call the TLS recv intrinsic"
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_close",
         "aic_tls_close_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_peer_subject",
         "aic_tls_peer_subject_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_peer_issuer",
         "aic_tls_peer_issuer_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_peer_fingerprint_sha256",
         "aic_tls_peer_fingerprint_sha256_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_peer_san_entries",
         "aic_tls_peer_san_entries_intrinsic",
         1,
     );
     assert!(
         source.contains("let raw = aic_tls_version_intrinsic(stream.handle);"),
-        "std/tls.aic tls_version must call the TLS version intrinsic"
+        "std/tls.liy tls_version must call the TLS version intrinsic"
     );
     assert!(
         source.contains("type TlsVersionCode = UInt8;"),
-        "std/tls.aic must expose bounded TLS version code type alias"
+        "std/tls.liy must expose bounded TLS version code type alias"
     );
     assert!(
         source.contains("fn tls_version_to_code(version: TlsVersion) -> TlsVersionCode"),
-        "std/tls.aic must expose enum-to-code TLS version helper"
+        "std/tls.liy must expose enum-to-code TLS version helper"
     );
     assert!(
         source.contains(
             "fn tls_version_from_code(code: TlsVersionCode) -> Result[TlsVersion, TlsError]"
         ),
-        "std/tls.aic must expose code-to-enum TLS version helper"
+        "std/tls.liy must expose code-to-enum TLS version helper"
     );
     assert!(
         source.contains("fn tls_version_code(stream: TlsStream) -> Result[TlsVersionCode, TlsError] effects { net }"),
-        "std/tls.aic must expose bounded TLS version code helper"
+        "std/tls.liy must expose bounded TLS version code helper"
     );
     assert!(
         source.contains("match tls_version_code(stream) {"),
-        "std/tls.aic tls_version must bridge through tls_version_code for compatibility-safe evolution"
+        "std/tls.liy tls_version must bridge through tls_version_code for compatibility-safe evolution"
     );
     assert!(
         source.contains("fn tls_peer_cn(stream: TlsStream) -> Result[String, TlsError]"),
-        "std/tls.aic must expose tls_peer_cn helper"
+        "std/tls.liy must expose tls_peer_cn helper"
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_async_cancel_int",
         "aic_tls_async_cancel_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_async_cancel_string",
         "aic_tls_async_cancel_string_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/tls.aic",
+        "std/tls.liy",
         "tls_async_runtime_pressure",
         "aic_tls_async_pressure_intrinsic",
         0,
     );
     assert!(
         source.contains("fn tls_recv_u32("),
-        "std/tls.aic must expose fixed-width recv wrapper"
+        "std/tls.liy must expose fixed-width recv wrapper"
     );
     assert!(
         source.contains("fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency }"),
-        "std/tls.aic must expose fixed-width async pressure wrapper"
+        "std/tls.liy must expose fixed-width async pressure wrapper"
     );
 
     for (intrinsic, arity) in [
@@ -5205,244 +5205,244 @@ fn unit_std_tls_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_tls_peer_san_entries_intrinsic", 1usize),
         ("aic_tls_version_intrinsic", 1usize),
     ] {
-        assert_intrinsic_declaration(&source, "std/tls.aic", intrinsic, arity);
+        assert_intrinsic_declaration(&source, "std/tls.liy", intrinsic, arity);
     }
 }
 
 #[test]
 fn unit_std_tls_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
-    let source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
+    let source = fs::read_to_string("std/tls.liy").expect("read std/tls.liy");
 
     assert!(
         source.contains("aic_tls_send_intrinsic(stream.handle, data.data)"),
-        "std/tls.aic tls_send_bytes must pass Bytes.data into intrinsic boundary"
+        "std/tls.liy tls_send_bytes must pass Bytes.data into intrinsic boundary"
     );
     assert!(
         source.contains("let raw = aic_tls_recv_intrinsic(stream.handle, max_bytes, timeout_ms);"),
-        "std/tls.aic tls_recv_bytes must bridge runtime String into Bytes wrapper"
+        "std/tls.liy tls_recv_bytes must bridge runtime String into Bytes wrapper"
     );
     assert!(
         source.contains("Ok(data) => Ok(Bytes { data: data })"),
-        "std/tls.aic tls_recv_bytes must wrap String payload as Bytes"
+        "std/tls.liy tls_recv_bytes must wrap String payload as Bytes"
     );
     assert!(
         source
             .contains("aic_tls_async_send_submit_intrinsic(stream.handle, data.data, timeout_ms)"),
-        "std/tls.aic tls_async_send_submit must pass Bytes.data into intrinsic boundary"
+        "std/tls.liy tls_async_send_submit must pass Bytes.data into intrinsic boundary"
     );
     assert!(
         source.contains("let raw = aic_tls_async_wait_string_intrinsic(op, timeout_ms);"),
-        "std/tls.aic tls_async_wait_string must bridge runtime String into Bytes wrapper"
+        "std/tls.liy tls_async_wait_string must bridge runtime String into Bytes wrapper"
     );
     assert!(
         source.contains("aic_tls_async_cancel_int_intrinsic(op)"),
-        "std/tls.aic tls_async_cancel_int must delegate to intrinsic"
+        "std/tls.liy tls_async_cancel_int must delegate to intrinsic"
     );
     assert!(
         source.contains("aic_tls_async_cancel_string_intrinsic(op)"),
-        "std/tls.aic tls_async_cancel_string must delegate to intrinsic"
+        "std/tls.liy tls_async_cancel_string must delegate to intrinsic"
     );
     assert!(
         source.contains("aic_tls_async_shutdown_intrinsic()"),
-        "std/tls.aic tls_async_shutdown must delegate to intrinsic"
+        "std/tls.liy tls_async_shutdown must delegate to intrinsic"
     );
     assert!(
         source.contains("fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency }"),
-        "std/tls.aic must expose tls_async_runtime_pressure helper"
+        "std/tls.liy must expose tls_async_runtime_pressure helper"
     );
     assert!(
         source.contains("aic_tls_async_pressure_intrinsic()"),
-        "std/tls.aic tls_async_runtime_pressure must delegate to intrinsic"
+        "std/tls.liy tls_async_runtime_pressure must delegate to intrinsic"
     );
     assert!(
         source.contains("Ok(op) => tls_async_finish_int(op, timeout_ms)")
             && source.contains("match tls_async_wait_int(op, timeout_ms)")
             && source.contains("Timeout => match tls_async_cancel_int(op)"),
-        "std/tls.aic tls_async_send must compose submit + wait_int, and cancel after a timeout"
+        "std/tls.liy tls_async_send must compose submit + wait_int, and cancel after a timeout"
     );
     assert!(
         source.contains("Ok(op) => tls_async_finish_string(op, timeout_ms)")
             && source.contains("match tls_async_wait_string(op, timeout_ms)")
             && source.contains("Timeout => match tls_async_cancel_string(op)"),
-        "std/tls.aic tls_async_recv must compose submit + wait_string, and cancel after a timeout"
+        "std/tls.liy tls_async_recv must compose submit + wait_string, and cancel after a timeout"
     );
     assert!(
         source.contains(
             "fn tls_async_poll_int(op: AsyncIntOp) -> Result[Option[Int], TlsError] effects { net, concurrency }"
         ),
-        "std/tls.aic must expose tls_async_poll_int helper"
+        "std/tls.liy must expose tls_async_poll_int helper"
     );
     assert!(
         source.contains(
             "fn tls_async_wait_many_int(\n    ops: Vec[AsyncIntOp],\n    timeout_ms: Int,\n) -> Result[TlsAsyncIntSelection, TlsError] effects { net, concurrency, time }"
         ),
-        "std/tls.aic must expose tls_async_wait_many_int selection helper"
+        "std/tls.liy must expose tls_async_wait_many_int selection helper"
     );
     assert!(
         source.contains("fn tls_async_wait_many_int_u32("),
-        "std/tls.aic must expose fixed-width async wait-many int wrapper"
+        "std/tls.liy must expose fixed-width async wait-many int wrapper"
     );
     assert!(
         source.contains(
             "struct TlsAsyncIntSelectionU32 {\n    index: UInt32,\n    value: TlsByteCountU32,\n}"
         ),
-        "std/tls.aic fixed-width int selection must keep both index and value in unsigned domains"
+        "std/tls.liy fixed-width int selection must keep both index and value in unsigned domains"
     );
     assert!(
         source.contains("Ok(index) => match tls_int_to_u32(selection.value) {"),
-        "std/tls.aic fixed-width int selection wrapper must convert selected value into UInt32 domain"
+        "std/tls.liy fixed-width int selection wrapper must convert selected value into UInt32 domain"
     );
     assert!(
         source.contains(
             "fn tls_async_wait_many_string(\n    ops: Vec[AsyncStringOp],\n    timeout_ms: Int,\n) -> Result[TlsAsyncStringSelection, TlsError] effects { net, concurrency, time }"
         ),
-        "std/tls.aic must expose tls_async_wait_many_string selection helper"
+        "std/tls.liy must expose tls_async_wait_many_string selection helper"
     );
     assert!(
         source.contains(
             "fn tls_async_wait_any_int(\n    op1: AsyncIntOp,\n    op2: AsyncIntOp,\n    timeout_ms: Int,\n) -> Result[TlsAsyncIntSelection, TlsError] effects { net, concurrency, time }"
         ),
-        "std/tls.aic must expose tls_async_wait_any_int selection helper"
+        "std/tls.liy must expose tls_async_wait_any_int selection helper"
     );
     assert!(
         source.contains("fn tls_async_wait_any_int_u32("),
-        "std/tls.aic must expose fixed-width async wait-any int wrapper"
+        "std/tls.liy must expose fixed-width async wait-any int wrapper"
     );
     assert!(
         source.contains(
             "fn tls_async_wait_any_string(\n    op1: AsyncStringOp,\n    op2: AsyncStringOp,\n    timeout_ms: Int,\n) -> Result[TlsAsyncStringSelection, TlsError] effects { net, concurrency, time }"
         ),
-        "std/tls.aic must expose tls_async_wait_any_string selection helper"
+        "std/tls.liy must expose tls_async_wait_any_string selection helper"
     );
     assert!(
         source.contains("let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);"),
-        "std/tls.aic wait-any wrappers must construct op vectors via intrinsics"
+        "std/tls.liy wait-any wrappers must construct op vectors via intrinsics"
     );
     assert!(
         source.contains("tls_async_wait_many_int(ops, timeout_ms)"),
-        "std/tls.aic tls_async_wait_any_int must delegate to tls_async_wait_many_int wrapper"
+        "std/tls.liy tls_async_wait_any_int must delegate to tls_async_wait_many_int wrapper"
     );
     assert!(
         source.contains("tls_async_wait_many_string(ops, timeout_ms)"),
-        "std/tls.aic tls_async_wait_any_string must delegate to tls_async_wait_many_string wrapper"
+        "std/tls.liy tls_async_wait_any_string must delegate to tls_async_wait_many_string wrapper"
     );
     assert!(
         source.contains("verify_server: true"),
-        "std/tls.aic default_tls_config must verify server certificates by default"
+        "std/tls.liy default_tls_config must verify server certificates by default"
     );
     assert!(
         source.contains("ca_cert_pem: None()"),
-        "std/tls.aic default_tls_config must default to system CA bundle"
+        "std/tls.liy default_tls_config must default to system CA bundle"
     );
     assert!(
         source.contains("fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig"),
-        "std/tls.aic must expose explicit unsafe override helper"
+        "std/tls.liy must expose explicit unsafe override helper"
     );
     assert!(
         source.contains("Timeout,"),
-        "std/tls.aic TlsError must expose Timeout variant for typed timeout handling"
+        "std/tls.liy TlsError must expose Timeout variant for typed timeout handling"
     );
     assert!(
         source.contains("Cancelled,"),
-        "std/tls.aic TlsError must expose Cancelled variant for async lifecycle classification"
+        "std/tls.liy TlsError must expose Cancelled variant for async lifecycle classification"
     );
     assert!(
         source.contains("verify_server: false"),
-        "std/tls.aic unsafe override helper must explicitly disable server verification"
+        "std/tls.liy unsafe override helper must explicitly disable server verification"
     );
 }
 
 #[test]
 fn unit_std_tls_byte_stream_adapter_bridges_tcp_and_tls_byte_paths() {
-    let source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
+    let source = fs::read_to_string("std/tls.liy").expect("read std/tls.liy");
 
     assert!(
         source.contains("enum ByteStream {"),
-        "std/tls.aic must define protocol-agnostic ByteStream"
+        "std/tls.liy must define protocol-agnostic ByteStream"
     );
     assert!(
         source.contains("Tcp(TcpStream)"),
-        "std/tls.aic ByteStream must include TCP variant"
+        "std/tls.liy ByteStream must include TCP variant"
     );
     assert!(
         source.contains("Tls(TlsStream)"),
-        "std/tls.aic ByteStream must include TLS variant"
+        "std/tls.liy ByteStream must include TLS variant"
     );
     assert!(
         source.contains("enum ByteStreamError {"),
-        "std/tls.aic must define ByteStreamError"
+        "std/tls.liy must define ByteStreamError"
     );
     assert!(
         source.contains("Net(NetError)"),
-        "std/tls.aic ByteStreamError must preserve NetError variants"
+        "std/tls.liy ByteStreamError must preserve NetError variants"
     );
     assert!(
         source.contains("Tls(TlsError)"),
-        "std/tls.aic ByteStreamError must preserve TlsError variants"
+        "std/tls.liy ByteStreamError must preserve TlsError variants"
     );
     assert!(
         source.contains(
             "fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream {\n    Tcp(stream)\n}"
         ),
-        "std/tls.aic must expose the TCP adapter constructor"
+        "std/tls.liy must expose the TCP adapter constructor"
     );
     assert!(
         source.contains("fn byte_stream_from_tls(stream: TlsStream) -> ByteStream"),
-        "std/tls.aic must expose TLS adapter constructor"
+        "std/tls.liy must expose TLS adapter constructor"
     );
     assert!(
         source.contains("fn byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStreamError] effects { net }"),
-        "std/tls.aic must expose byte_stream_send"
+        "std/tls.liy must expose byte_stream_send"
     );
     assert!(
         source.contains("Tcp(tcp) => byte_stream_map_net(tcp_stream_send(tcp, payload))"),
-        "std/tls.aic byte_stream_send must delegate TCP branch to tcp_stream_send"
+        "std/tls.liy byte_stream_send must delegate TCP branch to tcp_stream_send"
     );
     assert!(
         source.contains("Tls(tls) => byte_stream_map_tls(tls_send_bytes(tls, payload))"),
-        "std/tls.aic byte_stream_send must delegate TLS branch to tls_send_bytes"
+        "std/tls.liy byte_stream_send must delegate TLS branch to tls_send_bytes"
     );
     assert!(
         source.contains(
             "Tcp(tcp) => byte_stream_map_net(tcp_stream_recv(tcp, max_bytes, timeout_ms))"
         ),
-        "std/tls.aic byte_stream_recv must delegate TCP branch to tcp_stream_recv"
+        "std/tls.liy byte_stream_recv must delegate TCP branch to tcp_stream_recv"
     );
     assert!(
         source.contains(
             "Tls(tls) => byte_stream_map_tls(tls_recv_bytes(tls, max_bytes, timeout_ms))"
         ),
-        "std/tls.aic byte_stream_recv must delegate TLS branch to tls_recv_bytes"
+        "std/tls.liy byte_stream_recv must delegate TLS branch to tls_recv_bytes"
     );
     assert!(
         source.contains("fn byte_stream_recv_u32("),
-        "std/tls.aic must expose fixed-width byte_stream recv wrapper"
+        "std/tls.liy must expose fixed-width byte_stream recv wrapper"
     );
     assert!(
         source.contains("Tcp(tcp) => byte_stream_map_net(tcp_stream_close(tcp))"),
-        "std/tls.aic byte_stream_close must delegate TCP branch to tcp_stream_close"
+        "std/tls.liy byte_stream_close must delegate TCP branch to tcp_stream_close"
     );
     assert!(
         source.contains("Tls(tls) => byte_stream_map_tls(tls_close(tls))"),
-        "std/tls.aic byte_stream_close must delegate TLS branch to tls_close"
+        "std/tls.liy byte_stream_close must delegate TLS branch to tls_close"
     );
 }
 
 #[test]
 fn unit_std_tls_exact_reads_have_deadline_and_byte_stream_adapters() {
-    let source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
+    let source = fs::read_to_string("std/tls.liy").expect("read std/tls.liy");
 
     assert!(
         source.contains(
             "fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
         ),
-        "std/tls.aic must expose deadline-based exact TLS reads"
+        "std/tls.liy must expose deadline-based exact TLS reads"
     );
     assert!(
         source.contains(
             "fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
         ),
-        "std/tls.aic must expose timeout-based exact TLS reads"
+        "std/tls.liy must expose timeout-based exact TLS reads"
     );
     assert!(
         source.contains(
@@ -5454,15 +5454,15 @@ fn unit_std_tls_exact_reads_have_deadline_and_byte_stream_adapters() {
         source.contains(
             "fn byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
         ),
-        "std/tls.aic must expose ByteStream deadline exact reads"
+        "std/tls.liy must expose ByteStream deadline exact reads"
     );
     assert!(
         source.contains("Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact_deadline(tcp, expected_bytes, deadline_ms))"),
-        "std/tls.aic ByteStream exact reads must delegate TCP branch to std.net exact reads"
+        "std/tls.liy ByteStream exact reads must delegate TCP branch to std.net exact reads"
     );
     assert!(
         source.contains("Tls(tls) => byte_stream_map_tls(tls_recv_exact_deadline(tls, expected_bytes, deadline_ms))"),
-        "std/tls.aic ByteStream exact reads must delegate TLS branch to tls exact reads"
+        "std/tls.liy ByteStream exact reads must delegate TLS branch to tls exact reads"
     );
 }
 
@@ -5520,14 +5520,14 @@ fn unit_tls_policy_manifest_matches_runtime_defaults() {
 
 #[test]
 fn unit_tls_timeout_is_typed_across_std_runtime_and_docs() {
-    let tls_source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
+    let tls_source = fs::read_to_string("std/tls.liy").expect("read std/tls.liy");
     assert!(
         tls_source.contains("Timeout,"),
-        "std/tls.aic must expose Timeout in TlsError variants"
+        "std/tls.liy must expose Timeout in TlsError variants"
     );
     assert!(
         tls_source.contains("Cancelled,"),
-        "std/tls.aic must expose Cancelled in TlsError variants"
+        "std/tls.liy must expose Cancelled in TlsError variants"
     );
 
     let runtime_source =
@@ -5789,7 +5789,7 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         "lifecycle network timeout template must use Bytes fallback values"
     );
     assert!(
-        io_api.contains("examples/io/async_lifecycle_controls.aic"),
+        io_api.contains("examples/io/async_lifecycle_controls.liy"),
         "io api reference must include async lifecycle controls example"
     );
     assert!(
@@ -5797,7 +5797,7 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         "io api reference must link the fixed-width scalar taxonomy artifact"
     );
     assert!(
-        async_runtime.contains("examples/io/async_lifecycle_controls.aic"),
+        async_runtime.contains("examples/io/async_lifecycle_controls.liy"),
         "async runtime docs must include async lifecycle controls example coverage"
     );
 }
@@ -5927,7 +5927,7 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         "async runtime docs must include tls_async_runtime_pressure helper"
     );
     assert!(
-        io_api.contains("examples/io/tls_async_submit_wait.aic"),
+        io_api.contains("examples/io/tls_async_submit_wait.liy"),
         "io api reference must include the runnable tls async submit/wait example"
     );
     assert!(
@@ -5935,7 +5935,7 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         "io api reference must link fixed-width scalar taxonomy artifact"
     );
     assert!(
-        tls_api.contains("examples/io/tls_async_submit_wait.aic"),
+        tls_api.contains("examples/io/tls_async_submit_wait.liy"),
         "std tls docs must include the runnable tls async submit/wait example"
     );
     assert!(
@@ -5943,7 +5943,7 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         "std tls docs must link fixed-width scalar taxonomy artifact"
     );
     assert!(
-        async_runtime.contains("examples/io/tls_async_submit_wait.aic"),
+        async_runtime.contains("examples/io/tls_async_submit_wait.liy"),
         "async runtime docs must include tls async submit/wait example coverage"
     );
 }
@@ -6120,7 +6120,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
     let io_agent =
         fs::read_to_string("docs/agent-recipes/io.md").expect("read docs/agent-recipes/io.md");
     let tls_api = fs::read_to_string("docs/std-api/tls.md").expect("read docs/std-api/tls.md");
-    let example = fs::read_to_string("examples/io/tls_async_submit_wait.aic")
+    let example = fs::read_to_string("examples/io/tls_async_submit_wait.liy")
         .expect("read tls async example");
     let execution_tests =
         fs::read_to_string("tests/execution_tests.rs").expect("read tests/execution_tests.rs");
@@ -6128,7 +6128,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         .expect("read docs/prod-readiness/service-and-p2p-capability-boundary.md");
 
     assert!(
-        readme.contains("without it `aic build` stops with `E5040`"),
+        readme.contains("without it `liyana build` stops with `E5040`"),
         "README must say what a program with TLS needs"
     );
     assert!(
@@ -6143,7 +6143,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
     );
     assert!(
         !io_agent.contains("async TLS APIs stay partial")
-            && io_agent.contains("without it `aic build` stops with `E5040`"),
+            && io_agent.contains("without it `liyana build` stops with `E5040`"),
         "io agent guide must not describe TLS async support as partial once the support contract is explicit"
     );
     assert!(
@@ -6162,7 +6162,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         "execution coverage must include the live TLS async poll/wait-any/wait-many lifecycle test"
     );
     assert!(
-        example_checks::checks_of_example("examples/io/tls_async_submit_wait.aic")
+        example_checks::checks_of_example("examples/io/tls_async_submit_wait.liy")
             .contains(&"prints 42".to_string()),
         "scripts/ci/example-results.txt must run the TLS async example"
     );
@@ -6254,8 +6254,8 @@ fn unit_wave2a_size_integer_docs_and_ci_contracts_are_wired() {
     );
 
     for rel in [
-        "examples/types/uint_counter_policy.aic",
-        "examples/types/usize_indexing.aic",
+        "examples/types/uint_counter_policy.liy",
+        "examples/types/usize_indexing.liy",
     ] {
         assert!(
             migration_doc.contains(&format!("`{rel}`")),
@@ -6303,8 +6303,8 @@ fn unit_postgres_tls_scram_replay_contract_and_example_are_in_sync() {
         return;
     }
 
-    let source = fs::read_to_string("examples/io/postgres_tls_scram_reference.aic")
-        .expect("read examples/io/postgres_tls_scram_reference.aic");
+    let source = fs::read_to_string("examples/io/postgres_tls_scram_reference.liy")
+        .expect("read examples/io/postgres_tls_scram_reference.liy");
     let manifest_text = fs::read_to_string("docs/security-ops/postgres-tls-scram-replay.v1.json")
         .expect("read docs/security-ops/postgres-tls-scram-replay.v1.json");
     let manifest: serde_json::Value =
@@ -6322,7 +6322,7 @@ fn unit_postgres_tls_scram_replay_contract_and_example_are_in_sync() {
     );
     assert_eq!(
         manifest.get("example").and_then(|v| v.as_str()),
-        Some("examples/io/postgres_tls_scram_reference.aic"),
+        Some("examples/io/postgres_tls_scram_reference.liy"),
         "postgres tls replay contract must point at canonical example"
     );
 
@@ -6382,197 +6382,197 @@ fn unit_postgres_tls_scram_replay_contract_and_example_are_in_sync() {
 
 #[test]
 fn unit_std_string_public_apis_delegate_to_runtime_intrinsics() {
-    let string_source = fs::read_to_string("std/string.aic").expect("read std/string.aic");
+    let string_source = fs::read_to_string("std/string.liy").expect("read std/string.liy");
 
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "len",
         "aic_string_len_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "contains",
         "aic_string_contains_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "starts_with",
         "aic_string_starts_with_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "ends_with",
         "aic_string_ends_with_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "index_of",
         "aic_string_index_of_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "last_index_of",
         "aic_string_last_index_of_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "substring",
         "aic_string_substring_intrinsic",
         3,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "char_at",
         "aic_string_char_at_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "split",
         "aic_string_split_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "split_first",
         "aic_string_split_first_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "trim",
         "aic_string_trim_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "trim_start",
         "aic_string_trim_start_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "trim_end",
         "aic_string_trim_end_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "to_upper",
         "aic_string_to_upper_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "to_lower",
         "aic_string_to_lower_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "replace",
         "aic_string_replace_intrinsic",
         3,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "repeat",
         "aic_string_repeat_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "parse_int",
         "aic_string_parse_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "parse_float",
         "aic_string_parse_float_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "int_to_string",
         "aic_string_int_to_string_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "float_to_string",
         "aic_string_float_to_string_intrinsic",
         1,
     );
     for name in ["float_to_fixed", "float_to_precision", "float_to_exponent"] {
         let intrinsic = format!("aic_string_{name}_intrinsic");
-        assert_delegate_call(&string_source, "std/string.aic", name, &intrinsic, 2);
+        assert_delegate_call(&string_source, "std/string.liy", name, &intrinsic, 2);
     }
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "bool_to_string",
         "aic_string_bool_to_string_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "is_valid_utf8",
         "aic_string_is_valid_utf8_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "is_ascii",
         "aic_string_is_ascii_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "bytes_to_string_lossy",
         "aic_string_bytes_to_string_lossy_intrinsic",
         1,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "join",
         "aic_string_join_intrinsic",
         2,
     );
     assert_delegate_call(
         &string_source,
-        "std/string.aic",
+        "std/string.liy",
         "format",
         "aic_string_format_intrinsic",
         2,
@@ -6581,12 +6581,12 @@ fn unit_std_string_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_numeric_public_apis_are_runtime_backed() {
-    let source = fs::read_to_string("std/numeric.aic").expect("read std/numeric.aic");
+    let source = fs::read_to_string("std/numeric.liy").expect("read std/numeric.liy");
 
     for type_name in ["struct BigInt", "struct BigUInt", "struct Decimal"] {
         assert!(
             source.contains(type_name),
-            "std/numeric.aic must expose `{type_name}`"
+            "std/numeric.liy must expose `{type_name}`"
         );
     }
 
@@ -6609,7 +6609,7 @@ fn unit_std_numeric_public_apis_are_runtime_backed() {
     ] {
         assert!(
             source.contains(&format!("fn {intrinsic}(")),
-            "std/numeric.aic must declare `{intrinsic}`"
+            "std/numeric.liy must declare `{intrinsic}`"
         );
     }
 
@@ -6632,7 +6632,7 @@ fn unit_std_numeric_public_apis_are_runtime_backed() {
     ] {
         assert!(
             source.contains(public_api),
-            "std/numeric.aic missing public API `{public_api}`"
+            "std/numeric.liy missing public API `{public_api}`"
         );
     }
 
@@ -6655,60 +6655,60 @@ fn unit_std_numeric_public_apis_are_runtime_backed() {
     ] {
         assert!(
             source.contains(delegate_call),
-            "std/numeric.aic must delegate through `{delegate_call}`"
+            "std/numeric.liy must delegate through `{delegate_call}`"
         );
     }
 }
 
 #[test]
 fn unit_std_char_public_apis_delegate_to_runtime_intrinsics() {
-    let char_source = fs::read_to_string("std/char.aic").expect("read std/char.aic");
+    let char_source = fs::read_to_string("std/char.liy").expect("read std/char.liy");
 
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "is_digit",
         "aic_char_is_digit_intrinsic",
         1,
     );
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "is_alpha",
         "aic_char_is_alpha_intrinsic",
         1,
     );
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "is_whitespace",
         "aic_char_is_whitespace_intrinsic",
         1,
     );
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "char_to_int",
         "aic_char_to_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "int_to_char",
         "aic_char_int_to_char_intrinsic",
         1,
     );
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "chars",
         "aic_char_chars_intrinsic",
         1,
     );
     assert_delegate_call(
         &char_source,
-        "std/char.aic",
+        "std/char.liy",
         "from_chars",
         "aic_char_from_chars_intrinsic",
         1,
@@ -6717,88 +6717,88 @@ fn unit_std_char_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_math_public_apis_delegate_to_runtime_intrinsics() {
-    let math_source = fs::read_to_string("std/math.aic").expect("read std/math.aic");
+    let math_source = fs::read_to_string("std/math.liy").expect("read std/math.liy");
 
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "abs",
         "aic_math_abs_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "abs_float",
         "aic_math_abs_float_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "min",
         "aic_math_min_intrinsic",
         2,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "max",
         "aic_math_max_intrinsic",
         2,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "pow",
         "aic_math_pow_intrinsic",
         2,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "sqrt",
         "aic_math_sqrt_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "floor",
         "aic_math_floor_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "ceil",
         "aic_math_ceil_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "round",
         "aic_math_round_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "log",
         "aic_math_log_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "sin",
         "aic_math_sin_intrinsic",
         1,
     );
     assert_delegate_call(
         &math_source,
-        "std/math.aic",
+        "std/math.liy",
         "cos",
         "aic_math_cos_intrinsic",
         1,
@@ -6829,60 +6829,60 @@ fn unit_std_math_public_apis_delegate_to_runtime_intrinsics() {
     for (names, count) in [(&unary[..], 1), (&binary[..], 2)] {
         for name in names {
             let intrinsic = format!("aic_math_{name}_intrinsic");
-            assert_delegate_call(&math_source, "std/math.aic", name, &intrinsic, count);
+            assert_delegate_call(&math_source, "std/math.liy", name, &intrinsic, count);
         }
     }
 }
 
 #[test]
 fn unit_std_time_public_apis_delegate_to_runtime_intrinsics() {
-    let time_source = fs::read_to_string("std/time.aic").expect("read std/time.aic");
+    let time_source = fs::read_to_string("std/time.liy").expect("read std/time.liy");
 
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "now_ms",
         "aic_time_now_ms_intrinsic",
         0,
     );
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "monotonic_ms",
         "aic_time_monotonic_ms_intrinsic",
         0,
     );
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "sleep_ms",
         "aic_time_sleep_ms_intrinsic",
         1,
     );
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "parse_rfc3339",
         "aic_time_parse_rfc3339_intrinsic",
         1,
     );
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "parse_iso8601",
         "aic_time_parse_iso8601_intrinsic",
         1,
     );
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "format_rfc3339",
         "aic_time_format_rfc3339_intrinsic",
         1,
     );
     assert_delegate_call(
         &time_source,
-        "std/time.aic",
+        "std/time.liy",
         "format_iso8601",
         "aic_time_format_iso8601_intrinsic",
         1,
@@ -6891,25 +6891,25 @@ fn unit_std_time_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_rand_public_apis_delegate_to_runtime_intrinsics() {
-    let rand_source = fs::read_to_string("std/rand.aic").expect("read std/rand.aic");
+    let rand_source = fs::read_to_string("std/rand.liy").expect("read std/rand.liy");
 
     assert_delegate_call(
         &rand_source,
-        "std/rand.aic",
+        "std/rand.liy",
         "seed",
         "aic_rand_seed_intrinsic",
         1,
     );
     assert_delegate_call(
         &rand_source,
-        "std/rand.aic",
+        "std/rand.liy",
         "random_int",
         "aic_rand_int_intrinsic",
         0,
     );
     assert_delegate_call(
         &rand_source,
-        "std/rand.aic",
+        "std/rand.liy",
         "random_range",
         "aic_rand_range_intrinsic",
         2,
@@ -6922,10 +6922,10 @@ fn unit_regex_find_all_refuses_a_different_match_layout() {
     let root = dir.path();
     fs::create_dir(root.join("std")).expect("make std");
     let regex =
-        include_str!("../std/regex.aic").replace("    start: Int,", "    other_start: Int,");
-    fs::write(root.join("std/regex.aic"), regex).expect("write changed regex module");
+        include_str!("../std/regex.liy").replace("    start: Int,", "    other_start: Int,");
+    fs::write(root.join("std/regex.liy"), regex).expect("write changed regex module");
     fs::write(
-        root.join("main.aic"),
+        root.join("main.liy"),
         r#"module probe.layouts;
 import std.regex;
 import std.vec;
@@ -6939,14 +6939,14 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let output = std::process::Command::new(support::aic())
+    let output = std::process::Command::new(support::liyana())
         .arg("build")
-        .arg(root.join("main.aic"))
+        .arg(root.join("main.liy"))
         .arg("-o")
         .arg(root.join("main"))
-        .env(ENV_AIC_STD_ROOT, root.join("std"))
+        .env(ENV_STD_ROOT, root.join("std"))
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stdout} {stderr}");
@@ -6958,46 +6958,46 @@ fn main() -> Int {
 
 #[test]
 fn unit_std_regex_public_apis_delegate_to_runtime_intrinsics() {
-    let regex_source = fs::read_to_string("std/regex.aic").expect("read std/regex.aic");
+    let regex_source = fs::read_to_string("std/regex.liy").expect("read std/regex.liy");
 
     assert_delegate_call(
         &regex_source,
-        "std/regex.aic",
+        "std/regex.liy",
         "compile_with_flags",
         "aic_regex_compile_intrinsic",
         2,
     );
     assert_delegate_call(
         &regex_source,
-        "std/regex.aic",
+        "std/regex.liy",
         "is_match",
         "aic_regex_is_match_intrinsic",
         2,
     );
     assert_delegate_call(
         &regex_source,
-        "std/regex.aic",
+        "std/regex.liy",
         "find",
         "aic_regex_find_intrinsic",
         2,
     );
     assert_delegate_call(
         &regex_source,
-        "std/regex.aic",
+        "std/regex.liy",
         "captures",
         "aic_regex_captures_intrinsic",
         2,
     );
     assert_delegate_call(
         &regex_source,
-        "std/regex.aic",
+        "std/regex.liy",
         "find_all",
         "aic_regex_find_all_intrinsic",
         2,
     );
     assert_delegate_call(
         &regex_source,
-        "std/regex.aic",
+        "std/regex.liy",
         "replace",
         "aic_regex_replace_intrinsic",
         3,
@@ -7006,137 +7006,137 @@ fn unit_std_regex_public_apis_delegate_to_runtime_intrinsics() {
 
 #[test]
 fn unit_std_json_public_apis_delegate_to_runtime_intrinsics() {
-    let json_source = fs::read_to_string("std/json.aic").expect("read std/json.aic");
+    let json_source = fs::read_to_string("std/json.liy").expect("read std/json.liy");
 
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "parse",
         "aic_json_parse_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "stringify",
         "aic_json_stringify_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "encode_int",
         "aic_json_encode_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "encode_float",
         "aic_json_encode_float_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "encode_bool",
         "aic_json_encode_bool_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "encode_string",
         "aic_json_encode_string_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "encode_null",
         "aic_json_encode_null_intrinsic",
         0,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "decode_int",
         "aic_json_decode_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "decode_float",
         "aic_json_decode_float_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "decode_bool",
         "aic_json_decode_bool_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "decode_string",
         "aic_json_decode_string_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "object_empty",
         "aic_json_object_empty_intrinsic",
         0,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "object_set",
         "aic_json_object_set_intrinsic",
         3,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "object_get",
         "aic_json_object_get_intrinsic",
         2,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "object_keys",
         "aic_json_object_keys_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "kind",
         "aic_json_kind_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "encode",
         "aic_json_serde_encode_intrinsic",
         1,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "decode_with",
         "aic_json_serde_decode_intrinsic",
         2,
     );
     assert_delegate_call(
         &json_source,
-        "std/json.aic",
+        "std/json.liy",
         "schema",
         "aic_json_serde_schema_intrinsic",
         1,
@@ -7147,14 +7147,14 @@ fn unit_std_json_public_apis_delegate_to_runtime_intrinsics() {
 fn unit_json_runtime_hardening_limits_and_typed_error_paths_are_wired() {
     let runtime_source =
         fs::read_to_string("src/codegen/runtime/part05.c").expect("read runtime part05");
-    let json_source = fs::read_to_string("std/json.aic").expect("read std/json.aic");
+    let json_source = fs::read_to_string("std/json.liy").expect("read std/json.liy");
 
     assert!(
-        runtime_source.contains("AIC_RT_LIMIT_JSON_DEPTH"),
+        runtime_source.contains("LIYANA_RT_LIMIT_JSON_DEPTH"),
         "json runtime must expose configurable depth limit env"
     );
     assert!(
-        runtime_source.contains("AIC_RT_LIMIT_JSON_BYTES"),
+        runtime_source.contains("LIYANA_RT_LIMIT_JSON_BYTES"),
         "json runtime must expose configurable payload-size limit env"
     );
     assert!(
@@ -7187,7 +7187,7 @@ fn unit_json_runtime_hardening_limits_and_typed_error_paths_are_wired() {
 
 #[test]
 fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
-    let source = fs::read_to_string("std/concurrent.aic").expect("read std/concurrent.aic");
+    let source = fs::read_to_string("std/concurrent.liy").expect("read std/concurrent.liy");
 
     assert!(source.contains("type ConcurrencyHandleU32 = UInt32;"));
     assert!(source.contains("type ConcurrencyPayloadIdU32 = UInt32;"));
@@ -7312,21 +7312,21 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
 
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "join_task",
         "aic_conc_join_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "timeout_task",
         "aic_conc_join_timeout_intrinsic",
         2,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "cancel_task",
         "aic_conc_cancel_intrinsic",
         1,
@@ -7335,14 +7335,14 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains("fn cancel_value_task[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }"));
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "poll_value_task",
         "aic_conc_poll_value_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "cancel_value_task",
         "aic_conc_cancel_value_intrinsic",
         1,
@@ -7362,42 +7362,42 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains("aic_conc_tl_set_intrinsic"));
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "mutex_int",
         "aic_conc_mutex_int_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "lock_int",
         "aic_conc_mutex_lock_intrinsic",
         2,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "unlock_int",
         "aic_conc_mutex_unlock_intrinsic",
         2,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "close_mutex",
         "aic_conc_mutex_close_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "scope_cancel",
         "aic_conc_scope_cancel_intrinsic",
         1,
     );
     assert_delegate_call(
         &source,
-        "std/concurrent.aic",
+        "std/concurrent.liy",
         "scope_join_all",
         "aic_conc_scope_join_all_intrinsic",
         1,
@@ -7453,7 +7453,7 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_conc_payload_store_value_intrinsic", 1usize),
         ("aic_conc_payload_take_value_intrinsic", 2usize),
     ] {
-        assert_intrinsic_declaration(&source, "std/concurrent.aic", name, arity);
+        assert_intrinsic_declaration(&source, "std/concurrent.liy", name, arity);
     }
 }
 #[test]
@@ -7478,7 +7478,7 @@ fn unit_diagnostic_registry_covers_all_emitted_codes() {
 
     for code in &seen {
         assert!(
-            aicore::diagnostic_codes::is_registered(code),
+            liyana::diagnostic_codes::is_registered(code),
             "missing registry entry for {code}"
         );
     }
@@ -7492,13 +7492,13 @@ fn unit_multi_file_package_loads_and_typechecks() {
     fs::create_dir_all(root.join("std")).expect("mkdir std");
 
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.math;
 import std.io;
@@ -7512,7 +7512,7 @@ fn main() -> Int effects { io } capabilities { io } {
     .expect("write main");
 
     fs::write(
-        root.join("src/math.aic"),
+        root.join("src/math.liy"),
         r#"module app.math;
 
 pub fn add(x: Int, y: Int) -> Int {
@@ -7523,7 +7523,7 @@ pub fn add(x: Int, y: Int) -> Int {
     .expect("write math");
 
     fs::write(
-        root.join("std/io.aic"),
+        root.join("std/io.liy"),
         r#"module std.io;
 
 fn print_int(x: Int) -> () effects { io } {
@@ -7533,7 +7533,7 @@ fn print_int(x: Int) -> () effects { io } {
     )
     .expect("write io");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics: {:#?}",
@@ -7549,7 +7549,7 @@ fn unit_multi_file_type_diagnostic_points_to_imported_module_file() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.lib;
 
@@ -7561,7 +7561,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/lib.aic"),
+        root.join("src/lib.liy"),
         r#"module app.lib;
 
 pub fn bad() -> Int {
@@ -7571,7 +7571,7 @@ pub fn bad() -> Int {
     )
     .expect("write lib");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     let diag = out
         .diagnostics
         .iter()
@@ -7583,7 +7583,7 @@ pub fn bad() -> Int {
         .map(|span| span.file.as_str())
         .expect("diagnostic span");
     assert!(
-        file.ends_with("/src/lib.aic") || file.ends_with("\\src\\lib.aic"),
+        file.ends_with("/src/lib.liy") || file.ends_with("\\src\\lib.liy"),
         "expected imported module path for diagnostic, got: {file}"
     );
 }
@@ -7596,7 +7596,7 @@ fn unit_multi_file_effect_diagnostic_points_to_imported_module_file() {
     fs::create_dir_all(root.join("std")).expect("mkdir std");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.lib;
 
@@ -7608,7 +7608,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/lib.aic"),
+        root.join("src/lib.liy"),
         r#"module app.lib;
 import std.io;
 
@@ -7629,7 +7629,7 @@ pub fn a() -> Int {
     .expect("write lib");
 
     fs::write(
-        root.join("std/io.aic"),
+        root.join("std/io.liy"),
         r#"module std.io;
 
 fn print_int(x: Int) -> () effects { io } capabilities { io } {
@@ -7639,7 +7639,7 @@ fn print_int(x: Int) -> () effects { io } capabilities { io } {
     )
     .expect("write std io");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     let diag = out
         .diagnostics
         .iter()
@@ -7651,7 +7651,7 @@ fn print_int(x: Int) -> () effects { io } capabilities { io } {
         .map(|span| span.file.as_str())
         .expect("diagnostic span");
     assert!(
-        file.ends_with("/src/lib.aic") || file.ends_with("\\src\\lib.aic"),
+        file.ends_with("/src/lib.liy") || file.ends_with("\\src\\lib.liy"),
         "expected imported module path for diagnostic, got: {file}"
     );
 }
@@ -7663,7 +7663,7 @@ fn unit_multi_file_contract_diagnostic_points_to_imported_module_file() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.lib;
 
@@ -7675,7 +7675,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/lib.aic"),
+        root.join("src/lib.liy"),
         r#"module app.lib;
 
 pub fn broken(x: Int) -> Int ensures false {
@@ -7685,7 +7685,7 @@ pub fn broken(x: Int) -> Int ensures false {
     )
     .expect("write lib");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     let diag = out
         .diagnostics
         .iter()
@@ -7697,7 +7697,7 @@ pub fn broken(x: Int) -> Int ensures false {
         .map(|span| span.file.as_str())
         .expect("diagnostic span");
     assert!(
-        file.ends_with("/src/lib.aic") || file.ends_with("\\src\\lib.aic"),
+        file.ends_with("/src/lib.liy") || file.ends_with("\\src\\lib.liy"),
         "expected imported module path for diagnostic, got: {file}"
     );
 }
@@ -7711,7 +7711,7 @@ fn unit_std_modules_can_be_resolved_from_global_std_root() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        std_root.join("std/io.aic"),
+        std_root.join("std/io.liy"),
         r#"module std.io;
 
 fn sentinel() -> Int {
@@ -7722,7 +7722,7 @@ fn sentinel() -> Int {
     .expect("write io");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.io;
 
@@ -7734,12 +7734,12 @@ fn main() -> Int {
     .expect("write main");
 
     // Its own process, because a change of the variable here would reach the other tests.
-    let output = std::process::Command::new(support::aic())
+    let output = std::process::Command::new(support::liyana())
         .arg("check")
-        .arg(root.join("src/main.aic"))
-        .env(ENV_AIC_STD_ROOT, std_root.join("std"))
+        .arg(root.join("src/main.liy"))
+        .env(ENV_STD_ROOT, std_root.join("std"))
         .output()
-        .expect("run aic check");
+        .expect("run liyana check");
     assert!(
         output.status.success(),
         "stdout={}\nstderr={}",
@@ -7755,7 +7755,7 @@ fn unit_std_module_smoke_compiles_with_effects() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.io;
 import std.fs;
@@ -7825,8 +7825,8 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _tmp_file = temp_file("unit_");
     let _tmp_dir = fs.temp_dir("unit_");
     let _env_get = env.get("HOME");
-    let _env_set = env.set("AIC_UNIT_TMP", "1");
-    let _env_rm = env.remove("AIC_UNIT_TMP");
+    let _env_set = env.set("LIYANA_UNIT_TMP", "1");
+    let _env_rm = env.remove("LIYANA_UNIT_TMP");
     let _cwd = cwd();
     let _set_cwd = set_cwd(".");
     let _path_join = path.join("foo", "bar.txt");
@@ -7984,7 +7984,7 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -7999,7 +7999,7 @@ fn unit_std_io_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.io;
 
@@ -8011,7 +8011,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8022,7 +8022,7 @@ fn unit_std_effects_are_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.fs;
 
@@ -8033,7 +8033,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8044,7 +8044,7 @@ fn unit_std_fs_read_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.fs;
 
@@ -8056,7 +8056,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8067,7 +8067,7 @@ fn unit_std_env_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.env;
 
@@ -8079,7 +8079,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8090,7 +8090,7 @@ fn unit_std_proc_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.proc;
 
@@ -8102,7 +8102,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8113,7 +8113,7 @@ fn unit_std_time_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.time;
 
@@ -8124,7 +8124,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8135,7 +8135,7 @@ fn unit_std_rand_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.rand;
 
@@ -8146,7 +8146,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8157,7 +8157,7 @@ fn unit_std_concurrency_effect_is_enforced() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 
@@ -8169,7 +8169,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8180,7 +8180,7 @@ fn unit_std_concurrency_spawn_rejects_non_send_payload() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 import std.fs;
@@ -8201,7 +8201,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     let diag = out
         .diagnostics
         .iter()
@@ -8225,7 +8225,7 @@ fn unit_std_concurrency_send_rejects_non_send_payload() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 import std.fs;
@@ -8244,7 +8244,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         out.diagnostics
             .iter()
@@ -8261,7 +8261,7 @@ fn unit_std_concurrency_arc_payload_is_send_safe_for_spawn() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 import std.fs;
@@ -8282,7 +8282,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !out.diagnostics
             .iter()
@@ -8299,7 +8299,7 @@ fn unit_std_concurrency_atomic_wrappers_are_send_safe_for_spawn() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 
@@ -8314,7 +8314,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !out.diagnostics
             .iter()
@@ -8331,7 +8331,7 @@ fn unit_std_concurrency_thread_local_wrapper_is_send_safe_for_spawn() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 
@@ -8347,7 +8347,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !out.diagnostics
             .iter()
@@ -8364,7 +8364,7 @@ fn unit_std_env_cwd_requires_fs_effect() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.env;
 
@@ -8376,7 +8376,7 @@ fn main() -> Int effects { env } {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
 }
 
@@ -8387,7 +8387,7 @@ fn unit_deprecated_std_api_emits_warning() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.time;
 
@@ -8398,7 +8398,7 @@ fn main() -> Int effects { time } capabilities { time } {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "unexpected errors: {:#?}",
@@ -8417,7 +8417,7 @@ fn unit_deprecated_std_concurrency_apis_emit_migration_hints() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.concurrent;
 
@@ -8435,7 +8435,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "unexpected errors: {:#?}",
@@ -8472,7 +8472,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 #[test]
 fn unit_fallible_concurrency_constructors_check_send_and_are_not_deprecated() {
     let dir = tempdir().expect("tempdir");
-    let main = dir.path().join("main.aic");
+    let main = dir.path().join("main.liy");
     fs::write(
         &main,
         r#"module app.main;
@@ -8556,12 +8556,12 @@ fn unit_missing_module_reports_e2100() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         "module app.main;\nimport app.missing;\nfn main() -> Int { 0 }\n",
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2100"));
 }
 
@@ -8572,7 +8572,7 @@ fn unit_unimported_transitive_symbol_reports_e2102() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.math;
 
@@ -8584,7 +8584,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/math.aic"),
+        root.join("src/math.liy"),
         r#"module app.math;
 import app.util;
 
@@ -8596,7 +8596,7 @@ fn add(x: Int, y: Int) -> Int {
     .expect("write math");
 
     fs::write(
-        root.join("src/util.aic"),
+        root.join("src/util.liy"),
         r#"module app.util;
 
 fn hidden() -> Int {
@@ -8606,24 +8606,24 @@ fn hidden() -> Int {
     )
     .expect("write util");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2102"));
 }
 
 /// Two-package fixture for `pub(crate)`: package `dep` declares
 /// `pub(crate)` items in `dep.items` and uses all of them from its other
 /// module `dep.api`; package `app` depends on `dep` by path. Returns the
-/// entry file `app/src/main.aic`, whose body is `app_items`.
+/// entry file `app/src/main.liy`, whose body is `app_items`.
 fn write_pub_crate_fixture(root: &Path, app_items: &str) -> PathBuf {
     fs::create_dir_all(root.join("dep/src")).expect("mkdir dep");
     fs::create_dir_all(root.join("app/src")).expect("mkdir app");
     fs::write(
-        root.join("dep/aic.toml"),
-        "[package]\nname = \"dep\"\nmain = \"src/api.aic\"\n",
+        root.join("dep/liyana.toml"),
+        "[package]\nname = \"dep\"\nmain = \"src/api.liy\"\n",
     )
     .expect("write dep manifest");
     fs::write(
-        root.join("dep/src/items.aic"),
+        root.join("dep/src/items.liy"),
         r#"module dep.items;
 
 pub(crate) fn secret() -> Int { 7 }
@@ -8666,7 +8666,7 @@ pub fn wrap() -> Wrap { Boxed(3) }
     )
     .expect("write dep items");
     fs::write(
-        root.join("dep/src/api.aic"),
+        root.join("dep/src/api.liy"),
         r#"module dep.api;
 
 import dep.items;
@@ -8694,11 +8694,11 @@ pub fn total() -> Int {
     )
     .expect("write dep api");
     fs::write(
-        root.join("app/aic.toml"),
-        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        root.join("app/liyana.toml"),
+        "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
     )
     .expect("write app manifest");
-    let entry = root.join("app/src/main.aic");
+    let entry = root.join("app/src/main.liy");
     fs::write(
         &entry,
         format!("module app.main;\n\nimport dep.api;\nimport dep.items;\n\n{app_items}\n"),
@@ -8708,8 +8708,8 @@ pub fn total() -> Int {
 }
 
 fn error_diagnostics(
-    out: &aicore::driver::FrontendOutput,
-) -> Vec<&aicore::diagnostics::Diagnostic> {
+    out: &liyana::driver::FrontendOutput,
+) -> Vec<&liyana::diagnostics::Diagnostic> {
     out.diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -8821,10 +8821,10 @@ pub fn mode() -> Mode { On }
 pub fn tagged[T: Tag](value: T) -> Int { value.tag() }
 "#;
 
-fn check_beside_private_items(app_items: &str) -> aicore::driver::FrontendOutput {
+fn check_beside_private_items(app_items: &str) -> liyana::driver::FrontendOutput {
     let dir = tempdir().expect("tempdir");
-    let entry = dir.path().join("main.aic");
-    fs::write(dir.path().join("items.aic"), PRIVATE_ITEMS).expect("write items");
+    let entry = dir.path().join("main.liy");
+    fs::write(dir.path().join("items.liy"), PRIVATE_ITEMS).expect("write items");
     let source = format!("module app.main;\n\nimport app.items;\n\n{app_items}\n");
     fs::write(&entry, source).expect("write main");
     run_frontend(&entry).expect("frontend")
@@ -8981,16 +8981,16 @@ fn unit_pub_crate_without_manifest_spans_every_project_module() {
     let root = dir.path();
     fs::create_dir_all(root.join("lib")).expect("mkdir lib");
     fs::write(
-        root.join("main.aic"),
+        root.join("main.liy"),
         "module app.main;\nimport app.lib.util;\nfn main() -> Int { let p: Pair = util.pair(); util.f() + p.a }\n",
     )
     .expect("write main");
     fs::write(
-        root.join("lib/util.aic"),
+        root.join("lib/util.liy"),
         "module app.lib.util;\npub(crate) struct Pair { pub a: Int }\npub(crate) fn pair() -> Pair { Pair { a: 1 } }\npub(crate) fn f() -> Int { 2 }\n",
     )
     .expect("write util");
-    let out = run_frontend(&root.join("main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("main.liy")).expect("frontend");
     assert!(
         error_diagnostics(&out).is_empty(),
         "diags={:#?}",
@@ -9005,7 +9005,7 @@ fn unit_root_entry_allows_imported_module_internal_dependencies() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"import app.api;
 
 fn main() -> Int {
@@ -9016,7 +9016,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/api.aic"),
+        root.join("src/api.liy"),
         r#"module app.api;
 import app.util;
 
@@ -9028,7 +9028,7 @@ pub fn handle() -> Int {
     .expect("write api");
 
     fs::write(
-        root.join("src/util.aic"),
+        root.join("src/util.liy"),
         r#"module app.util;
 
 pub fn answer() -> Int {
@@ -9038,7 +9038,7 @@ pub fn answer() -> Int {
     )
     .expect("write util");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -9053,7 +9053,7 @@ fn unit_non_entry_module_keeps_its_own_std_imports() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.math;
 
@@ -9069,7 +9069,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/math.aic"),
+        root.join("src/math.liy"),
         r#"module app.math;
 import std.string;
 import std.vec;
@@ -9081,7 +9081,7 @@ pub fn render() -> String {
     )
     .expect("write math");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -9096,7 +9096,7 @@ fn unit_qualified_module_call_resolves() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.math;
 
@@ -9108,7 +9108,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/math.aic"),
+        root.join("src/math.liy"),
         r#"module app.math;
 
 pub fn add(x: Int, y: Int) -> Int {
@@ -9118,7 +9118,7 @@ pub fn add(x: Int, y: Int) -> Int {
     )
     .expect("write math");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -9133,7 +9133,7 @@ fn unit_ambiguous_imported_symbol_reports_e2104() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.math;
 import app.more;
@@ -9146,7 +9146,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/math.aic"),
+        root.join("src/math.liy"),
         r#"module app.math;
 
 pub fn add(x: Int, y: Int) -> Int {
@@ -9157,7 +9157,7 @@ pub fn add(x: Int, y: Int) -> Int {
     .expect("write math");
 
     fs::write(
-        root.join("src/more.aic"),
+        root.join("src/more.liy"),
         r#"module app.more;
 
 pub fn add(x: Int, y: Int) -> Int {
@@ -9167,20 +9167,20 @@ pub fn add(x: Int, y: Int) -> Int {
     )
     .expect("write more");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2104"));
 }
 
 /// Writes `files` (paths relative to the project root) and runs the
-/// frontend on `main.aic`.
-fn frontend_for_modules(files: &[(&str, &str)]) -> aicore::driver::FrontendOutput {
+/// frontend on `main.liy`.
+fn frontend_for_modules(files: &[(&str, &str)]) -> liyana::driver::FrontendOutput {
     let dir = tempdir().expect("tempdir");
     for (path, text) in files {
         let file = dir.path().join(path);
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         fs::write(&file, text).expect("write module");
     }
-    run_frontend(&dir.path().join("main.aic")).expect("frontend")
+    run_frontend(&dir.path().join("main.liy")).expect("frontend")
 }
 
 const SHARED_TAIL_A_UTIL: &str =
@@ -9195,12 +9195,12 @@ fn unit_imports_sharing_a_last_segment_resolve_by_full_path() {
     let mid = "module c.mid;\nimport a.util;\nimport b.util;\n\npub fn total() -> Int {\n    a.util.same() + b.util.same()\n}\n";
     let out = frontend_for_modules(&[
         (
-            "main.aic",
+            "main.liy",
             "import a.util;\nimport b.util;\nimport c.mid;\n\nfn main() -> Int {\n    a.util.one() + b.util.two() + mid.total()\n}\n",
         ),
-        ("a/util.aic", SHARED_TAIL_A_UTIL),
-        ("b/util.aic", SHARED_TAIL_B_UTIL),
-        ("c/mid.aic", mid),
+        ("a/util.liy", SHARED_TAIL_A_UTIL),
+        ("b/util.liy", SHARED_TAIL_B_UTIL),
+        ("c/mid.liy", mid),
     ]);
     assert!(
         !has_errors(&out.diagnostics),
@@ -9211,11 +9211,11 @@ fn unit_imports_sharing_a_last_segment_resolve_by_full_path() {
     // Unused imports that share a last segment are not an error either.
     let out = frontend_for_modules(&[
         (
-            "main.aic",
+            "main.liy",
             "import a.util;\nimport b.util;\n\nfn main() -> Int {\n    0\n}\n",
         ),
-        ("a/util.aic", SHARED_TAIL_A_UTIL),
-        ("b/util.aic", SHARED_TAIL_B_UTIL),
+        ("a/util.liy", SHARED_TAIL_A_UTIL),
+        ("b/util.liy", SHARED_TAIL_B_UTIL),
     ]);
     assert!(
         !has_errors(&out.diagnostics),
@@ -9227,11 +9227,11 @@ fn unit_imports_sharing_a_last_segment_resolve_by_full_path() {
     // path names that module, not the other import ending in it.
     let out = frontend_for_modules(&[
         (
-            "main.aic",
+            "main.liy",
             "import util;\nimport a.util;\n\nfn main() -> Int {\n    util.same() + a.util.same()\n}\n",
         ),
-        ("util.aic", "module util;\n\npub fn same() -> Int {\n    100\n}\n"),
-        ("a/util.aic", SHARED_TAIL_A_UTIL),
+        ("util.liy", "module util;\n\npub fn same() -> Int {\n    100\n}\n"),
+        ("a/util.liy", SHARED_TAIL_A_UTIL),
     ]);
     assert!(
         !has_errors(&out.diagnostics),
@@ -9244,9 +9244,9 @@ fn unit_imports_sharing_a_last_segment_resolve_by_full_path() {
 fn unit_shared_import_alias_reports_e2104_where_used() {
     let check = |main: &str| {
         frontend_for_modules(&[
-            ("main.aic", main),
-            ("a/util.aic", SHARED_TAIL_A_UTIL),
-            ("b/util.aic", SHARED_TAIL_B_UTIL),
+            ("main.liy", main),
+            ("a/util.liy", SHARED_TAIL_A_UTIL),
+            ("b/util.liy", SHARED_TAIL_B_UTIL),
         ])
         .diagnostics
         .into_iter()
@@ -9319,13 +9319,13 @@ fn unit_shared_import_alias_is_reported_in_the_module_that_uses_it() {
     let mid = "module c.mid;\nimport a.util;\nimport b.util;\nimport c.util;\n\npub fn total() -> Int {\n    util.same()\n}\n";
     let out = frontend_for_modules(&[
         (
-            "main.aic",
+            "main.liy",
             "import a.util;\nimport c.mid;\n\nfn main() -> Int {\n    util.one() + mid.total()\n}\n",
         ),
-        ("a/util.aic", SHARED_TAIL_A_UTIL),
-        ("b/util.aic", SHARED_TAIL_B_UTIL),
-        ("c/util.aic", three_way_c),
-        ("c/mid.aic", mid),
+        ("a/util.liy", SHARED_TAIL_A_UTIL),
+        ("b/util.liy", SHARED_TAIL_B_UTIL),
+        ("c/util.liy", three_way_c),
+        ("c/mid.liy", mid),
     ]);
     let errors = out
         .diagnostics
@@ -9338,7 +9338,7 @@ fn unit_shared_import_alias_is_reported_in_the_module_that_uses_it() {
         errors[0].message,
         "ambiguous module alias 'util': imports 'a.util', 'b.util' and 'c.util' all end in 'util'"
     );
-    assert!(errors[0].spans[0].file.ends_with("mid.aic"), "{errors:#?}");
+    assert!(errors[0].spans[0].file.ends_with("mid.liy"), "{errors:#?}");
 }
 
 #[test]
@@ -9348,7 +9348,7 @@ fn unit_pub_and_pub_crate_functions_are_cross_module_accessible() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.lib;
 
@@ -9360,7 +9360,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/lib.aic"),
+        root.join("src/lib.liy"),
         r#"module app.lib;
 
 pub fn public_add(x: Int, y: Int) -> Int {
@@ -9378,7 +9378,7 @@ fn hidden_add(x: Int, y: Int) -> Int {
     )
     .expect("write lib");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -9393,7 +9393,7 @@ fn unit_private_function_access_reports_e2102() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.lib;
 
@@ -9405,7 +9405,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/lib.aic"),
+        root.join("src/lib.liy"),
         r#"module app.lib;
 
 fn hidden_add(x: Int, y: Int) -> Int {
@@ -9415,7 +9415,7 @@ fn hidden_add(x: Int, y: Int) -> Int {
     )
     .expect("write lib");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2102"));
 }
 
@@ -9426,7 +9426,7 @@ fn unit_struct_field_visibility_blocks_private_field_access() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import app.model;
 
@@ -9439,7 +9439,7 @@ fn main() -> Int {
     .expect("write main");
 
     fs::write(
-        root.join("src/model.aic"),
+        root.join("src/model.liy"),
         r#"module app.model;
 
 pub struct Person {
@@ -9454,7 +9454,7 @@ pub fn new_person(age: Int) -> Person {
     )
     .expect("write model");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E2102"));
 }
 
@@ -9465,7 +9465,7 @@ fn unit_user_intrinsic_calls_are_rejected_even_when_qualified() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.string;
 
@@ -9478,7 +9478,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     let intrinsic_errors = out
         .diagnostics
         .iter()
@@ -9492,7 +9492,7 @@ fn main() -> Int {
 #[test]
 fn unit_malformed_pub_visibility_reports_e1090() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9513,7 +9513,7 @@ pub(package) fn main() -> Int {
 #[test]
 fn unit_visibility_modifier_on_type_alias_reports_e1091() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9537,7 +9537,7 @@ fn main() -> Int {
 #[test]
 fn unit_frontend_qualifies_ambiguous_std_calls_in_module_ir() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9577,7 +9577,7 @@ fn main() -> Int effects { io } capabilities { io } {
         .iter()
         .zip(out.item_modules.iter())
         .find_map(|(item, module)| match item {
-            aicore::ir::Item::Function(func)
+            liyana::ir::Item::Function(func)
                 if module.as_ref().map(|m| m.join(".")) == Some("std.net".to_string())
                     && func.name == "async_runtime_pressure_u32" =>
             {
@@ -9594,7 +9594,7 @@ fn main() -> Int effects { io } capabilities { io } {
         .iter()
         .zip(out.item_modules.iter())
         .find_map(|(item, module)| match item {
-            aicore::ir::Item::Function(func)
+            liyana::ir::Item::Function(func)
                 if module.as_ref().map(|m| m.join(".")) == Some("std.net".to_string())
                     && func.name == "async_runtime_pressure_u32" =>
             {
@@ -9611,7 +9611,7 @@ fn main() -> Int effects { io } capabilities { io } {
         .iter()
         .zip(out.item_modules.iter())
         .filter_map(|(item, module)| match item {
-            aicore::ir::Item::Function(func) => {
+            liyana::ir::Item::Function(func) => {
                 let mut calls = Vec::new();
                 collect_ir_call_paths_in_block(&func.body, &mut calls);
                 let unresolved = calls
@@ -9658,7 +9658,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn unit_frontend_stamps_inferred_let_types_into_async_ir_only() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9688,7 +9688,7 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "task" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "task" => Some(func),
             _ => None,
         })
         .expect("expected task function item");
@@ -9697,7 +9697,7 @@ fn main() -> Int {
         .stmts
         .iter()
         .filter_map(|stmt| match stmt {
-            aicore::ir::Stmt::Let { ty: Some(ty), .. } => out
+            liyana::ir::Stmt::Let { ty: Some(ty), .. } => out
                 .ir
                 .types
                 .iter()
@@ -9717,14 +9717,14 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("expected main function item");
     assert!(
         matches!(
             main_fn.body.stmts.first(),
-            Some(aicore::ir::Stmt::Let { ty: None, .. })
+            Some(liyana::ir::Stmt::Let { ty: None, .. })
         ),
         "non-async let bindings should keep their inferred type off the IR surface\nir={:#?}",
         out.ir
@@ -9734,7 +9734,7 @@ fn main() -> Int {
 #[test]
 fn unit_named_arguments_allow_reordered_calls() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9763,7 +9763,7 @@ fn main() -> Int {
 #[test]
 fn unit_named_arguments_allow_positional_then_named() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9792,7 +9792,7 @@ fn main() -> Int {
 #[test]
 fn unit_named_arguments_unknown_name_reports_suggestion() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9830,7 +9830,7 @@ fn main() -> Int {
 #[test]
 fn unit_named_arguments_reject_positional_after_named() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -9863,7 +9863,7 @@ fn unit_namespace_type_value_shadowing_passes() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 
 struct Token {
@@ -9882,7 +9882,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -9897,7 +9897,7 @@ fn unit_namespace_type_collision_reports_e1100() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 
 struct Token {
@@ -9911,7 +9911,7 @@ enum Token {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1100"));
 }
 
@@ -9922,7 +9922,7 @@ fn unit_parser_recovery_reports_multiple_errors() {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
 
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 
 fn main() -> Int {
@@ -9934,7 +9934,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     // The parser recovers after each bad `let`, so both are reported.
     assert!(
         out.diagnostics.iter().filter(|d| d.code == "E1041").count() >= 2,
@@ -9965,9 +9965,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         out.diagnostics.is_empty(),
         "type diags={:#?}",
@@ -9978,7 +9978,7 @@ fn main() -> Int {
 #[test]
 fn unit_generic_inference_refines_from_first_use() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -10003,7 +10003,7 @@ fn main() -> Int {
 #[test]
 fn unit_vec_capacity_apis_typecheck_and_infer() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -10031,7 +10031,7 @@ fn main() -> Int {
 #[test]
 fn unit_assignment_uses_expected_type_for_vec_new_vec() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(
         &path,
         r#"
@@ -10063,9 +10063,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1214"));
 }
 
@@ -10078,9 +10078,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1250"));
 }
 
@@ -10104,16 +10104,16 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
 
-    let out1 = check(&ir, &res, "unit.aic");
+    let out1 = check(&ir, &res, "unit.liy");
     assert!(
         out1.diagnostics.is_empty(),
         "type diags={:#?}",
         out1.diagnostics
     );
-    let out2 = check(&ir, &res, "unit.aic");
+    let out2 = check(&ir, &res, "unit.liy");
     assert_eq!(
         out1.generic_instantiations, out2.generic_instantiations,
         "instantiation metadata must be deterministic"
@@ -10123,7 +10123,7 @@ fn main() -> Int {
         .generic_instantiations
         .iter()
         .filter(|inst| {
-            inst.kind == aicore::ir::GenericInstantiationKind::Function && inst.name == "map_option"
+            inst.kind == liyana::ir::GenericInstantiationKind::Function && inst.name == "map_option"
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -10140,7 +10140,7 @@ fn main() -> Int {
 #[test]
 fn unit_frontend_ir_contains_generic_instantiation_metadata() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(
         &source_path,
         r#"
@@ -10171,7 +10171,7 @@ fn main() -> Int {
 #[test]
 fn unit_generic_instantiations_keep_same_named_functions_apart() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("main.aic");
+    let source_path = dir.path().join("main.liy");
     fs::write(
         &source_path,
         r#"
@@ -10201,7 +10201,7 @@ fn main() -> Int {
         .generic_instantiations
         .iter()
         .filter(|inst| {
-            inst.kind == aicore::ir::GenericInstantiationKind::Function
+            inst.kind == liyana::ir::GenericInstantiationKind::Function
                 && inst.name == "first"
                 && inst.type_args == vec!["Int".to_string()]
         })
@@ -10228,9 +10228,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1254"));
 }
 
@@ -10247,9 +10247,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1216"));
 }
 
@@ -10266,9 +10266,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1215"));
 }
 
@@ -10285,9 +10285,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1228"));
 }
 
@@ -10301,9 +10301,9 @@ fn f(x: Bool) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1246"));
 }
 
@@ -10317,9 +10317,9 @@ fn f(x: Result[Int, Int]) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1248"));
 }
 
@@ -10334,9 +10334,9 @@ fn f(x: Bool) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1251"));
 }
 
@@ -10351,9 +10351,9 @@ fn f(x: Option[Int]) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1252"));
 }
 
@@ -10367,9 +10367,9 @@ fn f(x: Bool) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !has_errors(&out.diagnostics),
         "unexpected diagnostics={:#?}",
@@ -10388,9 +10388,9 @@ fn f(x: Bool, allow: Bool) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1246"));
 }
 
@@ -10405,9 +10405,9 @@ fn f(x: Bool) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1270"));
 }
 
@@ -10422,9 +10422,9 @@ fn f(x: Option[Int]) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1271"));
 }
 
@@ -10443,9 +10443,9 @@ fn f(x: Mixed) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1272"));
 }
 
@@ -10460,16 +10460,16 @@ fn f(x: Bool) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1251"));
 }
 
 #[test]
 fn unit_parser_rejects_null_literal_with_e1051() {
     let src = "fn main() -> Int { null }";
-    let (_program, diags) = parse(src, "unit.aic");
+    let (_program, diags) = parse(src, "unit.liy");
     assert!(diags.iter().any(|d| d.code == "E1051"));
 }
 
@@ -10479,13 +10479,13 @@ fn unit_typecheck_rejects_null_symbol_at_ir_boundary() {
     let symbol = ir
         .symbols
         .iter_mut()
-        .find(|s| matches!(s.kind, aicore::ir::SymbolKind::Function))
+        .find(|s| matches!(s.kind, liyana::ir::SymbolKind::Function))
         .expect("function symbol");
     symbol.name = "null".to_string();
 
-    let (res, diags) = resolve(&ir, "unit.aic");
+    let (res, diags) = resolve(&ir, "unit.liy");
     assert!(diags.is_empty(), "resolver diags={diags:#?}");
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1253"));
 }
 
@@ -10510,19 +10510,19 @@ fn main() -> Count {
     }
 }
 "#;
-    let (program, parse_diags) = parse(src, "unit.aic");
+    let (program, parse_diags) = parse(src, "unit.liy");
     assert!(parse_diags.is_empty(), "parse diags={parse_diags:#?}");
     let ir = build(&program.expect("program"));
     let formatted = format_program(&ir);
     assert!(formatted.contains("type Count = Int;"));
     assert!(formatted.contains("const BONUS: Count = BASE + 2;"));
 
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(
         resolve_diags.is_empty(),
         "resolver diags={resolve_diags:#?}"
     );
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(
         !has_errors(&out.diagnostics),
         "typecheck diags={:#?}",
@@ -10559,7 +10559,7 @@ fn main() -> Count {
 }
 "#;
     let ir = lower(src);
-    let llvm = emit_llvm(&ir, "unit.aic").expect("emit llvm");
+    let llvm = emit_llvm(&ir, "unit.liy").expect("emit llvm");
     assert!(
         !llvm.llvm_ir.contains("__aic_type_alias__"),
         "internal type alias pseudo-items must not be emitted as runtime functions"
@@ -10586,7 +10586,7 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let llvm = emit_llvm(&ir, "unit.aic").expect("emit llvm");
+    let llvm = emit_llvm(&ir, "unit.liy").expect("emit llvm");
     assert!(
         llvm.llvm_ir.contains("call i64 @aic_rt_string_compare"),
         "string eq/ne codegen must lower through runtime string comparison helper"
@@ -10600,7 +10600,7 @@ const BAD: Int = if true { 1 } else { 2 };
 fn main() -> Int { BAD }
 "#;
     let ir = lower(src);
-    let diags = match emit_llvm(&ir, "unit.aic") {
+    let diags = match emit_llvm(&ir, "unit.liy") {
         Ok(_) => panic!("expected codegen failure"),
         Err(diags) => diags,
     };
@@ -10626,7 +10626,7 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let diags = match emit_llvm(&ir, "unit.aic") {
+    let diags = match emit_llvm(&ir, "unit.liy") {
         Ok(_) => panic!("expected codegen failure"),
         Err(diags) => diags,
     };
@@ -10650,12 +10650,12 @@ fn bad() -> Meter {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(
         resolve_diags.is_empty(),
         "resolver diags={resolve_diags:#?}"
     );
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out
         .diagnostics
         .iter()
@@ -10670,12 +10670,12 @@ const BAD: Int = value();
 fn main() -> Int { BAD }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(
         resolve_diags.is_empty(),
         "resolver diags={resolve_diags:#?}"
     );
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1287"));
 }
 
@@ -10688,12 +10688,12 @@ fn bad(x: Wrap[Int, Int]) -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    let (res, resolve_diags) = resolve(&ir, "unit.liy");
     assert!(
         resolve_diags.is_empty(),
         "resolver diags={resolve_diags:#?}"
     );
-    let out = check(&ir, &res, "unit.aic");
+    let out = check(&ir, &res, "unit.liy");
     assert!(out.diagnostics.iter().any(|d| d.code == "E1250"));
 }
 
@@ -10703,7 +10703,7 @@ fn unit_error_context_chain_helpers_typecheck() {
     let root = dir.path();
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.io;
 import std.fs;
@@ -10739,7 +10739,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -10753,7 +10753,7 @@ fn unit_io_error_mapping_without_context_remains_compatible() {
     let root = dir.path();
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         r#"module app.main;
 import std.io;
 import std.fs;
@@ -10780,7 +10780,7 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    let out = run_frontend(&root.join("src/main.liy")).expect("frontend");
     assert!(
         !has_errors(&out.diagnostics),
         "diagnostics={:#?}",
@@ -10823,25 +10823,25 @@ fn extract_diag_codes(text: &str) -> Vec<String> {
 
 #[test]
 fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
-    let bytes_source = fs::read_to_string("std/bytes.aic").expect("read std/bytes.aic");
+    let bytes_source = fs::read_to_string("std/bytes.liy").expect("read std/bytes.liy");
 
     assert_delegate_call(
         &bytes_source,
-        "std/bytes.aic",
+        "std/bytes.liy",
         "byte_len",
         "aic_bytes_len_intrinsic",
         1,
     );
     assert_delegate_call(
         &bytes_source,
-        "std/bytes.aic",
+        "std/bytes.liy",
         "to_string_lossy",
         "aic_bytes_to_string_lossy_intrinsic",
         1,
     );
     assert_delegate_call(
         &bytes_source,
-        "std/bytes.aic",
+        "std/bytes.liy",
         "is_valid_utf8",
         "aic_bytes_is_valid_utf8_intrinsic",
         1,
@@ -10849,23 +10849,23 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
 
     assert!(
         bytes_source.contains("aic_string_len_intrinsic(data)"),
-        "std/bytes.aic must implement byte_len via string intrinsic"
+        "std/bytes.liy must implement byte_len via string intrinsic"
     );
     assert!(
         bytes_source.contains("f\"{left}{right}\""),
-        "std/bytes.aic must join the two parts in one step"
+        "std/bytes.liy must join the two parts in one step"
     );
     // Backend-lowered intrinsics are signature-only declarations; the code
-    // generator provides their implementation (see `aic verify-intrinsics`).
+    // generator provides their implementation (see `liyana verify-intrinsics`).
     assert_intrinsic_declaration(
         &bytes_source,
-        "std/bytes.aic",
+        "std/bytes.liy",
         "aic_bytes_is_valid_utf8_intrinsic",
         1,
     );
     assert_intrinsic_declaration(
         &bytes_source,
-        "std/bytes.aic",
+        "std/bytes.liy",
         "aic_bytes_to_string_lossy_intrinsic",
         1,
     );
@@ -10873,19 +10873,19 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
         bytes_source.contains(
             "intrinsic fn aic_bytes_byte_at_intrinsic(data: String, index: Int) -> UInt8;"
         ),
-        "std/bytes.aic must declare byte_at runtime intrinsic binding"
+        "std/bytes.liy must declare byte_at runtime intrinsic binding"
     );
     assert!(
         bytes_source.contains(
             "intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String\n"
         ),
-        "std/bytes.aic must declare from_byte_values runtime intrinsic binding"
+        "std/bytes.liy must declare from_byte_values runtime intrinsic binding"
     );
     assert!(
         bytes_source.contains(
             "intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: Int) -> String\n"
         ),
-        "std/bytes.aic must declare byte substring runtime intrinsic binding"
+        "std/bytes.liy must declare byte substring runtime intrinsic binding"
     );
     for (name, function) in [
         ("aic_bytes_to_byte_values_intrinsic", "to_byte_values"),
@@ -10900,58 +10900,58 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
     }
     assert!(
         bytes_source.contains("aic_bytes_byte_at_intrinsic(data.data, index)"),
-        "std/bytes.aic byte_at must bridge Bytes.data into runtime intrinsic"
+        "std/bytes.liy byte_at must bridge Bytes.data into runtime intrinsic"
     );
     assert!(
         bytes_source.contains("aic_string_byte_substring_intrinsic(data.data, start, end)"),
-        "std/bytes.aic byte_slice must use byte substring intrinsic on byte indices"
+        "std/bytes.liy byte_slice must use byte substring intrinsic on byte indices"
     );
     assert!(
         bytes_source.contains("fn byte_substring(data: String, start: Int, end: Int) -> String"),
-        "std/bytes.aic must expose a public byte substring helper for byte-indexed scanners"
+        "std/bytes.liy must expose a public byte substring helper for byte-indexed scanners"
     );
     assert!(
         bytes_source.contains("aic_bytes_from_byte_values_intrinsic(values)"),
-        "std/bytes.aic from_byte_values must bridge Vec[UInt8] through runtime intrinsic"
+        "std/bytes.liy from_byte_values must bridge Vec[UInt8] through runtime intrinsic"
     );
     assert!(
         bytes_source.contains("fn to_byte_values(data: Bytes) -> Vec[UInt8]"),
-        "std/bytes.aic must expose byte-vector conversion helper"
+        "std/bytes.liy must expose byte-vector conversion helper"
     );
     assert!(
         bytes_source.contains("fn byte_at(data: Bytes, index: Int) -> Result[UInt8, BytesError]"),
-        "std/bytes.aic byte_at API must expose UInt8 values"
+        "std/bytes.liy byte_at API must expose UInt8 values"
     );
     assert!(
         bytes_source.contains("fn find_byte(data: Bytes, value: UInt8) -> Option[Int]"),
-        "std/bytes.aic find_byte API must take UInt8 lookup values"
+        "std/bytes.liy find_byte API must take UInt8 lookup values"
     );
 
     assert!(
         !bytes_source.contains("fn aic_bytes_len_intrinsic(data: String) -> Int {\n    0"),
-        "std/bytes.aic len intrinsic must not be a constant stub"
+        "std/bytes.liy len intrinsic must not be a constant stub"
     );
     assert!(
         !bytes_source.contains(
             "fn aic_bytes_concat_intrinsic(left: String, right: String) -> String {\n    \"\""
         ),
-        "std/bytes.aic concat intrinsic must not be a constant stub"
+        "std/bytes.liy concat intrinsic must not be a constant stub"
     );
     assert!(
         !bytes_source
             .contains("fn aic_bytes_is_valid_utf8_intrinsic(data: String) -> Bool {\n    false"),
-        "std/bytes.aic UTF-8 intrinsic must not be a constant stub"
+        "std/bytes.liy UTF-8 intrinsic must not be a constant stub"
     );
     assert!(
         !bytes_source
             .contains("fn aic_bytes_to_string_lossy_intrinsic(data: String) -> String {\n    \"\""),
-        "std/bytes.aic lossy intrinsic must not be a constant stub"
+        "std/bytes.liy lossy intrinsic must not be a constant stub"
     );
 }
 
 #[test]
 fn unit_std_buffer_intrinsics_are_declared_and_public_apis_delegate() {
-    let source = fs::read_to_string("std/buffer.aic").expect("read std/buffer.aic");
+    let source = fs::read_to_string("std/buffer.liy").expect("read std/buffer.liy");
 
     for (wrapper, intrinsic, arity) in [
         ("new_buffer", "aic_buffer_new_intrinsic", 1usize),
@@ -11150,7 +11150,7 @@ fn unit_std_buffer_intrinsics_are_declared_and_public_apis_delegate() {
             3usize,
         ),
     ] {
-        assert_delegate_call(&source, "std/buffer.aic", wrapper, intrinsic, arity);
+        assert_delegate_call(&source, "std/buffer.liy", wrapper, intrinsic, arity);
     }
 
     for (intrinsic, arity) in [
@@ -11202,64 +11202,64 @@ fn unit_std_buffer_intrinsics_are_declared_and_public_apis_delegate() {
         ("aic_buffer_patch_u32_le_intrinsic", 3usize),
         ("aic_buffer_patch_u64_le_intrinsic", 3usize),
     ] {
-        assert_intrinsic_declaration(&source, "std/buffer.aic", intrinsic, arity);
+        assert_intrinsic_declaration(&source, "std/buffer.liy", intrinsic, arity);
     }
 
     assert!(
         source.contains(
             "fn buf_peek_u8(buf: ByteBuffer, position: Int) -> Result[UInt8, BufferError]"
         ),
-        "std/buffer.aic must expose buf_peek_u8 random-access helper"
+        "std/buffer.liy must expose buf_peek_u8 random-access helper"
     );
     assert!(
         source.contains("fn buf_read_i16_be(buf: ByteBuffer) -> Result[Int16, BufferError]"),
-        "std/buffer.aic must expose typed signed 16-bit read helper"
+        "std/buffer.liy must expose typed signed 16-bit read helper"
     );
     assert!(
         source.contains("fn buf_read_u32_le(buf: ByteBuffer) -> Result[UInt32, BufferError]"),
-        "std/buffer.aic must expose typed unsigned 32-bit read helper"
+        "std/buffer.liy must expose typed unsigned 32-bit read helper"
     );
     assert!(
         source.contains(
             "fn buf_write_u64_be(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]"
         ),
-        "std/buffer.aic must expose typed unsigned 64-bit write helper"
+        "std/buffer.liy must expose typed unsigned 64-bit write helper"
     );
     assert!(
         source.contains("fn buf_size(buf: ByteBuffer) -> Int"),
-        "std/buffer.aic must expose buf_size helper"
+        "std/buffer.liy must expose buf_size helper"
     );
     assert!(
         source.contains("fn buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, BufferError]"),
-        "std/buffer.aic must expose buf_slice helper"
+        "std/buffer.liy must expose buf_slice helper"
     );
     assert!(
         source.contains("fn buf_read_u16_be(buf: ByteBuffer) -> Result[UInt16, BufferError]"),
-        "std/buffer.aic must expose unsigned read helpers"
+        "std/buffer.liy must expose unsigned read helpers"
     );
     assert!(
         source.contains(
             "fn buf_write_u32_le(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]"
         ),
-        "std/buffer.aic must expose unsigned write helpers"
+        "std/buffer.liy must expose unsigned write helpers"
     );
     assert!(
         source.contains("fn buf_patch_u32_be(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]"),
-        "std/buffer.aic must expose patch-at-offset helpers"
+        "std/buffer.liy must expose patch-at-offset helpers"
     );
     assert!(
         source.contains("let _restore = buf_seek(buf, current);"),
-        "std/buffer.aic buf_peek_u8 must restore cursor position after peeking"
+        "std/buffer.liy buf_peek_u8 must restore cursor position after peeking"
     );
     assert!(
         source.contains("let sliced = byte_slice(raw, start, end);"),
-        "std/buffer.aic buf_slice must compose through std.bytes byte_slice"
+        "std/buffer.liy buf_slice must compose through std.bytes byte_slice"
     );
 }
 
 #[test]
 fn unit_std_buffer_u32_wrapper_surface_and_conversion_boundaries_are_declared() {
-    let source = fs::read_to_string("std/buffer.aic").expect("read std/buffer.aic");
+    let source = fs::read_to_string("std/buffer.liy").expect("read std/buffer.liy");
 
     for signature in [
         "type BufferCapacityU32 = UInt32;",
@@ -11281,7 +11281,7 @@ fn unit_std_buffer_u32_wrapper_surface_and_conversion_boundaries_are_declared() 
     ] {
         assert!(
             source.contains(signature),
-            "std/buffer.aic must expose u32 wrapper API surface: {signature}"
+            "std/buffer.liy must expose u32 wrapper API surface: {signature}"
         );
     }
 
@@ -11293,7 +11293,7 @@ fn unit_std_buffer_u32_wrapper_surface_and_conversion_boundaries_are_declared() 
     ] {
         assert!(
             source.contains(boundary_ref),
-            "std/buffer.aic must include deterministic u32/int conversion-boundary reference: {boundary_ref}"
+            "std/buffer.liy must include deterministic u32/int conversion-boundary reference: {boundary_ref}"
         );
     }
 
@@ -11308,174 +11308,174 @@ fn unit_std_buffer_u32_wrapper_surface_and_conversion_boundaries_are_declared() 
     ] {
         assert!(
             source.contains(compatibility_surface),
-            "std/buffer.aic must preserve legacy Int compatibility surface: {compatibility_surface}"
+            "std/buffer.liy must preserve legacy Int compatibility surface: {compatibility_surface}"
         );
     }
 }
 
 #[test]
 fn unit_std_fs_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
-    let fs_source = fs::read_to_string("std/fs.aic").expect("read std/fs.aic");
+    let fs_source = fs::read_to_string("std/fs.liy").expect("read std/fs.liy");
 
     assert!(
         fs_source.contains("fn aic_fs_read_bytes_intrinsic(path: String) -> Result[String, FsError] effects { fs }"),
-        "std/fs.aic read_bytes intrinsic must use runtime String payload"
+        "std/fs.liy read_bytes intrinsic must use runtime String payload"
     );
     assert!(
         fs_source.contains("fn aic_fs_write_bytes_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs }"),
-        "std/fs.aic write_bytes intrinsic must use runtime String payload"
+        "std/fs.liy write_bytes intrinsic must use runtime String payload"
     );
     assert!(
         fs_source.contains("fn aic_fs_append_bytes_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs }"),
-        "std/fs.aic append_bytes intrinsic must use runtime String payload"
+        "std/fs.liy append_bytes intrinsic must use runtime String payload"
     );
     assert!(
         fs_source.contains("Ok(data) => Ok(Bytes { data: data })"),
-        "std/fs.aic read_bytes must wrap runtime String into Bytes"
+        "std/fs.liy read_bytes must wrap runtime String into Bytes"
     );
     assert!(
         fs_source.contains("aic_fs_write_bytes_intrinsic(path, content.data)"),
-        "std/fs.aic write_bytes must pass Bytes.data into runtime intrinsic"
+        "std/fs.liy write_bytes must pass Bytes.data into runtime intrinsic"
     );
     assert!(
         fs_source.contains("aic_fs_append_bytes_intrinsic(path, content.data)"),
-        "std/fs.aic append_bytes must pass Bytes.data into runtime intrinsic"
+        "std/fs.liy append_bytes must pass Bytes.data into runtime intrinsic"
     );
-    assert_intrinsic_declaration(&fs_source, "std/fs.aic", "aic_fs_read_bytes_intrinsic", 1);
+    assert_intrinsic_declaration(&fs_source, "std/fs.liy", "aic_fs_read_bytes_intrinsic", 1);
 }
 
 #[test]
 fn unit_std_net_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
-    let net_source = fs::read_to_string("std/net.aic").expect("read std/net.aic");
+    let net_source = fs::read_to_string("std/net.liy").expect("read std/net.liy");
     assert!(
         net_source.contains("Cancelled,"),
-        "std/net.aic NetError must expose Cancelled variant for async lifecycle classification"
+        "std/net.liy NetError must expose Cancelled variant for async lifecycle classification"
     );
 
     assert!(
         net_source.contains("fn aic_net_tcp_send_intrinsic(handle: Int, payload: String) -> Result[Int, NetError] effects { net }"),
-        "std/net.aic tcp_send intrinsic must use runtime String payload"
+        "std/net.liy tcp_send intrinsic must use runtime String payload"
     );
     assert!(
         net_source.contains("fn aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"),
-        "std/net.aic tcp_recv intrinsic must use runtime String payload"
+        "std/net.liy tcp_recv intrinsic must use runtime String payload"
     );
     assert!(
         net_source.contains("fn aic_net_udp_send_to_intrinsic(handle: Int, addr: String, payload: String) -> Result[Int, NetError] effects { net }"),
-        "std/net.aic udp_send_to intrinsic must use runtime String payload"
+        "std/net.liy udp_send_to intrinsic must use runtime String payload"
     );
     assert!(
         net_source.contains("fn aic_net_async_send_submit_intrinsic(handle: Int, payload: String) -> Result[AsyncIntOp, NetError] effects { net, concurrency }"),
-        "std/net.aic async send intrinsic must use runtime String payload"
+        "std/net.liy async send intrinsic must use runtime String payload"
     );
     assert!(
         net_source.contains("fn aic_net_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: Int) -> Result[String, NetError] effects { net, concurrency }"),
-        "std/net.aic async wait intrinsic must use runtime String payload"
+        "std/net.liy async wait intrinsic must use runtime String payload"
     );
     assert!(
         net_source.contains("fn aic_net_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency }"),
-        "std/net.aic async cancel int intrinsic must expose typed bool status"
+        "std/net.liy async cancel int intrinsic must expose typed bool status"
     );
     assert!(
         net_source.contains("fn aic_net_async_cancel_string_intrinsic(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency }"),
-        "std/net.aic async cancel string intrinsic must expose typed bool status"
+        "std/net.liy async cancel string intrinsic must expose typed bool status"
     );
     assert!(
         net_source.contains("fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }"),
-        "std/net.aic async pressure intrinsic must expose typed runtime-pressure snapshots"
+        "std/net.liy async pressure intrinsic must expose typed runtime-pressure snapshots"
     );
 
     assert!(
         net_source.contains("aic_net_tcp_send_intrinsic(stream.handle, payload.data)"),
-        "std/net.aic tcp_send must pass Bytes.data"
+        "std/net.liy tcp_send must pass Bytes.data"
     );
     assert!(
         net_source.contains("aic_net_udp_send_to_intrinsic(socket.handle, addr, payload.data)"),
-        "std/net.aic udp_send_to must pass Bytes.data"
+        "std/net.liy udp_send_to must pass Bytes.data"
     );
     assert!(
         net_source.contains("aic_net_async_send_submit_intrinsic(stream.handle, payload.data)"),
-        "std/net.aic async_tcp_send_submit must pass Bytes.data"
+        "std/net.liy async_tcp_send_submit must pass Bytes.data"
     );
     assert!(
         net_source.contains(
             "let raw = aic_net_tcp_recv_intrinsic(stream.handle, max_bytes, timeout_ms);"
         ),
-        "std/net.aic tcp_recv must bridge runtime String to Bytes"
+        "std/net.liy tcp_recv must bridge runtime String to Bytes"
     );
     assert!(
         net_source.contains("let raw = aic_net_async_wait_string_intrinsic(op, timeout_ms);"),
-        "std/net.aic async_wait_string must bridge runtime String to Bytes"
+        "std/net.liy async_wait_string must bridge runtime String to Bytes"
     );
     assert!(
         net_source.contains("aic_net_async_cancel_int_intrinsic(op)"),
-        "std/net.aic async_cancel_int must delegate to intrinsic"
+        "std/net.liy async_cancel_int must delegate to intrinsic"
     );
     assert!(
         net_source.contains("aic_net_async_cancel_string_intrinsic(op)"),
-        "std/net.aic async_cancel_string must delegate to intrinsic"
+        "std/net.liy async_cancel_string must delegate to intrinsic"
     );
     assert!(
         net_source.contains("fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }"),
-        "std/net.aic must expose async_runtime_pressure helper"
+        "std/net.liy must expose async_runtime_pressure helper"
     );
     assert!(
         net_source.contains("aic_net_async_pressure_intrinsic()"),
-        "std/net.aic async_runtime_pressure must delegate to intrinsic"
+        "std/net.liy async_runtime_pressure must delegate to intrinsic"
     );
     assert!(
         net_source.contains(
             "fn async_poll_int(op: AsyncIntOp) -> Result[Option[Int], NetError] effects { net, concurrency }"
         ),
-        "std/net.aic must expose async_poll_int helper"
+        "std/net.liy must expose async_poll_int helper"
     );
     assert!(
         net_source.contains("Timeout => Ok(None()),"),
-        "std/net.aic async poll helpers must map timeout to Option::None"
+        "std/net.liy async poll helpers must map timeout to Option::None"
     );
     assert!(
         net_source.contains(
             "fn async_wait_many_int(\n    ops: Vec[AsyncIntOp],\n    timeout_ms: Int,\n) -> Result[AsyncIntSelection, NetError] effects { net, concurrency, time }"
         ),
-        "std/net.aic must expose async_wait_many_int selection helper"
+        "std/net.liy must expose async_wait_many_int selection helper"
     );
     assert!(
         net_source.contains(
             "fn async_wait_many_string(\n    ops: Vec[AsyncStringOp],\n    timeout_ms: Int,\n) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time }"
         ),
-        "std/net.aic must expose async_wait_many_string selection helper"
+        "std/net.liy must expose async_wait_many_string selection helper"
     );
     assert!(
         net_source.contains(
             "fn async_wait_any_int(\n    op1: AsyncIntOp,\n    op2: AsyncIntOp,\n    timeout_ms: Int,\n) -> Result[AsyncIntSelection, NetError] effects { net, concurrency, time }"
         ),
-        "std/net.aic must expose async_wait_any_int selection helper"
+        "std/net.liy must expose async_wait_any_int selection helper"
     );
     assert!(
         net_source.contains(
             "fn async_wait_any_string(\n    op1: AsyncStringOp,\n    op2: AsyncStringOp,\n    timeout_ms: Int,\n) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time }"
         ),
-        "std/net.aic must expose async_wait_any_string selection helper"
+        "std/net.liy must expose async_wait_any_string selection helper"
     );
     assert!(
         net_source.contains("let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);"),
-        "std/net.aic wait-any wrappers must construct op vectors via intrinsics"
+        "std/net.liy wait-any wrappers must construct op vectors via intrinsics"
     );
     assert!(
         net_source.contains("async_wait_many_int(ops, timeout_ms)"),
-        "std/net.aic async_wait_any_int must delegate to async_wait_many_int wrapper"
+        "std/net.liy async_wait_any_int must delegate to async_wait_many_int wrapper"
     );
     assert!(
         net_source.contains("async_wait_many_string(ops, timeout_ms)"),
-        "std/net.aic async_wait_any_string must delegate to async_wait_many_string wrapper"
+        "std/net.liy async_wait_any_string must delegate to async_wait_many_string wrapper"
     );
     assert!(
         !net_source.contains("fn aic_net_tcp_send_intrinsic(handle: Int, payload: String) -> Result[Int, NetError] effects { net } {"),
-        "std/net.aic tcp_send intrinsic must remain declaration-only"
+        "std/net.liy tcp_send intrinsic must remain declaration-only"
     );
     assert!(
         !net_source.contains("fn aic_net_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: Int) -> Result[String, NetError] effects { net, concurrency } {"),
-        "std/net.aic async wait intrinsic must remain declaration-only"
+        "std/net.liy async wait intrinsic must remain declaration-only"
     );
 }
 
@@ -11489,18 +11489,18 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         .expect("read src/codegen/runtime/part04.c");
 
     {
-        let key = "AIC_RT_LIMIT_FS_FILES";
+        let key = "LIYANA_RT_LIMIT_FS_FILES";
         assert!(
             rt_part01.contains(key),
             "runtime fs layer must expose {key} env override"
         );
     }
     for key in [
-        "AIC_RT_LIMIT_PROC_HANDLES",
-        "AIC_RT_LIMIT_CONC_TASKS",
-        "AIC_RT_LIMIT_CONC_CHANNELS",
-        "AIC_RT_LIMIT_CONC_MUTEXES",
-        "AIC_RT_LIMIT_CONC_ARCS",
+        "LIYANA_RT_LIMIT_PROC_HANDLES",
+        "LIYANA_RT_LIMIT_CONC_TASKS",
+        "LIYANA_RT_LIMIT_CONC_CHANNELS",
+        "LIYANA_RT_LIMIT_CONC_MUTEXES",
+        "LIYANA_RT_LIMIT_CONC_ARCS",
     ] {
         assert!(
             rt_part03.contains(key),
@@ -11508,12 +11508,12 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         );
     }
     for key in [
-        "AIC_RT_LIMIT_NET_HANDLES",
-        "AIC_RT_LIMIT_NET_ASYNC_OPS",
-        "AIC_RT_LIMIT_NET_ASYNC_QUEUE",
-        "AIC_RT_LIMIT_NET_ASYNC_WORKERS",
-        "AIC_RT_LIMIT_TLS_HANDLES",
-        "AIC_RT_LIMIT_TLS_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_NET_HANDLES",
+        "LIYANA_RT_LIMIT_NET_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_NET_ASYNC_QUEUE",
+        "LIYANA_RT_LIMIT_NET_ASYNC_WORKERS",
+        "LIYANA_RT_LIMIT_TLS_HANDLES",
+        "LIYANA_RT_LIMIT_TLS_ASYNC_OPS",
     ] {
         assert!(
             rt_part04.contains(key),
@@ -11528,7 +11528,7 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         "io api reference must document runtime handle-limit configuration"
     );
     assert!(
-        io_api_doc.contains("Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS`"),
+        io_api_doc.contains("Capacity planning baseline: set `LIYANA_RT_LIMIT_NET_ASYNC_OPS`"),
         "io api reference must include capacity planning guidance for async runtime limits"
     );
 }
@@ -11748,8 +11748,8 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
         "## Wave 5D command-style contract (`#333`)",
         "cargo test --locked --test <target>",
         "make test-command-style-guard",
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         assert!(
             migration_doc.contains(marker),
@@ -11761,8 +11761,8 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
         "#### Wave 5D Command-Style Policy (`#333`)",
         "cargo test --locked --test <target>",
         "make test-command-style-guard",
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         assert!(
             adoption_doc.contains(marker),
@@ -11775,8 +11775,8 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
         "cargo test --locked --test <target> ...",
         "cargo test --locked --test <target> -- --exact <case_name>",
         "make test-command-style-guard",
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         assert!(
             contributing_doc.contains(marker),
@@ -11808,8 +11808,8 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
     }
 
     for example in [
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         assert_eq!(
             example_checks::checks_of_example(example),

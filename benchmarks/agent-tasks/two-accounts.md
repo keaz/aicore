@@ -16,7 +16,7 @@ false ada 5 bob 5
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -55,7 +55,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -90,7 +90,7 @@ z 0 1
 
 ## Keep
 
-```aic
+```liyana
 // Takes money out. False, and no change, when there is not enough.
 fn take(account: RefMut[Account], amount: Int) -> Bool {
     if account.money < amount + 1 { return false; };
@@ -106,7 +106,7 @@ fn add(account: RefMut[Account], amount: Int) -> () {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -133,7 +133,7 @@ fn transfer(bank: RefMut[Vec[Account]], from: Int, to: Int, amount: Int) -> Bool
 
 ## Mistake
 
-```aic E1263
+```liyana E1263
 import std.io;
 import std.vec;
 
@@ -160,7 +160,7 @@ fn transfer(bank: RefMut[Vec[Account]], from: Int, to: Int, amount: Int) -> Bool
 }
 ```
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 import std.vec;
 

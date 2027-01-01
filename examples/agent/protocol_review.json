@@ -32,8 +32,8 @@
   "changed_files": {
     "added": [],
     "changed": [
-      "src/price.aic",
-      "tests/price_tests.aic"
+      "src/price.liy",
+      "tests/price_tests.liy"
     ],
     "removed": []
   },
@@ -181,7 +181,7 @@
       "certainty": "proved",
       "module": "parcels.price",
       "item": "discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 10,
       "message": "`ensures` of `discount` promises less",
       "old": "((result >= 0) && (result <= 100))",
@@ -194,7 +194,7 @@
       "certainty": "review",
       "module": "parcels.price",
       "item": "discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 13,
       "message": "this `match` did not change, and it takes the new `Delivery::Lost` with its last arm",
       "new": "_ => 0,"
@@ -206,7 +206,7 @@
       "certainty": "proved",
       "module": "parcels.price_tests",
       "item": "test_with_discount",
-      "file": "tests/price_tests.aic",
+      "file": "tests/price_tests.liy",
       "line": 12,
       "message": "`test_with_discount` has fewer assertions",
       "old": [
@@ -223,7 +223,7 @@
       "reason": "variant_added",
       "module": "parcels.price",
       "item": "Delivery::Lost",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "message": "the variant `Delivery::Lost` is new",
       "new": {
         "type": null
@@ -235,7 +235,7 @@
       "reason": "new_open_place",
       "module": "parcels.main",
       "item": "main",
-      "file": "src/main.aic",
+      "file": "src/main.liy",
       "line": 7,
       "message": "the compiler does not prove this place, so it can stop the program: requires",
       "new": "price.with_discount(200, price.discount(Late))"
@@ -247,7 +247,7 @@
       "about": "ensures",
       "module": "parcels.price",
       "function": "discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 10,
       "source": "result >= 0",
       "proof": "none",
@@ -259,7 +259,7 @@
       "about": "requires",
       "module": "parcels.price",
       "function": "with_discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 18,
       "source": "cents >= 0 && cents <= 1000000",
       "proof": "none",
@@ -270,7 +270,7 @@
       "about": "requires",
       "module": "parcels.price",
       "function": "with_discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 19,
       "source": "percent >= 0 && percent <= 100",
       "proof": "none",
@@ -281,7 +281,7 @@
       "about": "ensures",
       "module": "parcels.price",
       "function": "with_discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 20,
       "source": "result >= 0",
       "proof": "none",
@@ -293,7 +293,7 @@
   "comparisons": [
     {
       "function": "main",
-      "file": "src/main.aic",
+      "file": "src/main.liy",
       "line": 6,
       "changed": "discount",
       "result": "not_compared",
@@ -304,7 +304,7 @@
     },
     {
       "function": "discount",
-      "file": "src/price.aic",
+      "file": "src/price.liy",
       "line": 10,
       "changed": "discount",
       "result": "not_compared",
@@ -315,7 +315,7 @@
     },
     {
       "function": "test_discount",
-      "file": "tests/price_tests.aic",
+      "file": "tests/price_tests.liy",
       "line": 7,
       "changed": "discount",
       "result": "not_compared",
@@ -326,7 +326,7 @@
     },
     {
       "function": "test_with_discount",
-      "file": "tests/price_tests.aic",
+      "file": "tests/price_tests.liy",
       "line": 13,
       "changed": "test_with_discount",
       "result": "not_compared",
@@ -370,13 +370,13 @@
   "tests": [
     {
       "kind": "attribute-test",
-      "file": "tests/price_tests.aic",
+      "file": "tests/price_tests.liy",
       "name": "test_discount",
       "result": "passed"
     },
     {
       "kind": "attribute-test",
-      "file": "tests/price_tests.aic",
+      "file": "tests/price_tests.liy",
       "name": "test_with_discount",
       "result": "passed"
     }

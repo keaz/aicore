@@ -1,6 +1,6 @@
 # Feature Loop Recipe
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Goal
 
@@ -27,7 +27,7 @@ Ship a feature with deterministic check/build behavior and runnable validation.
 ## Docs Test
 
 <!-- docs-test:start -->
-aic check examples/e7/cli_smoke.aic
-aic build examples/e7/cli_smoke.aic --artifact obj -o target/agent-recipes/feature-loop.o
-aic run examples/e7/cli_smoke.aic
+liyana check examples/e7/cli_smoke.liy
+liyana build examples/e7/cli_smoke.liy --artifact obj -o target/agent-recipes/feature-loop.o
+liyana run examples/e7/cli_smoke.liy
 <!-- docs-test:end -->

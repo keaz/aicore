@@ -7,7 +7,7 @@
 //! in a task, so a panic is an outcome too. The same goes for random calls: one
 //! that the compiler refuses must break the clause in each run that reaches it.
 //!
-//! The same functions go to the solver (`aic check --solver`) in a test that needs
+//! The same functions go to the solver (`liyana check --solver`) in a test that needs
 //! `z3`. Its proofs must be right too, and each of its examples must break the
 //! clause in a run.
 
@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::Diagnostic;
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::Diagnostic;
 use tempfile::tempdir;
 
 mod support;
@@ -439,7 +439,7 @@ fn function_with(source: &str, diagnostic: &Diagnostic) -> String {
 fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
     let source = functions(cases, &|_| false);
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("contracts.aic");
+    let file = dir.path().join("contracts.liy");
     std::fs::write(&file, &source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let mut verdicts = BTreeMap::new();
@@ -525,7 +525,7 @@ fn solver_verdicts(
     let is_left_out = |name: &str| is_error(name) || is_error(&name.replace("ensures", "assumes"));
     let source = functions(cases, &is_left_out);
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("contracts.aic");
+    let file = dir.path().join("contracts.liy");
     std::fs::write(&file, &source).expect("write source");
     let mut front = run_frontend(&file).expect("frontend");
     check_with_solver(&mut front);
@@ -634,9 +634,9 @@ fn run{index}() -> () {effects} {{
     source.push_str("    0\n}\n");
 
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("runs.aic");
+    let file = dir.path().join("runs.liy");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

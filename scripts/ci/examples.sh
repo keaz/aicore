@@ -5,16 +5,16 @@ MODE="${1:-check}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-ARTIFACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-examples.XXXXXX")"
+ARTIFACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/liyana-examples.XXXXXX")"
 # Every check runs this copy of the compiler: another `cargo` command, as in
-# `make -j ci`, can put a new file in the place of `target/debug/aic`, and a
+# `make -j ci`, can put a new file in the place of `target/debug/liyana`, and a
 # program that starts in that moment is not found.
-AIC=("$ARTIFACT_DIR/aic")
+LIYANA=("$ARTIFACT_DIR/liyana")
 # A copy counts as an installed compiler, which uses the `std` in the home folder.
-export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
+export LIYANA_STD_ROOT="${LIYANA_STD_ROOT:-${AIC_STD_ROOT:-$ROOT_DIR/std}}"
 # How many checks run at the same time, as in example_programs.py.
 MAX_JOBS="$(getconf _NPROCESSORS_ONLN)"
-MAX_JOBS="${AIC_GATE_JOBS:-$(( MAX_JOBS < 8 ? MAX_JOBS : 8 ))}"
+MAX_JOBS="${LIYANA_GATE_JOBS:-$(( MAX_JOBS < 8 ? MAX_JOBS : 8 ))}"
 if (( MAX_JOBS < 1 )); then
   MAX_JOBS=1
 fi
@@ -35,7 +35,7 @@ trap 'exit 143' TERM
 # checkouts or worktrees never read each other's output.
 EXAMPLE_OUT="$ARTIFACT_DIR/example.out"
 EXAMPLE_ERR="$ARTIFACT_DIR/example.err"
-INCLUDE_PROTOCOL_EXAMPLES="${AIC_INCLUDE_PROTOCOL_EXAMPLES:-0}"
+INCLUDE_PROTOCOL_EXAMPLES="${LIYANA_INCLUDE_PROTOCOL_EXAMPLES:-0}"
 
 # What `example_results.py` reads from `example-results.txt`: a line with the kind, the path and
 # the text for each check. A new example needs a line there, and nothing in this script.
@@ -43,9 +43,9 @@ RESULTS="$ARTIFACT_DIR/results"
 
 build_compiler() {
   local target_dir
-  cargo build --quiet --locked --bin aic
+  cargo build --quiet --locked --bin liyana
   target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-  cp "$target_dir/debug/aic" "$ARTIFACT_DIR/aic"
+  cp "$target_dir/debug/liyana" "$ARTIFACT_DIR/liyana"
 }
 
 # Starts a check, a function of this script with its arguments, next to the
@@ -111,7 +111,7 @@ each_result() {
 }
 
 check_format() {
-  "${AIC[@]}" fmt "$1" --check
+  "${LIYANA[@]}" fmt "$1" --check
 }
 
 check_fmt_roundtrip() {
@@ -119,14 +119,14 @@ check_fmt_roundtrip() {
   local copy="$ARTIFACT_DIR/fmt-roundtrip/${file//\//__}"
   mkdir -p "$ARTIFACT_DIR/fmt-roundtrip"
   cp "$file" "$copy"
-  if ! "${AIC[@]}" fmt "$copy" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
-    echo "aic fmt failed for: $file" >&2
+  if ! "${LIYANA[@]}" fmt "$copy" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+    echo "liyana fmt failed for: $file" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
-  if ! "${AIC[@]}" fmt "$copy" --check >/dev/null 2>"$EXAMPLE_ERR"; then
-    echo "aic fmt is not idempotent for: $file" >&2
+  if ! "${LIYANA[@]}" fmt "$copy" --check >/dev/null 2>"$EXAMPLE_ERR"; then
+    echo "liyana fmt is not idempotent for: $file" >&2
     exit 1
   fi
   python3 - "$file" "$copy" <<'PY'
@@ -152,16 +152,16 @@ def comments(path):
 
 before, after = comments(sys.argv[1]), comments(sys.argv[2])
 if before != after:
-    raise SystemExit(f"aic fmt changed comments in {sys.argv[1]}: {len(before)} -> {len(after)}")
+    raise SystemExit(f"liyana fmt changed comments in {sys.argv[1]}: {len(before)} -> {len(after)}")
 if "<?>" in pathlib.Path(sys.argv[2]).read_text():
-    raise SystemExit(f"aic fmt printed an internal type marker for {sys.argv[1]}")
+    raise SystemExit(f"liyana fmt printed an internal type marker for {sys.argv[1]}")
 PY
 }
 
 check_run_fail() {
   local file="$1"
   local marker="$2"
-  if "${AIC[@]}" run "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if "${LIYANA[@]}" run "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected run failure but passed: $file" >&2
     exit 1
   fi
@@ -176,7 +176,7 @@ check_run_fail() {
 check_run_success() {
   local file="$1"
   # An example that reads must not wait for the person who started this script.
-  if ! "${AIC[@]}" run "$file" </dev/null >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if ! "${LIYANA[@]}" run "$file" </dev/null >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected run success but failed: $file" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
@@ -191,7 +191,7 @@ expect_run_value() {
 check_run_value() {
   local file="$1"
   local expected="$2"
-  # Keeps standard error out of the log: `catch_many_panics.aic` writes 10,000 lines.
+  # Keeps standard error out of the log: `catch_many_panics.liy` writes 10,000 lines.
   check_run_success "$file"
   local got
   got="$(tr -d '\r' <"$EXAMPLE_OUT" | tail -n 1)"
@@ -203,8 +203,8 @@ check_run_value() {
   fi
 }
 
-# `aic review` for a change from `<folder>/base` to `<folder>/candidate` prints
-# `<folder>/review.txt`. The other arguments are options of `aic review`. The names of the
+# `liyana review` for a change from `<folder>/base` to `<folder>/candidate` prints
+# `<folder>/review.txt`. The other arguments are options of `liyana review`. The names of the
 # commits and the ids are left out, because they depend on the time and on the texts of the
 # report.
 expect_review() {
@@ -228,10 +228,10 @@ check_review() {
     git -c user.name=example -c user.email=example@example.invalid \
       commit --quiet --message "Version 0.1.0"
     cp -R "$example/candidate/." .
-    "${AIC[@]}" review --base HEAD "$@"
+    "${LIYANA[@]}" review --base HEAD "$@"
   ) >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
   if [[ "$code" != 1 ]]; then
-    echo "expected exit code 1, got $code: aic review $name $*" >&2
+    echo "expected exit code 1, got $code: liyana review $name $*" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
@@ -242,7 +242,7 @@ check_review() {
 }
 
 # Makes the repository of `examples/pkg/git_dependency`, as its README.md says, and runs
-# `aic lock` and then `aic` with the arguments. The last line of the output is `expected`.
+# `liyana lock` and then `liyana` with the arguments. The last line of the output is `expected`.
 check_git_dependency() {
   local expected="$1"
   shift
@@ -250,7 +250,7 @@ check_git_dependency() {
   cp -R examples/pkg/git_dependency "$folder"
   # The checks can run in a hook of git, which names the repository of the compiler.
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AIC_HOME="$TMPDIR/home"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 LIYANA_HOME="$TMPDIR/home"
   (
     cd "$folder/greeting"
     git init --quiet
@@ -260,24 +260,24 @@ check_git_dependency() {
     git tag v0.1.0
   )
   cd "$folder/app"
-  "${AIC[@]}" lock >"$EXAMPLE_OUT"
+  "${LIYANA[@]}" lock >"$EXAMPLE_OUT"
   local got
-  got="$("${AIC[@]}" "$@" | tail -n 1)"
+  got="$("${LIYANA[@]}" "$@" | tail -n 1)"
   if [[ "$got" != "$expected" ]]; then
-    echo "unexpected output of \`aic $*\` in git_dependency: expected '$expected' got '$got'" >&2
+    echo "unexpected output of \`liyana $*\` in git_dependency: expected '$expected' got '$got'" >&2
     exit 1
   fi
 }
 
-# `aic check --report-shares` prints what the file next to the example has.
+# `liyana check --report-shares` prints what the file next to the example has.
 expect_share_report() {
   in_parallel check_share_report "$@"
 }
 
 check_share_report() {
   local file="$1"
-  local expected="${file%.aic}.report.txt"
-  if ! "${AIC[@]}" check --report-shares "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  local expected="${file%.*}.report.txt"
+  if ! "${LIYANA[@]}" check --report-shares "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected check success but failed: $file" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
@@ -289,15 +289,15 @@ check_share_report() {
   fi
 }
 
-# `aic check --report-ownership` prints what the file next to the example has.
+# `liyana check --report-ownership` prints what the file next to the example has.
 expect_ownership_report() {
   in_parallel check_ownership_report "$@"
 }
 
 check_ownership_report() {
   local file="$1"
-  local expected="${file%.aic}.report.txt"
-  if ! "${AIC[@]}" check --report-ownership "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  local expected="${file%.*}.report.txt"
+  if ! "${LIYANA[@]}" check --report-ownership "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected check success but failed: $file" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
@@ -308,7 +308,7 @@ check_ownership_report() {
   fi
 }
 
-# `aic diff --ownership` for the reports of `<name>_v1.aic` and `<name>_v2.aic` prints
+# `liyana diff --ownership` for the reports of `<name>_v1.liy` and `<name>_v2.liy` prints
 # `<name>.txt`.
 expect_ownership_diff() {
   in_parallel check_ownership_diff "$@"
@@ -318,13 +318,13 @@ check_ownership_diff() {
   local name="$1"
   local version
   for version in v1 v2; do
-    if ! "${AIC[@]}" check --report-ownership=full --json "${name}_$version.aic" >"$EXAMPLE_OUT.$version" 2>"$EXAMPLE_ERR"; then
-      echo "expected check success but failed: ${name}_$version.aic" >&2
+    if ! "${LIYANA[@]}" check --report-ownership=full --json "${name}_$version.liy" >"$EXAMPLE_OUT.$version" 2>"$EXAMPLE_ERR"; then
+      echo "expected check success but failed: ${name}_$version.liy" >&2
       cat "$EXAMPLE_OUT.$version" "$EXAMPLE_ERR" >&2 || true
       exit 1
     fi
   done
-  if ! "${AIC[@]}" diff --ownership --before "$EXAMPLE_OUT.v1" --after "$EXAMPLE_OUT.v2" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if ! "${LIYANA[@]}" diff --ownership --before "$EXAMPLE_OUT.v1" --after "$EXAMPLE_OUT.v2" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected two reports that fit: $name" >&2
     cat "$EXAMPLE_ERR" >&2 || true
     exit 1
@@ -335,7 +335,7 @@ check_ownership_diff() {
   fi
 }
 
-# `aic diff --behavior` for `<name>_v1.aic` and `<name>_v2.aic` prints `<name>.txt`. With
+# `liyana diff --behavior` for `<name>_v1.liy` and `<name>_v2.liy` prints `<name>.txt`. With
 # `--fail-on-difference` it fails.
 #
 # The line about `z3` is left out, because not each computer has it. So the example has no
@@ -347,9 +347,9 @@ expect_behavior_diff() {
 check_behavior_diff() {
   local name="$1"
   local code=0
-  "${AIC[@]}" diff --behavior "${name}_v1.aic" "${name}_v2.aic" --fail-on-difference >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  "${LIYANA[@]}" diff --behavior "${name}_v1.liy" "${name}_v2.liy" --fail-on-difference >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
   if [[ "$code" != 1 ]]; then
-    echo "expected exit code 1, got $code: aic diff --behavior $name" >&2
+    echo "expected exit code 1, got $code: liyana diff --behavior $name" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
@@ -370,13 +370,13 @@ check_costs_of_patches() {
   local script="examples/agent/check_costs_of_patch.py"
   local slower="$project/patches/later_read.json"
   local code=0
-  python3 "$script" "${AIC[0]}" "$project" "$slower" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  python3 "$script" "${LIYANA[0]}" "$project" "$slower" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
   if [[ $code -ne 1 ]] || ! grep -q "is worse" "$EXAMPLE_OUT"; then
     echo "expected a patch that costs more: $slower" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
-  if ! python3 "$script" "${AIC[0]}" "$project" "$slower" "$project/patches/repair.json" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if ! python3 "$script" "${LIYANA[0]}" "$project" "$slower" "$project/patches/repair.json" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected the costs before the patches: $project" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
@@ -387,7 +387,7 @@ check_costs_of_patches() {
   fi
 }
 
-# Runs `aic <command> [path]` inside a directory of an example project, so its
+# Runs `liyana <command> [path]` inside a directory of an example project, so its
 # entry path is relative to that directory. No path means the default entry.
 expect_output_in_dir() {
   in_parallel check_output_in_dir "$@"
@@ -398,14 +398,14 @@ check_output_in_dir() {
   local expected="$2"
   shift 2
   local out
-  if ! out="$(cd "$dir" && "${AIC[@]}" "$@" 2>"$EXAMPLE_ERR")"; then
-    echo "expected success but failed in $dir: aic $*" >&2
+  if ! out="$(cd "$dir" && "${LIYANA[@]}" "$@" 2>"$EXAMPLE_ERR")"; then
+    echo "expected success but failed in $dir: liyana $*" >&2
     printf '%s\n' "$out" >&2
     cat "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
   if [[ "$out" != "$expected" ]]; then
-    echo "unexpected output in $dir: aic $*" >&2
+    echo "unexpected output in $dir: liyana $*" >&2
     printf 'expected: %s\nactual: %s\n' "$expected" "$out" >&2
     exit 1
   fi
@@ -417,18 +417,18 @@ expect_relative_entry_paths() {
   local expected="$2"
   local project="examples/core/relative_entry_paths"
   expect_output_in_dir "$project" "$expected" "$command"
-  expect_output_in_dir "$project" "$expected" "$command" src/main.aic
-  expect_output_in_dir "$project" "$expected" "$command" ./src/main.aic
+  expect_output_in_dir "$project" "$expected" "$command" src/main.liy
+  expect_output_in_dir "$project" "$expected" "$command" ./src/main.liy
   expect_output_in_dir "$project" "$expected" "$command" .
-  expect_output_in_dir "$project/src" "$expected" "$command" main.aic
-  expect_output_in_dir "$project/lib" "$expected" "$command" ../src/main.aic
+  expect_output_in_dir "$project/src" "$expected" "$command" main.liy
+  expect_output_in_dir "$project/lib" "$expected" "$command" ../src/main.liy
 }
 
 check_run_exit_code() {
   local file="$1"
   local expected="$2"
-  local binary="$TMPDIR/$(basename "$file" .aic).exit_check"
-  "${AIC[@]}" build "$file" -o "$binary" >"$EXAMPLE_OUT"
+  local binary="$TMPDIR/$(basename "${file%.*}").exit_check"
+  "${LIYANA[@]}" build "$file" -o "$binary" >"$EXAMPLE_OUT"
   set +e
   "$binary" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"
   local got=$?
@@ -446,7 +446,7 @@ expect_program_exit_code() {
   local expected="$1"
   local got=0
   shift
-  "${AIC[@]}" run --propagate-exit-code "$@" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || got=$?
+  "${LIYANA[@]}" run --propagate-exit-code "$@" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || got=$?
   if [[ "$got" != "$expected" ]] || grep -q "is from \`aic\`" "$EXAMPLE_ERR"; then
     echo "unexpected exit code for $*: expected '$expected' got '$got'" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2
@@ -462,7 +462,7 @@ check_build_artifact() {
   local file="$1"
   local artifact="$2"
   local out="$3"
-  "${AIC[@]}" build "$file" --artifact "$artifact" -o "$out" >/dev/null
+  "${LIYANA[@]}" build "$file" --artifact "$artifact" -o "$out" >/dev/null
   if [[ ! -f "$out" ]]; then
     echo "expected artifact missing: $out" >&2
     exit 1
@@ -479,9 +479,9 @@ check_trace() {
   local want="$2"
   local program out code=0
   program="$ARTIFACT_DIR/trace_$(basename "$(dirname "$(dirname "$file")")")"
-  "${AIC[@]}" build "$file" --debug-info -o "$program" >/dev/null
+  "${LIYANA[@]}" build "$file" --debug-info -o "$program" >/dev/null
   # The program panics, so it ends with 1.
-  AIC_BACKTRACE=1 "$program" >/dev/null 2>"$EXAMPLE_ERR" || code=$?
+  LIYANA_BACKTRACE=1 "$program" >/dev/null 2>"$EXAMPLE_ERR" || code=$?
   out="$(sed -n 's/^ *at //p' "$EXAMPLE_ERR" | tr '\n' ' ')"
   if (( code != 1 )); then
     echo "$file ended with $code and not with 1" >&2
@@ -493,7 +493,7 @@ check_trace() {
   fi
 }
 
-# A C program `<path>.c` that calls the library `<path>.aic`.
+# A C program `<path>.c` that calls the library `<path>.liy`.
 expect_c_program() {
   in_parallel check_c_program "$@"
 }
@@ -503,7 +503,7 @@ check_c_program() {
   local want="$2"
   local name out
   name="$(basename "$path")"
-  "${AIC[@]}" build "$path.aic" --artifact lib -o "$ARTIFACT_DIR/lib$name.a" >/dev/null
+  "${LIYANA[@]}" build "$path.liy" --artifact lib -o "$ARTIFACT_DIR/lib$name.a" >/dev/null
   clang "$path.c" "$ARTIFACT_DIR/lib$name.a" -pthread -lm -o "$ARTIFACT_DIR/$name"
   out="$("$ARTIFACT_DIR/$name" | tr '\n' ' ')"
   if [[ "$out" != "$want " ]]; then
@@ -625,24 +625,24 @@ JS
 }
 
 run_pure_wasm_with_wasmtime() {
-  local source="$ARTIFACT_DIR/wasm_pure_probe.aic"
+  local source="$ARTIFACT_DIR/wasm_pure_probe.liy"
   local wasm="$ARTIFACT_DIR/wasm_pure_probe.wasm"
-  cat >"$source" <<'AIC'
+  cat >"$source" <<'LIYANA'
 fn main() -> Int {
     0
 }
-AIC
-  if ! "${AIC[@]}" build "$source" --target wasm32 -o "$wasm" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+LIYANA
+  if ! "${LIYANA[@]}" build "$source" --target wasm32 -o "$wasm" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     return 1
   fi
   wasmtime --invoke aic_main "$wasm" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"
 }
 
 validate_wasm_example() {
-  local file="examples/interop/wasm_hello_world.aic"
+  local file="examples/interop/wasm_hello_world.liy"
   local wasm="$ARTIFACT_DIR/wasm_hello_world.wasm"
   local manifest="$ARTIFACT_DIR/wasm_hello_world.build.json"
-  if ! "${AIC[@]}" build "$file" --target wasm32 -o "$wasm" --manifest "$manifest" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if ! "${LIYANA[@]}" build "$file" --target wasm32 -o "$wasm" --manifest "$manifest" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     if wasm_target_unavailable "$EXAMPLE_ERR"; then
       echo "note: skipping wasm example validation (toolchain lacks wasm32 prerequisites)" >&2
       return 0
@@ -689,7 +689,7 @@ expect_verify_intrinsics_pass() {
 
 check_verify_intrinsics_pass() {
   local target="$1"
-  if ! "${AIC[@]}" verify-intrinsics "$target" --json >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if ! "${LIYANA[@]}" verify-intrinsics "$target" --json >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected verify-intrinsics success but failed: $target" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
@@ -710,7 +710,7 @@ expect_verify_intrinsics_fail() {
 check_verify_intrinsics_fail() {
   local target="$1"
   local marker="$2"
-  if "${AIC[@]}" verify-intrinsics "$target" --json >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  if "${LIYANA[@]}" verify-intrinsics "$target" --json >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected verify-intrinsics failure but passed: $target" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
@@ -729,14 +729,14 @@ python3 scripts/ci/example_results.py >"$RESULTS"
 build_compiler
 case "$MODE" in
   check)
-    # Every example file passes `aic check` or is listed, with its codes, in
+    # Every example file passes `liyana check` or is listed, with its codes, in
     # scripts/ci/example-check-failures.txt. It also checks the projects in
     # example-results.txt, and compares both lists.
-    python3 scripts/ci/examples-check-all.py "${AIC[0]}" --jobs "$MAX_JOBS"
+    python3 scripts/ci/examples-check-all.py "${LIYANA[0]}" --jobs "$MAX_JOBS"
     expect_relative_entry_paths check "check: ok"
-    expect_share_report "examples/core/ownership_shares.aic"
-    expect_share_report "examples/core/hidden_copies.aic"
-    expect_ownership_report "examples/core/ownership_report.aic"
+    expect_share_report "examples/core/ownership_shares.liy"
+    expect_share_report "examples/core/hidden_copies.liy"
+    expect_ownership_report "examples/core/ownership_report.liy"
     expect_ownership_diff "examples/e7/ownership_diff"
     expect_ownership_diff "examples/e7/ownership_diff_closures"
     expect_behavior_diff "examples/e7/behavior_diff"
@@ -745,30 +745,30 @@ case "$MODE" in
     each_result formatted check_format
     each_result fmt check_fmt_roundtrip
     expect_verify_intrinsics_pass "std"
-    expect_verify_intrinsics_pass "examples/verify/intrinsics/valid_bindings.aic"
-    expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.aic" "signature_mismatch"
-    expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.aic" "missing_lowering"
+    expect_verify_intrinsics_pass "examples/verify/intrinsics/valid_bindings.liy"
+    expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.liy" "signature_mismatch"
+    expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.liy" "missing_lowering"
     in_parallel validate_wasm_example
     in_parallel check_git_dependency "check: ok" check --offline .
     finish_jobs
     ;;
   run)
     # The first build starts with an empty cache, as on a new computer.
-    export AIC_BUILD_CACHE="$ARTIFACT_DIR/build-cache"
+    export LIYANA_BUILD_CACHE="$ARTIFACT_DIR/build-cache"
     in_parallel check_git_dependency "Hello, Ada!" run --offline .
     each_result prints check_run_value
     each_result exits check_run_exit_code
     each_result runs check_run_success
-    expect_program_exit_code 0 "examples/io/exit_codes.aic" -- key "a key"
-    expect_program_exit_code 1 "examples/io/exit_codes.aic" -- key "a lock"
-    expect_program_exit_code 2 "examples/io/exit_codes.aic" --release
-    optimized_out="$("${AIC[@]}" run "examples/core/opt_levels_demo.aic" -O1 | tr -d '\r' | tail -n 1)"
+    expect_program_exit_code 0 "examples/io/exit_codes.liy" -- key "a key"
+    expect_program_exit_code 1 "examples/io/exit_codes.liy" -- key "a lock"
+    expect_program_exit_code 2 "examples/io/exit_codes.liy" --release
+    optimized_out="$("${LIYANA[@]}" run "examples/core/opt_levels_demo.liy" -O1 | tr -d '\r' | tail -n 1)"
     if [[ "$optimized_out" != "42" ]]; then
-      echo "unexpected output for examples/core/opt_levels_demo.aic with -O1: got '$optimized_out'" >&2
+      echo "unexpected output for examples/core/opt_levels_demo.liy with -O1: got '$optimized_out'" >&2
       exit 1
     fi
     expect_relative_entry_paths run "42"
-    expect_build_artifact "examples/core/fstring_without_imports.aic" "obj" "$ARTIFACT_DIR/fstring_without_imports.o"
+    expect_build_artifact "examples/core/fstring_without_imports.liy" "obj" "$ARTIFACT_DIR/fstring_without_imports.o"
     if command -v clang >/dev/null 2>&1; then
       clang -O0 -c "examples/io/ffi_string_view_demo/native/ffi_string_view.c" -o "examples/io/ffi_string_view_demo/native/ffi_string_view.o"
       expect_run_value "examples/io/ffi_string_view_demo" "8"
@@ -778,31 +778,31 @@ case "$MODE" in
       expect_run_value "examples/io/ffi_string_view_return_demo" "8"
     fi
     if [[ "$INCLUDE_PROTOCOL_EXAMPLES" == "1" ]]; then
-      expect_run_value "examples/crypto/pg_scram_auth.aic" "42"
-      expect_run_value "examples/io/postgres_tls_scram_reference.aic" "42"
+      expect_run_value "examples/crypto/pg_scram_auth.liy" "42"
+      expect_run_value "examples/io/postgres_tls_scram_reference.liy" "42"
     fi
     # The commands from here on change example folders, or read what another
     # one wrote, so they run one after another.
     finish_jobs
-    "${AIC[@]}" lock "examples/e6/pkg_app" >/dev/null
-    "${AIC[@]}" check "examples/e6/pkg_app" --offline >/dev/null
-    if "${AIC[@]}" check "examples/e7/diag_errors.aic" --sarif >"$ARTIFACT_DIR/diag_errors.sarif"; then
-      echo "expected sarif check failure but passed: examples/e7/diag_errors.aic" >&2
+    "${LIYANA[@]}" lock "examples/e6/pkg_app" >/dev/null
+    "${LIYANA[@]}" check "examples/e6/pkg_app" --offline >/dev/null
+    if "${LIYANA[@]}" check "examples/e7/diag_errors.liy" --sarif >"$ARTIFACT_DIR/diag_errors.sarif"; then
+      echo "expected sarif check failure but passed: examples/e7/diag_errors.liy" >&2
       exit 1
     fi
     python3 -m json.tool "$ARTIFACT_DIR/diag_errors.sarif" >/dev/null
-    "${AIC[@]}" explain "E2001" >/dev/null
-    if "${AIC[@]}" explain "E9999" >"$EXAMPLE_OUT"; then
+    "${LIYANA[@]}" explain "E2001" >/dev/null
+    if "${LIYANA[@]}" explain "E9999" >"$EXAMPLE_OUT"; then
       echo "expected explain unknown-code failure but passed" >&2
       exit 1
     fi
-    "${AIC[@]}" contract --json >"$EXAMPLE_OUT"
+    "${LIYANA[@]}" contract --json >"$EXAMPLE_OUT"
     python3 -m json.tool "$EXAMPLE_OUT" >/dev/null
-    "${AIC[@]}" context --project "examples/e7/context_query" --for function process_user --depth 2 --limit 3 --json >"$ARTIFACT_DIR/context_report.json"
+    "${LIYANA[@]}" context --project "examples/e7/context_query" --for function process_user --depth 2 --limit 3 --json >"$ARTIFACT_DIR/context_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/context_report.json" >/dev/null
     grep -q '"phase": "context"' "$ARTIFACT_DIR/context_report.json"
     # All callers of a function, one on each page.
-    python3 examples/agent/all_callers.py "${AIC[0]}" "examples/e7/context_query" process_user 2 1 >"$ARTIFACT_DIR/all_callers.txt"
+    python3 examples/agent/all_callers.py "${LIYANA[0]}" "examples/e7/context_query" process_user 2 1 >"$ARTIFACT_DIR/all_callers.txt"
     diff - "$ARTIFACT_DIR/all_callers.txt" <<'EOF'
 1 demo.context.app.orchestrate
 1 demo.context.tests.test_process_user_ok
@@ -810,11 +810,11 @@ case "$MODE" in
 EOF
     # A patch that makes a program slower and keeps its result, and then its repair.
     expect_costs_of_patches "examples/e7/ownership_patch"
-    "${AIC[@]}" query --project "examples/e7/symbol_query" --kind function --name 'validate*' --module demo.search --effects io --has-contract --generic-over T --limit 10 --json >"$ARTIFACT_DIR/query_report.json"
+    "${LIYANA[@]}" query --project "examples/e7/symbol_query" --kind function --name 'validate*' --module demo.search --effects io --has-contract --generic-over T --limit 10 --json >"$ARTIFACT_DIR/query_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/query_report.json" >/dev/null
-    "${AIC[@]}" symbols --project "examples/e7/symbol_query" --json >"$ARTIFACT_DIR/symbols_report.json"
+    "${LIYANA[@]}" symbols --project "examples/e7/symbol_query" --json >"$ARTIFACT_DIR/symbols_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/symbols_report.json" >/dev/null
-    "${AIC[@]}" suggest-contracts "examples/e7/suggest_contracts_demo.aic" --json >"$ARTIFACT_DIR/suggested_contracts.json"
+    "${LIYANA[@]}" suggest-contracts "examples/e7/suggest_contracts_demo.liy" --json >"$ARTIFACT_DIR/suggested_contracts.json"
     python3 - "$ARTIFACT_DIR/suggested_contracts.json" <<'PY'
 import json
 import sys
@@ -830,31 +830,31 @@ expected = {"bounded_index": ["idx < limit", "idx >= 0"], "guard": ["depth <= 20
 if found != expected:
     sys.exit(f"unexpected `requires` suggestions: {found}")
 PY
-    "${AIC[@]}" test "examples/e7/harness" --json >"$ARTIFACT_DIR/harness_report.json"
+    "${LIYANA[@]}" test "examples/e7/harness" --json >"$ARTIFACT_DIR/harness_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/harness_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/harness_report.json"
-    "${AIC[@]}" test "examples/verify/generated_tests" --json >"$ARTIFACT_DIR/generated_tests_report.json"
+    "${LIYANA[@]}" test "examples/verify/generated_tests" --json >"$ARTIFACT_DIR/generated_tests_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/generated_tests_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/generated_tests_report.json"
     grep -q '"total": 25' "$ARTIFACT_DIR/generated_tests_report.json"
-    "${AIC[@]}" test "examples/e7/scaffold_examples" --json >"$ARTIFACT_DIR/scaffold_examples_report.json"
+    "${LIYANA[@]}" test "examples/e7/scaffold_examples" --json >"$ARTIFACT_DIR/scaffold_examples_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/scaffold_examples_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/scaffold_examples_report.json"
     grep -q '"total": 1' "$ARTIFACT_DIR/scaffold_examples_report.json"
     patch_project="$ARTIFACT_DIR/patch_protocol_project"
     cp -R "examples/e7/patch_protocol" "$patch_project"
-    "${AIC[@]}" patch --preview "$patch_project/patches/valid_patch.json" --project "$patch_project" --json >"$ARTIFACT_DIR/patch_preview.json"
+    "${LIYANA[@]}" patch --preview "$patch_project/patches/valid_patch.json" --project "$patch_project" --json >"$ARTIFACT_DIR/patch_preview.json"
     python3 -m json.tool "$ARTIFACT_DIR/patch_preview.json" >/dev/null
     grep -q '"ok": true' "$ARTIFACT_DIR/patch_preview.json"
-    "${AIC[@]}" patch --apply "$patch_project/patches/valid_patch.json" --project "$patch_project" --json >"$ARTIFACT_DIR/patch_apply.json"
+    "${LIYANA[@]}" patch --apply "$patch_project/patches/valid_patch.json" --project "$patch_project" --json >"$ARTIFACT_DIR/patch_apply.json"
     python3 -m json.tool "$ARTIFACT_DIR/patch_apply.json" >/dev/null
     grep -q '"ok": true' "$ARTIFACT_DIR/patch_apply.json"
-    "${AIC[@]}" check "$patch_project" >/dev/null
+    "${LIYANA[@]}" check "$patch_project" >/dev/null
     # An edit after the preview stops the apply, and a new preview allows it.
     receipt_project="$ARTIFACT_DIR/patch_protocol_receipt_project"
     cp -R "examples/e7/patch_protocol" "$receipt_project"
     preview_with_receipt() {
-      "${AIC[@]}" patch --preview "$receipt_project/patches/new_file_patch.json" --project "$receipt_project" --protocol 1.1 --json >"$ARTIFACT_DIR/patch_receipt.json"
+      "${LIYANA[@]}" patch --preview "$receipt_project/patches/new_file_patch.json" --project "$receipt_project" --protocol 1.1 --json >"$ARTIFACT_DIR/patch_receipt.json"
       python3 - "$ARTIFACT_DIR/patch_receipt.json" "$receipt_project/patches/new_file_patch.json" "$ARTIFACT_DIR/patch_guarded.json" <<'PY'
 import json
 import sys
@@ -866,59 +866,59 @@ json.dump(document, open(guarded, "w", encoding="utf-8"))
 PY
     }
     preview_with_receipt
-    printf '\n// A newer line.\n' >>"$receipt_project/src/main.aic"
+    printf '\n// A newer line.\n' >>"$receipt_project/src/main.liy"
     cp -R "$receipt_project" "$receipt_project.newer"
-    if "${AIC[@]}" patch --apply "$ARTIFACT_DIR/patch_guarded.json" --project "$receipt_project" --protocol 1.1 --json >"$ARTIFACT_DIR/patch_stale.json"; then
+    if "${LIYANA[@]}" patch --apply "$ARTIFACT_DIR/patch_guarded.json" --project "$receipt_project" --protocol 1.1 --json >"$ARTIFACT_DIR/patch_stale.json"; then
       echo "expected an old preview to stop the apply" >&2
       exit 1
     fi
     grep -q '"reason": "files_changed"' "$ARTIFACT_DIR/patch_stale.json"
     diff -r "$receipt_project.newer" "$receipt_project"
     preview_with_receipt
-    "${AIC[@]}" patch --apply "$ARTIFACT_DIR/patch_guarded.json" --project "$receipt_project" --protocol 1.1 --json >/dev/null
-    grep -q 'A newer line' "$receipt_project/src/main.aic"
-    test "$("${AIC[@]}" run "$receipt_project")" = "$(printf '100\n-7\n2')"
+    "${LIYANA[@]}" patch --apply "$ARTIFACT_DIR/patch_guarded.json" --project "$receipt_project" --protocol 1.1 --json >/dev/null
+    grep -q 'A newer line' "$receipt_project/src/main.liy"
+    test "$("${LIYANA[@]}" run "$receipt_project")" = "$(printf '100\n-7\n2')"
     # A `pub fn` in a new file, its import, and the arm that calls it.
     new_file_project="$ARTIFACT_DIR/patch_protocol_new_file_project"
     cp -R "examples/e7/patch_protocol" "$new_file_project"
-    if "${AIC[@]}" patch --apply "$new_file_project/patches/failing_new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_failing_new_file.json"; then
+    if "${LIYANA[@]}" patch --apply "$new_file_project/patches/failing_new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_failing_new_file.json"; then
       echo "expected failing new file patch to fail but passed" >&2
       exit 1
     fi
     grep -q '"operation_index": 1' "$ARTIFACT_DIR/patch_failing_new_file.json"
     diff -r "examples/e7/patch_protocol" "$new_file_project"
-    "${AIC[@]}" patch --apply "$new_file_project/patches/new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_new_file.json"
-    "${AIC[@]}" check "$new_file_project" >/dev/null
-    test "$("${AIC[@]}" run "$new_file_project")" = "$(printf '100\n-7\n2')"
+    "${LIYANA[@]}" patch --apply "$new_file_project/patches/new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_new_file.json"
+    "${LIYANA[@]}" check "$new_file_project" >/dev/null
+    test "$("${LIYANA[@]}" run "$new_file_project")" = "$(printf '100\n-7\n2')"
     # New signatures of functions that call each other, with all callers and a test.
     signature_project="$ARTIFACT_DIR/patch_signatures_project"
     cp -R "examples/e7/patch_signatures" "$signature_project"
-    for refused in used_item:STEP forgotten_test:parity_test.aic; do
-      if "${AIC[@]}" patch --apply "$signature_project/patches/${refused%%:*}_patch.json" --project "$signature_project" --json >"$ARTIFACT_DIR/patch_refused.json"; then
+    for refused in used_item:STEP forgotten_test:parity_test.liy; do
+      if "${LIYANA[@]}" patch --apply "$signature_project/patches/${refused%%:*}_patch.json" --project "$signature_project" --json >"$ARTIFACT_DIR/patch_refused.json"; then
         echo "expected the patch ${refused%%:*} to fail but passed" >&2
         exit 1
       fi
       grep -q "\"message\": .*${refused#*:}" "$ARTIFACT_DIR/patch_refused.json"
     done
-    "${AIC[@]}" patch --preview "$signature_project/patches/contract_patch.json" --project "$signature_project" --json >/dev/null
+    "${LIYANA[@]}" patch --preview "$signature_project/patches/contract_patch.json" --project "$signature_project" --json >/dev/null
     diff -r "examples/e7/patch_signatures" "$signature_project"
-    "${AIC[@]}" patch --apply "$signature_project/patches/add_parameter_patch.json" --project "$signature_project" --json >/dev/null
-    "${AIC[@]}" check "$signature_project" >/dev/null
-    # The files have the layout of `aic fmt` before the patch and after it.
-    "${AIC[@]}" fmt --check "$signature_project"
-    test "$("${AIC[@]}" run "$signature_project")" = "$(printf '1\n0')"
-    "${AIC[@]}" test "$signature_project" --json >"$ARTIFACT_DIR/patch_signatures_test_report.json"
+    "${LIYANA[@]}" patch --apply "$signature_project/patches/add_parameter_patch.json" --project "$signature_project" --json >/dev/null
+    "${LIYANA[@]}" check "$signature_project" >/dev/null
+    # The files have the layout of `liyana fmt` before the patch and after it.
+    "${LIYANA[@]}" fmt --check "$signature_project"
+    test "$("${LIYANA[@]}" run "$signature_project")" = "$(printf '1\n0')"
+    "${LIYANA[@]}" test "$signature_project" --json >"$ARTIFACT_DIR/patch_signatures_test_report.json"
     grep -q '"passed": 1' "$ARTIFACT_DIR/patch_signatures_test_report.json"
     invalid_patch_project="$ARTIFACT_DIR/patch_protocol_invalid_project"
     cp -R "examples/e7/patch_protocol" "$invalid_patch_project"
-    if "${AIC[@]}" patch --apply "$invalid_patch_project/patches/invalid_semantic_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_invalid.json"; then
+    if "${LIYANA[@]}" patch --apply "$invalid_patch_project/patches/invalid_semantic_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_invalid.json"; then
       echo "expected invalid semantic patch failure but passed" >&2
       exit 1
     fi
     python3 -m json.tool "$ARTIFACT_DIR/patch_invalid.json" >/dev/null
     grep -q '"kind": "validate_semantics"' "$ARTIFACT_DIR/patch_invalid.json"
-    # The function breaks its own contract, which `aic check` finds when it runs it.
-    if "${AIC[@]}" patch --apply "$invalid_patch_project/patches/failing_contract_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_contract.json"; then
+    # The function breaks its own contract, which `liyana check` finds when it runs it.
+    if "${LIYANA[@]}" patch --apply "$invalid_patch_project/patches/failing_contract_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_contract.json"; then
       echo "expected a patch with a broken contract to fail but passed" >&2
       exit 1
     fi
@@ -926,7 +926,7 @@ PY
     diff -r "examples/e7/patch_protocol" "$invalid_patch_project"
     overlap_patch_project="$ARTIFACT_DIR/patch_protocol_overlap_project"
     cp -R "examples/e7/patch_protocol" "$overlap_patch_project"
-    if "${AIC[@]}" patch --preview "$overlap_patch_project/patches/overlap_patch.json" --project "$overlap_patch_project" --json >"$ARTIFACT_DIR/patch_overlap.json"; then
+    if "${LIYANA[@]}" patch --preview "$overlap_patch_project/patches/overlap_patch.json" --project "$overlap_patch_project" --json >"$ARTIFACT_DIR/patch_overlap.json"; then
       echo "expected overlap patch preview failure but passed" >&2
       exit 1
     fi
@@ -935,89 +935,89 @@ PY
     # The tests for a spec call the function of the project.
     spec_project="$ARTIFACT_DIR/spec_first_project"
     cp -R "examples/e7/spec_first" "$spec_project"
-    "${AIC[@]}" synthesize --from spec price_after --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_report.json"
+    "${LIYANA[@]}" synthesize --from spec price_after --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_report.json"
     grep -q '"form": "imports-project"' "$ARTIFACT_DIR/synthesize_report.json"
-    "${AIC[@]}" synthesize --from spec price_from --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_pair_report.json"
+    "${LIYANA[@]}" synthesize --from spec price_from --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_pair_report.json"
     grep -q 'fn test_price_from_requires_least_le_price' "$ARTIFACT_DIR/synthesize_pair_report.json"
-    "${AIC[@]}" test "$spec_project" --json >"$ARTIFACT_DIR/spec_first_test_report.json"
+    "${LIYANA[@]}" test "$spec_project" --json >"$ARTIFACT_DIR/spec_first_test_report.json"
     grep -q '"passed": 5' "$ARTIFACT_DIR/spec_first_test_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/spec_first_test_report.json"
     # The commands of a project leave its spec files out, and a patch can create one.
-    "${AIC[@]}" coverage "$spec_project" >/dev/null
-    "${AIC[@]}" query --kind function --strict-index --project "$spec_project" --json >/dev/null
-    "${AIC[@]}" patch --apply "$spec_project/patches/new_spec_patch.json" --project "$spec_project" --json >/dev/null
-    "${AIC[@]}" synthesize --from spec older --project "$spec_project" --json >/dev/null
+    "${LIYANA[@]}" coverage "$spec_project" >/dev/null
+    "${LIYANA[@]}" query --kind function --strict-index --project "$spec_project" --json >/dev/null
+    "${LIYANA[@]}" patch --apply "$spec_project/patches/new_spec_patch.json" --project "$spec_project" --json >/dev/null
+    "${LIYANA[@]}" synthesize --from spec older --project "$spec_project" --json >/dev/null
 
-    # The warnings are about the module that `main.aic` imports.
-    "${AIC[@]}" check "examples/e7/unused_items" --warn-unused >"$ARTIFACT_DIR/unused_items.txt"
+    # The warnings are about the module that `main.liy` imports.
+    "${LIYANA[@]}" check "examples/e7/unused_items" --warn-unused >"$ARTIFACT_DIR/unused_items.txt"
     [[ "$(grep -c '^warning' "$ARTIFACT_DIR/unused_items.txt")" == 5 ]]
     grep -q "constant 'unused_items.prices.REDUCED_PERCENT' is not used in reachable code" "$ARTIFACT_DIR/unused_items.txt"
 
-    "${AIC[@]}" test "examples/e7/test_framework" --json >"$ARTIFACT_DIR/test_framework_report.json"
+    "${LIYANA[@]}" test "examples/e7/test_framework" --json >"$ARTIFACT_DIR/test_framework_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/test_framework_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/test_framework_report.json"
     grep -q '"total": 2' "$ARTIFACT_DIR/test_framework_report.json"
-    "${AIC[@]}" test "examples/e7/test_framework" --filter "addition" --json >"$ARTIFACT_DIR/test_framework_filtered_report.json"
+    "${LIYANA[@]}" test "examples/e7/test_framework" --filter "addition" --json >"$ARTIFACT_DIR/test_framework_filtered_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/test_framework_filtered_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/test_framework_filtered_report.json"
     grep -q '"total": 1' "$ARTIFACT_DIR/test_framework_filtered_report.json"
-    "${AIC[@]}" test "examples/e7/property_framework" --seed 123 --json >"$ARTIFACT_DIR/property_framework_report.json"
+    "${LIYANA[@]}" test "examples/e7/property_framework" --seed 123 --json >"$ARTIFACT_DIR/property_framework_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/property_framework_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/property_framework_report.json"
     grep -q '"total": 2' "$ARTIFACT_DIR/property_framework_report.json"
-    "${AIC[@]}" test "examples/e7/property_framework" --filter "reverse" --seed 123 --json >"$ARTIFACT_DIR/property_framework_filtered_report.json"
+    "${LIYANA[@]}" test "examples/e7/property_framework" --filter "reverse" --seed 123 --json >"$ARTIFACT_DIR/property_framework_filtered_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/property_framework_filtered_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/property_framework_filtered_report.json"
     grep -q '"total": 1' "$ARTIFACT_DIR/property_framework_filtered_report.json"
-    "${AIC[@]}" test "examples/test" --filter "mock_reader_and_writer" --seed 123 --json >"$ARTIFACT_DIR/mock_reader_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "mock_reader_and_writer" --seed 123 --json >"$ARTIFACT_DIR/mock_reader_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/mock_reader_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/mock_reader_report.json"
     grep -q '"total": 1' "$ARTIFACT_DIR/mock_reader_report.json"
-    "${AIC[@]}" test "examples/test" --filter "rand_and_time_determinism" --seed 123 --json >"$ARTIFACT_DIR/mock_rand_time_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "rand_and_time_determinism" --seed 123 --json >"$ARTIFACT_DIR/mock_rand_time_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/mock_rand_time_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/mock_rand_time_report.json"
     grep -q '"total": 1' "$ARTIFACT_DIR/mock_rand_time_report.json"
-    "${AIC[@]}" test "examples/test" --filter "std_testing" --json >"$ARTIFACT_DIR/std_testing_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "std_testing" --json >"$ARTIFACT_DIR/std_testing_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/std_testing_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/std_testing_report.json"
     grep -q '"total": 2' "$ARTIFACT_DIR/std_testing_report.json"
-    "${AIC[@]}" test "examples/test" --filter "derived_generators" --seed 123 --json >"$ARTIFACT_DIR/derived_generators_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "derived_generators" --seed 123 --json >"$ARTIFACT_DIR/derived_generators_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/derived_generators_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/derived_generators_report.json"
     grep -q '"total": 3' "$ARTIFACT_DIR/derived_generators_report.json"
-    "${AIC[@]}" test "examples/test" --filter "edge_values" --seed 123 --json >"$ARTIFACT_DIR/edge_values_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "edge_values" --seed 123 --json >"$ARTIFACT_DIR/edge_values_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/edge_values_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/edge_values_report.json"
     grep -q '"total": 4' "$ARTIFACT_DIR/edge_values_report.json"
-    "${AIC[@]}" test "examples/test" --filter "condition_values" --seed 123 --json >"$ARTIFACT_DIR/condition_values_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "condition_values" --seed 123 --json >"$ARTIFACT_DIR/condition_values_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/condition_values_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/condition_values_report.json"
     grep -q '"total": 3' "$ARTIFACT_DIR/condition_values_report.json"
-    "${AIC[@]}" test "examples/test" --filter "one_process_for_each_test" --jobs 2 --json >"$ARTIFACT_DIR/one_process_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "one_process_for_each_test" --jobs 2 --json >"$ARTIFACT_DIR/one_process_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/one_process_report.json"
     grep -q '"total": 5' "$ARTIFACT_DIR/one_process_report.json"
-    "${AIC[@]}" test "examples/test" --filter "program_with_tests" --json >"$ARTIFACT_DIR/program_with_tests_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "program_with_tests" --json >"$ARTIFACT_DIR/program_with_tests_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/program_with_tests_report.json"
     grep -q '"total": 3' "$ARTIFACT_DIR/program_with_tests_report.json"
-    "${AIC[@]}" test "examples/test" --filter "edge_values" --release --json >"$ARTIFACT_DIR/optimized_tests_report.json"
+    "${LIYANA[@]}" test "examples/test" --filter "edge_values" --release --json >"$ARTIFACT_DIR/optimized_tests_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/optimized_tests_report.json"
     grep -q '"opt_level": "O2"' "$ARTIFACT_DIR/optimized_tests_report.json"
-    "${AIC[@]}" test "examples/verify/says_nothing.aic" --json >"$ARTIFACT_DIR/says_nothing_report.json"
+    "${LIYANA[@]}" test "examples/verify/says_nothing.liy" --json >"$ARTIFACT_DIR/says_nothing_report.json"
     grep -q '"passed": 3' "$ARTIFACT_DIR/says_nothing_report.json"
     test "$(grep -c '"code": "E40\(18\|19\|20\)"' "$ARTIFACT_DIR/says_nothing_report.json")" -eq 4
-    "${AIC[@]}" test "examples/test/allocation_limit.aic" --json >"$ARTIFACT_DIR/allocation_limit_report.json"
+    "${LIYANA[@]}" test "examples/test/allocation_limit.liy" --json >"$ARTIFACT_DIR/allocation_limit_report.json"
     grep -q '"passed": 3' "$ARTIFACT_DIR/allocation_limit_report.json"
-    if "${AIC[@]}" test "examples/test/allocation_limit_exceeded.aic" --json >"$ARTIFACT_DIR/allocation_limit_exceeded_report.json"; then
+    if "${LIYANA[@]}" test "examples/test/allocation_limit_exceeded.liy" --json >"$ARTIFACT_DIR/allocation_limit_exceeded_report.json"; then
       echo "expected allocation_limit_exceeded example to fail but passed" >&2
       exit 1
     fi
     grep -q 'E1388.*requested 224 bytes of memory, and its limit is 80' "$ARTIFACT_DIR/allocation_limit_exceeded_report.json"
-    if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
+    if "${LIYANA[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1
     fi
     grep -q 'the test did not end within 2s and was stopped' "$ARTIFACT_DIR/endless_loop_report.json"
-    if "${AIC[@]}" test "examples/test" --filter "replay_failure" --seed 777 --json >"$ARTIFACT_DIR/replay_failure_report.json"; then
+    if "${LIYANA[@]}" test "examples/test" --filter "replay_failure" --seed 777 --json >"$ARTIFACT_DIR/replay_failure_report.json"; then
       echo "expected replay_failure example to fail but passed" >&2
       exit 1
     fi
@@ -1028,12 +1028,12 @@ PY
       echo "missing replay id in replay_failure report" >&2
       exit 1
     fi
-    if "${AIC[@]}" test "examples/test" --filter "replay_failure" --replay "$REPLAY_ID" --json >"$ARTIFACT_DIR/replay_failure_replay_report.json"; then
+    if "${LIYANA[@]}" test "examples/test" --filter "replay_failure" --replay "$REPLAY_ID" --json >"$ARTIFACT_DIR/replay_failure_replay_report.json"; then
       echo "expected replay run to reproduce failure but it passed" >&2
       exit 1
     fi
     python3 -m json.tool "$ARTIFACT_DIR/replay_failure_replay_report.json" >/dev/null
-    if "${AIC[@]}" test "examples/test" --filter "isolation_violation" --json >"$ARTIFACT_DIR/mock_isolation_report.json"; then
+    if "${LIYANA[@]}" test "examples/test" --filter "isolation_violation" --json >"$ARTIFACT_DIR/mock_isolation_report.json"; then
       echo "expected mock isolation violation example to fail but passed" >&2
       exit 1
     fi
@@ -1053,21 +1053,21 @@ if '"domain":"proc"' not in details:
     raise SystemExit("missing proc sandbox domain marker")
 PY
     DOC_DIR="$ARTIFACT_DIR/doc_sample"
-    "${AIC[@]}" doc "examples/e6/doc_sample.aic" -o "$DOC_DIR" >/dev/null
+    "${LIYANA[@]}" doc "examples/e6/doc_sample.liy" -o "$DOC_DIR" >/dev/null
     expect_file_exists "$DOC_DIR/index.md"
     expect_file_exists "$DOC_DIR/api.json"
     MIGRATION_DIR="$ARTIFACT_DIR/migration_v1_to_v2"
     cp -R "examples/ops/migration_v1_to_v2" "$MIGRATION_DIR"
-    "${AIC[@]}" migrate "$MIGRATION_DIR" --dry-run --json >"$ARTIFACT_DIR/migration_dry_run.json"
+    "${LIYANA[@]}" migrate "$MIGRATION_DIR" --dry-run --json >"$ARTIFACT_DIR/migration_dry_run.json"
     python3 -m json.tool "$ARTIFACT_DIR/migration_dry_run.json" >/dev/null
-    "${AIC[@]}" migrate "$MIGRATION_DIR" --report "$ARTIFACT_DIR/migration_report.json" >/dev/null
+    "${LIYANA[@]}" migrate "$MIGRATION_DIR" --report "$ARTIFACT_DIR/migration_report.json" >/dev/null
     python3 -m json.tool "$ARTIFACT_DIR/migration_report.json" >/dev/null
-    "${AIC[@]}" check "$MIGRATION_DIR/src/main.aic" >/dev/null
-    expect_build_artifact "examples/e5/object_link_main.aic" "obj" "$ARTIFACT_DIR/object_link_main.o"
-    expect_build_artifact "examples/e5/object_link_main.aic" "lib" "$ARTIFACT_DIR/libobject_link_main.a"
+    "${LIYANA[@]}" check "$MIGRATION_DIR/src/main.liy" >/dev/null
+    expect_build_artifact "examples/e5/object_link_main.liy" "obj" "$ARTIFACT_DIR/object_link_main.o"
+    expect_build_artifact "examples/e5/object_link_main.liy" "lib" "$ARTIFACT_DIR/libobject_link_main.a"
     expect_c_program "examples/e5/library_from_c" "price 42 total 126"
-    expect_trace "examples/ops/stack_trace/src/main.aic" \
-      "src/shop/stock.aic:16:5 src/main.aic:11:17 src/main.aic:21:17"
+    expect_trace "examples/ops/stack_trace/src/main.liy" \
+      "src/shop/stock.liy:16:5 src/main.liy:11:17 src/main.liy:21:17"
     validate_wasm_example
     each_result stops check_run_fail
     finish_jobs

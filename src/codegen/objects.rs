@@ -41,7 +41,7 @@ const VARIABLES_OF_CLANG: [&str; 14] = [
 ];
 
 /// The most calls of `clang` at a time.
-const ENV_BUILD_JOBS: &str = "AIC_BUILD_JOBS";
+const ENV_BUILD_JOBS: &str = "LIYANA_BUILD_JOBS";
 
 /// Stands for the folder of the build, which has another name each time.
 pub(super) const FOLDER_OF_BUILD: &str = "aic-build";
@@ -67,7 +67,7 @@ pub(super) struct Source<'a> {
     /// The name of the file in the folder of the build.
     file: &'a str,
     flags: Vec<String>,
-    /// What an error says that `aic` was doing.
+    /// What an error says that `liyana` was doing.
     action: &'a str,
     /// Borrow the text emitted by the compiler. The C runtime and the parts
     /// of an optimized program already have files of their own.
@@ -173,7 +173,7 @@ impl<'a> Objects<'a> {
                 made.push(object.map(|object| (index, object)));
             }
         };
-        let limit = std::env::var(ENV_BUILD_JOBS).ok();
+        let limit = crate::settings::var(ENV_BUILD_JOBS).ok();
         let limit = limit.and_then(|limit| limit.trim().parse().ok());
         let processors = std::thread::available_parallelism().map_or(1, usize::from);
         let threads = limit.unwrap_or(processors).min(sources.len());

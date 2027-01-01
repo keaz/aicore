@@ -10,11 +10,12 @@ use sha2::{Digest, Sha256};
 
 use crate::cli_contract::CLI_CONTRACT_VERSION;
 use crate::package_workflow::{is_hidden, is_part_of_package};
+use crate::project_files::{folder_of_user, ProjectFile, CHECKPOINTS};
 use crate::semantic_diff::{self, SemanticDiffReport};
+use crate::source_files::{is_source, with_other_ending};
 
 const CHECKPOINT_SCHEMA_VERSION: u32 = 1;
 const CHECKPOINT_PHASE: &str = "checkpoint";
-const CHECKPOINTS_DIR_NAME: &str = ".aic-checkpoints";
 const CHECKPOINT_FILES_DIR_NAME: &str = "files";
 const CHECKPOINT_METADATA_NAME: &str = "metadata.json";
 
@@ -52,6 +53,9 @@ pub struct CheckpointRestoreResponse {
     pub checkpoint: CheckpointSummary,
     pub restored_files: usize,
     pub restored_paths: Vec<String>,
+    /// The names that restored files had in the project before, when they are other ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replaced_paths: Vec<String>,
     pub verified: bool,
 }
 
@@ -132,7 +136,9 @@ struct RestoreAction {
     rel_path: String,
     target_path: PathBuf,
     temp_path: PathBuf,
-    backup_path: Option<PathBuf>,
+    /// What was there before, and its copy: the file itself, or the same file under its
+    /// other name.
+    replaced: Vec<(PathBuf, PathBuf)>,
 }
 
 pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreateResponse> {
@@ -269,68 +275,26 @@ pub fn restore_checkpoint(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 
+    let renamed = renamed_files(project_root, id, &checkpoint.metadata)?;
     let backup_root =
         checkpoints_root(project_root).join(format!(".tmp-restore-backup-{id}-{}", temp_suffix()));
     let mut actions = Vec::with_capacity(payloads.len());
-
-    for payload in &payloads {
-        let rel_path = safe_relative_path(&payload.rel_path)?;
-        let target_path = project_root.join(&rel_path);
-        let target_parent = target_path
-            .parent()
-            .ok_or_else(|| anyhow!("failed to determine parent for {}", target_path.display()))?;
-        fs::create_dir_all(target_parent)
-            .with_context(|| format!("failed to create {}", target_parent.display()))?;
-        let temp_path = temp_sibling_path(&target_path);
-        fs::write(&temp_path, &payload.bytes)
-            .with_context(|| format!("failed to write {}", temp_path.display()))?;
-        let backup_path = if target_path.exists() {
-            let backup_path = backup_root.join(&rel_path);
-            if let Some(parent) = backup_path.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("failed to create {}", parent.display()))?;
-            }
-            Some(backup_path)
-        } else {
-            None
-        };
-        actions.push(RestoreAction {
-            rel_path: payload.rel_path.clone(),
-            target_path,
-            temp_path,
-            backup_path,
-        });
-    }
-
-    for action in &actions {
-        if let Some(backup_path) = &action.backup_path {
-            if let Err(err) = fs::rename(&action.target_path, backup_path) {
-                rollback_restore(&actions);
-                return Err(err).with_context(|| {
-                    format!(
-                        "failed to stage existing file {} for restore",
-                        action.target_path.display()
-                    )
-                });
-            }
+    let done = prepare_restore(
+        project_root,
+        &backup_root,
+        &payloads,
+        &renamed,
+        &mut actions,
+    )
+    .and_then(|()| commit_restore(&actions));
+    if let Err(error) = done {
+        rollback_restore(&actions);
+        let mut copies = actions.iter().flat_map(|action| &action.replaced);
+        if !copies.any(|(_, backup_path)| backup_path.exists()) {
+            let _ = fs::remove_dir_all(&backup_root);
         }
+        return Err(error);
     }
-
-    let mut committed = 0usize;
-    for action in &actions {
-        if let Err(err) = fs::rename(&action.temp_path, &action.target_path) {
-            rollback_restore(&actions);
-            return Err(err).with_context(|| {
-                format!(
-                    "failed to commit restored file {}",
-                    action.target_path.display()
-                )
-            });
-        }
-        committed += 1;
-    }
-
-    debug_assert_eq!(committed, actions.len());
     let _ = fs::remove_dir_all(&backup_root);
 
     Ok(CheckpointRestoreResponse {
@@ -340,8 +304,114 @@ pub fn restore_checkpoint(
         checkpoint: checkpoint_summary(&checkpoint.metadata),
         restored_files: actions.len(),
         restored_paths: actions.into_iter().map(|action| action.rel_path).collect(),
+        replaced_paths: renamed
+            .into_values()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect(),
         verified: true,
     })
+}
+
+/// Writes each file of the checkpoint next to its place. No file of the project changes.
+fn prepare_restore(
+    project_root: &Path,
+    backup_root: &Path,
+    payloads: &[RestorePayload],
+    renamed: &BTreeMap<String, PathBuf>,
+    actions: &mut Vec<RestoreAction>,
+) -> anyhow::Result<()> {
+    let make_parent = |path: &Path| {
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow!("failed to determine parent for {}", path.display()))?;
+        fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))
+    };
+    for payload in payloads {
+        let rel_path = safe_relative_path(&payload.rel_path)?;
+        let target_path = project_root.join(&rel_path);
+        make_parent(&target_path)?;
+        let mut replaced = Vec::new();
+        for name in std::iter::once(&rel_path).chain(renamed.get(&payload.rel_path)) {
+            let path = project_root.join(name);
+            if path.exists() {
+                let backup_path = backup_root.join(name);
+                make_parent(&backup_path)?;
+                replaced.push((path, backup_path));
+            }
+        }
+        let temp_path = temp_sibling_path(&target_path);
+        actions.push(RestoreAction {
+            rel_path: payload.rel_path.clone(),
+            target_path,
+            temp_path: temp_path.clone(),
+            replaced,
+        });
+        fs::write(&temp_path, &payload.bytes)
+            .with_context(|| format!("failed to write {}", temp_path.display()))?;
+    }
+    Ok(())
+}
+
+fn commit_restore(actions: &[RestoreAction]) -> anyhow::Result<()> {
+    for (path, backup_path) in actions.iter().flat_map(|action| &action.replaced) {
+        fs::rename(path, backup_path).with_context(|| {
+            format!(
+                "failed to stage existing file {} for restore",
+                path.display()
+            )
+        })?;
+    }
+    for action in actions {
+        fs::rename(&action.temp_path, &action.target_path).with_context(|| {
+            format!(
+                "failed to commit restored file {}",
+                action.target_path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The files of the checkpoint that have another name in the project now, such as `src/math.liy`
+/// for `src/math.aic`, with this name. The restored file takes the place of such a file: with
+/// both, the project would have it two times.
+fn renamed_files(
+    project_root: &Path,
+    id: &str,
+    metadata: &CheckpointMetadata,
+) -> anyhow::Result<BTreeMap<String, PathBuf>> {
+    let restored = metadata.files.iter().map(|it| Path::new(&it.path));
+    let restored: BTreeSet<_> = restored.collect();
+    let mut renamed = BTreeMap::new();
+    for path in &restored {
+        let others = other_names(path).into_iter();
+        let mut others = others.filter(|other| !restored.contains(&**other));
+        let Some(other) = others.find(|other| project_root.join(other).exists()) else {
+            continue;
+        };
+        if project_root.join(path).exists() {
+            bail!(
+                "checkpoint `{id}` has `{0}`, and the project has it next to `{1}`. Nothing is \
+                 changed. Delete `{1}` or give it another name, and restore again",
+                path.display(),
+                other.display()
+            );
+        }
+        renamed.insert(path.to_string_lossy().into_owned(), other);
+    }
+    Ok(renamed)
+}
+
+/// The names that the same file can have in its folder.
+fn other_names(path: &Path) -> Vec<PathBuf> {
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    let of_project = ProjectFile::of(name)
+        .into_iter()
+        .flat_map(ProjectFile::names);
+    let of_project = of_project.filter(|other| *other != name);
+    let mut names: Vec<_> = of_project.map(|other| path.with_file_name(other)).collect();
+    names.extend(with_other_ending(path));
+    names
 }
 
 pub fn diff_checkpoint(
@@ -385,7 +455,7 @@ pub fn diff_checkpoint(
             }
             (Some(old_file), Some(new_file)) => {
                 summary.modified += 1;
-                if path.ends_with(".aic") {
+                if is_source(Path::new(&path)) {
                     match semantic_diff::diff_files(&old_file.actual_path, &new_file.actual_path) {
                         Ok(report) => {
                             summary.semantic_breaking += report.summary.breaking;
@@ -458,6 +528,9 @@ pub fn format_restore_text(response: &CheckpointRestoreResponse) -> String {
     ));
     for path in &response.restored_paths {
         lines.push(format!("  restored {path}"));
+    }
+    for path in &response.replaced_paths {
+        lines.push(format!("  replaced {path}"));
     }
     lines.join("\n")
 }
@@ -749,9 +822,9 @@ fn collect_checkpointable_paths_from(
 
 fn should_capture_file(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
-    name == "aic.toml"
-        || name == "aic.lock"
-        || path.extension().and_then(OsStr::to_str) == Some("aic")
+    let kind = ProjectFile::of(name);
+    // The settings of a registry are not a part of the program.
+    kind.is_some_and(|kind| kind != ProjectFile::Registry) || is_source(path)
 }
 
 fn next_checkpoint_id(project_root: &Path) -> anyhow::Result<String> {
@@ -790,7 +863,7 @@ fn checkpoint_summary(metadata: &CheckpointMetadata) -> CheckpointSummary {
 }
 
 fn checkpoints_root(project_root: &Path) -> PathBuf {
-    project_root.join(CHECKPOINTS_DIR_NAME)
+    folder_of_user(project_root, CHECKPOINTS)
 }
 
 fn checkpoint_dir(project_root: &Path, id: &str) -> PathBuf {
@@ -870,7 +943,7 @@ fn temp_sibling_path(target_path: &Path) -> PathBuf {
         .and_then(OsStr::to_str)
         .unwrap_or("checkpoint");
     let suffix = temp_suffix();
-    target_path.with_file_name(format!(".{file_name}.aic-checkpoint-{suffix}.tmp"))
+    target_path.with_file_name(format!(".{file_name}.liyana-checkpoint-{suffix}.tmp"))
 }
 
 fn temp_suffix() -> String {
@@ -881,20 +954,17 @@ fn temp_suffix() -> String {
     )
 }
 
+/// Puts each file back. A file without its copy did not change yet.
 fn rollback_restore(actions: &[RestoreAction]) {
     for action in actions.iter().rev() {
-        if action.target_path.exists() {
+        let _ = fs::remove_file(&action.temp_path);
+        let is_staged = action.replaced.iter().all(|(_, backup)| backup.exists());
+        if is_staged {
             let _ = fs::remove_file(&action.target_path);
         }
-        if action.temp_path.exists() {
-            let _ = fs::remove_file(&action.temp_path);
-        }
-        if let Some(backup_path) = &action.backup_path {
+        for (path, backup_path) in &action.replaced {
             if backup_path.exists() {
-                if let Some(parent) = action.target_path.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::rename(backup_path, &action.target_path);
+                let _ = fs::rename(backup_path, path);
             }
         }
     }
@@ -919,31 +989,73 @@ mod tests {
     fn checkpoint_file_collection_skips_internal_state_and_sorts_paths() {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src/nested")).expect("mkdir src/nested");
-        fs::create_dir_all(project.path().join(".aic-cache/tmp")).expect("mkdir cache");
-        fs::create_dir_all(project.path().join(".aic-checkpoints/ckpt-0001")).expect("mkdir cp");
+        fs::create_dir_all(project.path().join(".liyana-cache/tmp")).expect("mkdir cache");
+        fs::create_dir_all(project.path().join(".liyana-checkpoints/ckpt-0001")).expect("mkdir cp");
         fs::write(
-            project.path().join("aic.toml"),
+            project.path().join("liyana.toml"),
             "[package]\nname=\"demo\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             "fn main() -> Int { 0 }\n",
         )
-        .expect("write src/main.aic");
+        .expect("write src/main.liy");
         fs::write(
-            project.path().join("src/nested/lib.aic"),
+            project.path().join("src/nested/lib.liy"),
             "fn lib() -> Int { 1 }\n",
         )
-        .expect("write src/nested/lib.aic");
-        fs::write(project.path().join(".aic-cache/tmp/ignored.aic"), "bad")
+        .expect("write src/nested/lib.liy");
+        fs::write(project.path().join(".liyana-cache/tmp/ignored.liy"), "bad")
             .expect("write ignored file");
 
         let files = collect_checkpointable_paths(project.path()).expect("collect paths");
         assert_eq!(
             files,
-            vec!["aic.toml", "src/main.aic", "src/nested/lib.aic"]
+            vec!["liyana.toml", "src/main.liy", "src/nested/lib.liy"]
         );
+    }
+
+    /// The second folder takes no file, so the restore ends after it wrote for the first one.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_fails_changes_no_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let project = tempdir().expect("tempdir");
+        let root = project.path();
+        let write = |name: &str, text: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write("aic.toml", "[package]\nname = \"demo\"\n");
+        write("a/one.aic", "module a.one;\n");
+        write("b/two.aic", "module b.two;\n");
+        create_checkpoint(root).expect("create checkpoint");
+        write("a/one.aic", "module a.one;\n// new\n");
+        fs::rename(root.join("b/two.aic"), root.join("b/two.liy")).expect("rename");
+        let mode = |mode: u32| {
+            fs::set_permissions(root.join("b"), fs::Permissions::from_mode(mode)).expect("chmod")
+        };
+        mode(0o555);
+        // The user `root` can write everywhere.
+        let is_read_only = fs::write(root.join("b/probe"), "").is_err();
+        let result = restore_checkpoint(root, "ckpt-0001");
+        mode(0o755);
+        if !is_read_only {
+            return;
+        }
+        assert!(result.is_err());
+        let names = |folder: &str| {
+            let entries = fs::read_dir(root.join(folder)).expect("read folder");
+            let names = entries.map(|entry| entry.expect("entry").file_name());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(names("a"), ["one.aic"]);
+        assert_eq!(names("b"), ["two.liy"]);
+        let text = fs::read_to_string(root.join("a/one.aic")).expect("read");
+        assert!(text.ends_with("// new\n"), "{text}");
     }
 
     #[test]
@@ -951,28 +1063,28 @@ mod tests {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src")).expect("mkdir src");
         fs::write(
-            project.path().join("aic.toml"),
-            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n",
+            project.path().join("liyana.toml"),
+            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            project.path().join("aic.lock"),
+            project.path().join("liyana.lock"),
             "{\n  \"schema_version\": 2\n}\n",
         )
-        .expect("write aic.lock");
+        .expect("write liyana.lock");
         let initial = concat!(
             "module demo.checkpoint;\n",
             "fn main() -> Int {\n",
             "    0\n",
             "}\n",
         );
-        fs::write(project.path().join("src/main.aic"), initial).expect("write initial source");
+        fs::write(project.path().join("src/main.liy"), initial).expect("write initial source");
 
         let created = create_checkpoint(project.path()).expect("create checkpoint");
         assert_eq!(created.checkpoint.id, "ckpt-0001");
 
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             concat!(
                 "module demo.checkpoint;\n",
                 "fn helper() -> Int {\n",
@@ -985,7 +1097,7 @@ mod tests {
         )
         .expect("rewrite source");
         fs::write(
-            project.path().join("aic.lock"),
+            project.path().join("liyana.lock"),
             "{\n  \"schema_version\": 3\n}\n",
         )
         .expect("rewrite lockfile");
@@ -999,11 +1111,11 @@ mod tests {
         let restored = restore_checkpoint(project.path(), "ckpt-0001").expect("restore");
         assert_eq!(restored.restored_files, 3);
         assert_eq!(
-            fs::read_to_string(project.path().join("src/main.aic")).expect("read restored source"),
+            fs::read_to_string(project.path().join("src/main.liy")).expect("read restored source"),
             initial
         );
         assert_eq!(
-            fs::read_to_string(project.path().join("aic.lock")).expect("read restored lockfile"),
+            fs::read_to_string(project.path().join("liyana.lock")).expect("read restored lockfile"),
             "{\n  \"schema_version\": 2\n}\n"
         );
     }
@@ -1013,12 +1125,12 @@ mod tests {
         let project = tempdir().expect("tempdir");
         fs::create_dir_all(project.path().join("src")).expect("mkdir src");
         fs::write(
-            project.path().join("aic.toml"),
-            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n",
+            project.path().join("liyana.toml"),
+            "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            project.path().join("src/main.aic"),
+            project.path().join("src/main.liy"),
             "module demo;\nfn main() -> Int { 0 }\n",
         )
         .expect("write source");
@@ -1026,7 +1138,7 @@ mod tests {
         let created = create_checkpoint(project.path()).expect("create checkpoint");
         let metadata_path = project
             .path()
-            .join(".aic-checkpoints")
+            .join(crate::project_files::CHECKPOINTS[0])
             .join(&created.checkpoint.id)
             .join("metadata.json");
         let mut metadata: Value =

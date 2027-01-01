@@ -1,11 +1,11 @@
-# Debugging AIC Programs with LLDB/GDB
+# Debugging Liyana Programs with LLDB/GDB
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This workflow uses compiler-emitted debug metadata from:
 
 ```bash
-aic build <input.aic> --debug-info -o <output-binary>
+liyana build <input.liy> --debug-info -o <output-binary>
 ```
 
 `--debug-info` enables LLVM debug metadata and compiles with `clang -g`.
@@ -19,7 +19,7 @@ temporary folder of the build is not needed and is removed.
 Example:
 
 ```bash
-aic build examples/e5/panic_line_map.aic --debug-info -o target/debug/panic_line_map_dbg
+liyana build examples/e5/panic_line_map.liy --debug-info -o target/debug/panic_line_map_dbg
 ```
 
 Expected CLI output format:
@@ -31,35 +31,35 @@ built target/debug/panic_line_map_dbg
 Running the binary directly (outside a debugger) should still show source-mapped panic locations:
 
 ```text
-AICore panic at panic_line_map.aic:4:11: panic_line_map example
+Liyana panic at panic_line_map.liy:4:11: panic_line_map example
 ```
 
-The place is the file, the line and the column of the code that panics, also without `--debug-info`, with `--release` and in `aic test`:
+The place is the file, the line and the column of the code that panics, also without `--debug-info`, with `--release` and in `liyana test`:
 
-- The path starts at the folder of the project, such as `src/shop/stock.aic`, or at the folder of the file in a program without `aic.toml`. A file of another package has the name of this package in front, such as `util/src/half.aic`. The program never contains the other folders of the computer that built it.
+- The path starts at the folder of the project, such as `src/shop/stock.liy`, or at the folder of the file in a program without `liyana.toml`. A file of another package has the name of this package in front, such as `util/src/half.liy`. The program never contains the other folders of the computer that built it.
 - A failed contract names the clause, a failed invariant the clause at the struct.
 - `assert`, `assert_eq` and `fail` of `std.testing`, `io.panic`, and each other function of `std` that declares the effect `panic` name the place of their call.
-- The message has no place (`AICore panic: <message>`) for a panic in another function of `std`, such as `string.repeat` with a negative count, and for an assertion that the program calls as a function value. Use a stack trace then.
+- The message has no place (`Liyana panic: <message>`) for a panic in another function of `std`, such as `string.repeat` with a negative count, and for an assertion that the program calls as a function value. Use a stack trace then.
 
 Enable runtime stack traces when needed:
 
 ```bash
-AIC_BACKTRACE=1 target/debug/panic_line_map_dbg
+LIYANA_BACKTRACE=1 target/debug/panic_line_map_dbg
 ```
 
-`AIC_BACKTRACE` follows `RUST_BACKTRACE`-style semantics: `0/false` disables, any other non-empty value enables.
+`LIYANA_BACKTRACE` follows `RUST_BACKTRACE`-style semantics: `0/false` disables, any other non-empty value enables.
 
-With `--debug-info`, each call in a `.aic` file has a line with its place, in the same
+With `--debug-info`, each call in a source has a line with its place, in the same
 form as the place of the message:
 
 ```text
-AICore panic at src/shop/stock.aic:16:5: index_out_of_bounds{op:index}: index is out of bounds
+Liyana panic at src/shop/stock.liy:16:5: index_out_of_bounds{op:index}: index is out of bounds
 stack backtrace:
   ...
   2: 2   stack_trace                         0x0000000104fe4fcb aic_price_at + 239
-      at src/shop/stock.aic:16:5
+      at src/shop/stock.liy:16:5
   3: 3   stack_trace                         0x0000000104fe4d73 aic_reduced + 59
-      at src/main.aic:11:17
+      at src/main.liy:11:17
   ...
 ```
 
@@ -104,7 +104,7 @@ Breakpoints also work with the lines of a source file. Give only the name of the
 file, or its path:
 
 ```text
-(lldb) breakpoint set --file main.aic --line 12
+(lldb) breakpoint set --file main.liy --line 12
 (lldb) run
 (lldb) next
 (lldb) step
@@ -118,7 +118,7 @@ What the debug information contains:
   Between it and the function that waits for it are frames of the runtime.
 - The code that releases the values of a block has the line of the `}` of the block, so
   the caller of a `drop` method is there. After a panic it is the end of the function.
-- The parameters and local variables of `.aic` code with their types, see below.
+- The parameters and local variables of `.liy` code with their types, see below.
 - With `--release` or `-O1` to `-O3`, LLVM can join or remove lines, and calls in tail
   position have no frame.
 
@@ -179,7 +179,7 @@ It shows up to 1000 elements and, in lldb, 4096 bytes of a text.
   `let` uses the same name, the debugger shows the newest one.
 - After a value moved to another owner, its old name can still show it, or an empty value.
 - `print` and conditions of breakpoints use the rules of C. They know no functions,
-  methods and operators of `.aic` code.
+  methods and operators of `.liy` code.
 - With `-O1` to `-O3` the optimizer removes variables. The debugger then says `optimized
   out`, `not available` or `no location`. It never shows a wrong value. So at these levels
   only numbers, `Bool`, `Char` and references can have a value, and structs, enums,
@@ -207,13 +207,13 @@ Inside GDB:
 
 Notes:
 - `bt` shows mixed runtime and generated frames.
-- `list` should resolve to `.aic` source locations when debug info is present.
-- `break main.aic:12` stops at a line of a source file.
+- `list` should resolve to `.liy` source locations when debug info is present.
+- `break main.liy:12` stops at a line of a source file.
 - `info args` and `info locals` show the [variables](#variables).
 
 ## 4. Fast sanity checks
 
-- Confirm build used `--debug-info` (without it, the program has no lines of `.aic` files).
+- Confirm build used `--debug-info` (without it, the program has no lines of sources).
 - On macOS, `dwarfdump --uuid <program> <program>.dSYM` shows the same UUID twice. A
   debugger ignores a `.dSYM` with another UUID.
 - Keep the source tree at the same paths used during build so debugger source lookup works.
@@ -221,23 +221,23 @@ Notes:
 
 ## 5. DAP bridge for editors
 
-AICore exposes a DAP bridge command:
+Liyana exposes a DAP bridge command:
 
 ```bash
-aic debug dap
+liyana debug dap
 ```
 
 Backend resolution order:
 
 1. `--adapter <path>`
-2. `AIC_DEBUG_ADAPTER`
+2. `LIYANA_DEBUG_ADAPTER`
 3. `lldb-dap` on `PATH`
 4. `lldb-vscode` on `PATH`
 
 For VSCode, use `tools/vscode-aic` and run the command palette action:
 
 ```text
-AICore: Create launch.json
+Liyana: Create launch.json
 ```
 
-The extension launches `aic debug dap` and auto-builds `.aic` entry files with `--debug-info`.
+The extension launches `liyana debug dap` and auto-builds `.liy` and `.aic` entry files with `--debug-info`.

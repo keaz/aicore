@@ -1,7 +1,7 @@
 //! The panics that can leave a function, for `#[no_panic]`.
 //!
 //! The analysis is that of the costs, for other code and with other tables. The code is that
-//! of a build with `AIC_CHECK_PROOFS=1`: it has each check, and each check says whether the
+//! of a build with `LIYANA_CHECK_PROOFS=1`: it has each check, and each check says whether the
 //! compiler has proved it. A proved one does not count. So the promise uses the same link
 //! between a proof and a check that `make proofs-gate` tests with programs that run.
 //!

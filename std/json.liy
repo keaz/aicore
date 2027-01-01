@@ -1,0 +1,556 @@
+/// JSON: reads and writes values of the program, and works with JSON whose form is not known.
+///
+/// - `encode` and `decode_with` go from a value of any type to JSON and back. This is the usual
+///   way.
+/// - `parse`, `object_get`, `array_items` and the functions with `decode_` go through a JSON step
+///   by step.
+/// - `object_set`, `array_of` and the functions with `encode_` put one together.
+/// - For many keys, `decode_with` can read an object into a `Map[String, JsonValue]` once.
+///   Use `map.get` and `map.insert`, then `encode` when the object is ready.
+///
+/// The forms of the types and the errors are in `docs/reference/json.md`. A text can have at most
+/// 16 MiB (`LIYANA_RT_LIMIT_JSON_BYTES`) and 128 levels (`LIYANA_RT_LIMIT_JSON_DEPTH`): a longer or
+/// deeper one is `InvalidInput`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(settings) = json.parse("{\"host\": \"localhost\", \"port\": 80}") else { panic("no JSON") };
+/// let Ok(Some(port)) = json.object_get(settings, "port") else { panic("no port") };
+/// assert_eq(json.decode_int(port).unwrap_or(0), 80);
+/// ```
+module std.json;
+
+import std.result;
+import std.vec;
+
+/// Why a function of this module failed.
+///
+/// Five variants have the place of the error, and `UnknownVariant` has it first: a path with the
+/// names in the JSON, such as `notes[2].title`. `["first name"]` is a name with other characters
+/// than ASCII letters, digits and `_`, and a long name is cut. The path never has a value of the
+/// JSON. It is empty for the whole value, and for a function that knows no place, such as
+/// `object_get`.
+///
+/// ## Example
+/// ```liyana
+/// #[derive(Deserialize)]
+/// struct Note { title: String }
+/// #[derive(Deserialize)]
+/// struct Page { notes: Vec[Note] }
+/// let Ok(text) = json.parse("{\"notes\": [{\"title\": \"a\"}, {}]}") else { panic("no JSON") };
+/// match Page::from_json(text) {
+///     Err(MissingField(path)) => assert_eq(path, "notes[1].title"),
+///     _ => panic("expected MissingField"),
+/// };
+/// ```
+#[derive(Debug)]
+enum JsonError {
+    /// The text is no JSON, or there is something after the JSON.
+    InvalidJson,
+    /// The JSON has another kind, for example a string in the place of a number.
+    InvalidType(String),
+    /// A field of the struct is not in the object, or the `tag` or the `value` of an enum. The
+    /// path ends with the name of the field.
+    MissingField(String),
+    /// The number is wrong, does not fit into the type, or is infinite or not a number.
+    InvalidNumber(String),
+    /// The string has a wrong escape, a control character or bytes that are no UTF-8.
+    InvalidString(String),
+    /// A key is in an object twice, a rule of the type is false, or the JSON is too long or too
+    /// deep.
+    InvalidInput(String),
+    /// An error in the runtime. It is not expected.
+    Internal,
+    /// The tag of an enum names no variant. The second text has the name and the variants, as in
+    /// `unknown variant 'Cirle', expected 'Circle' or 'Square'`.
+    UnknownVariant(String, String),
+}
+
+/// Which of the six kinds a JSON value has. `kind` returns it.
+#[derive(Debug)]
+enum JsonKind {
+    /// `null`
+    NullValue,
+    /// `true` or `false`
+    BoolValue,
+    /// A number, with or without a fraction.
+    NumberValue,
+    /// A string in quotes.
+    StringValue,
+    /// A list in `[` and `]`.
+    ArrayValue,
+    /// Keys with values in `{` and `}`.
+    ObjectValue,
+}
+
+/// How JSON shows a type. `encode` uses an `impl` for the type and for each part of a value.
+/// Numbers, `Bool`, `Char`, `String`, `()` and `JsonValue` have the trait, and so do `Vec`,
+/// `Option`, `Result`, tuples, `Box` and `Map[String, V]` when their parts have it.
+/// `#[derive(Serialize)]` gives a struct or an enum the form of its parts:
+///
+/// - a struct is an object with its fields, sorted by name;
+/// - an enum is `{"tag":"Name","value":..}`; a variant without a value has `encode_null()` there;
+/// - a `Vec` is an array, and a map is an object in the order of its keys.
+///
+/// ## Example
+/// ```liyana
+/// struct Celsius { degrees: Float }
+/// impl Serialize[Celsius] {
+///     fn to_json(self: Celsius) -> Result[JsonValue, JsonError] {
+///         Ok(json.encode_float(self.degrees))
+///     }
+/// }
+/// #[derive(Serialize)]
+/// struct Reading { place: String, value: Celsius }
+/// let reading = Reading { place: "roof", value: Celsius { degrees: 21.5 } };
+/// let Ok(text) = reading.to_json() else { panic("no JSON") };
+/// assert_eq(text.raw, "{\"place\":\"roof\",\"value\":21.5}");
+/// ```
+trait Serialize[T] {
+    /// The value as JSON.
+    fn to_json(self: T) -> Result[JsonValue, JsonError];
+}
+
+/// How to read a type from JSON. `decode_with` uses an `impl` for the type and for each part of it.
+/// The same types as for `Serialize` have the trait. `#[derive(Deserialize)]` reads the form that a
+/// derived `Serialize` writes. An `impl` for a type is there for both traits or for none of them.
+///
+/// ## Example
+/// ```liyana
+/// #[derive(Serialize, Deserialize, Eq)]
+/// enum Shape { Dot, Circle(Int) }
+/// fn load(text: String) -> Result[Shape, JsonError] {
+///     Shape::from_json(json.parse(text)?)
+/// }
+/// let Ok(shape) = load("{\"tag\": \"Circle\", \"value\": 3}") else { panic("no shape") };
+/// assert(shape == Circle(3));
+/// match load("{\"tag\": \"Cirle\", \"value\": 3}") {
+///     Err(UnknownVariant(_, text)) => println_str(text),
+///     _ => panic("expected UnknownVariant"),
+/// }
+/// ```
+trait Deserialize[T] {
+    /// The value that the JSON shows.
+    fn from_json(value: JsonValue) -> Result[T, JsonError];
+}
+
+/// A JSON value of any kind. `raw` is its text and `kind` its kind. A program gets one from the
+/// functions of this module and does not build it itself.
+struct JsonValue {
+    raw: String,
+    kind: JsonKind,
+}
+
+/// The runtime part of `parse`.
+intrinsic fn aic_json_parse_intrinsic(text: String) -> Result[JsonValue, JsonError];
+
+/// The runtime part of `stringify`.
+intrinsic fn aic_json_stringify_intrinsic(value: JsonValue) -> Result[String, JsonError];
+
+/// The runtime part of `encode_int`.
+intrinsic fn aic_json_encode_int_intrinsic(value: Int) -> JsonValue;
+
+/// The runtime part of `encode_float`.
+intrinsic fn aic_json_encode_float_intrinsic(value: Float) -> JsonValue;
+
+/// The runtime part of `encode_bool`.
+intrinsic fn aic_json_encode_bool_intrinsic(value: Bool) -> JsonValue;
+
+/// The runtime part of `encode_string`.
+intrinsic fn aic_json_encode_string_intrinsic(value: String) -> JsonValue;
+
+/// The runtime part of `encode_null`.
+intrinsic fn aic_json_encode_null_intrinsic() -> JsonValue;
+
+/// The runtime part of `decode_int`.
+intrinsic fn aic_json_decode_int_intrinsic(value: JsonValue) -> Result[Int, JsonError];
+
+/// The runtime part of `decode_float`.
+intrinsic fn aic_json_decode_float_intrinsic(value: JsonValue) -> Result[Float, JsonError];
+
+/// The runtime part of `decode_bool`.
+intrinsic fn aic_json_decode_bool_intrinsic(value: JsonValue) -> Result[Bool, JsonError];
+
+/// The runtime part of `decode_string`.
+intrinsic fn aic_json_decode_string_intrinsic(value: JsonValue) -> Result[String, JsonError];
+
+/// The runtime part of `object_empty`.
+intrinsic fn aic_json_object_empty_intrinsic() -> JsonValue;
+
+/// The runtime part of `object_set`.
+intrinsic fn aic_json_object_set_intrinsic(object: JsonValue, key: String, value: JsonValue) -> Result[JsonValue, JsonError];
+
+/// The runtime part of `object_get`.
+intrinsic fn aic_json_object_get_intrinsic(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError];
+
+/// The runtime part of `object_keys`.
+intrinsic fn aic_json_object_keys_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
+
+/// The runtime part of `object_values`.
+intrinsic fn aic_json_object_value_texts_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
+
+/// The runtime part of `kind`.
+intrinsic fn aic_json_kind_intrinsic(value: JsonValue) -> JsonKind;
+
+/// The runtime part of `encode`.
+intrinsic fn aic_json_serde_encode_intrinsic[T](value: T) -> Result[JsonValue, JsonError];
+
+/// The runtime part of `decode_with` and `aic_json_from_value`.
+intrinsic fn aic_json_serde_decode_intrinsic[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError];
+
+/// The runtime part of `schema`.
+intrinsic fn aic_json_serde_schema_intrinsic[T](marker: Option[T]) -> Result[String, JsonError];
+
+/// Reads a JSON text. The value keeps the text as it is, with its spaces and the order of its keys.
+///
+/// - `InvalidJson` when the text is empty, is no JSON, or has something after the JSON
+/// - `InvalidNumber` and `InvalidString` for a wrong number or string in it
+/// - `InvalidInput` when it is too long or too deep
+///
+/// A key that is in an object twice is no error here, but it is one for the functions that look
+/// into the object.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(value) = json.parse(" [1, 2] ") else { panic("no JSON") };
+/// assert_eq(value.raw, " [1, 2] ");
+/// assert(json.parse("[1, 2").is_err());
+/// ```
+fn parse(text: String) -> Result[JsonValue, JsonError] {
+    aic_json_parse_intrinsic(text)
+}
+
+/// The JSON text of a value, which is its field `raw`. It checks the text first, with the errors of
+/// `parse`. A value from `parse` keeps its spaces, and the ones that `encode` makes have none.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(value) = json.array_of([json.encode_int(1), json.encode_bool(true)]) else { panic("no array") };
+/// assert_eq(json.stringify(value).unwrap_or(""), "[1,true]");
+/// ```
+fn stringify(value: JsonValue) -> Result[String, JsonError] {
+    aic_json_stringify_intrinsic(value)
+}
+
+/// A number as JSON.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.encode_int(-5).raw, "-5");
+/// ```
+fn encode_int(value: Int) -> JsonValue {
+    aic_json_encode_int_intrinsic(value)
+}
+
+/// A number as JSON, with the shortest text that gives the same number back.
+///
+/// JSON has no infinity and no "not a number". For them the text is empty, so each later use of the
+/// value is an error. `encode` returns `Err(InvalidNumber(""))` at once.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.encode_float(0.5).raw, "0.5");
+/// assert(json.encode(1.0 / 0.0).is_err());
+/// ```
+fn encode_float(value: Float) -> JsonValue {
+    aic_json_encode_float_intrinsic(value)
+}
+
+/// `true` or `false` as JSON.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.encode_bool(true).raw, "true");
+/// ```
+fn encode_bool(value: Bool) -> JsonValue {
+    aic_json_encode_bool_intrinsic(value)
+}
+
+/// A text as a JSON string: in quotes, with a `\` before each quote and `\`, and with escapes for
+/// control characters. Other characters stay as they are.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.encode_string("say \"hi\"\n").raw, "\"say \\\"hi\\\"\\n\"");
+/// ```
+fn encode_string(value: String) -> JsonValue {
+    aic_json_encode_string_intrinsic(value)
+}
+
+/// `null` as JSON.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.encode_null().raw, "null");
+/// ```
+fn encode_null() -> JsonValue {
+    aic_json_encode_null_intrinsic()
+}
+
+/// The number of a JSON value. `InvalidType` when it is no number. `InvalidNumber` when it has a
+/// fraction or an exponent, also for `1.0` and `1e3`, and when it does not fit into an `Int`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.decode_int(json.encode_int(42)).unwrap_or(0), 42);
+/// assert(json.decode_int(json.encode_string("42")).is_err());
+/// assert(json.decode_int(json.encode_float(4.5)).is_err());
+/// ```
+fn decode_int(value: JsonValue) -> Result[Int, JsonError] {
+    aic_json_decode_int_intrinsic(value)
+}
+
+/// The number of a JSON value, also one without a fraction. `InvalidType` when it is no number, and
+/// `InvalidNumber` when it is too large for a `Float`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.decode_float(json.encode_int(2)).unwrap_or(0.0), 2.0);
+/// let Ok(large) = json.parse("1e999") else { panic("no JSON") };
+/// assert(json.decode_float(large).is_err());
+/// ```
+fn decode_float(value: JsonValue) -> Result[Float, JsonError] {
+    aic_json_decode_float_intrinsic(value)
+}
+
+/// The `true` or `false` of a JSON value. `InvalidType` for all other kinds, also for 0 and 1.
+///
+/// ## Example
+/// ```liyana
+/// assert(json.decode_bool(json.encode_bool(true)).unwrap_or(false));
+/// assert(json.decode_bool(json.encode_int(1)).is_err());
+/// ```
+fn decode_bool(value: JsonValue) -> Result[Bool, JsonError] {
+    aic_json_decode_bool_intrinsic(value)
+}
+
+/// The text of a JSON string, without the quotes and with the characters that its escapes stand
+/// for. `InvalidType` when it is no string.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(value) = json.parse("\"a\\tb \\u00e9\"") else { panic("no JSON") };
+/// assert_eq(json.decode_string(value).unwrap_or(""), "a\tb é");
+/// ```
+fn decode_string(value: JsonValue) -> Result[String, JsonError] {
+    aic_json_decode_string_intrinsic(value)
+}
+
+/// An object without keys, to begin with for `object_set`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(json.object_empty().raw, "{}");
+/// ```
+fn object_empty() -> JsonValue {
+    aic_json_object_empty_intrinsic()
+}
+
+/// The object with `key` set to `value`, as a new value. It replaces the value of a key that is
+/// there already. The keys of the result are sorted.
+///
+/// Each call reads and writes the whole object. For many changes, put the values into a
+/// `Map[String, JsonValue]` and call `encode` once. It checks the values left in the map.
+///
+/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(object) = json.object_set(json.object_empty(), "port", json.encode_int(80)) else {
+///     panic("no object")
+/// };
+/// assert_eq(object.raw, "{\"port\":80}");
+/// ```
+fn object_set(object: JsonValue, key: String, value: JsonValue) -> Result[JsonValue, JsonError] {
+    aic_json_object_set_intrinsic(object, key, value)
+}
+
+/// The value of `key`, or `Ok(None())` if the object does not have the key. A key with `null` is
+/// there: its value is `encode_null()`.
+///
+/// Each call checks the whole object for repeated keys. For many lookups, read it once with
+/// `decode_with` into a `Map[String, JsonValue]` and use `map.get`.
+///
+/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(object) = json.parse("{\"port\": 80}") else { panic("no JSON") };
+/// let Ok(Some(port)) = json.object_get(object, "port") else { panic("no port") };
+/// assert_eq(port.raw, "80");
+/// match json.object_get(object, "host") {
+///     Ok(None) => println_str("no host"),
+///     _ => panic("expected no host"),
+/// }
+/// ```
+fn object_get(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError] {
+    aic_json_object_get_intrinsic(object, key)
+}
+
+/// The keys of an object, in the order of its text.
+///
+/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in it twice.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(object) = json.parse("{\"host\": \"localhost\", \"port\": 80}") else { panic("no JSON") };
+/// assert(json.object_keys(object).unwrap_or([]) == ["host", "port"]);
+/// ```
+fn object_keys(object: JsonValue) -> Result[Vec[String], JsonError] {
+    aic_json_object_keys_intrinsic(object)
+}
+
+/// The values of an object, in the order of its text, which is the order of `object_keys` too. For
+/// many keys this is much faster than an `object_get` for each one.
+///
+/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in it twice.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(object) = json.parse("{\"port\": 80, \"host\": \"localhost\"}") else { panic("no JSON") };
+/// for value in json.object_values(object).unwrap_or([]) {
+///     println_str(value.raw);
+/// }
+/// ```
+fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
+    let texts = aic_json_object_value_texts_intrinsic(object)?;
+    let mut values: Vec[JsonValue] = vec.new_vec();
+    let mut index = 0;
+    while index < vec.vec_len(texts) {
+        match vec.get(texts, index) {
+            Some(text) => {
+                values = vec.push(values, parse(text)?);
+            },
+            None => (),
+        };
+        index = index + 1;
+    };
+    Ok(values)
+}
+
+/// The items of an array. `InvalidType` if the value is no array.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(array) = json.parse("[1, \"two\", true]") else { panic("no JSON") };
+/// let Ok(items) = json.array_items(array) else { panic("no array") };
+/// assert_eq(items[1].raw, "\"two\"");
+/// ```
+fn array_items(array: JsonValue) -> Result[Vec[JsonValue], JsonError] {
+    aic_json_from_value(array)
+}
+
+/// An array with the items. `InvalidJson` if the text in an item is no JSON, and `InvalidInput` if
+/// the array is too deep or too long.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let items = [json.encode_int(1), json.encode_string("two"), json.encode_null()];
+/// let Ok(array) = json.array_of(items) else { panic("no array") };
+/// assert_eq(array.raw, "[1,\"two\",null]");
+/// ```
+fn array_of(items: Vec[JsonValue]) -> Result[JsonValue, JsonError] {
+    encode(items)
+}
+
+/// Which of the six kinds the value has.
+///
+/// ## Example
+/// ```liyana
+/// match json.kind(json.encode_int(1)) {
+///     NumberValue => println_str("a number"),
+///     _ => panic("expected a number"),
+/// }
+/// ```
+fn kind(value: JsonValue) -> JsonKind {
+    aic_json_kind_intrinsic(value)
+}
+
+/// A value of any type as JSON. A type needs no `Serialize` for it: without an `impl` it has the
+/// form of its parts, which is the one of `#[derive(Serialize)]`.
+///
+/// `InvalidNumber` for a `Float` that is infinite or not a number, `InvalidInput` for a value that
+/// is nested too deep or too long, and what an `impl Serialize` returns. A type without a JSON form
+/// is `E1319` when the program is checked.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// struct Point { y: Int, x: Int }
+/// let Ok(points) = json.encode([Point { y: 2, x: 1 }]) else { panic("no JSON") };
+/// assert_eq(points.raw, "[{\"x\":1,\"y\":2}]");
+/// ```
+fn encode[T](value: T) -> Result[JsonValue, JsonError] {
+    aic_json_serde_encode_intrinsic(value)
+}
+
+/// Reads a value of type `T` from JSON. `marker` only names the type. Fields that the type does not
+/// have are no error.
+///
+/// `MissingField` if a field is not there, `InvalidType` and `InvalidNumber` if a value has another
+/// form, `UnknownVariant` if the tag of an enum names none, `InvalidInput` if the `invariant` of a
+/// struct is false, a key is in an object twice or the value is nested too deep, and what an `impl
+/// Deserialize` returns. A type without a JSON form is `E1319` when the program is checked.
+///
+/// ## Example
+/// ```liyana
+/// struct Range { low: Int, high: Int } invariant low <= high
+/// let marker: Option[Range] = None;
+/// let Ok(good) = json.parse("{\"low\": 1, \"high\": 5}") else { panic("no JSON") };
+/// let Ok(range) = json.decode_with(good, marker) else { panic("no range") };
+/// assert_eq(range.high, 5);
+/// let Ok(wrong) = json.parse("{\"low\": 5, \"high\": 1}") else { panic("no JSON") };
+/// assert(json.decode_with(wrong, marker).is_err());
+/// ```
+fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError] {
+    aic_json_serde_decode_intrinsic(value, marker)
+}
+
+/// `T::from_json(value)` for a type without an `impl`. The compiler calls it. The errors are those
+/// of `decode_with`.
+///
+/// ## Example
+/// ```liyana
+/// #[derive(Serialize, Deserialize)]
+/// struct Pair { x: Int, y: Int }
+/// let Ok(value) = json.parse("{\"x\": 1, \"y\": 2}") else { panic("no JSON") };
+/// let Ok(pair) = Pair::from_json(value) else { panic("no pair") };
+/// assert_eq(pair.y, 2);
+/// ```
+fn aic_json_from_value[T](value: JsonValue) -> Result[T, JsonError] {
+    let marker: Option[T] = None;
+    aic_json_serde_decode_intrinsic(value, marker)
+}
+
+/// A JSON text that describes the form that `encode` writes for a type. It never fails: a type
+/// without a JSON form is `E1319` when the program is checked.
+///
+/// ## Example
+/// ```liyana
+/// struct Size { width: Int, height: Int }
+/// let marker: Option[Size] = None;
+/// let Ok(text) = json.schema(marker) else { panic("no schema") };
+/// assert(json.parse(text).is_ok());
+/// ```
+fn schema[T](marker: Option[T]) -> Result[String, JsonError] {
+    aic_json_serde_schema_intrinsic(marker)
+}
+
+/// Whether the value is `null`.
+///
+/// ## Example
+/// ```liyana
+/// assert(json.is_null(json.encode_null()));
+/// assert(!json.is_null(json.encode_int(0)));
+/// ```
+fn is_null(value: JsonValue) -> Bool {
+    match kind(value) {
+        NullValue => true,
+        _ => false,
+    }
+}

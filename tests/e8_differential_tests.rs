@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use aicore::differential::run_randomized_roundtrip;
+use liyana::differential::run_randomized_roundtrip;
 
 mod support;
 
@@ -20,7 +20,7 @@ fn differential_roundtrip_matches_for_e8_corpus() {
 
 #[test]
 fn differential_roundtrip_matches_reference_seed_file() {
-    let file = repo_root().join("examples/e8/roundtrip_random_seed.aic");
+    let file = repo_root().join("examples/e8/roundtrip_random_seed.liy");
     let result = run_roundtrip_file(&file).expect("run differential file");
     assert!(result.passed, "result={result:#?}");
 }

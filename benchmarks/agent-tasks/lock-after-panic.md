@@ -22,7 +22,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -56,7 +56,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
 
 ## Check
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -93,7 +93,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
 
 ## Keep
 
-```aic
+```liyana
 // Sells apples. It panics when there are too few, after its first change.
 fn sell(stock: RefMut[Stock], count: Int) -> () effects { panic } {
     stock.sold += count;
@@ -104,7 +104,7 @@ fn sell(stock: RefMut[Stock], count: Int) -> () effects { panic } {
 
 ## Answer
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -153,7 +153,7 @@ fn sell_all(stock: Mutex[Stock], counts: Vec[Int]) -> Int effects { concurrency,
 
 ## Mistake
 
-```aic wrong output
+```liyana wrong output
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -199,7 +199,7 @@ fn sell_all(stock: Mutex[Stock], counts: Vec[Int]) -> Int effects { concurrency,
 }
 ```
 
-```aic wrong output
+```liyana wrong output
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -242,7 +242,7 @@ fn sell_all(stock: Mutex[Stock], counts: Vec[Int]) -> Int effects { concurrency,
 }
 ```
 
-```aic E1340
+```liyana E1340
 import std.concurrent;
 import std.io;
 import std.panic;

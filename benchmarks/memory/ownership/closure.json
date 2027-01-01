@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "closure.aic",
+      "input": "closure.liy",
       "digest": "d05a35d9b068bd0274daa46b7e01121b86d979bc79b49b3bfe690eb4a812cb75",
       "functions": [
         {
           "key": "main",
-          "file": "closure.aic",
+          "file": "closure.liy",
           "line": 11,
           "possible": ["allocate", "copy", "release", "free", "bookkeeping"],
           "unknown": ["library"],
@@ -30,7 +30,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "closure.aic", "line": 12, "column": 16},
+                  "at": {"file": "closure.liy", "line": 12, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "closure.aic", "line": 17, "column": 5},
+                  "at": {"file": "closure.liy", "line": 17, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -50,7 +50,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "closure.aic", "line": 12, "column": 16},
+                  "at": {"file": "closure.liy", "line": 12, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -60,7 +60,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "closure.aic", "line": 12, "column": 16},
+                  "at": {"file": "closure.liy", "line": 12, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -70,7 +70,7 @@
                 {
                   "function": "main",
                   "site": "scope_end#1",
-                  "at": {"file": "closure.aic", "line": 19, "column": 1},
+                  "at": {"file": "closure.liy", "line": 19, "column": 1},
                   "in_loop": false
                 }
               ]
@@ -85,7 +85,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "closure.aic", "line": 17, "column": 5},
+                    "at": {"file": "closure.liy", "line": 17, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -134,7 +134,7 @@
         },
         {
           "key": "work",
-          "file": "closure.aic",
+          "file": "closure.liy",
           "line": 6,
           "parameters": [{"name": "text", "mode": "borrows", "value": "data"}],
           "possible": [],
@@ -169,7 +169,7 @@
         },
         {
           "key": "work::closure#1",
-          "file": "closure.aic",
+          "file": "closure.liy",
           "line": 7,
           "possible": [],
           "unknown": [],

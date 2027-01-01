@@ -19,7 +19,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -39,7 +39,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -69,7 +69,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -93,7 +93,7 @@ fn ways(n: Int, known: RefMut[Map[Int, Int]]) -> Int {
 
 ## Mistake
 
-```aic E1378
+```liyana E1378
 import std.io;
 import std.map;
 

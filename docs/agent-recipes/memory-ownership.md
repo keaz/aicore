@@ -1,15 +1,15 @@
 # Memory And Ownership Recipe
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
-How to write AICore code that passes the ownership checks at the first try. CI compiles every program on this page (`tests/doc_code_blocks_tests.rs`, part of `make docs-check`). The full rules are in the [Memory reference](../reference/memory.md).
+How to write Liyana code that passes the ownership checks at the first try. CI compiles every program on this page (`tests/doc_code_blocks_tests.rs`, part of `make docs-check`). The full rules are in the [Memory reference](../reference/memory.md).
 
 ## The Short Version
 
 1. Pass values by name: `size_of(users)`. You need no `&` for arguments, no `.clone()`, no lifetime and no `move`.
 2. `String`, `Vec`, `Bytes`, and structs, enums and tuples of them can be used any number of times. No use of them is ever an ownership error.
 3. A value with a resource handle (`Map`, `Set`, `FileHandle`, ...) or with a `drop` method has one owner. It moves when something keeps it, and a later use is `E1277`.
-4. The body of a function decides whether it takes such a value. The signature does not show it. Ask the compiler: `aic context --for function map.close_map`.
+4. The body of a function decides whether it takes such a value. The signature does not show it. Ask the compiler: `liyana context --for function map.close_map`.
 5. Memory and handles are released automatically. Do not add close or free calls only to avoid a leak.
 
 ## Which Types Move And Which Are Shared
@@ -23,7 +23,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 
 One unique field makes the whole struct unique.
 
-```aic
+```liyana
 import std.map;
 import std.string;
 import std.vec;
@@ -48,7 +48,7 @@ A `Map` is an object with one owner. `map.insert(m, key, value)` changes `m` and
 
 ## Loops, Errors And Library Calls
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -106,20 +106,20 @@ fn main() -> Int effects { io } capabilities { io } {
 | `vec.take_at(v, i)`, `vec.swap_remove(v, i)` | `(Option[T], Vec[T])`: the element and the rest, or `None` and the whole vector when there is no element `i` |
 | `string.len(s)` | the number of bytes |
 
-`aic context --for function vec.take_at` prints the signature of every other function.
+`liyana context --for function vec.take_at` prints the signature of every other function.
 
 ## See What A Function Does With Its Parameters
 
-`aic context` prints the mode of every parameter that is not plain. The target can be a function of the project or of `std`:
+`liyana context` prints the mode of every parameter that is not plain. The target can be a function of the project or of `std`:
 
 ```text
-$ aic context --for function map.close_map
+$ liyana context --for function map.close_map
 context target: function std.map.close_map
 signature: fn close_map[K, V](m: Map[K, V]) -> Unit
 parameter modes:
   m takes: the caller loses the value
 ...
-$ aic context --for function map.size
+$ liyana context --for function map.size
 ...
 parameter modes:
   m borrows: the caller keeps the value
@@ -138,13 +138,13 @@ With `--json` the modes are in `target.parameters`:
 - `changes`: the function changes a `Map` or `Set` in the parameter, and the caller sees it.
 - `implementations`: the method is called through a trait, and the mode covers this number of implementations in the program. Another implementation can change it.
 
-A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `aic query --json`, `aic symbols --json`, `aic doc` and the hover text of `aic lsp` show the same modes.
+A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `liyana query --json`, `liyana symbols --json`, `liyana doc` and the hover text of `liyana lsp` show the same modes.
 
 ## Fix E1277
 
 The error has three places: the use, the call or statement that moved the value, and the line in the called function that keeps it. Read the last one first: it says why the function takes the value.
 
-```aic error=E1277
+```liyana error=E1277
 import std.map;
 
 fn finish(scores: Map[String, Int]) -> Int {
@@ -167,7 +167,7 @@ Use the first of these that fits:
 3. **The caller goes on with the value.** Return it from the function, and use the result.
 4. **Both need a value of their own.** Create a second one. For a map this is a new map with the `map.entries` of the first one.
 
-```aic
+```liyana
 import std.map;
 
 // 1. Only reads `scores` now, so the caller keeps it.
@@ -197,7 +197,7 @@ A `for` loop takes a vector of unique values: after `for m in maps { .. }`, `map
 
 An element of a `Vec` also belongs to the `Vec`: `let m = maps[0];` only borrows it, and `map.close_map(m)` is then `E1327`. Take it out with a call that returns the element and the rest:
 
-```aic
+```liyana
 import std.map;
 import std.vec;
 
@@ -226,7 +226,7 @@ fn main() -> Int {
 
 This program prints `drop inner`, `drop temporary`, `end of main`, `drop second`, `drop first`:
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -257,7 +257,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Use `#[must_end(..)]` for a value that needs a decision at its end, such as a transaction, and a `drop` method for one that always ends in the same way. The compiler then reports every path that forgets the value:
 
-```aic error=E2025
+```liyana error=E2025
 #[must_end(commit, rollback)]
 struct Txn { id: Int }
 
@@ -279,7 +279,7 @@ fn main() -> Int { 0 }
 
 Write the code of the help in the place of the `?`:
 
-```aic
+```liyana
 #[must_end(commit, rollback)]
 struct Txn { id: Int }
 
@@ -311,7 +311,7 @@ All rules: [Values that must be ended](../reference/memory.md#values-that-must-b
 
 A type that contains itself needs a `Box` (or a `Vec`) at that place. The error `E1294` shows the field to change.
 
-```aic
+```liyana
 import std.box;
 import std.io;
 import std.vec;
@@ -362,7 +362,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Make a box with `box.new_box(value)`. `Box::new(..)` and `Box { .. }` do not exist.
 - `*b` reads or moves the contents. Write `(*b).field`, not `b.field`.
 - In a pattern, write the pattern of the contents. `Cons(value, rest)` gives `rest` the type `Box[List]`.
-- `box.new_box(insert(*left, key))` makes a new box and frees the old one. In code that runs often, keep the box: `let mut side = left; *side = insert(*side, key); Node(side, found, right)`. A cell with a second owner is copied first, so nobody else sees the change. See [`box_map_in_place.aic`](../../examples/core/box_map_in_place.aic).
+- `box.new_box(insert(*left, key))` makes a new box and frees the old one. In code that runs often, keep the box: `let mut side = left; *side = insert(*side, key); Node(side, found, right)`. A cell with a second owner is copied first, so nobody else sees the change. See [`box_map_in_place.liy`](../../examples/core/box_map_in_place.liy).
 - An empty variant is a call in an expression (`Nil()`) and a plain name in a pattern (`Nil`).
 - Any number of children: `struct Folder { name: String, folders: Vec[Folder] }` needs no `Box`.
 - No `Rc`, no `Option::take`, no `mem::replace`: use a part by name, and the compiler moves it when nothing reads it later.
@@ -371,7 +371,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A method with `&mut self` changes its receiver, and a function with a `RefMut[T]` parameter changes the place that the caller lends with `&mut`:
 
-```aic
+```liyana
 import std.vec;
 
 struct Cart { items: Vec[String], total: Int }
@@ -401,7 +401,7 @@ fn main() -> Int {
 
 A function that changes a `Map` or `Set` of its caller needs a `RefMut` too, or it returns the map. Otherwise it is `E1378`:
 
-```aic error=E1378
+```liyana error=E1378
 import std.map;
 
 fn has_stock(stock: Map[String, Int], name: String) -> Bool {
@@ -422,7 +422,7 @@ Ask first whether the caller should see the change:
 3. **Yes.** Write `stock: RefMut[Map[String, Int]]`, use `*stock` in the body, and call `add(&mut stock, "pear")`. A method takes `&mut self`. The name at the call needs `let mut`.
 4. **Yes, and the caller goes on with the result.** Return the map: `stock = with(stock, "pear");`.
 
-```aic
+```liyana
 import std.map;
 
 fn add(stock: RefMut[Map[String, Int]], name: String) -> () { map.insert(*stock, name, 1); }
@@ -437,7 +437,7 @@ fn main() -> Int {
 }
 ```
 
-- `aic diag apply-fixes` does not repair `E1378`, because it cannot know the answer. `aic migrate` takes the third way for a whole project of older code.
+- `liyana diag apply-fixes` does not repair `E1378`, because it cannot know the answer. `liyana migrate` takes the third way for a whole project of older code.
 - A closure that changes a captured map has the effect `change`. When `E2016` names it, write `f: Fn() -> Int effects { change }`, or `fn run[effect E](f: Fn() -> Int effects { E })`. The function itself declares nothing (`E1379`).
 - In a closure, `&mut` of a captured map is `E1289`. Call a function there that takes the map and returns it.
 - One object changes without a sign in the signature: the position of a `ByteBuffer`.
@@ -448,13 +448,13 @@ An index outside of a vector, an integer overflow, a division by zero, a failed 
 
 - A panic releases memory and handles as a normal end does, and it runs the `drop` methods. Write no cleanup code for it.
 - A panic in a task ends only this task. `join_value` returns `Err(Panic)`, and the other tasks go on. A panic in `main` ends the program with exit code 1.
-- Every panic writes its message (`AICore panic ..`) to standard error, also one that `join_value` or `panic.catch` handles. The program goes on: only its exit code says whether it failed.
+- Every panic writes its message (`Liyana panic ..`) to standard error, also one that `join_value` or `panic.catch` handles. The program goes on: only its exit code says whether it failed.
 - `panic.catch(|| ..)` from `std.panic` stops a panic at this place: it returns `Ok(result)`, or `Err(info)` with `info.message`.
 - The closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`). Return the new value from it, and assign it in the `Ok` case.
 - A panic that ends the guard of a lock marks the lock, because its value can be half changed. `lock` returns `Err(Panic)` until you call `clear_panic(mutex)`. Lock it again then, and check or replace the value.
 - A function that calls `io.panic`, or a function with the effect `panic`, declares `effects { panic }`, also when it catches the panic.
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -486,7 +486,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 
 ## Tasks, Locks And Channels
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -538,7 +538,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 
 A `TcpStream` has one owner, and a program cannot make a second handle for it (`E2102`). When several values use one connection, such as the copies of a database client, keep it in a `Mutex`. The copies share the lock, and the connection closes when the last one goes away.
 
-```aic
+```liyana
 import std.bytes;
 import std.concurrent;
 import std.io;
@@ -587,11 +587,11 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
 - Hold the lock for a request and its answer. Then the requests of two tasks do not mix.
 - `Mutex[TcpStream]` is enough when each client has a connection: pass `guard.value` to the calls. `tcp_close(guard.value)` closes it for every copy, and the next `lock` returns `Err(Closed)`. A `ByteStream` of `std.tls` in the lock takes TCP and TLS.
 
-[`examples/io/shared_connection.aic`](../../examples/io/shared_connection.aic) has the complete client with a server and an error in the middle. To give a listener to several tasks, use an `Arc`, see [Memory](../reference/memory.md#what-is-freed-and-when).
+[`examples/io/shared_connection.liy`](../../examples/io/shared_connection.liy) has the complete client with a server and an error in the middle. To give a listener to several tasks, use an `Arc`, see [Memory](../reference/memory.md#what-is-freed-and-when).
 
 ## Rust Habits That Are Not Needed
 
-| Rust | AICore |
+| Rust | Liyana |
 |---|---|
 | `fn show(user: &User)`, `show(&user)` | `fn show(user: User)`, `show(user)`. A function that only reads the parameter borrows it, without a count or a copy. `&User` is not a type (`E1325`), and `&user` for a `User` parameter is `E1214`. |
 | `user.clone()`, `clone(user)` | Use `user` again; a copy shares the storage. `clone` is only a method of the trait `Clone` of `std.traits`, for generic code. Without it `user.clone()` is `E1228`, and `clone(user)` is `E1218`. |
@@ -603,7 +603,7 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
 
 `&x` creates a `Ref[T]`, the address of `x`. A parameter of type `T` that is only read is passed in the same way, so do not write `Ref` to save a copy.
 
-```aic
+```liyana
 import std.string;
 import std.vec;
 
@@ -627,22 +627,22 @@ fn main() -> Int {
 
 A second owner of data is not an error, but the next change of the value then copies it. Three tools show this:
 
-- `aic check --report-shares --json` lists the places where a value gets a second owner. It does not list allocations: `text = add(text, word)` in a loop, with `text + word` in `add`, copies the whole text in each turn and is no share. Use `text += word` there.
-- `aic check --report-ownership --function <name> --json` lists what a call of one function can cost, also in the functions that it calls: `possible` has the operations, `witnesses` the calls that lead to them, and `sites` the places in the function itself. `unknown` has the reasons for code that the compiler does not know; do not read it as "costs nothing". See [The Ownership Report](../agent-tooling/ownership-report.md).
+- `liyana check --report-shares --json` lists the places where a value gets a second owner. It does not list allocations: `text = add(text, word)` in a loop, with `text + word` in `add`, copies the whole text in each turn and is no share. Use `text += word` there.
+- `liyana check --report-ownership --function <name> --json` lists what a call of one function can cost, also in the functions that it calls: `possible` has the operations, `witnesses` the calls that lead to them, and `sites` the places in the function itself. `unknown` has the reasons for code that the compiler does not know; do not read it as "costs nothing". See [The Ownership Report](../agent-tooling/ownership-report.md).
 - `#[no_share]` before a function makes such a place in its body an error, `E1372`. It does not look into the functions that are called. Use it where a copy would be too slow.
 
-After a change, compare the costs instead of reading all of them again. Save the full report before and after, and `aic diff --ownership` has each function that is worse, with the reason and the place:
+After a change, compare the costs instead of reading all of them again. Save the full report before and after, and `liyana diff --ownership` has each function that is worse, with the reason and the place:
 
 ```bash
-aic check --report-ownership=full --json > before.json
+liyana check --report-ownership=full --json > before.json
 # ... change the program ...
-aic check --report-ownership=full --json > after.json
-aic diff --ownership --before before.json --after after.json --json
+liyana check --report-ownership=full --json > after.json
+liyana diff --ownership --before before.json --after after.json --json
 ```
 
-Go through `functions` in their order, and start with the function in `begins_in`: when it is as before, its callers are too. A change of `kind` `share_added` has `later_use` and `hints`. An answer that changed from `absent` to `unknown` is worse, and not the same. Exit code `2` means that nothing was compared. See [the guide](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports).
+Go through `functions` in their order, and start with the function in `begins_in`: when it is as before, its callers are too. A change of `kind` `share_added` has `later_use` and `hints`. An answer that changed from `absent` to `unknown` is worse, and not the same. Exit code `2` means that nothing was compared. See [the guide](../agent-tooling/commands/liyana-diff.md#compare-two-ownership-reports).
 
-```aic error=E1372
+```liyana error=E1372
 import std.vec;
 
 #[no_share]
@@ -656,7 +656,7 @@ fn main() -> Int { append([], "a") }
 
 Read the value before the call that keeps it:
 
-```aic
+```liyana
 import std.vec;
 
 #[no_share]
@@ -674,21 +674,21 @@ fn main() -> Int { append([], "a") }
 A build can be green and the program slower, or a promise gone. For a function where speed matters:
 
 1. **Save.** Write the full report of the project to `before.json`, as above.
-2. **Apply** the patch in a copy of the project, or make a checkpoint first (`aic checkpoint create`). Never change `before.json` afterwards.
-3. **Check.** `aic check` and `aic test` have to pass. Do not take `#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]` away to get there.
-4. **Compare both ways.** `aic diff --semantic <old file> <new file> --fail-on-breaking` finds a promise that is gone (`cost_contracts_changed`), also when the costs are still the same. `aic diff --ownership … --fail-on-regression` finds new costs, also in functions without a promise.
-5. **Find the cause.** Take the first function that is `worse`. `aic context --for function <name> --ownership --json` has its places, the most important ones first, and `evidence` with the command for all of them.
+2. **Apply** the patch in a copy of the project, or make a checkpoint first (`liyana checkpoint create`). Never change `before.json` afterwards.
+3. **Check.** `liyana check` and `liyana test` have to pass. Do not take `#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]` away to get there.
+4. **Compare both ways.** `liyana diff --semantic <old file> <new file> --fail-on-breaking` finds a promise that is gone (`cost_contracts_changed`), also when the costs are still the same. `liyana diff --ownership … --fail-on-regression` finds new costs, also in functions without a promise.
+5. **Find the cause.** Take the first function that is `worse`. `liyana context --for function <name> --ownership --json` has its places, the most important ones first, and `evidence` with the command for all of them.
 6. **Repair, then start again with step 3**, until both comparisons have nothing to say.
 
 Follow a hint only when the program still does the same in the same order. Moving `let before = list[i];` up is fine. Do not move a call that writes, can panic, waits for a lock or ends a value with `drop`: accept the copy, or build a new value.
 
-[`check_costs_of_patch.py`](../../examples/agent/check_costs_of_patch.py) does these steps with [a small project](../../examples/e7/ownership_patch/src/main.aic). It reads only fields, and never a text for people.
+[`check_costs_of_patch.py`](../../examples/agent/check_costs_of_patch.py) does these steps with [a small project](../../examples/e7/ownership_patch/src/main.liy). It reads only fields, and never a text for people.
 
 ## Promise That a Function Never Allocates
 
 `#[no_alloc]` before a function is checked together with everything that it calls. Use it for a reader or a step of a loop that runs very often.
 
-```aic error=E1382
+```liyana error=E1382
 import std.string;
 
 fn label(number: Int) -> String { f"row {number}" }
@@ -701,7 +701,7 @@ fn main() -> Int { width(1) }
 
 The spans of the error are the calls from the function to the memory. Let the caller make the value, and only read it here:
 
-```aic
+```liyana
 import std.string;
 
 fn label(number: Int) -> String { f"row {number}" }
@@ -719,4 +719,4 @@ fn main() -> Int { width(label(1)) }
 - A generic function that nothing uses gets the warning `E1385`. Call it in a `#[test]` function.
 - `#[no_copy]` (`E1383`) allows new values and forbids copies of a text or of elements. `#[no_rc]` (`E1384`) forbids each second owner and each value that ends in the function. Add them only where the counts or copies are the problem: `#[no_alloc]` finds the same places in most functions.
 
-Examples to run: [`no_alloc.aic`](../../examples/core/no_alloc.aic), [`cost_promises.aic`](../../examples/core/cost_promises.aic), [`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic), [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic), [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic), [`no_alloc_invalid.aic`](../../examples/core/no_alloc_invalid.aic).
+Examples to run: [`no_alloc.liy`](../../examples/core/no_alloc.liy), [`cost_promises.liy`](../../examples/core/cost_promises.liy), [`box_list.liy`](../../examples/core/box_list.liy), [`box_tree.liy`](../../examples/core/box_tree.liy), [`box_expression_ast.liy`](../../examples/core/box_expression_ast.liy), [`no_share.liy`](../../examples/core/no_share.liy), [`borrowed_parameters.liy`](../../examples/core/borrowed_parameters.liy), [`handle_ownership.liy`](../../examples/core/handle_ownership.liy), [`drop_single_owner.liy`](../../examples/core/drop_single_owner.liy). Values out of a vector: [`take_from_vec.liy`](../../examples/core/take_from_vec.liy). Errors: [`explicit_drop_invalid.liy`](../../examples/core/explicit_drop_invalid.liy), [`moved_by_call_invalid.liy`](../../examples/core/moved_by_call_invalid.liy), [`no_share_invalid.liy`](../../examples/core/no_share_invalid.liy), [`no_alloc_invalid.liy`](../../examples/core/no_alloc_invalid.liy).

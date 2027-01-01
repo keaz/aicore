@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The rules for the source of the new compiler in compiler/aicc/ (#667).
+"""The rules for the source of the new compiler in compiler/liyanac/ (#667).
 
-    candidate.py rules --aic AIC   formatted, nothing unused, no long function
+    candidate.py rules --liyana PATH   formatted, nothing unused, no long function
                                    (`make port-rules-check`)
     candidate.py names             no text names a file, a function or a package of this
                                    repository (`make port-names-check`)
@@ -25,18 +25,19 @@ from typing import NamedTuple
 import corpus as corpora
 from corpus import MANIFEST, ROOT, Unusable
 from ledger import CANDIDATE, files_of
+from liyana_names import is_source
 
 MOST_LINES = 150
 # `make port-tables` writes them, so their functions are as long as the lists in the reference, and
 # their texts are those of the reference.
 GENERATED = (
     f"{CANDIDATE}/libs/tables/",
-    f"{CANDIDATE}/libs/ast/src/nodes.aic",
-    f"{CANDIDATE}/libs/ast/src/written.aic",
+    f"{CANDIDATE}/libs/ast/src/nodes.liy",
+    f"{CANDIDATE}/libs/ast/src/written.liy",
 )
 STD = "std/"
 # The program may say its own name.
-PROGRAM = "aicc"
+PROGRAM = "liyanac"
 
 
 # ---- Form, unused code and long functions ----
@@ -50,7 +51,7 @@ def run(aic: str, *arguments: str, root: Path) -> subprocess.CompletedProcess[st
 def long_functions(aic: str, file: str, root: Path) -> Iterator[str]:
     done = run(aic, "metrics", file, root=root)
     if done.returncode:
-        yield f"{file}: `aic metrics` fails:\n{done.stdout}{done.stderr}".rstrip()
+        yield f"{file}: `liyana metrics` fails:\n{done.stdout}{done.stderr}".rstrip()
         return
     for function in json.loads(done.stdout)["functions"]:
         if function["lines"] > MOST_LINES:
@@ -63,7 +64,7 @@ def long_functions(aic: str, file: str, root: Path) -> Iterator[str]:
 def problems_of_file(aic: str, file: str, root: Path) -> list[str]:
     found = []
     if run(aic, "fmt", "--check", file, root=root).returncode:
-        found.append(f"{file}: not formatted, or wrong syntax. Run `aic fmt {file}`")
+        found.append(f"{file}: not formatted, or wrong syntax. Run `liyana fmt {file}`")
     if not file.startswith(GENERATED):
         found += long_functions(aic, file, root)
     return found
@@ -74,7 +75,7 @@ def problems_of_check(aic: str, root: Path) -> list[str]:
     if done.returncode == 0 and json.loads(done.stdout) == []:
         return []
     shown = run(aic, "check", "--warn-unused", str(CANDIDATE), root=root)
-    return [f"`aic check --warn-unused {CANDIDATE}` has findings:\n{shown.stdout}{shown.stderr}"]
+    return [f"`liyana check --warn-unused {CANDIDATE}` has findings:\n{shown.stdout}{shown.stderr}"]
 
 
 def rules(aic: str, root: Path) -> list[str]:
@@ -86,7 +87,7 @@ def rules(aic: str, root: Path) -> list[str]:
 
 
 def sources_of(root: Path) -> list[str]:
-    files = sorted(it for it in files_of(root, str(CANDIDATE)) if it.endswith(".aic"))
+    files = sorted(it for it in files_of(root, str(CANDIDATE)) if is_source(it))
     if not files:
         raise Unusable(f"there is no source in {CANDIDATE}")
     return files
@@ -94,7 +95,7 @@ def sources_of(root: Path) -> list[str]:
 
 # ---- Names ----
 
-# The parts of a source, in AICore and in Rust, that matter to find its texts.
+# The parts of a source, in Liyana and in Rust, that matter to find its texts.
 CODE = re.compile(
     r"""(?P<skip>//[^\n]*|'(?:\\.[^']*|[^'\\])')"""
     r"""|\bb?r(?P<marks>\#*)"(?P<raw>.*?)"(?P=marks)"""
@@ -138,7 +139,7 @@ def texts_of(source: str) -> Iterator[Text]:
                 braces.pop()
             part = TEMPLATE.match(source, at)
             if part is None:
-                return  # `aic fmt` shows the error.
+                return  # `liyana fmt` shows the error.
             yield Text(source.count("\n", 0, at) + 1, ESCAPE.sub(" ", part["part"]))
             at = part.end()
             if part["end"] == "{":
@@ -178,11 +179,11 @@ def names_of(root: Path) -> Names:
         known[file] = "a file"
         if path.suffix:
             known.setdefault(path.name, "a file")
-        if path.suffix == ".aic":
+        if is_source(path):
             text = (root / file).read_text(encoding="utf-8", errors="replace")
             known |= dict.fromkeys(FUNCTION.findall(text), "a function")
             known |= dict.fromkeys(MODULE.findall(text), "a module")
-        elif path.name == MANIFEST:
+        elif path.name in MANIFEST:
             text = (root / file).read_text(encoding="utf-8", errors="replace")
             known |= dict.fromkeys(PACKAGE.findall(text), "a package")
     for file in (root / corpora.CORPUS / corpora.TEXTS).glob("*.jsonl"):
@@ -231,7 +232,8 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("rules")
-    checking.add_argument("--aic", required=True, help="the reference, such as target/debug/aic")
+    checking.add_argument("--liyana", "--aic", dest="aic", required=True,
+                          help="the reference, such as target/debug/liyana")
     commands.add_parser("names")
     given = parser.parse_args(arguments)
     try:

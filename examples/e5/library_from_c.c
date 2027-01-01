@@ -1,4 +1,4 @@
-/* Calls the library of library_from_c.aic. */
+/* Calls the library of library_from_c.liy. */
 #include <stdio.h>
 
 long aic_price(long cents);

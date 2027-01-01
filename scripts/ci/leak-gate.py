@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Leak gate: runs every example program under `aic run --check-leaks`.
+"""Leak gate: runs every example program under `liyana run --check-leaks`.
 
-The gate takes every `examples/**/*.aic` file that has a `main` function. A
+The gate takes every source file in `examples` that has a `main` function. A
 program passes when it finishes and the runtime reports no live heap block and
 no open resource handle. It fails when it leaks, and also when the runtime
 detects a double release, a use of a released block or a write to one.
 
-`AIC_LEAK_STATS=1` makes the runtime print a `memory_usage` record when a
+`LIYANA_LEAK_STATS=1` makes the runtime print a `memory_usage` record when a
 program finishes. A program without that record was not checked. It must then
 be listed in NOT_FINISHING or in `example-check-failures.txt`, so that no
 example drops out of the gate unseen.
@@ -46,16 +46,16 @@ LEAK_ALLOWLIST: dict[str, str] = {}
 
 # Programs whose output differs between two runs, each with the reason.
 NOT_COMPARED = {
-    "examples/e6/std_docs_walkthrough.aic": "prints the current time",
+    "examples/e6/std_docs_walkthrough.liy": "prints the current time",
 }
 
 # Programs that print something else in the reference build although the normal
 # build is right, each with the reason.
 SHOWS_COUNTS = {
-    "examples/core/empty_place_after_panic.aic": (
+    "examples/core/empty_place_after_panic.liy": (
         "a call takes the only copy out of a place, so a panic in it leaves the place empty"
     ),
-    "examples/core/take_from_vec.aic": "a vector gives its room back only when it has one owner",
+    "examples/core/take_from_vec.liy": "a vector gives its room back only when it has one owner",
 }
 
 MEMORY_ERROR = re.compile(r'^.*"memory_error_detected".*$', re.MULTILINE)
@@ -92,7 +92,7 @@ def run_program(aic: str, program: str) -> tuple[str, str, str]:
     with examples.example(program) as (target, scratch):
 
         def run(*options: str) -> Run:
-            env = {"AIC_LEAK_STATS": "1"}
+            env = {"LIYANA_LEAK_STATS": "1"}
             return examples.run_aic(aic, "run", target, *options, scratch=scratch, env=env)
 
         try:
@@ -162,7 +162,7 @@ def main() -> int:
             failures.append(f"{program}: {problem}")
         elif program in LEAK_ALLOWLIST:
             print(f"leak-gate: allowed leak: {program} ({LEAK_ALLOWLIST[program]})")
-    hint = "run one program with AIC_LEAK_TRACE=1 and --check-leaks to list its blocks"
+    hint = "run one program with LIYANA_LEAK_TRACE=1 and --check-leaks to list its blocks"
     return examples.report("leak-gate", counts, started, failures, hint)
 
 

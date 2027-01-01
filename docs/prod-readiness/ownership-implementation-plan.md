@@ -1,6 +1,6 @@
 # Ownership model: implementation plan
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 - Status: accepted on 2026-12-23, together with [ADR 0002](../adr/0002-ownership-memory-model.md). All items can start, in the order below.
 - Date: 2026-12-22
@@ -114,7 +114,7 @@ In addition to the rules of the execution plan:
 2. The outputs of all examples are the same as before the step, except for examples that the step changes on purpose.
 3. The outputs are also the same under `--check-leaks`. That mode already fills a released block with a pattern and keeps it in quarantine, so a borrow that outlives its owner reads the pattern. The runtime reports a retain or release of such a block, but not a plain read of it. Therefore 3.8 makes the leak gate compare outputs with a normal run.
 4. The speed programs of the step are measured in `--release`, before and after, on the same machine, one at a time. Run them under a memory guard and with low parallelism.
-5. `aic bench` stays within its budgets.
+5. `liyana bench` stays within its budgets.
 6. `docs/reference/memory.md` and `docs/maintainer/ai-agent-implementation.md` describe the new behavior.
 
 ## Steps
@@ -131,7 +131,7 @@ Each section is the draft of its issue. Copy it into the "Language roadmap task"
 - Compute `ParamMode` for data parameters with the same summaries, rules 4 to 8 of ADR 0002, and the tail-call rule. Extend the table of intrinsics (`known_summary`) to every intrinsic with a data parameter. An intrinsic without an entry takes its data arguments, and a test fails for it.
 - Record for each kept value whether it is taken or shared, with the later use. For data an unknown case is a share and never an error.
 - Compute summaries for groups of functions that call each other, in call order, instead of rounds over the whole program. `MAX_SUMMARY_ROUNDS` then only guards one group.
-- `aic check --report-shares`, also with `--json`: place, type, what keeps the value, later use, whether it is in a loop. Add it to `src/cli_contract.rs` and to the schema `docs/agent-tooling/schemas/check-response.schema.json`.
+- `liyana check --report-shares`, also with `--json`: place, type, what keeps the value, later use, whether it is in a loop. Add it to `src/cli_contract.rs` and to the schema `docs/agent-tooling/schemas/check-response.schema.json`.
 - Generated code does not change.
 
 **Files.** `src/ownership.rs`, `src/last_use.rs`, `src/ir.rs` (`Program::ownership`), `src/driver.rs`, `src/main.rs`, `src/cli_contract.rs`, `docs/cli-contract.md`, `docs/reference/memory.md`.
@@ -144,7 +144,7 @@ Each section is the draft of its issue. Copy it into the "Language roadmap task"
 
 - [ ] The report for `examples/` and `std/` agrees with the survey in ADR 0002 (20 and 34 reuse sites). Each difference is explained in the issue.
 - [ ] The generated LLVM of all examples is the same as before.
-- [ ] `aic bench` is within its budgets.
+- [ ] `liyana bench` is within its budgets.
 
 **Codes.** None. **Size.** M.
 
@@ -298,8 +298,8 @@ Windows and WebAssembly (`wasm32`) have no unwinding: a panic ends the program t
 
 **Scope.**
 
-- `aic context`, the symbol query, generated documentation and the hover text of the language server show `takes` or `borrows` for each parameter that is not plain.
-- `docs/std-api-baseline.json` records the modes of parameters that can hold a unique value. `aic std-compat --check` reports a change from borrow to take as incompatible and the opposite as compatible. Raise `schema_version` and read version 1 as "modes unknown".
+- `liyana context`, the symbol query, generated documentation and the hover text of the language server show `takes` or `borrows` for each parameter that is not plain.
+- `docs/std-api-baseline.json` records the modes of parameters that can hold a unique value. `liyana std-compat --check` reports a change from borrow to take as incompatible and the opposite as compatible. Raise `schema_version` and read version 1 as "modes unknown".
 - `#[no_share]` on a function: `E1372` for each share in it, with the later use and what keeps the value. Calls are not followed. An unknown place counts as a share.
 - `E1277` for a value that a call took also points to the place in the called function that keeps the parameter, for example the `return`, the field or the further call. When that place is itself a call, it names the last function of the chain. The JSON output has the place as a labelled span. Today the message names only the function, so after an edit of a body the reader has to search for the cause.
 - A guide of one page for AI agents, `docs/agent-recipes/memory-ownership.md`: which types move and which are shared, how to see the mode of a parameter, how to fix `E1277`, when `drop` runs, and which habits from Rust are not needed (lifetimes, `.clone()`, `&` for an argument that is only read). Each rule has a short program that compiles. 3.3 and 3.4 add `Box` and references to it.
@@ -312,7 +312,7 @@ Windows and WebAssembly (`wasm32`) have no unwinding: a panic ends the program t
 
 **Acceptance.**
 
-- [ ] `aic context` for `map.close_map` shows that it takes the map, and for `map.size` that it borrows it.
+- [ ] `liyana context` for `map.close_map` shows that it takes the map, and for `map.size` that it borrows it.
 - [ ] Changing a `std` function from borrow to take fails `make docs-check`.
 - [ ] `E1277` after a call shows the line that keeps the value, in text and in JSON.
 - [ ] The programs in the guide for agents are checked by `make docs-check` or `make examples-check`.
@@ -388,7 +388,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 **Scope.**
 
 - **AddressSanitizer:** `make examples-asan-check` runs every example with `--asan`. AddressSanitizer sees each read of a released block, also when the output does not change.
-- **ThreadSanitizer:** `aic run --tsan`, and a gate for all examples and tests that use threads.
+- **ThreadSanitizer:** `liyana run --tsan`, and a gate for all examples and tests that use threads.
 - **Reference mode:** a hidden compiler option that turns off all borrowing and last-use transfer, so that each copy is counted. Its result is the correct one by construction. The gate builds each example in both modes and compares output, order of `drop`, and leaks.
 - **Generated programs:** a generator of small, well-typed programs that move, share, borrow and change strings, vectors, structs, enums, closures and `Drop` values, with branches, loops and early exits. Each program runs in both modes and under `--check-leaks`. A fixed seed and a small number in `make ci`; a large number in the nightly job. A failure prints the seed and a reduced program.
 - Keep the added time in `make ci` below three minutes. The rest runs nightly, on Linux and macOS.
@@ -507,7 +507,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 - *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,600 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). One of 16 handlers panics (3.5). Open: the first run on Linux. The nightly workflow has the step for it.
 - *Speed gate:* `make memory-speed`, part of `make ci`, compares the instructions and cycles of seven programs of 3.2, 3.8 and 3.9 with a baseline and fails for a loss of more than 20%. All programs are within the targets of their steps. See [Speed gate](../verification-quality/memory-gates.md#speed-gate). On Linux it counts the instructions with Cachegrind. It compares the output of each program too, always ends with a result and a reason, and on the Linux runners of GitHub it fails without a result (#591). On another Mac the gate judges only after `--record`.
 - *Linux:* the job `memory-linux` in `ci.yml` runs the gates of 3.13, the soak test with 100,000 requests, the speed gate and the check of the agent tasks for each push. The nightly workflow runs 1,000,000 requests and 50,000 random programs there. See [Where the gates run](../verification-quality/memory-gates.md#where-the-gates-run). On 2026-12-25 the job passed for the first time, on `cd650078`. Open: the seven full runs, see [Full runs on a local machine](../verification-quality/memory-gates.md#full-runs-on-a-local-machine).
-- *Test with AI agents:* 27 tasks in [`benchmarks/agent-tasks/`](../../benchmarks/agent-tasks/README.md), each with a check that runs without a person, and `scripts/ci/agent-tasks.py`, which gives them to an agent and records the results. `make agent-tasks-check`, part of `make ci`, tests the tasks themselves. References (3.4) and panics (3.5) have three tasks each. On 2026-12-24 one model worked on all of them: 27 of 27 right, 26 without a compile error. The causes that two or more agents named are corrected in the guide and in three help texts, see [Results](../../benchmarks/agent-tasks/README.md#results). Open: `aic context` mixes functions with the same name in different modules.
+- *Test with AI agents:* 27 tasks in [`benchmarks/agent-tasks/`](../../benchmarks/agent-tasks/README.md), each with a check that runs without a person, and `scripts/ci/agent-tasks.py`, which gives them to an agent and records the results. `make agent-tasks-check`, part of `make ci`, tests the tasks themselves. References (3.4) and panics (3.5) have three tasks each. On 2026-12-24 one model worked on all of them: 27 of 27 right, 26 without a compile error. The causes that two or more agents named are corrected in the guide and in three help texts, see [Results](../../benchmarks/agent-tasks/README.md#results). Open: `liyana context` mixes functions with the same name in different modules.
 - *Reference page:* `docs/reference/memory.md` describes the model of ADR 0002 and has the section [Limits that stay](../reference/memory.md#limits-that-stay). References (3.4) and panics (3.5) have a section each. On 2026-12-24 every statement of the page was compared with the compiler, with about 280 small programs.
 
 **Codes.** None. **Size.** M.

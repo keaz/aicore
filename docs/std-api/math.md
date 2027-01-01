@@ -2,7 +2,7 @@
 
 Functions and constants for numbers. All of them are free of effects. `Float` is `Float64`.
 
-```aic
+```liyana
 import std.io;
 import std.math;
 
@@ -40,4 +40,4 @@ fn main() -> Int effects { io } capabilities { io } {
 - The results come from the C library of the system. `rem`, `sqrt` and the functions that round are exact everywhere; the last digit of the others can differ between macOS and Linux.
 - `%` is for integers. For two floats it is `E1230`, and the help names `math.rem`.
 
-Example: `examples/data/math_functions.aic`.
+Example: `examples/data/math_functions.liy`.

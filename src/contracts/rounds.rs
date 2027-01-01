@@ -2860,7 +2860,7 @@ mod tests {
              fn two(a: Int, b: Int) -> Int {{ a + b }}\nfn main() -> Int {{ 0 }}\n"
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let file = dir.path().join("test.aic");
+        let file = dir.path().join("test.liy");
         std::fs::write(&file, source).expect("write source");
         let front = run_frontend(&file).expect("frontend");
         let errors = front.diagnostics.iter().filter(|it| it.is_error());

@@ -42,7 +42,7 @@ class Case(unittest.TestCase):
         first.use(Path(folder.name))
         (first.root / "std").mkdir(parents=True)
         (first.root / "examples").mkdir()
-        (first.root / "examples/tracked.aic").write_text("fn tracked()\n")
+        (first.root / "examples/tracked.liy").write_text("fn tracked()\n")
         first.port.mkdir(parents=True)
         first.write_corpus(TEXTS)
         first.write_exceptions([])
@@ -75,10 +75,10 @@ class Case(unittest.TestCase):
         corpus = corpora.Corpus(self.port)
         origin = corpora.Origin("tests/a_tests.rs", "first")
         for name, text in texts.items():
-            entry = corpora.Entry("file", {"main.aic": text.encode()})
+            entry = corpora.Entry("file", {"main.liy": text.encode()})
             entry.add(origin, [{"run": ["check", "{file}"]}])
             corpus.entries[name] = entry
-        corpus.entries["examples/tracked.aic"] = corpora.Entry("file")
+        corpus.entries["examples/tracked.liy"] = corpora.Entry("file")
         corpus.write()
 
     def write_list(self, lines: dict[str, list[str]]) -> None:
@@ -121,12 +121,12 @@ class Comparison(Case):
         second = self.root.parent / "second"
         shutil.copytree(self.root, second)
         options = ("--command", CHECK, "--second-folder", str(second))
-        self.compiler = self.changed('"$1 $2"', '"$1 $2 $(basename "$AIC_STD_ROOT")"')
+        self.compiler = self.changed('"$1 $2"', '"$1 $2 $(basename "$LIYANA_STD_ROOT")"')
         code, output = self.run_tool("all", self.compiler, *options)
         self.assertEqual(code, 0, output)
         self.assertEqual(self.report()["candidate"], [self.compiler, tool.RELATIVE])
         # A compiler that writes its folder, and one that writes the folder of `std`.
-        for written in ('"$PWD"', '"$AIC_STD_ROOT"'):
+        for written in ('"$PWD"', '"$LIYANA_STD_ROOT"'):
             self.compiler = self.changed('"$1 $2"', written)
             result = self.run_tool("all", self.compiler, *options)
             self.assert_fails(result, "standard output, line 1", "/repository", "/second")
@@ -150,7 +150,7 @@ class Comparison(Case):
             "`check --json` for two: standard output, line 3",
             "reference: 'fn wrong()\\n'",
             "candidate: 'fn Wrong()\\n'",
-            f"/target/port-equal/entries/two && {candidate} check --json main.aic",
+            f"/target/port-equal/entries/two && {candidate} check --json main.liy",
             "`check --json`: 3 of 4 pairs are equal (75.00 %)",
         )
         self.assertNotIn("for one:", result[1])
@@ -161,7 +161,7 @@ class Comparison(Case):
 
     def test_standard_error_the_exit_code_and_the_end_count(self) -> None:
         for old, new, texts in (
-            ('"read $input" >&2', '"Read $input" >&2', ["standard error, line 1", "'Read main.aic"]),
+            ('"read $input" >&2', '"Read $input" >&2', ["standard error, line 1", "'Read main.liy"]),
             ("exit 1", "exit 2", ["exit code", "reference: 1", "candidate: 2"]),
             ("exit 1", "kill -9 $$", ["exit code", "reference: 1", "candidate: -9"]),
             (
@@ -187,7 +187,7 @@ class Comparison(Case):
             self.run_tool("all", candidate, "--command", CHECK),
             "for two: standard output, line 2",
             "candidate: (the output ends before this line)",
-            "the reference ended with exit code 1, its errors start with 'read main.aic'",
+            "the reference ended with exit code 1, its errors start with 'read main.liy'",
             "the candidate ended with signal 11 (SIGSEGV), its errors start with 'stack: 1'",
         )
         # The end says nothing when it is the same.
@@ -216,7 +216,7 @@ class Comparison(Case):
         code, output = self.run_tool("all", candidate, "--command", AST)
         self.assertEqual(code, 0, output)
         report = self.report()
-        self.assertEqual([it["entry"] for it in report["pairs"]], sorted([*TEXTS, "examples/tracked.aic"]))
+        self.assertEqual([it["entry"] for it in report["pairs"]], sorted([*TEXTS, "examples/tracked.liy"]))
         for pair in report["pairs"]:
             for side in ("reference", "candidate"):
                 self.assertGreater(pair[side]["seconds"], 0)
@@ -300,7 +300,7 @@ class Lists(Case):
     def test_a_run_adds_the_equal_pairs(self) -> None:
         candidate = self.changed('cat "$input"', "sed 's/fn wrong/fn Wrong/' \"$input\"")
         self.assertEqual(self.run_tool("all", candidate, "--command", CHECK, "--add")[0], 1)
-        expected = {tool.Pair(CHECK, name) for name in ("one", "three", "examples/tracked.aic")}
+        expected = {tool.Pair(CHECK, name) for name in ("one", "three", "examples/tracked.liy")}
         self.assertEqual(tool.read_list((self.port / tool.LIST).read_text(), "list"), expected)
         self.assertEqual(self.run_tool("list", candidate)[0], 0)
         # With all entries it is one line, which also counts for an entry that comes later.
@@ -443,23 +443,30 @@ class Ratchet(Case):
 
 class Inputs(unittest.TestCase):
     def test_each_kind_of_entry_has_its_inputs(self) -> None:
-        manifest, library = b'[package]\nname = "a"\n', b'[package]\nmain = "src/lib.aic"\n'
+        manifest, library = b'[package]\nname = "a"\n', b'[package]\nmain = "src/lib.liy"\n'
+        # `main` names a file that has another ending now, so the package has no program.
+        old = b'[package]\nmain = "src/lib.aic"\n'
         for files, expected in (
-            ({"main.aic": b""}, ["main.aic"]),
-            ({"main.aic": b"", "items.aic": b""}, ["main.aic"]),
-            ({"src/main.aic": b"", "src/a/b.aic": b""}, ["src/main.aic"]),
-            ({"left.aic": b"", "right.aic": b""}, ["left.aic", "right.aic"]),
-            ({"aic.toml": manifest, "src/main.aic": b"", "src/a.aic": b""}, ["."]),
-            ({"aic.toml": library, "src/lib.aic": b""}, ["."]),
-            ({"aic.toml": manifest, "src/a.aic": b""}, [".", "src/a.aic"]),
-            ({"aic.toml": b"[package", "src/a.aic": b""}, [".", "src/a.aic"]),
+            ({"main.liy": b""}, ["main.liy"]),
+            ({"main.liy": b"", "items.liy": b""}, ["main.liy"]),
+            ({"src/main.liy": b"", "src/a/b.liy": b""}, ["src/main.liy"]),
+            ({"left.liy": b"", "right.liy": b""}, ["left.liy", "right.liy"]),
+            ({"main.liy": b"", "items.aic": b""}, ["main.liy"]),
+            ({"left.liy": b"", "right.aic": b""}, ["left.liy", "right.aic"]),
+            ({"aic.toml": manifest, "src/main.liy": b"", "src/a.liy": b""}, ["."]),
+            ({"aic.toml": old, "src/lib.liy": b""}, [".", "src/lib.liy"]),
+            ({"liyana.toml": old, "src/lib.liy": b""}, [".", "src/lib.liy"]),
+            ({"liyana.toml": manifest, "src/main.liy": b"", "src/a.liy": b""}, ["."]),
+            ({"liyana.toml": library, "src/lib.liy": b""}, ["."]),
+            ({"liyana.toml": manifest, "src/a.liy": b""}, [".", "src/a.liy"]),
+            ({"liyana.toml": b"[package", "src/a.liy": b""}, [".", "src/a.liy"]),
             (
-                {"app/aic.toml": manifest, "app/src/main.aic": b"", "util/aic.toml": manifest,
-                 "util/src/half.aic": b""},
-                ["app", "util", "util/src/half.aic"],
+                {"app/liyana.toml": manifest, "app/src/main.liy": b"", "util/liyana.toml": manifest,
+                 "util/src/half.liy": b""},
+                ["app", "util", "util/src/half.liy"],
             ),
             (
-                {"aic.workspace.toml": b"", "app/aic.toml": manifest, "app/src/main.aic": b""},
+                {"liyana.workspace.toml": b"", "app/liyana.toml": manifest, "app/src/main.liy": b""},
                 [".", "app"],
             ),
         ):

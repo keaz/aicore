@@ -1,0 +1,92 @@
+/// Parts of a path. The functions work only on the text: they do not look at the file system, and
+/// they leave `.`, `..` and links as they are.
+///
+/// On Linux and macOS the parts of a path have `/` between them.
+///
+/// ## Example
+/// ```liyana
+/// let file = path.join("photos", "cat.jpg");
+/// assert_eq(file, "photos/cat.jpg");
+/// assert_eq(path.basename(file), "cat.jpg");
+/// assert_eq(path.extension(file), "jpg");
+/// ```
+module std.path;
+
+/// The runtime part of `join`.
+intrinsic fn aic_path_join_intrinsic(left: String, right: String) -> String;
+
+/// The runtime part of `basename`.
+intrinsic fn aic_path_basename_intrinsic(path: String) -> String;
+
+/// The runtime part of `dirname`.
+intrinsic fn aic_path_dirname_intrinsic(path: String) -> String;
+
+/// The runtime part of `extension`.
+intrinsic fn aic_path_extension_intrinsic(path: String) -> String;
+
+/// The runtime part of `is_abs`.
+intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool;
+
+/// The path of `right` in the directory `left`, with one separator between them.
+///
+/// An absolute `right` is the result itself, and so is `right` with an empty `left`. So `join` does
+/// not keep a name from outside in a directory: `join("photos", "/etc/passwd")` is `/etc/passwd`,
+/// and `..` stays. Use a `Dir` of `std.fs` for that.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(path.join("photos", "cat.jpg"), "photos/cat.jpg");
+/// assert_eq(path.join("photos/", "cat.jpg"), "photos/cat.jpg");
+/// assert_eq(path.join("photos", "/tmp"), "/tmp");
+/// ```
+fn join(left: String, right: String) -> String {
+    aic_path_join_intrinsic(left, right)
+}
+
+/// The last part of the path. Separators at the end do not count. It is empty for `/` and for an
+/// empty path.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(path.basename("photos/cat.jpg"), "cat.jpg");
+/// assert_eq(path.basename("photos/"), "photos");
+/// ```
+fn basename(path: String) -> String {
+    aic_path_basename_intrinsic(path)
+}
+
+/// The path without its last part. It is `.` when there is only one part, and `/` for a path
+/// directly below it and for `/` itself.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(path.dirname("photos/cat.jpg"), "photos");
+/// assert_eq(path.dirname("cat.jpg"), ".");
+/// assert_eq(path.dirname("/etc"), "/");
+/// ```
+fn dirname(path: String) -> String {
+    aic_path_dirname_intrinsic(path)
+}
+
+/// What comes after the last `.` in the last part, without the `.`. It is empty when there is none,
+/// and for a name such as `.profile`, whose only `.` is the first character.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(path.extension("backup.tar.gz"), "gz");
+/// assert_eq(path.extension(".profile"), "");
+/// ```
+fn extension(path: String) -> String {
+    aic_path_extension_intrinsic(path)
+}
+
+/// Whether the path begins at the root, so that it does not depend on the working directory.
+///
+/// ## Example
+/// ```liyana
+/// assert(path.is_abs("/etc/hosts"));
+/// assert(!path.is_abs("photos/cat.jpg"));
+/// ```
+fn is_abs(path: String) -> Bool {
+    aic_path_is_abs_intrinsic(path)
+}

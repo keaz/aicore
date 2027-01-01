@@ -1,0 +1,145 @@
+/// Random numbers, for games and tests, and for secrets.
+///
+/// `random_int`, `random_bool` and `random_range` are fast, and the same `seed` gives the same
+/// numbers again. Somebody who sees some of the numbers can compute the others, so never use them
+/// for a key, a token or a password.
+///
+/// `secure_bytes`, `secure_int` and `secure_range` ask the operating system in each call. Nobody
+/// can predict them, and nobody can repeat them.
+///
+/// ## Example
+/// ```liyana
+/// rand.seed(7);
+/// let first = rand.random_range(1, 7);
+/// assert(first >= 1 && first <= 6);
+/// rand.seed(7);
+/// assert_eq(rand.random_range(1, 7), first);
+/// ```
+module std.rand;
+
+import std.bytes;
+import std.result;
+
+/// Why a function for secure random values failed.
+#[derive(Debug)]
+enum RandError {
+    /// A negative number of bytes, or a range without a number in it.
+    InvalidInput,
+    /// The operating system has no random values for the program.
+    Unavailable,
+    /// The runtime could not make the result. The functions of this version never return it.
+    Internal,
+}
+
+/// The runtime part of `seed`.
+intrinsic fn aic_rand_seed_intrinsic(seed_value: Int) -> () effects { rand };
+
+/// The runtime part of `random_int`.
+intrinsic fn aic_rand_int_intrinsic() -> Int effects { rand };
+
+/// The runtime part of `random_range`.
+intrinsic fn aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand };
+
+/// Sets the start of the numbers. All threads share one generator, so the same seed gives the same
+/// numbers only when the calls come in the same order.
+///
+/// A program that never calls it starts with the time. In `liyana test`, the start is always the same,
+/// and the variable `LIYANA_TEST_SEED` chooses another one.
+///
+/// ## Example
+/// ```liyana
+/// rand.seed(7);
+/// let first = rand.random_int();
+/// rand.seed(7);
+/// assert_eq(rand.random_int(), first);
+/// ```
+fn seed(seed_value: Int) -> () effects { rand } capabilities { rand } {
+    aic_rand_seed_intrinsic(seed_value)
+}
+
+/// A number from 0 to the largest `Int`. Each one is equally likely. `random_range` also gives
+/// negative numbers.
+///
+/// ## Example
+/// ```liyana
+/// assert(rand.random_int() >= 0);
+/// ```
+fn random_int() -> Int effects { rand } capabilities { rand } {
+    aic_rand_int_intrinsic()
+}
+
+/// `true` or `false`, each as likely as the other.
+///
+/// ## Example
+/// ```liyana
+/// let side = if rand.random_bool() { "heads" } else { "tails" };
+/// println_str(side);
+/// ```
+fn random_bool() -> Bool effects { rand } capabilities { rand } {
+    random_int() % 2 != 0
+}
+
+/// A number from `min_inclusive` to the one before `max_exclusive`. Each one is equally likely. The
+/// result is `min_inclusive` when `max_exclusive` is not above it.
+///
+/// ## Example
+/// ```liyana
+/// let die = rand.random_range(1, 7);
+/// assert(die >= 1 && die <= 6);
+/// assert_eq(rand.random_range(5, 5), 5);
+/// ```
+fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand } {
+    aic_rand_range_intrinsic(min_inclusive, max_exclusive)
+}
+
+/// The runtime part of `secure_bytes`.
+intrinsic fn aic_rand_secure_bytes_intrinsic(count: Int) -> Result[Bytes, RandError] effects { rand };
+
+/// The runtime part of `secure_int`.
+intrinsic fn aic_rand_secure_int_intrinsic() -> Result[Int, RandError] effects { rand };
+
+/// The runtime part of `secure_range`.
+intrinsic fn aic_rand_secure_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand };
+
+/// `count` bytes from the operating system that nobody can predict. Use them for keys and tokens.
+/// For 0 the result is empty.
+///
+/// `InvalidInput` for a negative number, and `Unavailable` when the system has no random values.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(key) = rand.secure_bytes(32) else { panic("no random values") };
+/// assert_eq(bytes.byte_len(key), 32);
+/// ```
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabilities { rand } {
+    aic_rand_secure_bytes_intrinsic(count)
+}
+
+/// Any `Int`, also a negative one, that nobody can predict. Each one is equally likely.
+/// `Unavailable` when the system has no random values.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(id) = rand.secure_int() else { panic("no random values") };
+/// println_int(id);
+/// ```
+fn secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand } {
+    aic_rand_secure_int_intrinsic()
+}
+
+/// A number from `min_inclusive` to the one before `max_exclusive` that nobody can predict. Each
+/// one is equally likely.
+///
+/// `InvalidInput` when `max_exclusive` is not above `min_inclusive`, and `Unavailable` when the
+/// system has no random values.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(digit) = rand.secure_range(0, 10) else { panic("no random values") };
+/// assert(digit >= 0 && digit <= 9);
+/// assert(rand.secure_range(5, 5).is_err());
+/// ```
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } capabilities { rand } {
+    aic_rand_secure_range_intrinsic(min_inclusive, max_exclusive)
+}

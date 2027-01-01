@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://aicore.dev/schemas/agent/context-response-1.2.schema.json",
-  "title": "AIC Context Response v1.2",
+  "title": "Liyana Context Response v1.2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -872,7 +872,7 @@
         },
         "profile": {
           "const": "program",
-          "description": "The answers are for an executable, as those of `aic check`."
+          "description": "The answers are for an executable, as those of `liyana check`."
         },
         "digest": {
           "type": "string",

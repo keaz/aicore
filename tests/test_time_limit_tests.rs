@@ -1,12 +1,12 @@
-//! `aic test` and `aic coverage` stop a test that never ends.
+//! `liyana test` and `liyana coverage` stop a test that never ends.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use aicore::test_harness::{GoldenMode, HarnessCase, HarnessMode};
-use aicore::test_program::RunSettings;
+use liyana::test_harness::{GoldenMode, HarnessCase, HarnessMode};
+use liyana::test_program::RunSettings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -51,13 +51,13 @@ fn project() -> TempDir {
         fs::write(file, text).expect("write file");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
     );
-    write("src/main.aic", "module app.main;\nfn main() -> Int { 0 }\n");
-    write("tests/loops.aic", TESTS);
+    write("src/main.liy", "module app.main;\nfn main() -> Int { 0 }\n");
+    write("tests/loops.liy", TESTS);
     write(
-        "tests/run-pass/waits.aic",
+        "tests/run-pass/waits.liy",
         "// expect: 1
 import std.io;
 fn main() -> Int effects { io } capabilities { io } {
@@ -73,7 +73,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 fn aic(project: &Path, args: &[&str]) -> (Output, Value) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .current_dir(project)
         .output()
@@ -108,7 +108,7 @@ fn a_test_that_never_ends_fails_after_the_limit() {
         "::never_ends",
         "::never_panics",
         "::never_ends_for_all",
-        "waits.aic",
+        "waits.liy",
     ] {
         assert!(details(name).contains(message), "{}", details(name));
     }
@@ -116,7 +116,7 @@ fn a_test_that_never_ends_fails_after_the_limit() {
     assert!(property.contains("counterexample={n: "), "{property}");
     assert!(!property.contains("stdout"), "{property}");
     // What the program wrote helps to find the loop.
-    let waits = details("waits.aic");
+    let waits = details("waits.liy");
     assert!(waits.ends_with("\nstderr:\nbefore the loop"), "{waits}");
 }
 
@@ -148,7 +148,7 @@ fn main() -> Int effects {{ io, time }} capabilities {{ io, time }} {{
 }}
 "
     );
-    fs::write(fixtures.join("case.aic"), source).expect("write fixture");
+    fs::write(fixtures.join("case.liy"), source).expect("write fixture");
     let mut report = run_harness_with_settings(
         folder.path(),
         HarnessMode::RunPass,
@@ -222,13 +222,13 @@ fn takes_the_text_out() -> () effects { io, panic } capabilities { io } {
 
 #[test]
 fn has_the_message() -> () effects { panic } {
-    panic(\"\\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\\n\");
+    panic(\"\\nLiyana runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\\n\");
 }
 
 #[test]
 fn has_the_exit_code() -> () effects { env } capabilities { env } { exit(72i32); }
 ";
-    fs::write(project.path().join("prints.aic"), source).expect("write tests");
+    fs::write(project.path().join("prints.liy"), source).expect("write tests");
     let (output, report) = aic(project.path(), &["test", ".", "--json", "--timeout", "0"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(report["passed"], 1, "{report:#}");
@@ -253,7 +253,7 @@ fn has_the_exit_code() -> () effects { env } capabilities { env } { exit(72i32);
             details.contains(&format!("\n{stream}:\nthe start")),
             "{details}"
         );
-        assert!(!details.contains("AIC_TEST_IO_CAPTURE"), "{details}");
+        assert!(!details.contains("LIYANA_TEST_IO_CAPTURE"), "{details}");
         assert!(details.len() < 10_000, "{}", details.len());
     }
     assert!(details("::prints_for_one_value").contains("counterexample={n: "));
@@ -281,7 +281,7 @@ fn a_test_gets_all_of_its_output_and_a_limit_of_0_is_none() {
 #[test]
 fn a_process_that_a_test_leaves_behind_does_not_change_its_result() {
     let folder = tempdir().expect("tempdir");
-    let test = folder.path().join("child.aic");
+    let test = folder.path().join("child.liy");
     // The process has the outputs of the test, and it runs longer than the limit.
     let source = "import std.proc;
 fn main() -> Int { 0 }
@@ -293,10 +293,10 @@ fn starts_a_process() -> () effects { proc, env, panic } capabilities { proc, en
 ";
     fs::write(&test, source).expect("write test");
     let start = Instant::now();
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["test", ".", "--timeout", "3"])
         .current_dir(folder.path())
-        .env("AIC_TEST_NO_REAL_IO", "0")
+        .env("LIYANA_TEST_NO_REAL_IO", "0")
         .output()
         .expect("run aic");
     let text = String::from_utf8_lossy(&output.stdout);

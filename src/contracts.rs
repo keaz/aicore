@@ -335,7 +335,7 @@ pub(crate) fn check_contracts_of_traits(
 }
 
 /// Asks the solver about the clauses that [`verify_static`] left open and about the
-/// calls in the package of the entry file (`aic check --solver`). `front` has no
+/// calls in the package of the entry file (`liyana check --solver`). `front` has no
 /// errors.
 pub fn check_with_solver(front: &mut FrontendOutput) {
     let files = SourceFiles {
@@ -433,9 +433,9 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
 
 /// `z3` is not there, or it gives no answers. `message` says why.
 fn no_solver_error(message: &str, file: &str) -> Diagnostic {
-    let message = format!("`aic check --solver` cannot use the solver: {message}");
+    let message = format!("`liyana check --solver` cannot use the solver: {message}");
     Diagnostic::error("E4009", message, file, Span::new(0, 0))
-        .with_help("put the right version in `PATH`, or run `aic check` without `--solver`")
+        .with_help("put the right version in `PATH`, or run `liyana check` without `--solver`")
 }
 
 /// What the solver says about an own `requires` clause of a method of an `impl`.
@@ -2238,7 +2238,7 @@ mod tests {
 
     #[test]
     fn no_contracts_still_preserves_proofs_and_initializes_measure_metadata() {
-        let (ast, diagnostics) = parse("fn id(x: Int) -> Int { x }", "test.aic");
+        let (ast, diagnostics) = parse("fn id(x: Int) -> Int { x }", "test.liy");
         assert!(diagnostics.is_empty());
         let mut checked = build(&ast.unwrap());
         checked
@@ -2254,7 +2254,7 @@ mod tests {
             serde_json::to_vec(&checked).unwrap()
         );
 
-        let (ast, diagnostics) = parse("fn id(x: Bool) -> Bool { x }", "test.aic");
+        let (ast, diagnostics) = parse("fn id(x: Bool) -> Bool { x }", "test.liy");
         assert!(diagnostics.is_empty());
         let checked = build(&ast.unwrap());
         assert!(!checked.types.iter().any(|ty| ty.repr == "Int"));
@@ -2265,10 +2265,10 @@ mod tests {
     #[test]
     fn static_contract_false_is_reported() {
         let src = "fn f() -> Int ensures false { 1 }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let diags = verify_static(&ir, "test.aic");
+        let diags = verify_static(&ir, "test.liy");
         assert!(diags.iter().any(|d| d.code == "E4002"));
     }
 
@@ -2305,12 +2305,12 @@ mod tests {
             ),
         ] {
             let src = format!("fn f(x: Int) -> Int {clauses} {{ if x < 0 {{ 0 }} else {{ x }} }}");
-            let (ast, diagnostics) = parse(&src, "test.aic");
+            let (ast, diagnostics) = parse(&src, "test.liy");
             assert!(diagnostics.is_empty(), "{clauses}: {diagnostics:?}");
             let program = build(&ast.expect("program"));
             let mut known = VerifiedClauses::default();
             let diagnostics =
-                super::verify_for_build(&program, "test.aic", None, None, Some(&mut known));
+                super::verify_for_build(&program, "test.liy", None, None, Some(&mut known));
             assert!(
                 !crate::driver::has_errors(&diagnostics),
                 "{clauses}: {diagnostics:?}"
@@ -2382,10 +2382,10 @@ fn main() -> Int { 0 }
 
     #[test]
     fn static_verification_covers_inherent_and_trait_impl_methods() {
-        let (program, d) = parse(METHOD_CONTRACTS_SRC, "test.aic");
+        let (program, d) = parse(METHOD_CONTRACTS_SRC, "test.liy");
         assert!(d.is_empty(), "{d:#?}");
         let ir = build(&program.expect("program"));
-        let diags = verify_static(&ir, "test.aic");
+        let diags = verify_static(&ir, "test.liy");
         let messages: Vec<(String, String)> = diags
             .iter()
             .map(|d| (d.code.clone(), d.message.clone()))
@@ -2418,7 +2418,7 @@ fn main() -> Int { 0 }
 
     #[test]
     fn lowering_inserts_asserts_into_impl_methods_with_method_owner() {
-        let (program, d) = parse(METHOD_CONTRACTS_SRC, "test.aic");
+        let (program, d) = parse(METHOD_CONTRACTS_SRC, "test.liy");
         assert!(d.is_empty(), "{d:#?}");
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
@@ -2459,7 +2459,7 @@ impl Factory {
 }
 fn main() -> Int { 0 }
 "#;
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty(), "{d:#?}");
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
@@ -2479,7 +2479,7 @@ fn main() -> Int { 0 }
 
     #[test]
     fn lowered_method_nodes_do_not_collide_with_existing_ids() {
-        let (program, d) = parse(METHOD_CONTRACTS_SRC, "test.aic");
+        let (program, d) = parse(METHOD_CONTRACTS_SRC, "test.liy");
         assert!(d.is_empty(), "{d:#?}");
         let ir = build(&program.expect("program"));
         let before = super::max_node(&ir);
@@ -2501,7 +2501,7 @@ fn main() -> Int { 0 }
     #[test]
     fn lowering_inserts_asserts() {
         let src = "fn f(x: Int) -> Int requires x > 0 ensures result > 0 { x }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
@@ -2519,7 +2519,7 @@ fn main() -> Int { 0 }
     #[test]
     fn lowering_skips_discharged_requires_and_ensures() {
         let src = "fn id(x: Int) -> Int requires x == x ensures result == result { x }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
@@ -2545,10 +2545,10 @@ fn abs(x: Int) -> Int ensures result >= 0 {
     if x >= 0 { x } else { 0 - x }
 }
 "#;
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let diags = verify_static(&ir, "test.aic");
+        let diags = verify_static(&ir, "test.liy");
         assert!(
             !diags.iter().any(|d| d.code == "E4002"),
             "diags={:#?}",
@@ -2568,10 +2568,10 @@ fn choose(x: Int, y: Int) -> Int ensures result >= y {
     x
 }
 "#;
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let diags = verify_static(&ir, "test.aic");
+        let diags = verify_static(&ir, "test.liy");
         assert!(
             !diags.iter().any(|d| d.code == "E4002"),
             "diags={:#?}",
@@ -2601,7 +2601,7 @@ fn f(x: Int) -> Int ensures result >= 0 {
     0
 }
 "#;
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
@@ -2627,7 +2627,7 @@ fn make(x: Int) -> NonEmpty {
     NonEmpty { value: x }
 }
 "#;
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty(), "parse diagnostics={:#?}", d);
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
@@ -2767,7 +2767,7 @@ impl Counter {
 }
 fn main() -> Int { 0 }
 "#;
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty(), "{d:#?}");
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);

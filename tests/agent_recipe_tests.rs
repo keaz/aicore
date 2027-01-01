@@ -55,7 +55,7 @@ fn vscode_extension_manifest_path() -> PathBuf {
 }
 
 fn vscode_snippets_path() -> PathBuf {
-    repo_root().join("tools/vscode-aic/snippets/aic.json")
+    repo_root().join("tools/vscode-aic/snippets/liyana.json")
 }
 
 fn vscode_extension_source_path() -> PathBuf {
@@ -63,7 +63,7 @@ fn vscode_extension_source_path() -> PathBuf {
 }
 
 fn vscode_syntax_grammar_path() -> PathBuf {
-    repo_root().join("tools/vscode-aic/syntaxes/aic.tmLanguage.json")
+    repo_root().join("tools/vscode-aic/syntaxes/liyana.tmLanguage.json")
 }
 
 fn vscode_extension_ci_workflow_path() -> PathBuf {
@@ -79,7 +79,7 @@ fn vscode_extension_test_suite_path() -> PathBuf {
 }
 
 fn vscode_extension_mock_lsp_path() -> PathBuf {
-    repo_root().join("tools/vscode-aic/src/test/fixtures/mockAicLsp.ts")
+    repo_root().join("tools/vscode-aic/src/test/fixtures/mockServer.ts")
 }
 
 fn vscode_extension_readme_path() -> PathBuf {
@@ -155,13 +155,13 @@ fn run_docs_test_command(doc_path: &Path, command: &str) -> std::process::Output
     let binary = parts.remove(0);
     assert_eq!(
         binary,
-        "aic",
-        "docs-test command must start with `aic` in {}: {}",
+        "liyana",
+        "docs-test command must start with `liyana` in {}: {}",
         doc_path.display(),
         command
     );
 
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(parts)
         .current_dir(&root)
         .output()
@@ -374,8 +374,8 @@ fn assert_step_shape(step: &TutorialStep, chapter_file: &str) {
                 .as_deref()
                 .unwrap_or_else(|| panic!("run_command missing command field"));
             assert!(
-                command.starts_with("aic "),
-                "run_command must invoke aic, got '{}'",
+                command.starts_with("liyana "),
+                "run_command must invoke liyana, got '{}'",
                 command
             );
             assert!(
@@ -447,7 +447,7 @@ fn recipe_docs_have_required_sections_and_protocol_refs() {
             doc_path.display()
         );
         assert!(
-            text.contains("examples/agent/protocol_") || text.contains("aic contract --json"),
+            text.contains("examples/agent/protocol_") || text.contains("liyana contract --json"),
             "missing protocol fixture references in {}",
             doc_path.display()
         );
@@ -609,10 +609,10 @@ fn wave1_numeric_example_contracts_are_ci_wired() {
         .expect("read docs/fixed-width-primitives-migration.md");
 
     let expected_paths = [
-        "examples/types/int128_counter.aic",
-        "examples/types/u128_id_roundtrip.aic",
-        "examples/types/bigint_factorial.aic",
-        "examples/types/decimal_invoice_total.aic",
+        "examples/types/int128_counter.liy",
+        "examples/types/u128_id_roundtrip.liy",
+        "examples/types/bigint_factorial.liy",
+        "examples/types/decimal_invoice_total.liy",
     ];
 
     for rel in expected_paths {
@@ -638,8 +638,8 @@ fn wave2a_size_integer_example_contracts_are_ci_wired() {
         .expect("read docs/fixed-width-primitives-migration.md");
 
     let expected_paths = [
-        "examples/types/uint_counter_policy.aic",
-        "examples/types/usize_indexing.aic",
+        "examples/types/uint_counter_policy.liy",
+        "examples/types/usize_indexing.liy",
     ];
 
     for rel in expected_paths {
@@ -669,8 +669,8 @@ fn wave2b_float_example_contracts_are_ci_wired() {
         .expect("read docs/fixed-width-primitives-migration.md");
 
     let expected_paths = [
-        "examples/types/float32_float64_precision.aic",
-        "examples/types/float_ffi_contract.aic",
+        "examples/types/float32_float64_precision.liy",
+        "examples/types/float_ffi_contract.liy",
     ];
 
     for rel in expected_paths {
@@ -869,8 +869,8 @@ fn std_api_docs_explain_human_and_machine_readable_outputs() {
         let text = fs::read_to_string(&doc_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", doc_path.display()));
         assert!(
-            text.contains("aic doc"),
-            "{} must document the `aic doc` generation command",
+            text.contains("liyana doc"),
+            "{} must document the `liyana doc` generation command",
             doc_path.display()
         );
         assert!(
@@ -904,9 +904,9 @@ fn std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs(
         "<!-- std-api:docgen:end -->",
     );
     let expected_commands = vec![
-        "aic doc examples/e4/verified_abs.aic --output target/docs-contract/module-docs"
+        "liyana doc examples/e4/verified_abs.liy --output target/docs-contract/module-docs"
             .to_string(),
-        "aic doc std/fs.aic --output target/docs-contract/std-fs-docs".to_string(),
+        "liyana doc std/fs.liy --output target/docs-contract/std-fs-docs".to_string(),
     ];
     assert_eq!(
         commands,
@@ -977,9 +977,9 @@ fn std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs(
             );
         }
 
-        let expected_module = if command.contains("examples/e4/verified_abs.aic") {
+        let expected_module = if command.contains("examples/e4/verified_abs.liy") {
             "examples.e4.verified_abs"
-        } else if command.contains("std/fs.aic") {
+        } else if command.contains("std/fs.liy") {
             "std.fs"
         } else {
             panic!("unexpected docs command '{}'", command);
@@ -1023,14 +1023,17 @@ fn vscode_snippets_manifest_registers_expected_aic_prefixes() {
                 manifest_path.display()
             )
         });
-    assert!(
-        snippet_entries.iter().any(|entry| {
-            entry.get("language").and_then(Value::as_str) == Some("aic")
-                && entry.get("path").and_then(Value::as_str) == Some("./snippets/aic.json")
-        }),
-        "{} must register ./snippets/aic.json for language \"aic\"",
-        manifest_path.display()
-    );
+    // `aic` is the language of the files that have their former ending.
+    for language in ["liyana", "aic"] {
+        assert!(
+            snippet_entries.iter().any(|entry| {
+                entry.get("language").and_then(Value::as_str) == Some(language)
+                    && entry.get("path").and_then(Value::as_str) == Some("./snippets/liyana.json")
+            }),
+            "{} must register ./snippets/liyana.json for language \"{language}\"",
+            manifest_path.display()
+        );
+    }
 
     let snippets_path = vscode_snippets_path();
     let snippets_raw = fs::read_to_string(&snippets_path)
@@ -1095,7 +1098,7 @@ fn vscode_snippets_manifest_registers_expected_aic_prefixes() {
 #[test]
 fn vscode_snippets_example_is_listed_in_ci_and_checks() {
     let root = repo_root();
-    let example_rel = "examples/vscode/snippets_showcase.aic";
+    let example_rel = "examples/vscode/snippets_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1108,17 +1111,17 @@ fn vscode_snippets_example_is_listed_in_ci_and_checks() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("check")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic check {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana check {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic check {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana check {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1138,13 +1141,13 @@ fn vscode_status_bar_wires_lifecycle_and_diagnostics_state() {
         "setStatusBarState('error'",
         "setStatusBarState('stopped'",
         "vscode.languages.onDidChangeDiagnostics",
-        "aic.showLanguageServerOutput",
-        "aic.restartLanguageServer",
+        "liyana.showLanguageServerOutput",
+        "liyana.restartLanguageServer",
         "spawnSync(command, ['--version']",
-        "$(loading~spin) AICore",
-        "$(check) AICore",
-        "$(error) AICore",
-        "$(warning) AICore:",
+        "$(loading~spin) Liyana",
+        "$(check) Liyana",
+        "$(error) Liyana",
+        "$(warning) Liyana:",
     ] {
         assert!(
             source.contains(marker),
@@ -1158,7 +1161,7 @@ fn vscode_status_bar_wires_lifecycle_and_diagnostics_state() {
 #[test]
 fn vscode_status_bar_example_is_listed_in_ci_and_checks() {
     let root = repo_root();
-    let example_rel = "examples/vscode/status_bar_demo.aic";
+    let example_rel = "examples/vscode/status_bar_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1171,17 +1174,17 @@ fn vscode_status_bar_example_is_listed_in_ci_and_checks() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("check")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic check {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana check {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic check {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana check {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1207,20 +1210,22 @@ fn vscode_error_lens_configuration_and_rendering_contract() {
             )
         });
 
-    let enabled = properties.get("aic.errorLens.enabled").unwrap_or_else(|| {
-        panic!(
-            "missing aic.errorLens.enabled in {}",
-            manifest_path.display()
-        )
-    });
+    let enabled = properties
+        .get("liyana.errorLens.enabled")
+        .unwrap_or_else(|| {
+            panic!(
+                "missing liyana.errorLens.enabled in {}",
+                manifest_path.display()
+            )
+        });
     assert_eq!(enabled.get("type").and_then(Value::as_str), Some("boolean"));
     assert_eq!(enabled.get("default").and_then(Value::as_bool), Some(true));
 
     let first_per_line = properties
-        .get("aic.errorLens.showOnlyFirstPerLine")
+        .get("liyana.errorLens.showOnlyFirstPerLine")
         .unwrap_or_else(|| {
             panic!(
-                "missing aic.errorLens.showOnlyFirstPerLine in {}",
+                "missing liyana.errorLens.showOnlyFirstPerLine in {}",
                 manifest_path.display()
             )
         });
@@ -1239,8 +1244,8 @@ fn vscode_error_lens_configuration_and_rendering_contract() {
     for marker in [
         "renderErrorLensForEditor",
         "renderErrorLensForActiveEditor",
-        "aic.errorLens.enabled",
-        "aic.errorLens.showOnlyFirstPerLine",
+        "'errorLens.enabled'",
+        "'errorLens.showOnlyFirstPerLine'",
         "showOnlyFirstPerLine",
         "createTextEditorDecorationType",
         "truncateErrorLensMessage",
@@ -1258,7 +1263,7 @@ fn vscode_error_lens_configuration_and_rendering_contract() {
 #[test]
 fn vscode_error_lens_example_is_listed_in_ci_check_fail_matrix() {
     let root = repo_root();
-    let example_rel = "examples/vscode/error_lens_diagnostics.aic";
+    let example_rel = "examples/vscode/error_lens_diagnostics.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1271,17 +1276,17 @@ fn vscode_error_lens_example_is_listed_in_ci_check_fail_matrix() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("check")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic check {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana check {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success(),
-        "expected `aic check {}` to fail\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana check {}` to fail\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1333,29 +1338,31 @@ fn vscode_semantic_highlighting_manifest_registers_scopes_and_modifier() {
                 manifest_path.display()
             )
         });
-    let aic_scopes = semantic_scopes
-        .iter()
-        .find(|entry| entry.get("language").and_then(Value::as_str) == Some("aic"))
-        .unwrap_or_else(|| panic!("missing semanticTokenScopes entry for language `aic`"));
+    for language in ["liyana", "aic"] {
+        let entry = semantic_scopes
+            .iter()
+            .find(|entry| entry.get("language").and_then(Value::as_str) == Some(language))
+            .unwrap_or_else(|| panic!("missing semanticTokenScopes entry for `{language}`"));
 
-    let scopes = aic_scopes
-        .get("scopes")
-        .and_then(Value::as_object)
-        .unwrap_or_else(|| panic!("semanticTokenScopes entry for `aic` is missing scopes object"));
-    for selector in [
-        "variable.mutable",
-        "variable.readonly",
-        "function.effectful",
-        "function.deprecated",
-        "typeParameter",
-        "enumMember",
-        "property",
-    ] {
-        assert!(
-            scopes.contains_key(selector),
-            "semantic token scopes must include selector `{}`",
-            selector
-        );
+        let scopes = entry
+            .get("scopes")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("semanticTokenScopes entry for `{language}` has no scopes"));
+        for selector in [
+            "variable.mutable",
+            "variable.readonly",
+            "function.effectful",
+            "function.deprecated",
+            "typeParameter",
+            "enumMember",
+            "property",
+        ] {
+            assert!(
+                scopes.contains_key(selector),
+                "semantic token scopes must include selector `{}`",
+                selector
+            );
+        }
     }
 
     let syntax_path = vscode_syntax_grammar_path();
@@ -1365,8 +1372,8 @@ fn vscode_semantic_highlighting_manifest_registers_scopes_and_modifier() {
         .unwrap_or_else(|err| panic!("failed to parse {} as JSON: {err}", syntax_path.display()));
     assert_eq!(
         syntax_json.get("scopeName").and_then(Value::as_str),
-        Some("source.aic"),
-        "{} must declare scopeName source.aic",
+        Some("source.liyana"),
+        "{} must declare scopeName source.liyana",
         syntax_path.display()
     );
 }
@@ -1374,7 +1381,7 @@ fn vscode_semantic_highlighting_manifest_registers_scopes_and_modifier() {
 #[test]
 fn vscode_semantic_highlighting_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/semantic_highlighting_showcase.aic";
+    let example_rel = "examples/vscode/semantic_highlighting_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1387,17 +1394,17 @@ fn vscode_semantic_highlighting_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1405,7 +1412,7 @@ fn vscode_semantic_highlighting_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1490,9 +1497,9 @@ fn vscode_extension_test_suite_wires_manifest_ci_and_e2e_contracts() {
     let suite_source = fs::read_to_string(&suite_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", suite_path.display()));
     for marker in [
-        "AICore VSCode Extension Integration",
+        "Liyana VSCode Extension Integration",
         "vscode.executeCompletionItemProvider",
-        "aic.restartLanguageServer",
+        "liyana.restartLanguageServer",
         "diagnostics appear for invalid code",
         "TextMate grammar keeps keyword rules",
     ] {
@@ -1567,7 +1574,7 @@ fn vscode_marketplace_metadata_docs_and_publish_workflow_are_wired() {
         .iter()
         .filter_map(Value::as_str)
         .collect::<BTreeSet<_>>();
-    for keyword in ["aicore", "ai", "programming-language", "lsp"] {
+    for keyword in ["liyana", "aicore", "ai", "programming-language", "lsp"] {
         assert!(
             keywords.contains(keyword),
             "{} must include keyword `{}`",
@@ -1692,7 +1699,7 @@ fn vscode_marketplace_metadata_docs_and_publish_workflow_are_wired() {
 #[test]
 fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/extension_test_suite_demo.aic";
+    let example_rel = "examples/vscode/extension_test_suite_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1705,17 +1712,17 @@ fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1723,7 +1730,7 @@ fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1731,7 +1738,7 @@ fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/doc_hover_completion_showcase.aic";
+    let example_rel = "examples/vscode/doc_hover_completion_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1744,17 +1751,17 @@ fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1762,7 +1769,7 @@ fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1770,7 +1777,7 @@ fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/debugger_launch_demo.aic";
+    let example_rel = "examples/vscode/debugger_launch_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1783,17 +1790,17 @@ fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1801,7 +1808,7 @@ fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1809,7 +1816,7 @@ fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/call_hierarchy_showcase.aic";
+    let example_rel = "examples/vscode/call_hierarchy_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1822,17 +1829,17 @@ fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1840,7 +1847,7 @@ fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1848,7 +1855,7 @@ fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/marketplace_packaging_demo.aic";
+    let example_rel = "examples/vscode/marketplace_packaging_demo.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1861,17 +1868,17 @@ fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1879,7 +1886,7 @@ fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1887,7 +1894,7 @@ fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
 #[test]
 fn vscode_folding_selection_example_is_listed_in_ci_and_runs() {
     let root = repo_root();
-    let example_rel = "examples/vscode/folding_selection_showcase.aic";
+    let example_rel = "examples/vscode/folding_selection_showcase.liy";
     let example_path = root.join(example_rel);
     assert!(
         example_path.is_file(),
@@ -1900,17 +1907,17 @@ fn vscode_folding_selection_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1918,7 +1925,7 @@ fn vscode_folding_selection_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1939,17 +1946,17 @@ fn vscode_auto_import_workspace_example_is_listed_in_ci_and_runs() {
         "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
         .output()
-        .unwrap_or_else(|err| panic!("failed to execute `aic run {example_rel}`: {err}"));
+        .unwrap_or_else(|err| panic!("failed to execute `liyana run {example_rel}`: {err}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "expected `aic run {}` to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected `liyana run {}` to pass\nstdout:\n{}\nstderr:\n{}",
         example_rel,
         stdout,
         stderr
@@ -1957,7 +1964,7 @@ fn vscode_auto_import_workspace_example_is_listed_in_ci_and_runs() {
     let last = stdout.lines().last().unwrap_or_default().trim();
     assert_eq!(
         last, "42",
-        "expected `aic run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
+        "expected `liyana run {}` to print 42 as final line, got `{}`\nstdout:\n{}",
         example_rel, last, stdout
     );
 }
@@ -1977,11 +1984,11 @@ fn intrinsics_runtime_bindings_doc_has_required_sections_and_examples() {
         "## Diagnostics and Guardrails",
         "## Executable Examples",
         "make intrinsic-placeholder-guard",
-        "aic verify-intrinsics std --json",
-        "examples/core/intrinsic_declaration_demo.aic",
-        "examples/core/intrinsic_declaration_invalid_body.aic",
-        "examples/verify/intrinsics/valid_bindings.aic",
-        "examples/verify/intrinsics/invalid_bindings.aic",
+        "liyana verify-intrinsics std --json",
+        "examples/core/intrinsic_declaration_demo.liy",
+        "examples/core/intrinsic_declaration_invalid_body.liy",
+        "examples/verify/intrinsics/valid_bindings.liy",
+        "examples/verify/intrinsics/invalid_bindings.liy",
     ] {
         assert!(
             text.contains(marker),
@@ -2023,12 +2030,12 @@ fn capability_protocols_doc_has_required_sections_and_examples() {
         "## Executable Examples",
         "E1277",
         "E2009",
-        "examples/verify/capability_protocol_ok.aic",
-        "examples/verify/capability_missing_invalid.aic",
-        "examples/verify/fs_protocol_ok.aic",
-        "examples/verify/fs_protocol_invalid.aic",
-        "examples/verify/net_proc_protocol_ok.aic",
-        "examples/verify/net_proc_protocol_invalid.aic",
+        "examples/verify/capability_protocol_ok.liy",
+        "examples/verify/capability_missing_invalid.liy",
+        "examples/verify/fs_protocol_ok.liy",
+        "examples/verify/fs_protocol_invalid.liy",
+        "examples/verify/net_proc_protocol_ok.liy",
+        "examples/verify/net_proc_protocol_invalid.liy",
     ] {
         assert!(
             text.contains(marker),
@@ -2136,8 +2143,8 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
         for marker in [
             "Wave 5D",
             "#333",
-            "examples/data/wave5_numeric_end_to_end.aic",
-            "examples/data/wave5_migration_buffer_u32.aic",
+            "examples/data/wave5_numeric_end_to_end.liy",
+            "examples/data/wave5_migration_buffer_u32.liy",
         ] {
             assert!(
                 doc.contains(marker),
@@ -2162,8 +2169,8 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
     }
 
     for example_rel in [
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
         assert!(
             root.join(example_rel).exists(),
@@ -2178,18 +2185,18 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
     }
 
     for example_rel in [
-        "examples/data/wave5_numeric_end_to_end.aic",
-        "examples/data/wave5_migration_buffer_u32.aic",
+        "examples/data/wave5_numeric_end_to_end.liy",
+        "examples/data/wave5_migration_buffer_u32.liy",
     ] {
-        let check = Command::new(support::aic())
+        let check = Command::new(support::liyana())
             .arg("check")
             .arg(example_rel)
             .current_dir(&root)
             .output()
-            .unwrap_or_else(|err| panic!("failed to run `aic check {example_rel}`: {err}"));
+            .unwrap_or_else(|err| panic!("failed to run `liyana check {example_rel}`: {err}"));
         assert!(
             check.status.success(),
-            "`aic check {example_rel}` failed\nstdout:\n{}\nstderr:\n{}",
+            "`liyana check {example_rel}` failed\nstdout:\n{}\nstderr:\n{}",
             String::from_utf8_lossy(&check.stdout),
             String::from_utf8_lossy(&check.stderr)
         );

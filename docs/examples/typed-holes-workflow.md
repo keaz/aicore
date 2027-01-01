@@ -4,12 +4,12 @@ Use typed holes (`_`) while iterating on function signatures and local annotatio
 
 Example source:
 
-- `examples/e7/typed_holes.aic`
+- `examples/e7/typed_holes.liy`
 
 Inspect inferred hole types:
 
 ```bash
-aic check examples/e7/typed_holes.aic --show-holes
+liyana check examples/e7/typed_holes.liy --show-holes
 ```
 
 Output shape:
@@ -26,6 +26,6 @@ Output shape:
 }
 ```
 
-Typed holes produce warning `E6003` and do not fail `aic check` unless other errors are present.
-`aic build` and `aic run` use the inferred types, so a program with resolved holes builds and runs.
+Typed holes produce warning `E6003` and do not fail `liyana check` unless other errors are present.
+`liyana build` and `liyana run` use the inferred types, so a program with resolved holes builds and runs.
 A hole whose type cannot be inferred (for example a parameter of a function that is never called) is error `E1296`, because code generation needs a concrete type.

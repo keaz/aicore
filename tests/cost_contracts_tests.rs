@@ -6,15 +6,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::codegen::{
+use liyana::codegen::{
     emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, LinkOptions,
 };
-use aicore::cost::Settings;
-use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::docgen::{generate_docs, DocFormat};
-use aicore::driver::FrontendOptions;
-use aicore::formatter::format_program;
-use aicore::symbol_query::QueryFilters;
+use liyana::cost::Settings;
+use liyana::diagnostics::{Diagnostic, Severity};
+use liyana::docgen::{generate_docs, DocFormat};
+use liyana::driver::FrontendOptions;
+use liyana::formatter::format_program;
+use liyana::symbol_query::QueryFilters;
 use tempfile::TempDir;
 
 mod support;
@@ -40,7 +40,7 @@ impl Program {
     }
 
     fn file(&self) -> PathBuf {
-        self.folder.path().join("main.aic")
+        self.folder.path().join("main.liy")
     }
 
     fn check(&self) -> Vec<Diagnostic> {
@@ -61,7 +61,7 @@ fn shown(diagnostic: &Diagnostic) -> String {
         let (line, column) = (span.start_line.unwrap_or(0), span.start_column.unwrap_or(0));
         let file = Path::new(&span.file).file_name().expect("a file");
         let file = match file.to_string_lossy().as_ref() {
-            "main.aic" => String::new(),
+            "main.liy" => String::new(),
             _ => format!("{} ", file.to_string_lossy()),
         };
         match file.is_empty() {
@@ -582,7 +582,7 @@ fn a_build_of_a_library_judges_the_function_again() {
     }
     // The command ends in the same way.
     let output = program.folder.path().join("libtree.a");
-    let run = Command::new(support::aic())
+    let run = Command::new(support::liyana())
         .args(["build", "--artifact", "lib", "-o"])
         .args([&output, &program.file()])
         .output()
@@ -596,11 +596,11 @@ fn a_build_of_a_library_judges_the_function_again() {
 fn phases_of(command: &[&str], attribute: &str) -> BTreeMap<String, usize> {
     let program = Program::new(&format!("{attribute}fn main() -> Int {{ 0 }}\n"));
     let events = program.folder.path().join("events.jsonl");
-    let run = Command::new(support::aic())
+    let run = Command::new(support::liyana())
         .args(command)
         .arg(program.file())
         .current_dir(program.folder.path())
-        .env("AIC_TELEMETRY_PATH", &events)
+        .env("LIYANA_TELEMETRY_PATH", &events)
         .output()
         .expect("run aic");
     assert!(run.status.success(), "{run:?}");
@@ -685,7 +685,7 @@ fn the_tools_show_the_promise() {
         "{formatted}"
     );
     let json = serde_json::to_string(&front.ir).expect("write the IR");
-    let read: aicore::ir::Program = serde_json::from_str(&json).expect("read the IR");
+    let read: liyana::ir::Program = serde_json::from_str(&json).expect("read the IR");
     assert_eq!(format_program(&read), formatted);
 
     let folder = old.folder.path().join("docs");
@@ -1042,7 +1042,7 @@ fn a_panic_in_a_task_does_not_reach_the_caller() {
         // The run shows the same: the panic of the task does not end the program.
         let program = Program::new(&program("", &body));
         let output = program.folder.path().join("run");
-        let build = Command::new(support::aic())
+        let build = Command::new(support::liyana())
             .arg("build")
             .arg(program.file())
             .arg("-o")
@@ -1097,7 +1097,7 @@ fn the_attribute_changes_no_code() {
         let output = emit_llvm_with_resolution_and_options(
             &front.lowered(),
             Some(&front.resolution),
-            "main.aic",
+            "main.liy",
             options,
         );
         let folder = program.folder.path().canonicalize().expect("the folder");

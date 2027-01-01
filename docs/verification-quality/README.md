@@ -2,7 +2,7 @@
 
 *For contributors to the compiler.*
 
-This documentation set is for agents that need to write verifier-friendly AIC code and operate all verification gates in CI.
+This documentation set is for agents that need to write verifier-friendly Liyana code and operate all verification gates in CI.
 
 ## Gate Map (QV-T1..QV-T6 + AGX3-T3)
 
@@ -63,17 +63,17 @@ cargo test --locked --test e8_perf_tests
 
 ## Verifier-Friendly Examples
 
-- `examples/verify/range_proofs.aic` (mixed discharged and residual obligations)
-- `examples/verify/qv_contract_proof_fail.aic` (expected `E4002`)
-- `examples/verify/qv_contract_proof_fixed.aic` (proof-friendly fix)
-- `examples/verify/file_protocol.aic` (valid state transitions)
-- `examples/verify/file_protocol_invalid.aic` (expected `E1277`)
-- `examples/verify/fs_protocol_ok.aic` (valid filesystem handle lifecycle)
-- `examples/verify/fs_protocol_invalid.aic` (expected `E1277`)
-- `examples/verify/net_proc_protocol_ok.aic` (valid net/proc handle lifecycle)
-- `examples/verify/net_proc_protocol_invalid.aic` (expected `E1277`)
-- `examples/verify/capability_protocol_ok.aic` (who needs `capabilities`)
-- `examples/verify/capability_missing_invalid.aic` (expected `E2009`)
+- `examples/verify/range_proofs.liy` (mixed discharged and residual obligations)
+- `examples/verify/qv_contract_proof_fail.liy` (expected `E4002`)
+- `examples/verify/qv_contract_proof_fixed.liy` (proof-friendly fix)
+- `examples/verify/file_protocol.liy` (valid state transitions)
+- `examples/verify/file_protocol_invalid.liy` (expected `E1277`)
+- `examples/verify/fs_protocol_ok.liy` (valid filesystem handle lifecycle)
+- `examples/verify/fs_protocol_invalid.liy` (expected `E1277`)
+- `examples/verify/net_proc_protocol_ok.liy` (valid net/proc handle lifecycle)
+- `examples/verify/net_proc_protocol_invalid.liy` (expected `E1277`)
+- `examples/verify/capability_protocol_ok.liy` (who needs `capabilities`)
+- `examples/verify/capability_missing_invalid.liy` (expected `E2009`)
 - `examples/e8/concurrency-stress-plan.json` (deterministic seed/schedule source for concurrency replay)
 
 ## Incident Reproduction

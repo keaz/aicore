@@ -30,7 +30,7 @@ class Gate(Case):
             f"| `{CHECK}`, round 2 | ",
             "| all commands, round 1 | ",
             f"| `{CHECK}` for `two` | 25 | ",
-            f"| `{CHECK}` for `examples/tracked.aic` | 13 | ",
+            f"| `{CHECK}` for `examples/tracked.liy` | 13 | ",
             "| The shortest file | Bytes | ",
         ):
             self.assertIn(line, output)
@@ -40,7 +40,7 @@ class Gate(Case):
         self.assertEqual([it["entry"] for it in files["The largest files of the corpus"]][0], "two")
         self.assertEqual(
             [it["entry"] for it in files["The largest files of the repository"]],
-            ["examples/tracked.aic"],
+            ["examples/tracked.liy"],
         )
 
     def test_a_ratio_above_its_limit_fails(self) -> None:

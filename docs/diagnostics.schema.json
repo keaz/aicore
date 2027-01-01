@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aicore.dev/schemas/diagnostics.schema.json",
-  "title": "AICore Diagnostics",
+  "title": "Liyana Diagnostics",
   "type": "array",
   "items": {
     "type": "object",
@@ -128,7 +128,7 @@
                 "certain",
                 "guess"
               ],
-              "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
+              "description": "`certain`: `liyana diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
             }
           },
           "additionalProperties": false
@@ -146,7 +146,7 @@
   "$defs": {
     "tried_call": {
       "type": "object",
-      "description": "A call that `aic check` ran, and what it did.",
+      "description": "A call that `liyana check` ran, and what it did.",
       "additionalProperties": false,
       "required": [
         "function",

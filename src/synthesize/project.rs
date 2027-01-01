@@ -2,7 +2,7 @@
 //!
 //! The file of the tests is a module of its own that imports the project. The front end
 //! checks it before anybody gets it. When the values of the self-contained tests do not
-//! fulfill the `requires` clause for certain, `aic testgen` looks for others.
+//! fulfill the `requires` clause for certain, `liyana testgen` looks for others.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -169,7 +169,7 @@ pub(super) fn module_line(name: &str) -> String {
 
 fn check(project_root: &Path, source: &str) -> anyhow::Result<FrontendOutput> {
     // The file does not have to exist: its folder says what it can import.
-    let file = project_root.join("synthesize.aic");
+    let file = project_root.join("synthesize.liy");
     let front = run_frontend_on_text(&file, source, FrontendOptions::default(), Tests::Checked)?;
     match front.diagnostics.iter().any(|it| it.is_error()) {
         true => {
@@ -186,7 +186,7 @@ fn check(project_root: &Path, source: &str) -> anyhow::Result<FrontendOutput> {
     }
 }
 
-/// The values that `aic testgen` finds for a function with the `requires` clause of the spec.
+/// The values that `liyana testgen` finds for a function with the `requires` clause of the spec.
 /// The functions of the project count there.
 fn searched_cases(
     spec: &ParsedSpec,
@@ -215,7 +215,7 @@ fn searched_cases(
         bindings.collect::<Vec<_>>()
     };
     let Some(accepted) = accepted else {
-        bail!("`aic testgen` finds no arguments that fulfill its `requires` clause");
+        bail!("`liyana testgen` finds no arguments that fulfill its `requires` clause");
     };
     let labels = arguments::labels(spec, type_index);
     let label = |part: usize| labels.get(part).cloned().unwrap_or_default();

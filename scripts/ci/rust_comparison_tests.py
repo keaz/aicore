@@ -59,7 +59,7 @@ class Comparison(unittest.TestCase):
     tool = speed.Fixture.tool
 
     def setUp(self):
-        folder = speed.tempfile.TemporaryDirectory(prefix="aic-comparison-tests.")
+        folder = speed.tempfile.TemporaryDirectory(prefix="liyana-comparison-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.comparison = self.root / "comparison"
@@ -68,7 +68,7 @@ class Comparison(unittest.TestCase):
         self.programs.mkdir(parents=True)
         (self.crate / "src/bin").mkdir(parents=True)
         (self.root / "std").mkdir()
-        (self.root / "std/vec.aic").write_text("module std.vec;", encoding="utf-8")
+        (self.root / "std/vec.liy").write_text("module std.vec;", encoding="utf-8")
         for name in ("Cargo.toml", "Cargo.lock"):
             (self.crate / name).write_text(name, encoding="utf-8")
         for name, output in (("one", "11"), ("two", "22"), ("empty", "")):
@@ -104,14 +104,14 @@ class Comparison(unittest.TestCase):
         self.set(module, "drop_inherited_peaks", lambda runs, own_peak: None)
 
     def pair(self, name: str, aic: str, rust: str | None = None):
-        (self.programs / f"{name}.aic").write_text(aic, encoding="utf-8")
+        (self.programs / f"{name}.liy").write_text(aic, encoding="utf-8")
         (self.crate / f"src/bin/{name}.rs").write_text(aic if rust is None else rust, encoding="utf-8")
 
     def original_set(self):
         """A set `old` with a pair `one` of its own. It prints the same as the other `one`."""
         folder = self.comparison / "old"
         folder.mkdir()
-        for file in ("one.aic", "one.rs"):
+        for file in ("one.liy", "one.rs"):
             (folder / file).write_text(speed.program("11") + "# old\n", encoding="utf-8")
         found = hashlib.sha256((folder / "one.rs").read_bytes()).hexdigest()
         case = {**self.manifest["cases"]["one"], "folder": str(folder), "origin": "original"}
@@ -292,8 +292,8 @@ class Comparison(unittest.TestCase):
         self.assertIsNotNone(average["ratio"])
 
         output = self.run_set()[2]
-        self.assertIn("AICore / Rust, the median of the factors of the rounds", output)
-        self.assertIn("AICore / Rust, the factor of both medians", output)
+        self.assertIn("Liyana / Rust, the median of the factors of the rounds", output)
+        self.assertIn("Liyana / Rust, the factor of both medians", output)
 
     def test_a_metric_that_the_machine_does_not_count_has_no_number(self):
         _, report, _ = self.run_set()
@@ -595,7 +595,7 @@ class Comparison(unittest.TestCase):
         self.assertIn("1 of 1 amounts of work", output)
         self.assertIn("one, items: not checked", output)
         for aic, rust, expected in (
-            ("echo 2000", "echo 2100 # 2000", "AICore printed '2200\\n', and Rust '2100\\n'"),
+            ("echo 2000", "echo 2100 # 2000", "Liyana printed '2200\\n', and Rust '2100\\n'"),
             ("echo 2000", "echo 200", "one.rs has no 2000"),
         ):
             with self.subTest(expected):
@@ -613,7 +613,7 @@ class Comparison(unittest.TestCase):
         folder, case = self.original_set()
         case.update(work={"items": 2000}, output="1999\n")
         arguments = ("check-work", "--set", "old", "--aic", self.aic, "--std", self.root / "std")
-        for file in ("one.aic", "one.rs"):
+        for file in ("one.liy", "one.rs"):
             (folder / file).write_text("#!/bin/sh\n# 2000\necho 1999\n", encoding="utf-8")
         found = hashlib.sha256((folder / "one.rs").read_bytes()).hexdigest()
         case["sha256"] = {"aic": found, "rust": found}
@@ -629,7 +629,7 @@ class Comparison(unittest.TestCase):
         case["also"] = {"items": {"1998": 2198}}
         code, output = self.call(*arguments)
         self.assertEqual(code, 1, output)
-        self.assertIn("one.aic has no 1998", output)
+        self.assertIn("one.liy has no 1998", output)
 
     def test_a_number_in_a_source_is_found_in_each_form(self):
         source = "0..3000 3_000 3000i64 [3000] 3000.5 13000 x3000 2.3000 -3000"
@@ -663,7 +663,7 @@ class Files(unittest.TestCase):
         sets = {name: set(module.entries_of(self.manifest, name)) for name in self.manifest["sets"]}
         lists = "for_in read_fields change_element push pass_string verify_updates compound one two preone pretwo"
         self.assertEqual(sets["lists"], set(lists.split()))
-        self.assertEqual(sets["program-speed"], {file.stem for file in module.SPEED.glob("*.aic")})
+        self.assertEqual(sets["program-speed"], {file.stem for file in module.liyana_names.sources(module.SPEED, "*")})
         self.assertEqual(sets["speed-plan"], sets["program-speed"] | {"shapes", "grid", "tasks", "server"})
         self.assertEqual(sets["original-2efa4857"], sets["lists"])
         self.assertEqual([len(sets[name]) for name in sets], [11, 11, 17, 21])

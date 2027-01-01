@@ -1,8 +1,0 @@
-[package]
-name = "policy_enforced_project"
-version = "0.1.0"
-main = "src/main.aic"
-# The version of the language that this package is written in.
-language = 1
-# The versions of `aic` that this package works with.
-aic = ">=0.1.0"

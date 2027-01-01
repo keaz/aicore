@@ -1,14 +1,20 @@
 [package]
-name = "aicore"
+name = "liyana"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/keaz/aicore"
 build = "src/build.rs"
+default-run = "liyana"
 
 [[bin]]
-name = "aic"
+name = "liyana"
 path = "src/main.rs"
+
+# The old name of the command, until version 1.0.
+[[bin]]
+name = "aic"
+path = "src/bin/aic.rs"
 
 [dependencies]
 anyhow = "1"
@@ -34,7 +40,7 @@ large_enum_variant = "allow"
 result_large_err = "allow"
 too_many_arguments = "allow"
 
-# The tests and gates run `aic` thousands of times, so an optimized compiler saves more
+# The tests and gates run `liyana` thousands of times, so an optimized compiler saves more
 # time than its first build costs. Without `lto = "off"`, a rebuild after a small change
 # takes eight times as long. For a debugger, set CARGO_PROFILE_DEV_OPT_LEVEL=0.
 [profile.dev]

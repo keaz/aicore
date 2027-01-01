@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::Diagnostic;
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::Diagnostic;
 use tempfile::tempdir;
 
 mod support;
@@ -631,7 +631,7 @@ fn verdicts(
     let functions = cases.iter().filter(|case| is_there(case)).map(Case::real);
     let source = functions.collect::<String>() + BYTE + "fn main() -> Int { 0 }\n";
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("loops.aic");
+    let file = dir.path().join("loops.liy");
     std::fs::write(&file, &source).expect("write source");
     let mut front = run_frontend(&file).expect("frontend");
     if with_solver {
@@ -717,9 +717,9 @@ fn all_{name}() -> () {effects} {{
     source.push_str("    0\n}\n");
 
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("runs.aic");
+    let file = dir.path().join("runs.liy");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()
@@ -945,7 +945,7 @@ fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
     let cases = (0..LOOPS).map(|index| random_after_loop(&mut random, index));
     let cases = cases.collect::<Vec<_>>();
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("after.aic");
+    let file = dir.path().join("after.liy");
     let check = |cases: &[&AfterLoop], with_solver| {
         let source = cases.iter().map(|case| case.real()).collect::<String>();
         let source = source + BYTE + "fn main() -> Int { 0 }\n";
@@ -992,7 +992,10 @@ fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
     );
     runs.push_str("    0\n}\n");
     std::fs::write(&file, &runs).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let errors = stdout.lines().filter(|line| line.starts_with("error"));
@@ -1121,7 +1124,7 @@ fn a_total_function_without_an_error_does_not_panic() {
     }
 
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("total.aic");
+    let file = dir.path().join("total.liy");
     let mut open = BTreeSet::new();
     let mut wrong = BTreeSet::new();
     // The compiler looks for calls that always break a clause only without other errors.
@@ -1190,7 +1193,10 @@ fn a_total_function_without_an_error_does_not_panic() {
     )
     .unwrap();
     std::fs::write(&file, &runs).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let errors = stdout.lines().filter(|line| line.starts_with("error"));
@@ -1309,9 +1315,12 @@ fn second[T](a: T, b: T) -> T { b }
         "fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{\n{calls}    0\n}}\n"
     );
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("small.aic");
+    let file = dir.path().join("small.liy");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let lines = stdout.lines().collect::<Vec<_>>();
@@ -1460,9 +1469,12 @@ fn a_small_function_in_its_caller_does_what_it_does_alone() {
         "fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{\n{calls}    0\n}}\n"
     );
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("returns.aic");
+    let file = dir.path().join("returns.liy");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let lines = stdout.lines().collect::<Vec<_>>();

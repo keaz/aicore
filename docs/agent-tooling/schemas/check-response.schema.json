@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://aicore.dev/schemas/agent/check-response-1.0.schema.json",
-  "title": "AIC Agent Check Response v1.0",
+  "title": "Liyana Agent Check Response v1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -52,7 +52,7 @@
         "array",
         "null"
       ],
-      "description": "Places where a value of a data type gets a second owner. Only for `aic check --report-shares --json`; null when the program has errors.",
+      "description": "Places where a value of a data type gets a second owner. Only for `liyana check --report-shares --json`; null when the program has errors.",
       "items": {
         "$ref": "#/$defs/share"
       }
@@ -62,7 +62,7 @@
         "array",
         "null"
       ],
-      "description": "What the runs of the functions without effects have shown. Only for `aic check --show-panics --json`; null when the program has errors that have nothing to do with a run.",
+      "description": "What the runs of the functions without effects have shown. Only for `liyana check --show-panics --json`; null when the program has errors that have nothing to do with a run.",
       "items": {
         "$ref": "#/$defs/panic_trial"
       }
@@ -71,7 +71,7 @@
   "$defs": {
     "tried_call": {
       "type": "object",
-      "description": "A call that `aic check` ran, and what it did.",
+      "description": "A call that `liyana check` ran, and what it did.",
       "additionalProperties": false,
       "required": [
         "function",
@@ -299,7 +299,7 @@
                   "certain",
                   "guess"
                 ],
-                "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
+                "description": "`certain`: `liyana diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
               }
             }
           }

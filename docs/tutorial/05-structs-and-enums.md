@@ -11,7 +11,7 @@ Model data with `struct` and `enum`, then destructure with pattern matching.
 - Use `match` to handle each variant.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 struct Pair {
@@ -39,7 +39,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/e5/enum_match.aic
+liyana run examples/e5/enum_match.liy
 ```
 
 Expected output:

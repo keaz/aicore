@@ -1,6 +1,6 @@
 //! Where the compiler finds `std`, and how a `std` gets installed.
 //!
-//! An installed compiler uses one folder for all projects, `~/.aic/toolchains/`
+//! An installed compiler uses one folder for all projects, `~/.liyana/toolchains/`
 //! with its version. It never reads the source folder that it was built from,
 //! because that one can have the `std` of another version. Only a compiler that
 //! runs from its build folder, as in tests and with `cargo run`, uses the `std/`
@@ -21,8 +21,11 @@ use std::sync::OnceLock;
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
-pub const ENV_AIC_HOME: &str = "AIC_HOME";
-pub const ENV_AIC_STD_ROOT: &str = "AIC_STD_ROOT";
+use crate::settings;
+use crate::source_files::{is_source, names_of, without_ending};
+
+pub const ENV_HOME: &str = "LIYANA_HOME";
+pub const ENV_STD_ROOT: &str = "LIYANA_STD_ROOT";
 
 /// The files of the std that this compiler was built with (`src/build.rs`).
 pub(crate) const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
@@ -30,7 +33,7 @@ pub(crate) const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), 
 /// The places that can have a `std`.
 #[derive(Debug, Clone, Default)]
 struct Places {
-    /// `AIC_STD_ROOT`.
+    /// `LIYANA_STD_ROOT`.
     configured: Option<PathBuf>,
     /// The `std/` of the source folder, for a compiler that is not installed.
     source: Option<PathBuf>,
@@ -75,12 +78,20 @@ impl Places {
         found
     }
 
-    fn file(&self, name: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
+    fn file(
+        &self,
+        module: &str,
+        exists: impl Fn(&Path) -> bool,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        let names = names_of(module);
         let find = || {
-            let mut files = self.roots().into_iter().map(|it| it.join(name));
+            let roots = self.roots();
+            let mut files = roots
+                .iter()
+                .flat_map(|root| names.iter().map(|it| root.join(it)));
             files.find(|file| exists(file))
         };
-        let is_known = STD_FILES.iter().any(|(known, _)| *known == name);
+        let is_known = own_text(module).is_some();
         if let (None, true, Some(lost)) = (find(), is_known, &self.lost) {
             anyhow::bail!(source_is_gone(lost));
         }
@@ -119,17 +130,18 @@ impl Places {
         let roots = self.roots();
         files.into_iter().find_map(|file| {
             let root = roots.iter().find(|root| file.starts_with(root))?;
-            let mut known = STD_FILES.iter();
-            let own = known.find(|(name, _)| root.join(name) == file);
+            // A file with the other ending and the same text is the same module.
+            let name = file.strip_prefix(root).ok().filter(|name| is_source(name));
+            let own = name.and_then(|name| own_text(name.with_extension("").to_str()?));
             let is_shared = is(&self.shared, root);
             let help = if is_shared {
                 RUN_SETUP
             } else if is(&self.configured, root) {
-                "`AIC_STD_ROOT` names this folder: remove the variable, or give it the path of a standard library of this compiler"
+                "`LIYANA_STD_ROOT` names this folder: remove the variable, or give it the path of a standard library of this compiler"
             } else {
                 "build the compiler again, because the `std/` in its source folder has changed"
             };
-            let is_own = own.is_some_and(|(_, text)| {
+            let is_own = own.is_some_and(|text| {
                 fs::read(file).is_ok_and(|found| found == text.as_bytes())
             });
             (!is_own).then(|| OtherStd {
@@ -151,11 +163,11 @@ pub struct OtherStd {
     pub is_error: bool,
 }
 
-const RUN_SETUP: &str = "run `aic setup` to install the standard library of this compiler";
+const RUN_SETUP: &str = "run `liyana setup` to install the standard library of this compiler";
 
 fn other_version(root: &Path) -> String {
     format!(
-        "the standard library in '{}' does not belong to this compiler: it is version {}, and aic {} was built with version {}",
+        "the standard library in '{}' does not belong to this compiler: it is version {}, and liyana {} was built with version {}",
         crate::machine_paths::normalize_separators_path(root),
         version_in(root),
         env!("CARGO_PKG_VERSION"),
@@ -166,16 +178,17 @@ fn other_version(root: &Path) -> String {
 fn source_is_gone(root: &Path) -> String {
     let root = crate::machine_paths::normalize_separators_path(root);
     format!(
-        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `aic setup --std-root <folder>` and set `{ENV_AIC_STD_ROOT}` to that folder"
+        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `liyana setup --std-root <folder>` and set `{ENV_STD_ROOT}` to that folder"
     )
 }
 
-/// The version of a `std` is a short hash of its files. The number of the compiler does not
-/// tell two of them apart: it stays the same from one release to the next.
+/// The version of a `std` is a short hash of its modules. The number of the compiler does not
+/// tell two of them apart: it stays the same from one release to the next. The ending of the
+/// files does not count.
 fn version_of<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> String {
     let mut hash = Sha256::new();
     for (name, text) in files {
-        for part in [name.as_bytes(), text] {
+        for part in [without_ending(name).as_bytes(), text] {
             hash.update(part.len().to_le_bytes());
             hash.update(part);
         }
@@ -185,6 +198,13 @@ fn version_of<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> Strin
         .take(4)
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The text of a module of the own `std`, `io` for `std.io`.
+fn own_text(module: &str) -> Option<&'static str> {
+    let mut files = STD_FILES.iter();
+    let own = files.find(|(name, _)| without_ending(name) == module);
+    own.map(|(_, text)| *text)
 }
 
 fn own_version() -> String {
@@ -199,7 +219,8 @@ fn own_version() -> String {
 fn version_in(root: &Path) -> String {
     let entries = fs::read_dir(root).into_iter().flatten().flatten();
     let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
-    let mut names: Vec<_> = names.filter(|name| name.ends_with(".aic")).collect();
+    let is_module = |name: &String| !name.starts_with('.') && is_source(Path::new(name));
+    let mut names: Vec<_> = names.filter(is_module).collect();
     names.sort();
     let read = |name: &String| fs::read(root.join(name)).unwrap_or_default();
     let texts: Vec<_> = names.iter().map(read).collect();
@@ -208,7 +229,7 @@ fn version_in(root: &Path) -> String {
 }
 
 fn no_place() -> String {
-    format!("cannot resolve global std install location; set {ENV_AIC_STD_ROOT} or {ENV_AIC_HOME}")
+    format!("cannot resolve global std install location; set {ENV_STD_ROOT} or {ENV_HOME}")
 }
 
 fn source_std_root() -> PathBuf {
@@ -220,7 +241,7 @@ fn source_std_root() -> PathBuf {
 fn is_in_build_folder() -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
     *ANSWER.get_or_init(|| {
-        let folder = canonical_or_self(PathBuf::from(env!("AIC_BUILD_FOLDER")));
+        let folder = canonical_or_self(PathBuf::from(env!("LIYANA_BUILD_FOLDER")));
         env::current_exe().is_ok_and(|program| {
             let program = canonical_or_self(program);
             program.starts_with(folder) || is_in_folder_of_cargo(&program)
@@ -237,33 +258,48 @@ fn is_in_folder_of_cargo(program: &Path) -> bool {
 }
 
 fn configured_std_root() -> Option<PathBuf> {
-    non_empty_env(ENV_AIC_STD_ROOT)
+    non_empty_env(ENV_STD_ROOT)
         .map(PathBuf::from)
         .map(canonical_or_self)
 }
 
-pub(crate) fn aic_home_dir() -> Option<PathBuf> {
-    if let Some(path) = non_empty_env(ENV_AIC_HOME) {
+/// The folder of the user for `std`, packages and objects of earlier builds.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    if let Some(path) = non_empty_env(ENV_HOME) {
         return Some(canonical_or_self(PathBuf::from(path)));
     }
 
+    folder_in_home(".liyana")
+}
+
+/// The folder that had this work before the language was called Liyana. Packages that are only
+/// there are read from there, and nothing writes to it. `None` when a setting names the folder,
+/// because that one is the same as before.
+pub(crate) fn earlier_home_dir() -> Option<PathBuf> {
+    match non_empty_env(ENV_HOME) {
+        Some(_) => None,
+        None => folder_in_home(".aic").filter(|folder| folder.is_dir()),
+    }
+}
+
+pub(crate) fn folder_in_home(name: &str) -> Option<PathBuf> {
     env::var_os("HOME")
         .filter(|value| !value.is_empty())
-        .map(|home| canonical_or_self(PathBuf::from(home).join(".aic")))
+        .map(|home| canonical_or_self(PathBuf::from(home).join(name)))
 }
 
 /// The folder for the objects of earlier builds. A compiler that is still in its build
 /// folder keeps them there, so its tests do not touch the files of the user.
 pub(crate) fn build_cache_place() -> Option<PathBuf> {
-    if is_in_build_folder() && non_empty_env(ENV_AIC_HOME).is_none() {
-        return Some(Path::new(env!("AIC_BUILD_FOLDER")).join("aic-build-cache"));
+    if is_in_build_folder() && non_empty_env(ENV_HOME).is_none() {
+        return Some(Path::new(env!("LIYANA_BUILD_FOLDER")).join("liyana-build-cache"));
     }
-    Some(aic_home_dir()?.join("cache").join("build"))
+    Some(home_dir()?.join("cache").join("build"))
 }
 
 /// The `std` that all projects share.
 fn shared_std_root() -> Option<PathBuf> {
-    aic_home_dir().map(|home| {
+    home_dir().map(|home| {
         home.join("toolchains")
             .join(env!("CARGO_PKG_VERSION"))
             .join("std")
@@ -313,12 +349,8 @@ pub(crate) fn std_fingerprint() -> io::Result<String> {
                 if kind.is_symlink() {
                     return Err(io::Error::other("link in the standard library"));
                 }
-                if !file
-                    .file_name()
-                    .as_encoded_bytes()
-                    .to_ascii_lowercase()
-                    .ends_with(b".aic")
-                {
+                let name = file.file_name().to_ascii_lowercase();
+                if !is_source(Path::new(&name)) {
                     continue;
                 }
                 if !kind.is_file() {
@@ -333,11 +365,11 @@ pub(crate) fn std_fingerprint() -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-/// The file `name` of `std`. An installed compiler writes the shared `std` when
-/// it is missing. `exists` says whether a file is there, also when only an editor
-/// has it.
-pub fn std_file(name: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
-    Places::of_this_compiler().file(name, exists)
+/// The file of a module of `std`, `io` for `std.io`. An installed compiler writes the
+/// shared `std` when it is missing. `exists` says whether a file is there, also when only an
+/// editor has it.
+pub fn std_file(module: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
+    Places::of_this_compiler().file(module, exists)
 }
 
 /// The std that programs use.
@@ -408,11 +440,11 @@ fn write_missing_std(destination: &Path) -> anyhow::Result<()> {
     let written = write_std_next_to(destination)
         .and_then(|new| fs::rename(&new, destination).inspect_err(|_| remove(&new)));
     match written {
-        // Another `aic` was faster.
+        // Another `liyana` was faster.
         Err(_) if has_files() => Ok(()),
         written => written.with_context(|| {
             format!(
-                "cannot write the standard library to {}; set {ENV_AIC_HOME} to a folder that `aic` can write to",
+                "cannot write the standard library to {}; set {ENV_HOME} to a folder that `liyana` can write to",
                 destination.display()
             )
         }),
@@ -458,7 +490,7 @@ fn next_to(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// A file in `folder` that shows that the folder is not an installed std, which
-/// has only `.aic` files with modules of `std`.
+/// has only sources with modules of `std`.
 fn file_of_no_std(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
     let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.path());
@@ -468,7 +500,7 @@ fn file_of_no_std(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
         if name == ".DS_Store" || name.starts_with("._") {
             continue;
         }
-        let is_std_file = entry.path().extension().is_some_and(|it| it == "aic")
+        let is_std_file = is_source(&entry.path())
             && fs::read_to_string(entry.path())
                 .is_ok_and(|text| text.lines().any(|line| line.starts_with("module std.")));
         if !is_std_file {
@@ -483,7 +515,7 @@ fn canonical_or_self(path: PathBuf) -> PathBuf {
 }
 
 fn non_empty_env(name: &str) -> Option<String> {
-    let value = env::var(name).ok()?;
+    let value = settings::var(name).ok()?;
     let trimmed = value.trim();
     if trimmed.is_empty() {
         None
@@ -495,9 +527,10 @@ fn non_empty_env(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        file_of_no_std, install_std, is_in_folder_of_cargo, own_version, version_in,
+        file_of_no_std, install_std, is_in_folder_of_cargo, own_text, own_version, version_in,
         write_missing_std, Places, STD_FILES,
     };
+    use crate::source_files::{names_of, with_other_ending};
     use std::fs;
     use std::path::{Path, PathBuf};
     use tempfile::{tempdir, TempDir};
@@ -506,13 +539,8 @@ mod tests {
     fn std_with(folder: &TempDir, name: &str, text: &str) -> PathBuf {
         let root = folder.path().canonicalize().expect("path").join(name);
         fs::create_dir_all(&root).expect("make std");
-        fs::write(root.join("io.aic"), format!("module std.io;\n{text}")).expect("write io");
+        fs::write(root.join("io.liy"), format!("module std.io;\n{text}")).expect("write io");
         root
-    }
-
-    fn own_text(name: &str) -> &'static str {
-        let mut files = STD_FILES.iter();
-        files.find(|(it, _)| *it == name).expect("a file of std").1
     }
 
     #[test]
@@ -526,16 +554,16 @@ mod tests {
             ..Places::default()
         };
         assert_eq!(places.roots(), [configured.clone(), shared.clone()]);
-        let file = places.file("io.aic", Path::exists).expect("file");
-        assert_eq!(file, Some(configured.join("io.aic")));
+        let file = places.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(configured.join("io.liy")));
         assert_eq!(places.for_tools().expect("std"), configured);
 
         places.configured = None;
-        let file = places.file("io.aic", Path::exists).expect("file");
-        assert_eq!(file, Some(shared.join("io.aic")));
+        let file = places.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(shared.join("io.liy")));
         // The tools take no `std` that is not the one of the compiler.
         let error = places.for_tools().expect_err("another std").to_string();
-        assert!(error.contains("run `aic setup`"), "{error}");
+        assert!(error.contains("run `liyana setup`"), "{error}");
 
         // A compiler in its build folder does not know the shared folder.
         let of_build = Places::besides_configured(Some(source.clone()), Some(shared));
@@ -548,9 +576,20 @@ mod tests {
         assert_eq!(places.roots(), std::slice::from_ref(&source));
         assert_eq!(places.for_tools().expect("std"), source);
         // A file that only an editor has.
-        let new = source.join("new.aic");
-        let file = places.file("new.aic", |file| file == new).expect("file");
+        let new = source.join("new.liy");
+        let file = places.file("new", |file| file == new).expect("file");
         assert_eq!(file, Some(new));
+        // A file with the present ending comes before an old one, but not before a place.
+        fs::write(source.join("io.aic"), "module std.io;\n").expect("write io");
+        fs::rename(configured.join("io.liy"), configured.join("io.aic")).expect("rename io");
+        let file = places.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(source.join("io.liy")));
+        let named = Places {
+            configured: Some(configured.clone()),
+            ..places.clone()
+        };
+        let file = named.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(configured.join("io.aic")));
         // Two places can be one folder.
         places.configured = Some(source.clone());
         assert_eq!(places.roots(), [source]);
@@ -574,15 +613,15 @@ mod tests {
             ..Places::default()
         };
         // A module that no `std` has is no reason to write one.
-        let file = places.file("nothing.aic", Path::exists).expect("file");
+        let file = places.file("nothing", Path::exists).expect("file");
         assert_eq!(file, None);
         assert!(!shared.exists());
 
-        let file = places
-            .file("io.aic", Path::exists)
-            .expect("file")
-            .expect("io");
-        assert_eq!(fs::read_to_string(&file).expect("read"), own_text("io.aic"));
+        let file = places.file("io", Path::exists).expect("file").expect("io");
+        assert_eq!(
+            fs::read_to_string(&file).expect("read"),
+            own_text("io").expect("io")
+        );
         assert!(fs::metadata(&file).expect("file").permissions().readonly());
         let files = fs::read_dir(&shared).expect("std").count();
         assert_eq!(files, STD_FILES.len());
@@ -613,14 +652,14 @@ mod tests {
             shared: Some(shared.clone()),
             ..Places::default()
         };
-        // It has no `math.aic`.
-        let error = places.file("math.aic", Path::exists).expect_err("no file");
+        // It has no `math.liy`.
+        let error = places.file("math", Path::exists).expect_err("no file");
         let error = error.to_string();
         assert!(
             error.contains("does not belong to this compiler"),
             "{error}"
         );
-        assert!(error.contains("run `aic setup`"), "{error}");
+        assert!(error.contains("run `liyana setup`"), "{error}");
         assert_eq!(fs::read_dir(&shared).expect("std").count(), 1);
     }
 
@@ -630,7 +669,7 @@ mod tests {
         let shared = std_with(&folder, "shared", "");
         let source = folder.path().join("checkout/std");
         let places = Places::besides_configured(Some(source.clone()), Some(shared.clone()));
-        let of_import = places.file("io.aic", Path::exists).expect_err("no std");
+        let of_import = places.file("io", Path::exists).expect_err("no std");
         for error in [of_import, places.for_tools().expect_err("no std")] {
             let error = error.to_string();
             let folder = source.to_string_lossy();
@@ -638,39 +677,36 @@ mod tests {
                 &*folder,
                 "does not exist",
                 "build the compiler again",
-                "AIC_STD_ROOT",
+                "LIYANA_STD_ROOT",
             ] {
                 assert!(error.contains(part), "{error}");
             }
         }
         // A module that no `std` has, and a `std` that somebody named.
-        assert_eq!(
-            places.file("nothing.aic", Path::exists).expect("no file"),
-            None
-        );
+        assert_eq!(places.file("nothing", Path::exists).expect("no file"), None);
         let named = Places {
             configured: Some(shared.clone()),
             ..places
         };
-        let file = named.file("io.aic", Path::exists).expect("file");
-        assert_eq!(file, Some(shared.join("io.aic")));
+        let file = named.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(shared.join("io.liy")));
         assert_eq!(named.for_tools().expect("std"), shared);
 
         // An installed compiler does not need the folder.
         let installed = Places::besides_configured(None, Some(shared.clone()));
-        let file = installed.file("io.aic", Path::exists).expect("file");
-        assert_eq!(file, Some(shared.join("io.aic")));
+        let file = installed.file("io", Path::exists).expect("file");
+        assert_eq!(file, Some(shared.join("io.liy")));
     }
 
     #[test]
     fn a_folder_of_cargo_has_its_mark() {
         let folder = tempdir().expect("tempdir");
-        let program = folder.path().join("target/debug/aic");
+        let program = folder.path().join("target/debug/liyana");
         assert!(!is_in_folder_of_cargo(&program));
         fs::create_dir_all(folder.path().join("target")).expect("make folder");
         fs::write(folder.path().join("target/.rustc_info.json"), "{}").expect("write mark");
         assert!(is_in_folder_of_cargo(&program));
-        assert!(!is_in_folder_of_cargo(&folder.path().join("bin/aic")));
+        assert!(!is_in_folder_of_cargo(&folder.path().join("bin/liyana")));
     }
 
     #[test]
@@ -679,9 +715,15 @@ mod tests {
         let root = folder.path().join("std");
         install_std(Some(&root)).expect("install std");
         assert_eq!(version_in(&root), own_version());
+        // The ending does not count, because it changes no program.
+        let names = names_of("io").map(|name| root.join(name));
+        let there = names.iter().find(|file| file.exists()).expect("io");
+        let other = with_other_ending(there).expect("the other name");
+        fs::rename(there, other).expect("rename");
+        assert_eq!(version_in(&root), own_version());
         // Another file, another name and another text each give another version.
         let mut versions = vec![own_version()];
-        for (name, text) in [("new.aic", ""), ("other.aic", ""), ("other.aic", "a")] {
+        for (name, text) in [("new.liy", ""), ("other.liy", ""), ("other.liy", "a")] {
             fs::write(root.join(name), text).expect("write file");
             versions.push(version_in(&root));
         }
@@ -700,27 +742,27 @@ mod tests {
             shared: Some(file.join("std")),
             ..Places::default()
         };
-        let error = places.file("io.aic", Path::exists).expect_err("no folder");
+        let error = places.file("io", Path::exists).expect_err("no folder");
         let error = format!("{error:#}");
         assert!(
             error.contains("cannot write the standard library"),
             "{error}"
         );
-        assert!(error.contains("AIC_HOME"), "{error}");
+        assert!(error.contains("LIYANA_HOME"), "{error}");
     }
 
     #[test]
     fn each_std_of_another_compiler_gets_a_message() {
         let folder = tempdir().expect("tempdir");
         let [old, own] = ["old", "own"].map(|it| std_with(&folder, it, "// Old.\n"));
-        fs::write(own.join("io.aic"), own_text("io.aic")).expect("write io");
+        fs::write(own.join("io.liy"), own_text("io").expect("io")).expect("write io");
         let help = |places: Places, file: &Path| {
             let found = places.other_std([file]);
             found.map(|it| {
                 let message = "does not belong to this compiler";
                 assert!(it.message.contains(message), "{}", it.message);
                 // Only the shared `std` comes without a decision of somebody.
-                assert_eq!(it.is_error, it.help.contains("aic setup"));
+                assert_eq!(it.is_error, it.help.contains("liyana setup"));
                 assert!(it.message.contains(&own_version()), "{}", it.message);
                 it.help
             })
@@ -738,22 +780,22 @@ mod tests {
             shared: place(root),
             ..Places::default()
         };
-        let io = old.join("io.aic");
+        let io = old.join("io.liy");
         for (places, expected) in [
-            (configured(&old), "AIC_STD_ROOT"),
+            (configured(&old), "LIYANA_STD_ROOT"),
             (source(&old), "build the compiler again"),
-            (shared(&old), "aic setup"),
+            (shared(&old), "liyana setup"),
         ] {
             let found = help(places.clone(), &io).expect("a message");
             assert!(found.contains(expected), "{found}");
             // A module that the compiler does not know is of another one too.
-            let new = old.join("new.aic");
+            let new = old.join("new.liy");
             assert_eq!(help(places, &new), Some(found));
         }
         for places in [configured(&own), source(&own), shared(&own)] {
-            assert_eq!(help(places.clone(), &own.join("io.aic")), None);
+            assert_eq!(help(places.clone(), &own.join("io.liy")), None);
             // A file of the project is no file of `std`.
-            assert_eq!(help(places, &folder.path().join("main.aic")), None);
+            assert_eq!(help(places, &folder.path().join("main.liy")), None);
         }
     }
 
@@ -761,12 +803,15 @@ mod tests {
     fn setup_replaces_read_only_files_and_no_other_folder() {
         let folder = tempdir().expect("tempdir");
         let destination = std_with(&folder, "toolchain/std", "// Old.\n");
-        let io = destination.join("io.aic");
+        let io = destination.join("io.liy");
         for _ in 0..2 {
-            fs::write(destination.join("._io.aic"), [0, 5, 22, 7]).expect("write ._io.aic");
+            fs::write(destination.join("._io.liy"), [0, 5, 22, 7]).expect("write ._io.liy");
             let installed = install_std(Some(&destination)).expect("install std");
             assert_eq!(installed, destination);
-            assert_eq!(fs::read_to_string(&io).expect("io"), own_text("io.aic"));
+            assert_eq!(
+                fs::read_to_string(&io).expect("io"),
+                own_text("io").expect("io")
+            );
             assert!(fs::metadata(&io).expect("io").permissions().readonly());
         }
         let around = fs::read_dir(destination.parent().expect("folder"));
@@ -774,9 +819,9 @@ mod tests {
 
         let project = folder.path().join("project");
         fs::create_dir_all(&project).expect("make project");
-        fs::write(project.join("main.aic"), "module app.main;\n").expect("write main");
+        fs::write(project.join("main.liy"), "module app.main;\n").expect("write main");
         assert!(file_of_no_std(&project).expect("folder").is_some());
         assert!(install_std(Some(&project)).is_err());
-        assert!(project.join("main.aic").exists());
+        assert!(project.join("main.liy").exists());
     }
 }

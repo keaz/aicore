@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::ast::{Item, TypeKind, Visibility};
-use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
+use liyana::ast::{Item, TypeKind, Visibility};
+use liyana::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
 
 mod support;
@@ -22,8 +22,8 @@ fn json_errors(source: &str) -> Vec<String> {
 /// Like [`json_errors`], for a `source` that can import the module `app.items`.
 fn json_errors_beside(items: &str, source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
-    std::fs::write(dir.path().join("items.aic"), items).expect("write items");
+    let file = dir.path().join("main.liy");
+    std::fs::write(dir.path().join("items.liy"), items).expect("write items");
     std::fs::write(&file, source).expect("write source");
     let front = run_on_compiler_stack("json types", move || run_frontend(&file));
     let found = front
@@ -42,14 +42,14 @@ fn json_errors_beside(items: &str, source: &str) -> Vec<String> {
 /// Runs `source`, also with a report of leaked memory.
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .current_dir(dir.path())
-        .env("AIC_LEAK_TRACE", "1")
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_LEAK_TRACE", "1")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -150,7 +150,7 @@ fn std_structs() -> Vec<StdStruct> {
     let mut structs = Vec::new();
     for entry in std::fs::read_dir(root).expect("read std") {
         let path = entry.expect("entry of std").path();
-        if path.extension().is_none_or(|it| it != "aic") {
+        if !support::corpus::is_source(&path) {
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("read a module of std");

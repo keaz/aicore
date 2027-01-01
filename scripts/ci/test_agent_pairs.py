@@ -47,7 +47,7 @@ for action, value in plan.get(pathlib.Path.cwd().name, []):
     elif action == "call":
         print("exit", subprocess.run(value).returncode, flush=True)
     elif action == "usage":
-        pathlib.Path(os.environ["AIC_TRIAL_USAGE"]).write_text(value)
+        pathlib.Path(os.environ["LIYANA_TRIAL_USAGE"]).write_text(value)
     elif action == "sleep":
         time.sleep(value)
     elif action == "exit":
@@ -67,7 +67,7 @@ class Runs(unittest.TestCase):
     """Runs of the script."""
 
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="aic-agent-pairs-test.")
+        scratch = tempfile.TemporaryDirectory(prefix="liyana-agent-pairs-test.")
         self.addCleanup(scratch.cleanup)
         self.scratch = Path(scratch.name).resolve()
         self.folder = self.scratch / "run"
@@ -155,14 +155,14 @@ class Runs(unittest.TestCase):
         self.call("score", code=3)
         self.assertEqual(self.results()["problem"], "broken-manifest")
         manifest.write_text(json.dumps(value))
-        (self.folder / "tools/std/new.aic").write_text("module std.new;\n")
+        (self.folder / "tools/std/new.liy").write_text("module std.new;\n")
         self.call("score", code=3)
         self.assertEqual(self.results()["problem"], "changed-compiler")
 
     def test_the_folders_have_no_answers_and_both_languages_get_the_same_text(self) -> None:
         self.call("prepare", "--aic", aic, "--pair=permission-change", "--repetitions=1")
         texts = {}
-        for language, tool in (("aic", "./aic"), ("rust", "./cargo")):
+        for language, tool in (("aic", "./liyana"), ("rust", "./cargo")):
             work = self.folder / "work" / f"permission-change-{language}-1"
             files = {path.name for path in work.rglob("*")}
             self.assertFalse(files & {"answers.toml", "output.txt", "check.txt", "pair.toml"})
@@ -178,11 +178,11 @@ class Runs(unittest.TestCase):
     def test_commands_are_limited_and_a_slow_agent_is_stopped(self) -> None:
         name = "rename-across-modules"
         right = [
-            ("call", ["./aic", "check", "."]),
-            ("call", ["./aic", "explain", "E1277"]),
+            ("call", ["./liyana", "check", "."]),
+            ("call", ["./liyana", "explain", "E1277"]),
             ("write", state(name, "aic", "reference")),
-            ("call", ["./aic", "check", "."]),
-            ("call", ["./aic", "check", "."]),
+            ("call", ["./liyana", "check", "."]),
+            ("call", ["./liyana", "check", "."]),
             ("usage", json.dumps({"input_tokens": 1200, "output_tokens": 30})),
         ]
         slow = [("write", state(name, "rust", "reference")), ("sleep", 60)]
@@ -243,7 +243,7 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
     0
 }
 """
-        files = {**side.start, "src/main.aic": code}
+        files = {**side.start, "src/main.liy": code}
         language = pairs.languages(aic)["aic"]
         folder = pairs.write_project(self.scratch / "project", files, side.other)
         ran, program = language.build(folder, "main")
@@ -269,7 +269,7 @@ class Parts(unittest.TestCase):
     """Parts of the script that need no compiler."""
 
     def folder(self) -> Path:
-        scratch = tempfile.TemporaryDirectory(prefix="aic-agent-pairs-test.")
+        scratch = tempfile.TemporaryDirectory(prefix="liyana-agent-pairs-test.")
         self.addCleanup(scratch.cleanup)
         return Path(scratch.name)
 
@@ -414,7 +414,7 @@ class Parts(unittest.TestCase):
         for number, tokens in ((0, 300), (2, 100)):
             value["trials"][number]["agent"]["input_tokens"] = tokens
         printed = self.report(value)[1]
-        self.assertIn("| **all** | AICore | 100 / 200 / 300 (2 of 3) |", printed)
+        self.assertIn("| **all** | Liyana | 100 / 200 / 300 (2 of 3) |", printed)
         self.assertIn("| **all** | Rust | unknown (0 of 3) |", printed)
 
     def test_runs_with_different_tools_are_not_added_up(self) -> None:
@@ -441,7 +441,7 @@ class Parts(unittest.TestCase):
         costs = {"run": value["run"]["id"], "machine": "unknown", "programs": [entry]}
         record.write(folder / "runtime.json", costs)
         text = "\n".join(pages.cost_of_programs(pages.read_versions([folder])[0]))
-        self.assertIn("| AICore | unavailable | unavailable | unavailable (0 of 0) |", text)
+        self.assertIn("| Liyana | unavailable | unavailable | unavailable (0 of 0) |", text)
         record.write(folder / "runtime.json", {**costs, "run": "another"})
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             pages.read_versions([folder])

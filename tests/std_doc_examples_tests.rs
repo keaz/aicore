@@ -99,7 +99,7 @@ fn example_in(comment: &[&str]) -> Option<(Setting, Vec<String>)> {
     let start = comment.iter().position(|line| *line == "## Example")?;
     let code = comment[start + 1..]
         .iter()
-        .skip_while(|line| **line != "```aic")
+        .skip_while(|line| !["```liyana", "```aic"].contains(*line))
         .skip(1)
         .take_while(|line| **line != "```");
     let mut setting = Setting::default();
@@ -219,14 +219,14 @@ fn module_name(name: &str) -> &str {
 
 fn run_examples(module: &str) {
     let module = module_name(module);
-    let path = repo_root().join(format!("std/{module}.aic"));
+    let path = repo_root().join(format!("std/{module}.liy"));
     let docs = read_docs(
         &fs::read_to_string(&path).expect("read the module"),
         &traits_of_std(),
     );
     assert!(
         docs.without_example.is_empty(),
-        "std/{module}.aic: no `## Example` for {:?}",
+        "std/{module}.liy: no `## Example` for {:?}",
         docs.without_example
     );
     let mut groups: BTreeMap<&Setting, Vec<&Example>> = BTreeMap::new();
@@ -236,9 +236,9 @@ fn run_examples(module: &str) {
     for (setting, examples) in groups {
         let source = program(module, setting, &examples);
         let dir = tempfile::tempdir().expect("make a folder");
-        fs::write(dir.path().join("main.aic"), &source).expect("write the program");
-        let output = Command::new(support::aic())
-            .args(["run", "main.aic"])
+        fs::write(dir.path().join("main.liy"), &source).expect("write the program");
+        let output = Command::new(support::liyana())
+            .args(["run", "main.liy"])
             .current_dir(dir.path())
             .stdin(Stdio::null())
             .output()
@@ -247,17 +247,17 @@ fn run_examples(module: &str) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stdout.contains("begin "),
-            "std/{module}.aic: the examples in this program do not compile\n{stderr}\n{source}"
+            "std/{module}.liy: the examples in this program do not compile\n{stderr}\n{source}"
         );
         for example in &examples {
             assert!(
                 stdout.contains(&format!("end {}\n", example.item)),
-                "std/{module}.aic: the example of `{}` fails\n{stdout}{stderr}\n{}",
+                "std/{module}.liy: the example of `{}` fails\n{stdout}{stderr}\n{}",
                 example.item,
                 example.body.join("\n")
             );
         }
-        assert!(output.status.success(), "std/{module}.aic: {stderr}");
+        assert!(output.status.success(), "std/{module}.liy: {stderr}");
     }
 }
 
@@ -332,7 +332,7 @@ fn each_module_has_its_examples_tested_or_is_recorded_as_not_finished() {
 #[test]
 fn a_function_without_an_example_is_found() {
     let docs = read_docs(
-        "/// Text.\n///\n/// ## Example\n/// ```aic\n/// import std.vec;\n/// #[derive(Eq)]\n\
+        "/// Text.\n///\n/// ## Example\n/// ```liyana\n/// import std.vec;\n/// #[derive(Eq)]\n\
          /// struct Dot {\n///     x: Int,\n/// }\n///\n/// assert(true);\n/// ```\n\
          fn one() -> Int { 1 }\n\n/// Text.\nfn two() -> Int { 2 }\n\n/// Text.\nintrinsic fn three() -> Int;\n\n\
          /// Text.\npub(crate) fn four() -> Int { 4 }\n\n\
@@ -374,7 +374,7 @@ fn gate(std_dir: &Path, counts: &str, options: &[&str]) -> Output {
 
 fn gate_result(source: &str, counts: &str) -> (bool, String) {
     let dir = tempfile::tempdir().expect("make a folder");
-    fs::write(dir.path().join("good.aic"), source).expect("write the module");
+    fs::write(dir.path().join("good.liy"), source).expect("write the module");
     let output = gate(dir.path(), counts, &["--check"]);
     (
         output.status.success(),
@@ -389,8 +389,8 @@ fn the_gate_refuses_placeholder_text_in_a_finished_module() {
 
     let (ok, errors) = gate_result(&format!("{GOOD}\n{PLACEHOLDER}"), "{}");
     assert!(!ok);
-    assert!(errors.contains("good.aic:9: placeholder text"), "{errors}");
-    assert!(errors.contains("good.aic:13: placeholder text"), "{errors}");
+    assert!(errors.contains("good.liy:9: placeholder text"), "{errors}");
+    assert!(errors.contains("good.liy:13: placeholder text"), "{errors}");
 
     let (ok, errors) = gate_result(&GOOD.replace("/// The number one.\n", ""), "{}");
     assert!(!ok);
@@ -420,7 +420,7 @@ fn the_gate_lets_the_count_of_placeholders_only_get_smaller() {
 fn the_update_of_the_gate_writes_only_smaller_counts() {
     let dir = tempfile::tempdir().expect("make a folder");
     fs::write(
-        dir.path().join("good.aic"),
+        dir.path().join("good.liy"),
         format!("{GOOD}\n{PLACEHOLDER}"),
     )
     .expect("write");
@@ -436,7 +436,7 @@ fn the_update_of_the_gate_writes_only_smaller_counts() {
         .success());
     assert_eq!(counts(), r#"{"good": 1}"#);
 
-    fs::write(dir.path().join("good.aic"), GOOD).expect("write");
+    fs::write(dir.path().join("good.liy"), GOOD).expect("write");
     assert!(gate(dir.path(), r#"{"good": 2}"#, &["--update"])
         .status
         .success());

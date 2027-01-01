@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "pass_string.aic",
+      "input": "pass_string.liy",
       "digest": "08d1d54f42ec2ebeab2596cc4ecc0d82c5f6ed94ff424aba8b656ac29e7a9f62",
       "functions": [
         {
           "key": "main",
-          "file": "pass_string.aic",
+          "file": "pass_string.liy",
           "line": 10,
           "possible": ["allocate", "copy", "release", "free", "bookkeeping"],
           "unknown": ["library"],
@@ -30,7 +30,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 16},
+                  "at": {"file": "pass_string.liy", "line": 11, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "pass_string.aic", "line": 18, "column": 5},
+                  "at": {"file": "pass_string.liy", "line": 18, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -50,7 +50,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 16},
+                  "at": {"file": "pass_string.liy", "line": 11, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -60,7 +60,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 16},
+                  "at": {"file": "pass_string.liy", "line": 11, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -70,7 +70,7 @@
                 {
                   "function": "main",
                   "site": "scope_end#1",
-                  "at": {"file": "pass_string.aic", "line": 20, "column": 1},
+                  "at": {"file": "pass_string.liy", "line": 20, "column": 1},
                   "in_loop": false
                 }
               ]
@@ -85,7 +85,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "pass_string.aic", "line": 18, "column": 5},
+                    "at": {"file": "pass_string.liy", "line": 18, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -134,7 +134,7 @@
         },
         {
           "key": "small",
-          "file": "pass_string.aic",
+          "file": "pass_string.liy",
           "line": 6,
           "parameters": [{"name": "text", "mode": "borrows", "value": "data"}],
           "possible": [],

@@ -1,20 +1,20 @@
 review: findings (1 findings, 0 accepted, 0 without an answer, 3 notes)
 findings:
-  tests/eval_tests.aic:17: the test `test_mul_with_zero` passes on the base too, so it does not show the defect [regression tests: passes_on_base]
+  tests/eval_tests.liy:17: the test `test_mul_with_zero` passes on the base too, so it does not show the defect [regression tests: passes_on_base]
     old: passed
     new: passed
 notes:
-  tests/eval_tests.aic:12: the test `test_mul` fails on the base and passes on the candidate [regression tests: fails_on_base]
+  tests/eval_tests.liy:12: the test `test_mul` fails on the base and passes on the candidate [regression tests: fails_on_base]
     old: test exited with status Some(1)
       stdout:
       stderr:
-      AICore panic at tests/eval_tests.aic:14:5: assertion failed: assert_eq
+      Liyana panic at tests/eval_tests.liy:14:5: assertion failed: assert_eq
         left: 0
         right: 6
     new: passed
-  src/eval.aic:13: the compiler does not prove this place, so it can stop the program: overflow [open places: new_open_place]
+  src/eval.liy:13: the compiler does not prove this place, so it can stop the program: overflow [open places: new_open_place]
     new: a * b
-  src/eval.aic:9: `eval(op: Op::Mul, a: 1, b: 1)` has another result [behavior: other_result]
+  src/eval.liy:9: `eval(op: Op::Mul, a: 1, b: 1)` has another result [behavior: other_result]
     old: returns 0
     new: returns 1
 not requested: solver, evidence, exceptions

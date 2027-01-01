@@ -24,7 +24,7 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 
 The first nine are part of `make ci`.
 
-**Levels.** A build with a check (`--check-leaks`, `--asan`, `--tsan`, `AIC_CHECK_PROOFS=1`) has `-O0`, because an optimizer can remove a wrong access before the check sees it. The normal builds in `examples-leak-check`, `memory-fuzz` and `cached-builds` have [the level of a debug build](../llvm-backend.md#optimization-levels-perf-t1), as a user has it: `-O1`, and `-O0` for a large program. So these gates also compare the two levels with each other. `memory-soak`, `memory-speed` and `memory-counts` name `--release`.
+**Levels.** A build with a check (`--check-leaks`, `--asan`, `--tsan`, `LIYANA_CHECK_PROOFS=1`) has `-O0`, because an optimizer can remove a wrong access before the check sees it. The normal builds in `examples-leak-check`, `memory-fuzz` and `cached-builds` have [the level of a debug build](../llvm-backend.md#optimization-levels-perf-t1), as a user has it: `-O1`, and `-O0` for a large program. So these gates also compare the two levels with each other. `memory-soak`, `memory-speed` and `memory-counts` name `--release`.
 
 ## Where the gates run
 
@@ -99,13 +99,13 @@ scripts/ci/nightly-local.sh main 900100000 50000
 
 - **It does not replace GitHub.** On a Mac with an Apple processor the machine is Linux on ARM (`aarch64`), and the runners of GitHub are `x86_64`.
 - The script needs the OpenSSL that `pkg-config openssl` reports. Without it, programs with TLS do not build, and the TLS tests are left out.
-- A half needs about 30 hours of processor time (60,000 programs, 1.8 s each), so about four hours on eight processors. With `AIC_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
+- A half needs about 30 hours of processor time (60,000 programs, 1.8 s each), so about four hours on eight processors. With `LIYANA_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
 ## The reference build
 
-`aic run --count-every-copy` is a hidden option. It turns off the three results of the analysis: which parameters are borrowed (`CallModes`), which names and captures are borrowed (`Borrows`), and what the last use of a value takes over (`LastUses`). Every copy is then counted, so no mistake in these results can reach the program. That makes its output the right one.
+`liyana run --count-every-copy` is a hidden option. It turns off the three results of the analysis: which parameters are borrowed (`CallModes`), which names and captures are borrowed (`Borrows`), and what the last use of a value takes over (`LastUses`). Every copy is then counted, so no mistake in these results can reach the program. That makes its output the right one.
 
 Values that hold a channel or a lock are the exception. The last copy closes the channel or lock, and the program can see that, so these values are borrowed and handed over as in the normal build. Otherwise a program that reads until its channel closes would wait for ever in the reference build. For these values, only the leak check and the sanitizers find a mistake.
 
@@ -130,7 +130,7 @@ reduced program (output):
 ```
 
 1. Run the printed command. Add `--reduce-seconds 600` for a smaller program.
-2. Save the reduced program and run it with `aic run FILE --check-leaks`, once with and once without `--count-every-copy`.
+2. Save the reduced program and run it with `liyana run FILE --check-leaks`, once with and once without `--count-every-copy`.
 3. If it is right with `--count-every-copy` and wrong without, the mistake is in the analysis or in the code that uses it: `src/ownership/data.rs`, `src/last_use.rs` or `src/codegen/generator_borrow.rs`. If it is wrong in both builds, look into `src/codegen/generator_memory.rs` and the runtime.
 4. Add the reduced program as a test to `tests/memory_management_tests.rs`.
 
@@ -138,9 +138,9 @@ reduced program (output):
 
 Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
 
-**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `AIC_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `aic` and `clang`; the programs themselves need less than a tenth of a second.
+**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `LIYANA_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `liyana` and `clang`; the programs themselves need less than a tenth of a second.
 
-Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `AIC_STD_ROOT` set to its `std`).
+Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--liyana PATH` (another compiler, for example an older one with `LIYANA_STD_ROOT` set to its `std`).
 
 **When the language gets a new form** that moves, shares or borrows a value, add it to `Generator` in `memory_programs.py`. Such a change gives every seed another program, so check the errors in the table below again and choose another `FIRST_SEED` when one is no longer found.
 
@@ -170,7 +170,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 ## Soak test
 
-`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.aic` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests, and for 100 in the run with 1,000,000 requests, because macOS has only 16,384 ports for clients. The requests look like HTTP, and the server has a small reader for them on `std.net`. It reads only what the script sends.
+`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.liy` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests, and for 100 in the run with 1,000,000 requests, because macOS has only 16,384 ports for clients. The requests look like HTTP, and the server has a small reader for them on `std.net`. It reads only what the script sends.
 
 - **Every answer is checked,** and at the end the server says how many requests each route had. One of eight requests must be refused: broken JSON, a missing field, an order for nothing, an unknown customer, an unknown path. One of ten connections closes in the middle of a request.
 - **Memory of the normal build.** The script reads the memory of the process after each tenth of the requests, while no request is on its way. When the last value is more than 5% above the first one, the same server gets the same number of requests again. The gate fails when its memory grows by more than 5% of the first value in this second round too. A leak does, because it grows with the requests. On a busy Mac, the memory of a server without a leak can make one step of about 110 KiB (6 to 7%) and stay there: this was seen three times.
@@ -181,7 +181,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 Small blocks are not in this: they come from [the pages of the runtime](../maintainer/implementation/runtime.md#heap-memory-mem-t2-470).
 
-**When it fails,** find out which request does it: leave only one kind in `KINDS`. `AIC_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
+**When it fails,** find out which request does it: leave only one kind in `KINDS`. `LIYANA_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
 
 **What the gate can prove.** These errors were put into the server on purpose, and `make memory-soak` had to find them:
 
@@ -198,14 +198,14 @@ Small blocks are not in this: they come from [the pages of the runtime](../maint
 
 The last line always has one of four results and the reason:
 
-| Result | Meaning | Exit code | Exit code with `AIC_REQUIRE_SPEED_VERDICT=1` |
+| Result | Meaning | Exit code | Exit code with `LIYANA_REQUIRE_SPEED_VERDICT=1` |
 |---|---|---|---|
 | `PASSED` | right outputs, and no loss above 20% | 0 | 0 |
 | `FAILED` | a loss, a wrong output, a program that does not compile or run, a broken baseline, or a number that this machine should have is missing | 1 | 1 |
 | `SKIPPED` | nothing to compare with: another system, or no baseline for this machine | 0 | 1 |
 | `UNMEASURED` | no `valgrind` on Linux, or a virtual machine with macOS that does not count | 0 | 1 |
 
-`ci.yml`, `nightly-fuzz.yml` (on Linux) and `release.yml` set `AIC_REQUIRE_SPEED_VERDICT=1`. On the machine of a developer the gate only informs when it cannot judge.
+`ci.yml`, `nightly-fuzz.yml` (on Linux) and `release.yml` set `LIYANA_REQUIRE_SPEED_VERDICT=1`. On the machine of a developer the gate only informs when it cannot judge.
 
 `target/e8/memory-speed.json` has the same result and reason, the machine, the versions of clang and valgrind, the commit and whether files were changed, the address of the run on GitHub, and the numbers. The numbers are there only when all programs printed what they should.
 
@@ -283,7 +283,7 @@ The last line is the result of the run:
 
 ### When it stops a build
 
-All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. [The record](memory-gate-record.md) has the runs so far. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
+All results but `PASSED` are warnings at first. With `LIYANA_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. [The record](memory-gate-record.md) has the runs so far. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
 
 A count is above the limits when it rose by **more than 1% and by at least 10 operations, or 1000 bytes**. For a count that was 0 only the second part counts.
 
@@ -305,7 +305,7 @@ They leave room for a change that is right and costs a program a few operations 
 
 - The compiler decides about each copy and each reference before it knows the target. Clang cannot take an operation away, because the runtime counts it with an atomic addition.
 - The bytes of a block are the size of the elements. All supported targets with counts have pointers of 8 bytes and align each type in the same way. The only exception are `Int128` and `UInt128` on x86-64 with a clang before version 18, which aligns them to 8 bytes instead of 16. So the programs of this gate have no 128-bit integers.
-- The bytes of `bookkeeping` do depend on the system and the environment: the runtime keeps structs of the C library there, and a copy of the variable `AIC_SANDBOX_PROFILE`. They are not compared, only the number of these blocks.
+- The bytes of `bookkeeping` do depend on the system and the environment: the runtime keeps structs of the C library there, and a copy of the variable `LIYANA_SANDBOX_PROFILE`. They are not compared, only the number of these blocks.
 
 The table shows where the counts of all 13 programs were the same:
 
@@ -322,12 +322,12 @@ When the same commit gives other counts on one system only, do not update the fi
 ### When the counts change
 
 1. Look at the places. A place in `std/` or in a program that you did not change means that the compiler or the runtime does more there.
-2. `aic run --count-memory benchmarks/memory/counts/NAME.aic` has the counts of all places of one program.
+2. `liyana run --count-memory benchmarks/memory/counts/NAME.liy` has the counts of all places of one program.
 3. When the new counts are right, or better, run `make memory-counts-update`. It prints each difference and writes `counts.json`, which has a line for each place. Commit the file together with the change, and give the reason for each count that rose in the message of the commit.
 
 `make memory-counts-update` writes nothing when one program has no counts, or prints something else than before. Then a program is wrong, and its counts say nothing. If the new output is right, change `output` in `counts.json` by hand first.
 
-A new program needs a `.aic` file in `benchmarks/memory/counts/` and an update. It has to do the same work in each run: no time, no random numbers, and no thread that is still running at the end. A change of a program needs an update too.
+A new program needs a `.liy` file in `benchmarks/memory/counts/` and an update. It has to do the same work in each run: no time, no random numbers, and no thread that is still running at the end. A change of a program needs an update too.
 
 **Going back.** `counts.json` belongs to the source of one commit, and nothing is kept outside of the repository. When a change is reverted, its counts are reverted with it.
 
@@ -339,7 +339,7 @@ CI never writes `counts.json`: `--update` refuses to run there. The job has no s
 
 ## Ownership gate
 
-`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`aic diff --ownership`](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
+`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`liyana diff --ownership`](../agent-tooling/commands/liyana-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
 
 The two gates answer different questions. The counts gate says what a program really did with one input. This gate says what each function can do, also on a path that the program does not take. So it finds a loss in a function before a program pays for it, and it names the value and the later read that cause a second owner.
 
@@ -350,7 +350,7 @@ The two gates answer different questions. The counts gate says what a program re
 | same | No function has a difference. Its lines can be others. |
 | changed | Functions are new or gone, and no other one costs more or less. |
 | better | A function does less, and none does more. |
-| review | `aic diff` cannot say it, for example because a function has another name and other costs. |
+| review | `liyana diff` cannot say it, for example because a function has another name and other costs. |
 | worse | A function can do something that it did not do before, or does it at one more place. |
 | not compared | There is no verdict, and the gate says why: the program does not compile, it has no reviewed report, it is gone, or the two reports do not fit, such as `model_differs` for another version of the cost model. |
 
@@ -360,14 +360,14 @@ A function that got worse makes its callers worse. The gate has one line for all
 
 Two kinds of findings can stop a build. All others only warn.
 
-| Finding | `kind` in `aic diff --ownership` |
+| Finding | `kind` in `liyana diff --ownership` |
 |---|---|
 | A value gets a second owner in a loop, and did not before. The next change of the value then copies it. | `share_added` with `new.in_loop` |
 | An operation was absent, and nobody knows now. Or there is one more reason for unknown answers. | `answer_lost`, `reason_added` |
 
-The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `AIC_REQUIRE_OWNERSHIP=1` they are errors. An [exception](#exceptions) accepts a finding for some time. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
+The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `LIYANA_REQUIRE_OWNERSHIP=1` they are errors. An [exception](#exceptions) accepts a finding for some time. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
 
-**When to turn it on.** Set `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false. [The record](memory-gate-record.md) has the runs so far.
+**When to turn it on.** Set `LIYANA_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false. [The record](memory-gate-record.md) has the runs so far.
 
 ### Compared with an older commit
 
@@ -378,7 +378,7 @@ A change can make a program worse and update its report in the same commit. So C
 
 ### When a report changes
 
-1. Look at the functions that the gate names. `aic check FILE --report-ownership --function NAME` says all about one function.
+1. Look at the functions that the gate names. `liyana check FILE --report-ownership --function NAME` says all about one function.
 2. When the new report is right, or better, run `make ownership-update`. It prints each difference and writes the reports that have one. Reports in which only lines moved stay as they are.
 3. Commit the reports together with the change, and give the reason for each loss in the message of the commit.
 
@@ -388,11 +388,11 @@ After a change of `model_version`, or of the first number in `schema_version`, a
 
 **Going back.** To turn the gate off, remove the variable, and it only warns again. Nothing else depends on it.
 
-**In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `aic diff` ends with 1 when a function is worse.
+**In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `liyana diff` ends with 1 when a function is worse.
 
 ## A build after a change
 
-`make cached-builds` also changes one number in `compiler/aicc/tools/aicc/src/main.aic` and builds the new compiler again. It prints the time and compares it with a limit: 30 seconds for a debug build and 60 seconds for a release build. Nothing else of the gate runs beside this build.
+`make cached-builds` also changes one number in `compiler/liyanac/tools/liyanac/src/main.liy` and builds the new compiler again. It prints the time and compares it with a limit: 30 seconds for a debug build and 60 seconds for a release build. Nothing else of the gate runs beside this build.
 
 What the build does again:
 
@@ -407,7 +407,7 @@ The second part of the release build is there because the changed function is in
 
 So the time of a release build after a change grows with the program, and the cache cannot help. These times are from a quiet Mac with 14 processors:
 
-| `aicc` | LLVM text | Debug | Release | of it, the optimizer |
+| `liyanac` | LLVM text | Debug | Release | of it, the optimizer |
 |---|---:|---:|---:|---:|
 | `9c102b2b`, before the parser | 2.7 MB | 0.9 s | 2.3 s | 1.5 s |
 | `b535eb92`, with the parser | 13.2 MB | 4.2 s | 11.2 s | 5.6 s |
@@ -425,7 +425,7 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 ```json
 [
   {
-    "program": "benchmarks/memory/counts/json.aic",
+    "program": "benchmarks/memory/counts/json.liy",
     "function": "order",
     "kind": "share_added",
     "owner": "the-login-of-a-person",
@@ -457,19 +457,19 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 
 `scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
 
-`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in AICore and in Rust. `make agent-pairs-check`, also part of `make ci`, tests one of the six pairs of projects (`AGENT_PAIR`), the judge and the report without an agent. `make agent-pairs-check-nightly` tests all six pairs and complete runs with recorded steps, in about one minute. Run it after a change to a pair or to the scripts. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
+`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in Liyana and in Rust. `make agent-pairs-check`, also part of `make ci`, tests one of the six pairs of projects (`AGENT_PAIR`), the judge and the report without an agent. `make agent-pairs-check-nightly` tests all six pairs and complete runs with recorded steps, in about one minute. Run it after a change to a pair or to the scripts. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
 
 ## Sanitizers
 
 Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
 
-- The gates print the first report of each failed program as a whole, at most 150 lines of it. To see it again, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
+- The gates print the first report of each failed program as a whole, at most 150 lines of it. To see it again, run the program alone: `liyana run FILE --asan` or `liyana run FILE --tsan`.
 - ThreadSanitizer for Linux also reports a race between the use of a descriptor and its `close`. The one for macOS does not follow descriptors, so such a race shows up on Linux only.
 - ThreadSanitizer sees the `memcpy` and `memcmp` calls of a library that is built without it, but not its atomic steps. OpenSSL 3.5 and later read the table of their algorithm names without a lock, which is safe, and ThreadSanitizer reported a race there. So a build with `--tsan` fills this table before a second thread can use OpenSSL (`aic_rt_tls_fill_names` in `src/codegen/runtime/part04.c`). No report is hidden, so a race on a connection that two threads use still shows up.
 - On Linux, `FATAL: ThreadSanitizer: unexpected memory mapping` means that the system uses more random address bits than clang supports: `sudo sysctl vm.mmap_rnd_bits=28`.
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, `make cached-builds` about 35 with three jobs, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `LIYANA_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, `make cached-builds` about 35 with three jobs, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
 
-All gates start each program with a time limit, in a process group of its own, and remove its files. Each gate has a build cache of its own (`AIC_BUILD_CACHE`), so it compiles the C runtime once for each set of flags. The key has the flags, so a build with a sanitizer never gets an object from one without it (`tests/build_cache_tests.rs`).
+All gates start each program with a time limit, in a process group of its own, and remove its files. Each gate has a build cache of its own (`LIYANA_BUILD_CACHE`), so it compiles the C runtime once for each set of flags. The key has the flags, so a build with a sanitizer never gets an object from one without it (`tests/build_cache_tests.rs`).

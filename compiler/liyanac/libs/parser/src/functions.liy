@@ -1,0 +1,537 @@
+/// Functions, their parameters and their contracts.
+module parser.functions;
+
+import ast.build;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.attribute_rules;
+import parser.attributes;
+import parser.clauses;
+import parser.effect_clauses;
+import parser.generics;
+import parser.state;
+import parser.statements;
+import parser.types;
+import source.span;
+import std.option;
+import std.vec;
+
+/// What is before the `fn` of a function.
+pub(crate) struct FunctionHead {
+    pub(crate) attrs: Vec[Attribute],
+    pub(crate) visibility: Visibility,
+    pub(crate) is_async: Bool,
+    pub(crate) is_unsafe: Bool,
+    /// In a trait or an `impl`, where the first parameter can be `self`.
+    pub(crate) is_method: Bool,
+    pub(crate) start: Int,
+}
+
+/// The contract in the head of a function.
+struct ContractClauses {
+    requires_expr: Option[Expr],
+    ensures_expr: Option[Expr],
+    requires_count: Int,
+    ensures_count: Int,
+    /// The expression after `decreases`.
+    measure: Option[Expr],
+}
+
+/// The message and the help for a `decreases` clause that a function cannot have.
+struct NoMeasure {
+    reason: String,
+    help: String,
+}
+
+/// Adds one written clause to those before it: `requires a requires b` is `a && b`, and a third
+/// clause `c` makes it `(a && b) && c`.
+fn with_clause(before: Option[Expr], clause: Expr) -> Option[Expr] {
+    match before {
+        None => Some(clause),
+        Some(all) => {
+            let span = Span::new(all.span.start, clause.span.end);
+            Some(binary_expr(BinOp::And, all, clause, span))
+        },
+    }
+}
+
+fn is_test(attrs: Vec[Attribute]) -> Bool {
+    attrs.any(|attr| attr.name == "test" || attr.name == "property")
+}
+
+impl Parser {
+    pub(crate) fn parse_function(&mut self, head: FunctionHead) -> Option[Function] {
+        self.bump(); // fn
+        let (name, _) = self.expect_ident("E1004", "expected function name")?;
+        let (generics, effect_variables) = self.parse_function_generics();
+        self.expect(LParen, "E1005", "expected '(' after function name")?;
+        let params = self.parse_params(head.is_method)?;
+        // The attribute of a method or of an `async fn` has another error already.
+        if !head.is_method && !head.is_async {
+            self.validate_test_parameters(head.attrs, params, generics);
+        };
+        let ret_type = if !self.at_end_of_signature() {
+            self.expect_return_arrow("expected '->' with function return type")?;
+            self.parse_return_type()?
+        } else if is_test(head.attrs) {
+            TypeExpr {kind: TypeKind::Unit, span: self.previous_span()}
+        } else {
+            self.report_function_without_result()
+        };
+        let generics = self.parse_where_clause(generics);
+        let effect_names = self.parse_effects_clause()?;
+        let capability_names = self.parse_capabilities_clause()?;
+        let mut no_measure = None;
+        if head.is_async {
+            no_measure = Some(
+                NoMeasure {
+                    reason: "an `async fn` has no `decreases` clause",
+                    help: "put the recursion into a function without `async`",
+                },
+            );
+        };
+        let contract = self.parse_contract_clauses(no_measure)?;
+        let block = self.parse_block()?;
+        let body = self.with_measure(contract.measure, block);
+
+        let span = Span::new(head.start, body.span.end);
+        let mut func = plain_function(name, ret_type, body, span);
+        func.generics = generics;
+        func.effect_variables = effect_variables;
+        func.params = params;
+        func.effect_names = effect_names;
+        func.capability_names = capability_names;
+        Some(with_contract(with_head(func, head), contract))
+    }
+
+    /// A method of a trait: with a `;`, or with a body for each `impl` that leaves it out.
+    pub(crate) fn parse_trait_method(&mut self, head: FunctionHead) -> Option[Function] {
+        self.bump(); // fn
+        let (name, _) = self.expect_ident("E1004", "expected method name")?;
+        let (generics, effect_variables) = self.parse_function_generics();
+        self.expect(LParen, "E1005", "expected '(' after method name")?;
+        let params = self.parse_params(true)?;
+        self.expect_return_arrow("expected '->' with method return type")?;
+        let ret_type = self.parse_return_type()?;
+        let generics = self.parse_where_clause(generics);
+        let effect_names = self.parse_effects_clause()?;
+        let capability_names = self.parse_capabilities_clause()?;
+        let no_measure = NoMeasure {
+            reason: "a method of a trait has no `decreases` clause",
+            help: "write the clause at the methods of the `impl` blocks",
+        };
+        let contract = self.parse_contract_clauses(Some(no_measure))?;
+        let is_default = self.at(LBrace);
+        let body = if is_default {
+            self.parse_block()?
+        } else {
+            let message = "expected ';' or a default body after trait method signature";
+            block_of([], None, self.expect(Semi, "E1089", message)?)
+        };
+
+        let span = Span::new(head.start, body.span.end);
+        let mut func = plain_function(name, ret_type, body, span);
+        func.generics = generics;
+        func.effect_variables = effect_variables;
+        func.params = params;
+        func.effect_names = effect_names;
+        func.capability_names = capability_names;
+        func.is_default = is_default;
+        Some(with_contract(with_head(func, head), contract))
+    }
+
+    pub(crate) fn parse_extern_function(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[Function] {
+        let start = self.current_span().start;
+        self.bump(); // extern
+        let TokenKind::String(abi) = self.kind() else {
+            let place = self.current_span();
+            self.refuse(
+                "E1063",
+                "expected ABI string after `extern` (for example `extern \"C\" fn ...;`)",
+                "use `extern \"C\" fn name(...) -> Ret;` for C ABI declarations",
+                place,
+            );
+            return None;
+        };
+        self.bump();
+        self.expect(KwFn, "E1064", "expected `fn` after extern ABI declaration")?;
+
+        let (name, _) = self.expect_ident("E1004", "expected function name")?;
+        let (generics, effect_variables) = self.parse_function_generics();
+        if !generics.is_empty() || !effect_variables.is_empty() {
+            let place = self.previous_span();
+            self.refuse(
+                "E1065",
+                "extern function declarations cannot declare generic parameters",
+                "declare concrete C ABI parameter and return types",
+                place,
+            );
+        };
+        self.expect(LParen, "E1005", "expected '(' after function name")?;
+        let params = self.parse_params(false)?;
+        self.expect_return_arrow("expected '->' with function return type")?;
+        let ret_type = self.parse_return_type()?;
+        let signature = Span::new(start, self.previous_span().end);
+
+        // Nobody sees what foreign code does, so each declaration says its effects.
+        let has_effects = self.at(KwEffects);
+        let effect_names = self.parse_effects_clause()?;
+        if !has_effects {
+            self.refuse(
+                "E2010",
+                f"extern function '{name}' must declare its effects",
+                "add `effects { ... }` naming what the C function does (for example `effects { io }` for `puts`), or `effects { }` if it has no side effects",
+                signature,
+            );
+        };
+        self.refuse_extern_clause();
+        let no_measure = NoMeasure {
+            reason: "an `extern` function has no body in Liyana, so it cannot have a `decreases` clause",
+            help: "remove the clause; the compiler does not know whether C code ends",
+        };
+        let contract = self.parse_contract_clauses(Some(no_measure))?;
+        self.refuse_extern_clause();
+        let semi = self.expect(Semi, "E1067", "expected ';' after extern function declaration")?;
+
+        let body = block_of([], None, semi);
+        let mut func = plain_function(name, ret_type, body, Span::new(start, semi.end));
+        func.attrs = attrs;
+        func.visibility = visibility;
+        func.is_extern = true;
+        func.extern_abi = Some(abi);
+        func.generics = generics;
+        func.effect_variables = effect_variables;
+        func.params = params;
+        func.effect_names = effect_names;
+        Some(with_contract(func, contract))
+    }
+
+    /// The one clause with effects of an `extern` declaration comes before its contract, and it
+    /// has no capabilities. After another clause, the rest of the declaration is not read.
+    fn refuse_extern_clause(&mut self) -> () {
+        if !self.at_one_of([KwEffects, KwCapabilities]) {
+            return;
+        };
+        let place = self.current_span();
+        self.refuse(
+            "E1066",
+            "extern function declarations cannot have capabilities or a second effects clause",
+            "declare `extern` signatures with one `effects { ... }` clause, and `requires` and `ensures` after it; callers hold the capabilities",
+            place,
+        );
+        while !self.at_one_of([Semi, Eof]) {
+            self.bump();
+        }
+    }
+
+    pub(crate) fn parse_intrinsic_function(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[Function] {
+        let form = "declare intrinsics as `intrinsic fn name(...) -> Ret;`";
+        let start = self.current_span().start;
+        self.bump(); // intrinsic
+        if !self.takes(KwFn) {
+            let place = self.current_span();
+            self.refuse("E1093", "expected `fn` after `intrinsic`", form, place);
+            return None;
+        };
+        let (name, _) = self.expect_ident("E1004", "expected function name")?;
+        let (generics, effect_variables) = self.parse_function_generics();
+        self.expect(LParen, "E1005", "expected '(' after function name")?;
+        let params = self.parse_params(false)?;
+        self.expect_return_arrow("expected '->' with function return type")?;
+        let ret_type = self.parse_return_type()?;
+        let effect_names = self.parse_effects_clause()?;
+        let capability_names = self.parse_capabilities_clause()?;
+
+        let clauses = self.current_span();
+        let no_measure = NoMeasure {
+            reason: "an `intrinsic` function has no body in Liyana, so it cannot have a `decreases` clause",
+            help: "remove the clause",
+        };
+        let mut contract = self.parse_contract_clauses(Some(no_measure))?;
+        if contract.requires_expr.is_some() {
+            self.refuse(
+                "E1093",
+                "an `intrinsic` declaration cannot have a `requires` clause",
+                "move the clause to the function that calls the intrinsic function",
+                clauses,
+            );
+            contract.requires_expr = None;
+            contract.requires_count = 0;
+        };
+        if self.at(LBrace) {
+            let place = self.current_span();
+            self.refuse("E1093", "intrinsic declarations cannot have function bodies", form, place);
+            let _ = self.parse_block();
+            return None;
+        };
+        let semi = self.expect(Semi, "E1093", "expected ';' after intrinsic declaration")?;
+
+        let body = block_of([], None, semi);
+        let mut func = plain_function(name, ret_type, body, Span::new(start, semi.end));
+        func.attrs = attrs;
+        func.visibility = visibility;
+        func.is_intrinsic = true;
+        func.intrinsic_abi = Some("runtime");
+        func.generics = generics;
+        func.effect_variables = effect_variables;
+        func.params = params;
+        func.effect_names = effect_names;
+        func.capability_names = capability_names;
+        Some(with_contract(func, contract))
+    }
+
+    /// The next token goes on after the type of the result. A test needs none.
+    fn at_end_of_signature(&mut self) -> Bool {
+        self.at_one_of([LBrace, KwEffects, KwCapabilities, KwRequires, KwEnsures])
+            || self.at_decreases()
+    }
+
+    /// The `requires`, `ensures` and `decreases` clauses in a head. All `requires` clauses are one
+    /// `&&` in their order, and so are all `ensures` clauses.
+    fn parse_contract_clauses(&mut self, no_measure: Option[NoMeasure]) -> Option[ContractClauses] {
+        let mut found = ContractClauses {
+            requires_expr: None,
+            ensures_expr: None,
+            requires_count: 0,
+            ensures_count: 0,
+            measure: None,
+        };
+        loop {
+            if self.at_decreases() {
+                match no_measure {
+                    Some(no) => {
+                        self.refuse_measure(no.reason, no.help)?;
+                    },
+                    None => {
+                        found.measure = self.parse_measure(found.measure)?;
+                    },
+                }
+            } else if self.takes(KwRequires) {
+                let clause = self.parse_expr_before_block()?;
+                found.requires_expr = with_clause(found.requires_expr, clause);
+                found.requires_count += 1;
+            } else if self.takes(KwEnsures) {
+                let clause = self.parse_ensures_clause()?;
+                found.ensures_expr = with_clause(found.ensures_expr, clause);
+                found.ensures_count += 1;
+            } else {
+                return Some(found);
+            }
+        }
+    }
+
+    fn parse_params(&mut self, is_method: Bool) -> Option[Vec[Param]] {
+        let mut params: Vec[Param] = [];
+        while !self.at(RParen) {
+            let attrs = self.parse_attributes();
+            self.validate_attributes(attrs, AttributeTarget::Param);
+            let is_receiver = is_method && params.is_empty() && self.at_receiver();
+            let param = if is_receiver {
+                self.parse_receiver(attrs)?
+            } else {
+                self.parse_param(attrs, params)?
+            };
+            params = params.push(param);
+            if !self.takes_param_separator(param.span.end) {
+                break;
+            }
+        };
+        self.expect(RParen, "E1024", "expected ')' after parameters")?;
+        Some(params)
+    }
+
+    /// `self`, `&self` or `&mut self`. `self: T` is a parameter like others.
+    fn at_receiver(&mut self) -> Bool {
+        self.at(Ampersand) || self.at_word("self") && self.kind_after(1) != Colon
+    }
+
+    fn parse_receiver(&mut self, attrs: Vec[Attribute]) -> Option[Param] {
+        let start = self.current_span().start;
+        let is_mutable = self.takes(Ampersand) && self.takes(KwMut);
+        let message = "expected `self` after receiver reference";
+        let (name, name_span) = self.expect_ident("E1083", message)?;
+        if name != "self" {
+            self.error("E1083", message, name_span);
+            return None;
+        };
+        let span = Span::new(start, name_span.end);
+        Some(
+            Param {
+                name: name,
+                attrs: attrs,
+                ty: named_type("Self", span),
+                mutable_receiver: is_mutable,
+                span: span,
+            },
+        )
+    }
+
+    fn parse_param(&mut self, attrs: Vec[Attribute], before: Vec[Param]) -> Option[Param] {
+        let (name, name_span) = self.expect_ident("E1022", "expected parameter name")?;
+        let is_repeated = before.any(|it| it.name == name);
+        self.refuse_repeated_name(is_repeated, "parameter", name, name_span);
+        let ty = if self.at_one_of([Comma, RParen]) {
+            self.report_parameter_without_type(name)
+        } else {
+            self.expect(Colon, "E1023", "expected ':' after parameter name")?;
+            self.parse_type()?
+        };
+        Some(
+            Param {
+                name: name,
+                attrs: attrs,
+                ty: ty,
+                mutable_receiver: false,
+                span: Span::new(name_span.start, ty.span.end),
+            },
+        )
+    }
+
+    /// `fn f(a, b) -> Int`: only the author knows the types.
+    fn report_parameter_without_type(&mut self, name: String) -> TypeExpr {
+        let end = self.previous_span().end;
+        let place = self.current_span();
+        let help = f"each parameter has a type: `{name}: Int`";
+        self.refuse("E1023", "expected ':' after parameter name", help, place);
+        TypeExpr {kind: TypeKind::Hole, span: Span::new(end, end)}
+    }
+
+    /// Goes over the `,` after the parameter that ends at `end`, and says whether another one
+    /// follows. When it follows directly (`self x: Int`), only the `,` is an error.
+    fn takes_param_separator(&mut self, end: Int) -> Bool {
+        if self.takes(Comma) {
+            return true;
+        };
+        // `self #[note] x: T` has the attribute of the next parameter.
+        let has_next = self.at(Hash) || self.at_name() && self.kind_after(1) == Colon;
+        if has_next {
+            let place = self.current_span();
+            let help = "separate parameters, and a method receiver from the first one, with ','";
+            self.report(
+                Diagnostic::error("E1024", "expected ',' or ')' after parameter", self.file, place)
+                    .with_help(help)
+                    .with_fix(certain_fix("insert ',' between the parameters", ",", end, end)),
+            );
+        };
+        has_next
+    }
+
+    /// The `->` before the type of a result. With `:` as in other languages, or with nothing, the
+    /// type is read too.
+    fn expect_return_arrow(&mut self, message: String) -> Option[()] {
+        let place = self.current_span();
+        let fix = match self.kind() {
+            Arrow => {
+                self.bump();
+                return Some(());
+            },
+            Colon => {
+                self.bump();
+                certain_fix("replace ':' with '->'", "->", place.start, place.end)
+            },
+            TokenKind::Ident(_) | LParen => {
+                let text = "insert '->' before the return type";
+                certain_fix(text, "-> ", place.start, place.start)
+            },
+            _ => {
+                self.error("E1006", message, place);
+                return None;
+            },
+        };
+        self.report(
+            Diagnostic::error("E1006", message, self.file, place)
+                .with_help("write the return type after '->': `fn name(..) -> Int`")
+                .with_fix(fix),
+        );
+        Some(())
+    }
+
+    /// `fn f() { }`, with no type for "no result".
+    fn report_function_without_result(&mut self) -> TypeExpr {
+        let end = self.previous_span().end;
+        let place = self.current_span();
+        let fix = if self.body_gives_nothing() {
+            certain_fix("write `-> ()`", " -> ()", end, end)
+        } else {
+            guessed_fix("write `-> ()`", " -> ()", end, end)
+        };
+        let help = "write the return type after '->': `fn name(..) -> Int`, or `-> ()` for none";
+        self.report(
+            Diagnostic::error("E1006", "expected '->' with function return type", self.file, place)
+                .with_help(help)
+                .with_fix(fix),
+        );
+        TypeExpr {kind: TypeKind::Unit, span: Span::new(end, end)}
+    }
+
+    /// Whether the body after the clauses here has no value at its end, and no `return` with one.
+    fn body_gives_nothing(&self) -> Bool {
+        let mut open = 0;
+        // `effects { io } capabilities { io }`
+        while self.kind_after(open) == KwEffects || self.kind_after(open) == KwCapabilities {
+            while self.kind_after(open) != RBrace && self.kind_after(open) != Eof {
+                open += 1;
+            };
+            open += 1;
+        };
+        if self.kind_after(open) != LBrace {
+            return false;
+        };
+        let mut depth = 0;
+        let mut at = open;
+        loop {
+            match self.kind_after(at) {
+                LBrace => {
+                    depth += 1;
+                },
+                RBrace if depth == 1 => {
+                    // `{ if a { 1 } else { 2 } }`: the last inner block decides.
+                    let mut last = at - 1;
+                    while self.kind_after(last) == RBrace {
+                        last -= 1;
+                    };
+                    return self.kind_after(last) == Semi || self.kind_after(last) == LBrace;
+                },
+                RBrace => {
+                    depth -= 1;
+                },
+                KwReturn if self.kind_after(at + 1) != Semi => {
+                    return false;
+                },
+                Eof => {
+                    return false;
+                },
+                _ => {
+                },
+            };
+            at += 1;
+        }
+    }
+}
+
+fn with_head(given: Function, head: FunctionHead) -> Function {
+    let mut func = given;
+    func.attrs = head.attrs;
+    func.visibility = head.visibility;
+    func.is_async = head.is_async;
+    func.is_unsafe = head.is_unsafe;
+    func
+}
+
+fn with_contract(given: Function, contract: ContractClauses) -> Function {
+    let mut func = given;
+    func.requires_expr = contract.requires_expr;
+    func.ensures_expr = contract.ensures_expr;
+    func.requires_clause_count = contract.requires_count;
+    func.ensures_clause_count = contract.ensures_count;
+    func
+}

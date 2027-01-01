@@ -240,7 +240,7 @@ mod tests {
     use std::borrow::Cow;
 
     fn parse_ir(source: &str) -> ir::Program {
-        let (program, diagnostics) = parse(source, "template_lowering_test.aic");
+        let (program, diagnostics) = parse(source, "template_lowering_test.liy");
         assert!(
             diagnostics.is_empty(),
             "parse diagnostics: {diagnostics:#?}"

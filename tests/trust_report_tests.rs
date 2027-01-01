@@ -1,4 +1,4 @@
-//! `aic check --trust`: what a program believes without a proof.
+//! `liyana check --trust`: what a program believes without a proof.
 
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,7 @@ use tempfile::{tempdir, TempDir};
 mod support;
 
 const SCHEMA: &str = include_str!("../docs/agent-tooling/schemas/trust-report.schema.json");
-const EXAMPLE: &str = "examples/verify/trust_report.aic";
+const EXAMPLE: &str = "examples/verify/trust_report.liy";
 
 fn write(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
@@ -20,7 +20,7 @@ fn write(root: &Path, file: &str, text: &str) {
 }
 
 fn check(folder: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let command = command.arg("check").args(args).current_dir(folder);
     command.output().expect("run aic")
 }
@@ -55,11 +55,11 @@ fn assert_schema(report: &Value) {
 
 fn trust_of(text: &str) -> Value {
     let folder = tempdir().expect("a folder");
-    write(folder.path(), "main.aic", text);
-    trust(folder.path(), "main.aic")
+    write(folder.path(), "main.liy", text);
+    trust(folder.path(), "main.liy")
 }
 
-/// `call main.aic:7:3 in f` for each use of the C function or the `unsafe fn` `key`.
+/// `call main.liy:7:3 in f` for each use of the C function or the `unsafe fn` `key`.
 fn uses(trust: &Value, list: &str, key: &str) -> Vec<String> {
     let mut entries = trust[list].as_array().expect("a list").iter();
     let entry = entries.find(|it| it["key"] == key);
@@ -73,7 +73,7 @@ fn uses(trust: &Value, list: &str, key: &str) -> Vec<String> {
     .collect()
 }
 
-/// `overflow open main.aic:3 in f` for each place of the list.
+/// `overflow open main.liy:3 in f` for each place of the list.
 fn places(trust: &Value, list: &str) -> Vec<String> {
     let text = |it: &Value| it.as_str().expect("a text").to_string();
     let places = trust[list].as_array().expect("a list").iter();
@@ -93,19 +93,19 @@ fn two_packages(own: &str, setting_of_prices: &str) -> TempDir {
     let root = folder.path();
     write(
         root,
-        "app/aic.toml",
-        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\n\
+        "app/liyana.toml",
+        "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\n\
          prices = { path = \"../prices\" }\n",
     );
-    write(root, "app/src/main.aic", own);
+    write(root, "app/src/main.liy", own);
     write(
         root,
-        "prices/aic.toml",
-        &format!("[package]\nname = \"prices\"\nmain = \"src/prices.aic\"\n\n{setting_of_prices}"),
+        "prices/liyana.toml",
+        &format!("[package]\nname = \"prices\"\nmain = \"src/prices.liy\"\n\n{setting_of_prices}"),
     );
     write(
         root,
-        "prices/src/prices.aic",
+        "prices/src/prices.liy",
         "module prices;\n\
          extern \"C\" fn labs(value: Int) -> Int effects { };\n\
          pub fn size(value: Int) -> Int { unsafe { labs(value) } }\n\
@@ -115,11 +115,11 @@ fn two_packages(own: &str, setting_of_prices: &str) -> TempDir {
     );
     write(
         root,
-        "prices/src/hidden.aic",
+        "prices/src/hidden.liy",
         "module prices.hidden;\n\
          extern \"C\" fn llabs(value: Int) -> Int effects { };\n",
     );
-    let lock = Command::new(support::aic())
+    let lock = Command::new(support::liyana())
         .args(["lock", "app"])
         .current_dir(root)
         .output();
@@ -151,16 +151,16 @@ fn the_report_names_each_c_function_and_each_use() {
     );
     let labs = uses(&trust, "c_functions", "labs");
     let expected = [
-        "call main.aic:5:52 in Size::size",
-        "call main.aic:8:33 in both",
-        "call main.aic:9:37 in direct",
-        "call main.aic:10:64 in in_closure",
-        "value main.aic:11:47 in as_value",
+        "call main.liy:5:52 in Size::size",
+        "call main.liy:8:33 in both",
+        "call main.liy:9:37 in direct",
+        "call main.liy:10:64 in in_closure",
+        "value main.liy:11:47 in as_value",
     ];
     assert_eq!(labs, expected, "{trust:#}");
     assert_eq!(uses(&trust, "c_functions", "getpid"), Vec::<String>::new());
     let both = uses(&trust, "unsafe_functions", "both");
-    assert_eq!(both, ["call main.aic:13:35 in calls_both"]);
+    assert_eq!(both, ["call main.liy:13:35 in calls_both"]);
 
     let labs = &trust["c_functions"][0];
     assert_eq!(labs["requires"], json!(["value > 0", "value < 100"]));
@@ -199,11 +199,11 @@ fn the_places_are_those_of_the_other_report() {
         fn room(p: Pair) -> Bool ensures result { p.low <= p.high }\n";
     write(
         folder.path(),
-        "main.aic",
+        "main.liy",
         &format!("{text}fn main() -> Int {{ 0 }}\n"),
     );
-    write(folder.path(), "library.aic", text);
-    for (file, has_main) in [("main.aic", true), ("library.aic", false)] {
+    write(folder.path(), "library.liy", text);
+    for (file, has_main) in [("main.liy", true), ("library.liy", false)] {
         let out = check(folder.path(), &[file, "--show-checks=all", "--json"]);
         let list: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
         let mut expected = Vec::new();
@@ -256,20 +256,20 @@ fn the_places_are_those_of_the_other_report() {
 #[test]
 fn other_packages_are_in_the_report() {
     let folder = two_packages(USES_PRICES, "");
-    let trust = trust(folder.path(), "app/src/main.aic");
+    let trust = trust(folder.path(), "app/src/main.liy");
     assert_eq!(
         uses(&trust, "c_functions", "prices::labs"),
-        ["call prices:src/prices.aic:3:43 in prices::size"]
+        ["call prices:src/prices.liy:3:43 in prices::size"]
     );
     // Nothing imports the module `prices.hidden`, so the program does not have its code.
     assert_eq!(trust["c_functions"].as_array().map(Vec::len), Some(1));
     assert_eq!(
         places(&trust, "accepted"),
-        ["overflow accepted prices:src/prices.aic:5 in prices::sum"]
+        ["overflow accepted prices:src/prices.liy:5 in prices::sum"]
     );
     let open = places(&trust, "open");
     assert!(
-        open.iter().all(|it| it.contains("prices:src/prices.aic:6")) && !open.is_empty(),
+        open.iter().all(|it| it.contains("prices:src/prices.liy:6")) && !open.is_empty(),
         "{open:?}"
     );
     assert!(trust["open"]
@@ -279,7 +279,7 @@ fn other_packages_are_in_the_report() {
         .all(|it| it["package"] == "prices"));
 
     // The text counts the places of another package, and says where the list is.
-    let text = stdout(&check(folder.path(), &["app/src/main.aic", "--trust"]));
+    let text = stdout(&check(folder.path(), &["app/src/main.liy", "--trust"]));
     assert!(
         text.contains("checks at run time without a proof: 0\n"),
         "{text}"
@@ -309,7 +309,7 @@ fn the_report_names_the_packages_that_are_not_strict() {
         ),
     ] {
         let folder = two_packages(USES_PRICES, setting);
-        let trust = trust(folder.path(), "app/src/main.aic");
+        let trust = trust(folder.path(), "app/src/main.liy");
         let packages = trust["packages"].as_array().expect("packages").iter();
         let packages: Vec<_> = packages
             .map(|it| (it["name"].clone(), it["role"].clone(), it["panic"].clone()))
@@ -320,7 +320,7 @@ fn the_report_names_the_packages_that_are_not_strict() {
             (json!("std"), json!("std"), Value::Null),
         ];
         assert_eq!(packages, expected);
-        let text = stdout(&check(folder.path(), &["app/src/main.aic", "--trust"]));
+        let text = stdout(&check(folder.path(), &["app/src/main.liy", "--trust"]));
         assert!(text.contains(line), "{text}");
     }
 }
@@ -339,7 +339,7 @@ fn std_is_only_counted() {
         std["places"]["overflow"]["proved"].as_u64() > Some(0),
         "{std:#}"
     );
-    // All code of `std` is a part of the compiler or written in AICore.
+    // All code of `std` is a part of the compiler or written in Liyana.
     for kind in ["c_functions", "unsafe_functions", "unsafe_blocks"] {
         assert_eq!(std[kind], 0, "{kind}");
     }
@@ -388,10 +388,10 @@ fn the_report_is_the_same_in_each_folder() {
     let text = fs::read_to_string(root.join(EXAMPLE)).expect("the example");
     let folders = [tempdir().expect("a folder"), tempdir().expect("a folder")];
     let outputs = folders.each_ref().map(|folder| {
-        write(folder.path(), "trust_report.aic", &text);
+        write(folder.path(), "trust_report.liy", &text);
         [
-            vec!["trust_report.aic", "--trust"],
-            vec!["trust_report.aic", "--trust", "--json"],
+            vec!["trust_report.liy", "--trust"],
+            vec!["trust_report.liy", "--trust", "--json"],
         ]
         .map(|args| stdout(&check(folder.path(), &args)))
     });
@@ -425,36 +425,36 @@ fn the_reference_shows_the_real_output() {
     // The notes about the contracts come first.
     let report = &output[output.find("trust:").expect("the report")..];
     let page = fs::read_to_string(root.join("docs/reference/contracts.md")).expect("the page");
-    let shown = format!("$ aic check {EXAMPLE} --trust\n{report}```\n");
+    let shown = format!("$ liyana check {EXAMPLE} --trust\n{report}```\n");
     assert!(page.contains(&shown), "the page does not have:\n{shown}");
 }
 
 #[test]
 fn a_program_with_errors_has_no_report() {
     let folder = tempdir().expect("a folder");
-    write(folder.path(), "main.aic", "fn main() -> Int { missing }\n");
-    let out = check(folder.path(), &["main.aic", "--trust", "--json"]);
+    write(folder.path(), "main.liy", "fn main() -> Int { missing }\n");
+    let out = check(folder.path(), &["main.liy", "--trust", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let report: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
     assert_schema(&report);
     assert_eq!(report["ok"], false);
     assert_eq!(report["programs"], Value::Null);
-    assert_eq!(report["diagnostics"][0]["spans"][0]["file"], "main.aic");
-    let out = check(folder.path(), &["main.aic", "--trust"]);
+    assert_eq!(report["diagnostics"][0]["spans"][0]["file"], "main.liy");
+    let out = check(folder.path(), &["main.liy", "--trust"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stdout(&out).contains("trust: not computed"));
 }
 
-/// A strict package with an open place is an error of `aic check`. This report only shows it.
+/// A strict package with an open place is an error of `liyana check`. This report only shows it.
 #[test]
 fn an_open_place_is_no_error() {
     let folder = tempdir().expect("a folder");
     let manifest =
-        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[checks]\npanic = \"deny\"\n";
-    write(folder.path(), "aic.toml", manifest);
+        "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[checks]\npanic = \"deny\"\n";
+    write(folder.path(), "liyana.toml", manifest);
     write(
         folder.path(),
-        "src/main.aic",
+        "src/main.liy",
         "module app;\nfn sum(a: Int, b: Int) -> Int { a + b }\nfn main() -> Int { sum(1, 2) }\n",
     );
     assert_eq!(check(folder.path(), &["."]).status.code(), Some(1));
@@ -462,14 +462,14 @@ fn an_open_place_is_no_error() {
     assert_eq!(trust["packages"][0]["panic"], "deny");
     assert_eq!(
         places(&trust, "open"),
-        ["overflow open src/main.aic:2 in app::sum"]
+        ["overflow open src/main.liy:2 in app::sum"]
     );
 }
 
 #[test]
 fn the_report_does_not_go_with_other_reports() {
     let folder = tempdir().expect("a folder");
-    write(folder.path(), "main.aic", "fn main() -> Int { 0 }\n");
+    write(folder.path(), "main.liy", "fn main() -> Int { 0 }\n");
     for other in [
         "--sarif",
         "--show-holes",
@@ -478,7 +478,7 @@ fn the_report_does_not_go_with_other_reports() {
         "--show-checks",
         "--report-ownership",
     ] {
-        let out = check(folder.path(), &["main.aic", "--trust", other]);
+        let out = check(folder.path(), &["main.liy", "--trust", other]);
         assert_eq!(out.status.code(), Some(2), "{other}");
     }
 }

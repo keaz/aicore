@@ -1,4 +1,4 @@
-//! `aic test` compiles one program for the tests of a file, and each test has a process
+//! `liyana test` compiles one program for the tests of a file, and each test has a process
 //! of its own (#541).
 
 use std::fs;
@@ -19,10 +19,10 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 }
 
 fn aic_test(project: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(["test", "."]).args(args).current_dir(project);
     // A stack trace has addresses, which differ in each process.
-    command.env("AIC_BACKTRACE", "0");
+    command.env("LIYANA_BACKTRACE", "0");
     command
 }
 
@@ -68,7 +68,7 @@ fn mark() -> Bool effects { env } capabilities { env } {
 #[test] #[should_panic] fn f_does_not_panic() { assert(true); }
 #[test] fn g_has_no_mark() -> () effects { env } capabilities { env } { assert(!mark()); }
 #[test] fn h_does_not_see_the_runner() -> () effects { env } capabilities { env } {
-    assert(match env.get(\"AIC_TEST_CASE\") { Ok(_) => false, Err(_) => true });
+    assert(match env.get(\"LIYANA_TEST_CASE\") { Ok(_) => false, Err(_) => true });
 }
 #[property(iterations = 3)]
 fn i_fails(n: Int) -> () effects { env } capabilities { env } { assert(mark() || n == n + 1); }
@@ -78,7 +78,7 @@ fn j_has_no_mark(n: Int) -> () effects { env } capabilities { env } { assert(!ma
 
 #[test]
 fn a_test_that_ends_its_process_does_not_stop_the_others() {
-    let project = project(&[("tests.aic", PROCESSES)]);
+    let project = project(&[("tests.liy", PROCESSES)]);
     let run = |args: &[&str]| {
         let output = aic_test(project.path(), args).output().expect("run aic");
         assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -93,7 +93,7 @@ fn a_test_that_ends_its_process_does_not_stop_the_others() {
         &many,
         &[
             ("a_marks", true, "passed"),
-            ("b_panics", false, "at tests.aic:8:25: assert_eq failed"),
+            ("b_panics", false, "at tests.liy:8:25: assert_eq failed"),
             ("c_exits", false, "test exited with status Some(3)"),
             ("d_never_ends", false, "the test did not end within 4s"),
             ("e_panics_as_it_should", true, "panic-observed"),
@@ -126,7 +126,7 @@ fn hide(n: Int) -> Secret { Secret { n: n } }
 #[test] fn first() { assert(true); }
 #[test] fn second() { assert(true); }
 ";
-    let project = project(&[("a.aic", tests), ("b.aic", waits), ("c.aic", broken)]);
+    let project = project(&[("a.liy", tests), ("b.liy", waits), ("c.liy", broken)]);
     let output = aic_test(project.path(), &["--json"]).output();
     let output = output.expect("run aic");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -165,7 +165,7 @@ fn hide(n: Int) -> Secret { Secret { n: n } }
 
 #[test]
 fn a_test_with_an_error_in_a_project_does_not_stop_the_others() {
-    let project = project(&[("aic.toml", MANIFEST)]);
+    let project = project(&[("liyana.toml", MANIFEST)]);
     fs::create_dir(project.path().join("src")).expect("make src");
     let source = "module app.main;
 #[test] fn a_wrong_type() { let n: Int = \"a\"; }
@@ -174,13 +174,13 @@ fn a_test_with_an_error_in_a_project_does_not_stop_the_others() {
 #[property(iterations = 2)] fn d_passes(n: Int) { assert_eq(n, n); }
 fn main() -> Int { 0 }
 ";
-    fs::write(project.path().join("src/main.aic"), source).expect("write main");
+    fs::write(project.path().join("src/main.liy"), source).expect("write main");
     let whole = project.path().to_string_lossy().into_owned();
-    for path in [".", "src", "src/main.aic", &whole] {
-        let mut command = Command::new(support::aic());
+    for path in [".", "src", "src/main.liy", &whole] {
+        let mut command = Command::new(support::liyana());
         command
             .args(["test", path, "--json"])
-            .env("AIC_BACKTRACE", "0");
+            .env("LIYANA_BACKTRACE", "0");
         let output = command.current_dir(project.path()).output();
         let output = output.expect("run aic");
         assert_eq!(output.status.code(), Some(1), "{path}: {output:?}");
@@ -199,20 +199,20 @@ fn main() -> Int { 0 }
 const MANIFEST: &str = "[package]
 name = \"app\"
 version = \"0.1.0\"
-main = \"src/main.aic\"
+main = \"src/main.liy\"
 ";
 
-/// How often `aic test` starts clang for a file.
+/// How often `liyana test` starts clang for a file.
 #[cfg(unix)]
 fn compiler_runs(tests: &str) -> usize {
     use std::os::unix::fs::PermissionsExt;
 
     let wrapper = "#!/bin/sh\necho run >> \"$(dirname \"$0\")/runs\"\nexec clang \"$@\"\n";
-    let project = project(&[("tests.aic", tests), ("clang.sh", wrapper)]);
+    let project = project(&[("tests.liy", tests), ("clang.sh", wrapper)]);
     let clang = project.path().join("clang.sh");
     fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).expect("permissions");
     let output = aic_test(project.path(), &[])
-        .env("AIC_CLANG", clang)
+        .env("LIYANA_CLANG", clang)
         .output();
     let output = output.expect("run aic");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -239,7 +239,7 @@ fn more_tests_need_no_more_compiler_runs() {
 
 #[test]
 fn the_number_of_jobs_is_at_least_one() {
-    let project = project(&[("tests.aic", "#[test] fn t() { assert(true); }\n")]);
+    let project = project(&[("tests.liy", "#[test] fn t() { assert(true); }\n")]);
     for jobs in ["0", "-1", "many"] {
         let args = format!("--jobs={jobs}");
         let output = aic_test(project.path(), &[&args]).output().expect("run");

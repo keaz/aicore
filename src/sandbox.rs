@@ -9,6 +9,7 @@ use crate::diagnostics::{attach_line_columns, Diagnostic};
 use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::program_guard::Program;
+use crate::settings;
 use crate::span::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,9 +124,9 @@ impl SandboxPolicy {
     }
 
     /// An error for all C code of a program, when the policy denies something. The runtime of
-    /// AICore checks the permissions, and C code calls the system without it. An object file
+    /// Liyana checks the permissions, and C code calls the system without it. An object file
     /// can run code before `main`, also when the program declares no C function. `manifest`
-    /// is the `aic.toml` that `link` comes from.
+    /// is the `liyana.toml` that `link` comes from.
     pub fn errors_for_c_code(
         &self,
         front: &FrontendOutput,
@@ -278,19 +279,22 @@ pub fn run_with_policy(
 }
 
 fn apply_policy_env(command: &mut Command, policy: &SandboxPolicy, trace_id: Option<&str>) {
-    command
-        .env("AIC_SANDBOX_PROFILE", &policy.profile)
-        .env("AIC_SANDBOX_ALLOW_FS", bool_env(policy.permissions.fs))
-        .env("AIC_SANDBOX_ALLOW_NET", bool_env(policy.permissions.net))
-        .env("AIC_SANDBOX_ALLOW_PROC", bool_env(policy.permissions.proc))
-        .env("AIC_SANDBOX_ALLOW_TIME", bool_env(policy.permissions.time))
-        .env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
+    let allows = &policy.permissions;
+    for (name, value) in [
+        ("LIYANA_SANDBOX_PROFILE", policy.profile.as_str()),
+        ("LIYANA_SANDBOX_ALLOW_FS", bool_env(allows.fs)),
+        ("LIYANA_SANDBOX_ALLOW_NET", bool_env(allows.net)),
+        ("LIYANA_SANDBOX_ALLOW_PROC", bool_env(allows.proc)),
+        ("LIYANA_SANDBOX_ALLOW_TIME", bool_env(allows.time)),
+        ("LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1"),
+    ] {
+        settings::give(command, name, value);
+    }
+    let of_environment = || settings::var("LIYANA_TRACE_ID").ok();
+    let trace_id = trace_id.map(str::to_string);
+    let trace_id = trace_id.or_else(|| of_environment().filter(|id| !id.trim().is_empty()));
     if let Some(value) = trace_id {
-        command.env("AIC_TRACE_ID", value);
-    } else if let Ok(value) = std::env::var("AIC_TRACE_ID") {
-        if !value.trim().is_empty() {
-            command.env("AIC_TRACE_ID", value);
-        }
+        settings::give(command, "LIYANA_TRACE_ID", value);
     }
 }
 

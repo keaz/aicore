@@ -117,11 +117,11 @@ def without_check(name: str, before: Functions, now: Functions) -> list[str]:
 
 
 def report_of(output: str | bytes, code: int) -> Functions | str:
-    """The functions of the output of `aic check --show-checks=all --json`, or an error."""
+    """The functions of the output of `liyana check --show-checks=all --json`, or an error."""
     try:
         report = json.loads(output)
     except ValueError:
-        return f"`aic check` ended with {code}"
+        return f"`liyana check` ended with {code}"
     if not report["ok"]:
         errors = [it["message"] for it in report["diagnostics"] if it["severity"] == "error"]
         return f"the program has an error: {errors[0]}"

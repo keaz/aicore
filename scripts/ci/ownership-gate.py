@@ -5,8 +5,8 @@
     ownership-gate.py --against REF  also compare with the commit where this branch left REF
     ownership-gate.py --update       write the reports of this build, and print what changed
 
-`aic check --report-ownership=full` says for each function which operations it can do and
-which values get a second owner, and `aic diff --ownership` compares two such reports.
+`liyana check --report-ownership=full` says for each function which operations it can do and
+which values get a second owner, and `liyana diff --ownership` compares two such reports.
 Both only read the source, so this gate runs no program. The programs are those of
 `memory-counts.py`, which counts what they really do.
 
@@ -24,7 +24,7 @@ The last line and `target/e8/ownership.json` have the result:
 - unmeasured: there is no verdict for a program.
 - skipped: this is another system than Linux or macOS.
 
-The last three only warn. With AIC_REQUIRE_OWNERSHIP=1 they are an error. The gate also
+The last three only warn. With LIYANA_REQUIRE_OWNERSHIP=1 they are an error. The gate also
 fails without that variable when there are no reviewed reports, or when it stops itself.
 `benchmarks/memory/exceptions.json` can accept a finding until a day.
 
@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+import liyana_names
 from exemptions import Exemption, Exemptions
 from gate_report import (
     OlderCommit,
@@ -67,7 +68,7 @@ STD = "std"
 
 SHOWN_FUNCTIONS = 8
 
-# The verdicts of `aic diff --ownership`, and the word for a program that has one.
+# The verdicts of `liyana diff --ownership`, and the word for a program that has one.
 WORDS = {
     "worse": "worse",
     "review": "review",
@@ -106,7 +107,7 @@ class NotCompared(Exception):
 class Verdict(NamedTuple):
     word: str
     reason: str = ""
-    # The functions of `aic diff --ownership`, the worst first. `can_stop` has the kinds of
+    # The functions of `liyana diff --ownership`, the worst first. `can_stop` has the kinds of
     # findings that can stop a build, and `accepted` the exceptions for such findings.
     functions: list[dict] = []
     # What made a program worse: `the compiler`, `std`, or both.
@@ -122,17 +123,17 @@ class Verdict(NamedTuple):
 
 def make_report(aic: str, source: Path, std: Path | None = None) -> bytes:
     """The ownership report of a program, or of a module of `std`."""
-    env = {"AIC_STD_ROOT": str(std)} if std else None
+    env = {"LIYANA_STD_ROOT": str(std)} if std else None
     options = ("--report-ownership=full", "--json")
-    with tempfile.TemporaryDirectory(prefix="aic-ownership.") as scratch:
+    with tempfile.TemporaryDirectory(prefix="liyana-ownership.") as scratch:
         try:
             result = examples.run_aic(
                 aic, "check", str(source), *options, scratch=Path(scratch), env=env
             )
         except subprocess.TimeoutExpired as error:
-            raise NotCompared(f"`aic check` did not end after {error.timeout:.0f} s") from error
+            raise NotCompared(f"`liyana check` did not end after {error.timeout:.0f} s") from error
     if result.returncode != 0:
-        raise NotCompared(f"`aic check` ended with {result.returncode}: {problem(result)}")
+        raise NotCompared(f"`liyana check` ended with {result.returncode}: {problem(result)}")
     return result.stdout
 
 
@@ -181,7 +182,7 @@ def readable(value: object, indent: int = 0) -> str:
 
 
 def stopping_kinds(function: dict) -> list[str]:
-    # `aic diff` is not sure that this is the function of before.
+    # `liyana diff` is not sure that this is the function of before.
     if function.get("match") == "maybe_renamed":
         return []
     kinds = [
@@ -228,7 +229,7 @@ def compare(aic: str, before: bytes | NotCompared | None, now: bytes | NotCompar
             return Verdict("not compared", str(report))
     if before == now:
         return Verdict("same")
-    with tempfile.TemporaryDirectory(prefix="aic-ownership.") as folder:
+    with tempfile.TemporaryDirectory(prefix="liyana-ownership.") as folder:
         scratch = Path(folder)
         (scratch / "before.json").write_bytes(before)
         (scratch / "now.json").write_bytes(now)
@@ -236,12 +237,12 @@ def compare(aic: str, before: bytes | NotCompared | None, now: bytes | NotCompar
         try:
             result = examples.run_aic(aic, "diff", "--ownership", *files, "--json", scratch=scratch)
         except subprocess.TimeoutExpired as error:
-            return Verdict("not compared", f"`aic diff` did not end after {error.timeout:.0f} s")
+            return Verdict("not compared", f"`liyana diff` did not end after {error.timeout:.0f} s")
     try:
         comparison = json.loads(result.stdout)
         version = comparison["schema_version"]
     except (ValueError, KeyError, TypeError):
-        reason = f"`aic diff` ended with {result.returncode}: {first_error(result)}"
+        reason = f"`liyana diff` ended with {result.returncode}: {first_error(result)}"
         return Verdict("not compared", reason)
     if version.split(".")[0] != "1":
         return Verdict("not compared", f"the comparison has the form {version}, this needs 1.x")
@@ -373,8 +374,8 @@ def commands(title: str, program: str) -> list[str]:
     else:
         before = "before.json"
     lines = [
-        f"aic check {program} --report-ownership=full --json > now.json",
-        f"aic diff --ownership --before {before} --after now.json",
+        f"liyana check {program} --report-ownership=full --json > now.json",
+        f"liyana diff --ownership --before {before} --after now.json",
     ]
     if before == "before.json":
         file = f"{REVIEWED}/{Path(program).stem}.json"
@@ -427,18 +428,18 @@ def find_programs(root: Path) -> dict[str, Path]:
     return {
         source.relative_to(root).as_posix(): source
         for folder in FOLDERS
-        for source in sorted((root / folder).glob("*.aic"))
+        for source in liyana_names.sources(root / folder, "*", can_be_empty=root != ROOT)
     }
 
 
 def reviewed_reports(root: Path, programs: dict[str, Path], where: str) -> dict[str, bytes]:
     """The reviewed reports with the names of their programs."""
-    names = {Path(name).stem: name for name in programs}
+    known = {Path(name).stem: name for name in programs}
     files = sorted((root / REVIEWED).glob("*.json"))
     if not files:
         raise Unusable(f"{where} has no reviewed reports, `{COMMAND} --update` writes them")
     return {
-        names.get(file.stem, f"{REVIEWED}/{file.name}"): file.read_bytes() for file in files
+        known.get(file.stem, f"{REVIEWED}/{file.name}"): file.read_bytes() for file in files
     }
 
 
@@ -460,9 +461,9 @@ def compare_with_commit(
 ) -> dict[str, Verdict]:
     """The programs of the older commit with this compiler and this `std`, next to the
     reports that were reviewed there."""
-    programs = find_programs(older)
+    programs = with_names_here(find_programs(older))
     reviewed = reviewed_reports(older, programs, commit.title)
-    now = {name: here[name] for name in programs if is_same_file(name, older) and name in here}
+    now = {name: here[name] for name in programs if is_same(name, programs) and name in here}
     others = {name: path for name, path in programs.items() if name not in now}
     now |= make_reports(aic, others, jobs)
     verdicts = compare_all(aic, reviewed, now, jobs)
@@ -476,10 +477,9 @@ def compare_with_commit(
 
 def compare_std(aic: str, older: Path, jobs: int) -> Verdict:
     """The modules of `std` in both versions, both read by this compiler."""
-    files = {
-        path.relative_to(older).as_posix(): path for path in sorted((older / STD).rglob("*.aic"))
-    }
-    if all(is_same_file(name, older) for name in files):
+    files = {path.relative_to(older).as_posix(): path for path in liyana_names.sources(older / STD)}
+    files = with_names_here(files)
+    if all(is_same(name, files) for name in files):
         return Verdict("same")
     both = {name: path for name, path in files.items() if (ROOT / name).is_file()}
     before = make_reports(aic, both, jobs, older / STD)
@@ -494,9 +494,15 @@ def compare_std(aic: str, older: Path, jobs: int) -> Verdict:
     return verdict._replace(reason="; ".join(missing))
 
 
-def is_same_file(name: str, older: Path) -> bool:
-    here, there = ROOT / name, older / name
-    return here.is_file() and there.is_file() and here.read_bytes() == there.read_bytes()
+def with_names_here(files: dict[str, Path]) -> dict[str, Path]:
+    """The files of an older commit with the names that they have in this checkout."""
+    return {liyana_names.name_here(ROOT, name): path for name, path in files.items()}
+
+
+def is_same(name: str, older: dict[str, Path]) -> bool:
+    """Whether the file has the text that it had in the older commit."""
+    here = ROOT / name
+    return here.is_file() and here.read_bytes() == older[name].read_bytes()
 
 
 def update(aic: str, programs: dict[str, Path], here: dict[str, bytes | NotCompared], jobs) -> str:
@@ -550,7 +556,7 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
         try:
             commit = OlderCommit(ROOT, options.against)
             reviewed_exemptions = exemptions.of_commit(commit)
-            with tempfile.TemporaryDirectory(prefix="aic-ownership-base.") as folder:
+            with tempfile.TemporaryDirectory(prefix="liyana-ownership-base.") as folder:
                 older = Path(folder)
                 commit.extract(older, STD, *FOLDERS, REVIEWED)
                 of_std = {STD: compare_std(aic, older, options.jobs)}
@@ -589,7 +595,7 @@ def main() -> int:
     mode.add_argument("--against", metavar="REF", help="also compare with an older commit")
     mode.add_argument("--update", action="store_true", help="write the reports of this build")
     options = parser.parse_args()
-    gate = ReviewGate("ownership", "Ownership", "AIC_REQUIRE_OWNERSHIP", RESULTS)
+    gate = ReviewGate("ownership", "Ownership", "REQUIRE_OWNERSHIP", RESULTS)
     return gate.run(lambda report: judge(gate, options, report))
 
 

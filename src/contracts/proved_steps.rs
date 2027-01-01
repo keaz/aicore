@@ -5,7 +5,7 @@
 //! are enough. Here the proof is that of [`places`](super::places), which also follows
 //! conditions, loops and the lengths of lists: `count += 1` below `if count < v.len()` has no
 //! check. A wrong proof would give a program a wrong number without a panic, so less counts
-//! here than for the list of `aic check --show-checks`:
+//! here than for the list of `liyana check --show-checks`:
 //!
 //! - No fact comes from an `ensures` clause of a C function, or from an invariant of a value
 //!   that the function did not make itself. Nobody has shown these.
@@ -15,7 +15,7 @@
 //! - Only `+` and `-` with at most 64 bits are here. The check of an index stays: programs do
 //!   not get faster without it (`docs/prod-readiness/rust-speed-plan.md`).
 //!
-//! With `AIC_CHECK_PROOFS=1`, a program has these checks again, and says so when one of them
+//! With `LIYANA_CHECK_PROOFS=1`, a program has these checks again, and says so when one of them
 //! fails (see [`checked_proofs`](super::checked_proofs)).
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,5 +1,5 @@
 //! How a module writes the effects of its functions, for help texts, fixes and
-//! `aic suggest-effects`: `db` when that is clear, the path `app.storage.db`
+//! `liyana suggest-effects`: `db` when that is clear, the path `app.storage.db`
 //! when it is not, and the imports that the names need.
 
 use std::collections::{BTreeMap, BTreeSet};

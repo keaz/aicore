@@ -3,9 +3,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use aicore::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
-use aicore::driver::sort_and_cap_diagnostics;
-use aicore::telemetry::read_events;
+use liyana::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
+use liyana::driver::sort_and_cap_diagnostics;
+use liyana::telemetry::read_events;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
@@ -18,7 +18,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -33,7 +33,7 @@ fn canonical_slash(path: &std::path::Path) -> String {
 }
 
 fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(cwd)
         .output()
@@ -45,7 +45,7 @@ fn run_aic_in_dir_with_env(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> std::process::Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(cwd);
     for (key, value) in envs {
         command.env(key, value);
@@ -54,7 +54,7 @@ fn run_aic_in_dir_with_env(
 }
 
 fn run_aic_with_env(args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(repo_root());
     for (key, value) in envs {
         command.env(key, value);
@@ -63,7 +63,7 @@ fn run_aic_with_env(args: &[&str], envs: &[(&str, &str)]) -> std::process::Outpu
 }
 
 fn run_repl_session(args: &[&str], input: &str) -> std::process::Output {
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .stdin(Stdio::piped())
@@ -109,7 +109,7 @@ fn copy_task_cli_tooling_fixture() -> tempfile::TempDir {
         &repo_root().join("examples/e7/task_cli_tooling"),
         project.path(),
     );
-    let _ = fs::remove_dir_all(project.path().join(".aic-cache"));
+    let _ = fs::remove_dir_all(project.path().join(".liyana-cache"));
     project
 }
 
@@ -159,7 +159,7 @@ fn extract_markdown_fenced_blocks_after(doc: &str, marker: &str, limit: usize) -
 fn write_many_check_diagnostics_fixture() -> (tempfile::TempDir, String) {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
 
     let mut program = String::from("module many.errors;\nfn main() -> Int {\n");
     for i in 0..25 {
@@ -174,7 +174,7 @@ fn write_many_check_diagnostics_fixture() -> (tempfile::TempDir, String) {
 fn write_profile_demo_project(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module profile.demo;\n",
             "import std.io;\n",
@@ -190,7 +190,7 @@ fn write_profile_demo_project(root: &std::path::Path) {
 fn write_build_opt_project(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module build.opt;\n",
             "fn mix(x: Int, y: Int) -> Int {\n",
@@ -213,12 +213,12 @@ fn write_build_opt_project(root: &std::path::Path) {
 fn write_symbol_query_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"symbol_query_fixture\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"symbol_query_fixture\"\nmain = \"src/main.liy\"\n",
     )
-    .expect("write symbol query aic.toml");
+    .expect("write symbol query liyana.toml");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.search;\n",
             "struct User[T] {\n",
@@ -248,7 +248,7 @@ fn write_symbol_query_fixture(root: &std::path::Path) {
     )
     .expect("write symbol query fixture");
     fs::write(
-        root.join("src/admin.aic"),
+        root.join("src/admin.liy"),
         concat!(
             "module demo.admin;\n",
             "struct Audit[T] {\n",
@@ -266,12 +266,12 @@ fn write_symbol_query_fixture(root: &std::path::Path) {
 fn write_context_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"context_fixture\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"context_fixture\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write context fixture manifest");
     fs::write(
-        root.join("src/models.aic"),
+        root.join("src/models.liy"),
         concat!(
             "module demo.context.models;\n",
             "pub struct User {\n",
@@ -281,7 +281,7 @@ fn write_context_fixture(root: &std::path::Path) {
     )
     .expect("write context models fixture");
     fs::write(
-        root.join("src/validators.aic"),
+        root.join("src/validators.liy"),
         concat!(
             "module demo.context.validators;\n",
             "import demo.context.models;\n",
@@ -297,7 +297,7 @@ fn write_context_fixture(root: &std::path::Path) {
     )
     .expect("write context validators fixture");
     fs::write(
-        root.join("src/workflow.aic"),
+        root.join("src/workflow.liy"),
         concat!(
             "module demo.context.workflow;\n",
             "import demo.context.models;\n",
@@ -318,7 +318,7 @@ fn write_context_fixture(root: &std::path::Path) {
     )
     .expect("write context workflow fixture");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.context.app;\n",
             "import demo.context.models;\n",
@@ -338,7 +338,7 @@ fn write_context_fixture(root: &std::path::Path) {
     )
     .expect("write context main fixture");
     fs::write(
-        root.join("src/tests_support.aic"),
+        root.join("src/tests_support.liy"),
         concat!(
             "module demo.context.tests;\n",
             "import demo.context.models;\n",
@@ -358,12 +358,12 @@ fn write_context_fixture(root: &std::path::Path) {
 fn write_directory_template_literal_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"template_dir_fixture\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"template_dir_fixture\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write template fixture manifest");
     fs::write(
-        root.join("src/render.aic"),
+        root.join("src/render.liy"),
         concat!(
             "module demo.template.render;\n",
             "import std.string;\n",
@@ -376,7 +376,7 @@ fn write_directory_template_literal_fixture(root: &std::path::Path) {
     )
     .expect("write template render source");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.template.main;\n",
             "import std.io;\n",
@@ -395,12 +395,12 @@ fn write_synthesize_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::create_dir_all(root.join("specs")).expect("mkdir specs");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"spec_first\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"spec_first\"\nmain = \"src/main.liy\"\n",
     )
-    .expect("write synthesize aic.toml");
+    .expect("write synthesize liyana.toml");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.spec_first;\n",
             "struct User {\n",
@@ -420,7 +420,7 @@ fn write_synthesize_fixture(root: &std::path::Path) {
     )
     .expect("write synthesize source");
     fs::write(
-        root.join("specs/validate_user.aic"),
+        root.join("specs/validate_user.liy"),
         concat!(
             "spec fn validate_user(user: User) -> Result[Bool, ValidationError] {\n",
             "    requires user.age >= 0\n",
@@ -435,12 +435,12 @@ fn write_synthesize_fixture(root: &std::path::Path) {
 fn write_testgen_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
+        root.join("liyana.toml"),
         "[package]\nname = \"testgen_fixture\"\nversion = \"0.1.0\"\n",
     )
-    .expect("write testgen aic.toml");
+    .expect("write testgen liyana.toml");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.testgen;\n",
             "import std.io;\n\n",
@@ -467,14 +467,14 @@ fn write_testgen_fixture(root: &std::path::Path) {
 fn write_checkpoint_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"checkpoint_fixture\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"checkpoint_fixture\"\nmain = \"src/main.liy\"\n",
     )
-    .expect("write checkpoint aic.toml");
-    fs::write(root.join("aic.lock"), "{\n  \"schema_version\": 2\n}\n")
-        .expect("write checkpoint aic.lock");
+    .expect("write checkpoint liyana.toml");
+    fs::write(root.join("liyana.lock"), "{\n  \"schema_version\": 2\n}\n")
+        .expect("write checkpoint liyana.lock");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.checkpoint;\n",
             "fn main() -> Int {\n",
@@ -488,12 +488,12 @@ fn write_checkpoint_fixture(root: &std::path::Path) {
 fn write_session_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"session_fixture\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"session_fixture\"\nmain = \"src/main.liy\"\n",
     )
-    .expect("write session aic.toml");
+    .expect("write session liyana.toml");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module demo.session;\n",
             "struct Config {\n",
@@ -527,12 +527,12 @@ fn write_session_fixture(root: &std::path::Path) {
 fn write_api_conformance_fixture(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"api_conformance\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"api_conformance\"\nmain = \"src/main.liy\"\n",
     )
-    .expect("write api conformance aic.toml");
+    .expect("write api conformance liyana.toml");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module api_conformance.main;\n",
             "import api_conformance.math;\n",
@@ -545,7 +545,7 @@ fn write_api_conformance_fixture(root: &std::path::Path) {
     )
     .expect("write api conformance main");
     fs::write(
-        root.join("src/math.aic"),
+        root.join("src/math.liy"),
         concat!(
             "module api_conformance.math;\n",
             "\n",
@@ -556,7 +556,7 @@ fn write_api_conformance_fixture(root: &std::path::Path) {
     )
     .expect("write api conformance math");
     fs::write(
-        root.join("src/models.aic"),
+        root.join("src/models.liy"),
         concat!(
             "module api_conformance.models;\n",
             "\n",
@@ -596,7 +596,7 @@ fn read_clang_opt_level(telemetry_path: &std::path::Path) -> String {
 fn write_leak_clean_project(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module leak.clean;\n",
             "import std.io;\n",
@@ -627,7 +627,7 @@ fn write_leak_clean_project(root: &std::path::Path) {
 fn write_leak_positive_project(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module leak.positive;\n",
             "import std.concurrent;\n",
@@ -657,7 +657,7 @@ fn write_bench_fixture(root: &std::path::Path) -> (PathBuf, String) {
         source.push_str(&format!("fn value_{index}() -> Int {{ {index} }}\n"));
     }
     source.push_str("fn main() -> Int {\n    value_219()\n}\n");
-    fs::write(dataset_dir.join("main.aic"), source).expect("write bench source");
+    fs::write(dataset_dir.join("main.liy"), source).expect("write bench source");
 
     let budget_path = root.join("budget.json");
     fs::write(
@@ -713,7 +713,7 @@ impl DaemonHarness {
     }
 
     fn spawn_with_env(cwd: &std::path::Path, envs: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(support::aic())
+        let mut child = Command::new(support::liyana())
             .arg("daemon")
             .current_dir(cwd)
             .envs(envs.iter().copied())
@@ -765,7 +765,7 @@ fn cli_help_snapshots_are_stable() {
     let main_help = run_aic(&["--help"]);
     assert!(main_help.status.success());
     let main_help_text = String::from_utf8_lossy(&main_help.stdout);
-    assert!(main_help_text.contains("Usage: aic <COMMAND>"));
+    assert!(main_help_text.contains("Usage: liyana <COMMAND>"));
     for command in [
         "init",
         "setup",
@@ -815,7 +815,7 @@ fn cli_help_snapshots_are_stable() {
     let check_help = run_aic(&["check", "--help"]);
     assert!(check_help.status.success());
     let check_help_text = String::from_utf8_lossy(&check_help.stdout);
-    assert!(check_help_text.contains("Usage: aic check [OPTIONS] [INPUT]"));
+    assert!(check_help_text.contains("Usage: liyana check [OPTIONS] [INPUT]"));
     for flag in [
         "--json",
         "--sarif",
@@ -838,7 +838,7 @@ fn cli_help_snapshots_are_stable() {
     let ast_help = run_aic(&["ast", "--help"]);
     assert!(ast_help.status.success());
     let ast_help_text = String::from_utf8_lossy(&ast_help.stdout);
-    assert!(ast_help_text.contains("Usage: aic ast"));
+    assert!(ast_help_text.contains("Usage: liyana ast"));
     for flag in ["--json", "--offline"] {
         assert!(
             ast_help_text.contains(flag),
@@ -954,7 +954,7 @@ fn cli_help_snapshots_are_stable() {
     assert!(verify_intrinsics_help.status.success());
     let verify_intrinsics_help_text = String::from_utf8_lossy(&verify_intrinsics_help.stdout);
     assert!(
-        verify_intrinsics_help_text.contains("Usage: aic verify-intrinsics [OPTIONS] [INPUT]"),
+        verify_intrinsics_help_text.contains("Usage: liyana verify-intrinsics [OPTIONS] [INPUT]"),
         "verify-intrinsics help mismatch:\n{verify_intrinsics_help_text}"
     );
     assert!(
@@ -1112,7 +1112,7 @@ fn query_and_symbols_report_partial_index_metadata_when_parse_errors_exist() {
     let project = tempdir().expect("tempdir");
     write_symbol_query_fixture(project.path());
     fs::write(
-        project.path().join("src/broken.aic"),
+        project.path().join("src/broken.liy"),
         "module demo.broken;\nfn broken( -> Int { 0 }\n",
     )
     .expect("write broken source");
@@ -1137,7 +1137,7 @@ fn query_and_symbols_report_partial_index_metadata_when_parse_errors_exist() {
     assert!(
         skipped[0]["file"]
             .as_str()
-            .is_some_and(|path| path.ends_with("src/broken.aic")),
+            .is_some_and(|path| path.ends_with("src/broken.liy")),
         "expected broken file path in query skipped files: {query_json:#}"
     );
     assert!(skipped[0]["summary"].as_str().is_some());
@@ -1156,7 +1156,7 @@ fn query_and_symbols_report_partial_index_metadata_when_parse_errors_exist() {
     assert!(
         symbols_skipped[0]["file"]
             .as_str()
-            .is_some_and(|path| path.ends_with("src/broken.aic")),
+            .is_some_and(|path| path.ends_with("src/broken.liy")),
         "expected broken file path in symbols skipped files: {symbols_json:#}"
     );
 
@@ -1164,7 +1164,7 @@ fn query_and_symbols_report_partial_index_metadata_when_parse_errors_exist() {
     assert_eq!(query_text.status.code(), Some(0));
     let query_text_stdout = String::from_utf8_lossy(&query_text.stdout);
     assert!(query_text_stdout.contains("index warnings:"));
-    assert!(query_text_stdout.contains("broken.aic"));
+    assert!(query_text_stdout.contains("broken.liy"));
 }
 
 #[test]
@@ -1172,7 +1172,7 @@ fn query_and_symbols_strict_index_fail_when_files_are_skipped() {
     let project = tempdir().expect("tempdir");
     write_symbol_query_fixture(project.path());
     fs::write(
-        project.path().join("src/broken.aic"),
+        project.path().join("src/broken.liy"),
         "module demo.broken;\nfn broken( -> Int { 0 }\n",
     )
     .expect("write broken source");
@@ -1505,7 +1505,7 @@ fn context_command_emits_ranked_context_window_payload() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         first.stdout, second.stdout,
-        "aic context --json output must be deterministic"
+        "liyana context --json output must be deterministic"
     );
 }
 
@@ -1627,7 +1627,7 @@ fn context_command_gives_the_pages_of_a_section() {
     ] {
         assert_eq!(context(&wrong).status.code(), Some(2), "{wrong:?}");
     }
-    let main = project.path().join("src/main.aic");
+    let main = project.path().join("src/main.liy");
     let newer = fs::read_to_string(&main).expect("main") + "fn more() -> Int { orchestrate() }\n";
     fs::write(&main, newer).expect("a newer main");
     let stale = context(&["--cursor", &cursor, "--json"]);
@@ -1713,8 +1713,8 @@ fn scaffold_outputs_are_compile_clean_for_happy_path_inputs() {
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
     fs::create_dir_all(project.path().join("tests")).expect("mkdir tests");
     fs::write(
-        project.path().join("aic.toml"),
-        "[package]\nname = \"scaffold_happy_path\"\nmain = \"src/main.aic\"\n",
+        project.path().join("liyana.toml"),
+        "[package]\nname = \"scaffold_happy_path\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
 
@@ -1789,14 +1789,14 @@ fn scaffold_outputs_are_compile_clean_for_happy_path_inputs() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    fs::write(project.path().join("src/main.aic"), main_source).expect("write source");
+    fs::write(project.path().join("src/main.liy"), main_source).expect("write source");
     fs::write(
-        project.path().join("tests/generated_tests.aic"),
+        project.path().join("tests/generated_tests.liy"),
         String::from_utf8_lossy(&test_out.stdout).as_ref(),
     )
     .expect("write generated tests");
 
-    let check = run_aic_in_dir(project.path(), &["check", "src/main.aic"]);
+    let check = run_aic_in_dir(project.path(), &["check", "src/main.liy"]);
     assert_eq!(
         check.status.code(),
         Some(0),
@@ -1808,7 +1808,7 @@ fn scaffold_outputs_are_compile_clean_for_happy_path_inputs() {
     assert_eq!(
         harness.status.code(),
         Some(0),
-        "aic test failed: {}",
+        "liyana test failed: {}",
         String::from_utf8_lossy(&harness.stderr)
     );
     let harness_json: Value = serde_json::from_slice(&harness.stdout).expect("test json");
@@ -1884,14 +1884,14 @@ fn scaffold_help_and_docs_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read playbook");
     let ai_impl = fs::read_to_string(repo_root().join("docs/maintainer/implementation/tools.md"))
         .expect("read ai agent implementation");
 
     assert!(readme.contains("scaffold-guide.md"));
     assert!(cli_contract_doc.contains("Stable `scaffold` flags include"));
-    assert!(playbook.contains("aic scaffold struct|enum|fn|match|test"));
+    assert!(playbook.contains("liyana scaffold struct|enum|fn|match|test"));
     assert!(ai_impl.contains("docs/agent-tooling/scaffold-guide.md"));
 
     let struct_blocks = extract_markdown_fenced_blocks_after(&scaffold_doc, "## Struct", 2);
@@ -2025,7 +2025,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         first.stdout, second.stdout,
-        "aic synthesize --json output must be deterministic"
+        "liyana synthesize --json output must be deterministic"
     );
 
     let artifacts = synth_json["artifacts"].as_array().expect("artifacts");
@@ -2033,7 +2033,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
         .iter()
         .find(|artifact| artifact["kind"] == "function")
         .expect("function artifact");
-    assert_eq!(function["path_hint"], "src/generated/validate_user.aic");
+    assert_eq!(function["path_hint"], "src/generated/validate_user.liy");
     let function_content = function["content"].as_str().expect("function content");
     assert!(
         function_content.contains("fn validate_user(user: User) -> Result[Bool, ValidationError]")
@@ -2043,7 +2043,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
     assert!(function_content.contains("Ok(false)"));
     fs::create_dir_all(project.path().join("src/generated")).expect("mkdir generated src");
     fs::write(
-        project.path().join("src/generated/validate_user.aic"),
+        project.path().join("src/generated/validate_user.liy"),
         function_content,
     )
     .expect("write generated function");
@@ -2058,10 +2058,10 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
     assert!(fixture_content.contains("struct User {"));
     assert!(fixture_content.contains("enum ValidationError {"));
 
-    fs::write(project.path().join("generated_tests.aic"), fixture_content)
+    fs::write(project.path().join("generated_tests.liy"), fixture_content)
         .expect("write generated fixture");
     fs::write(
-        project.path().join("generated_preview.aic"),
+        project.path().join("generated_preview.liy"),
         format!(
             concat!(
                 "module demo.generated_preview;\n",
@@ -2087,7 +2087,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
     .expect("write generated preview");
     let check_output = run_aic_in_dir(
         project.path(),
-        &["check", "generated_preview.aic", "--json"],
+        &["check", "generated_preview.liy", "--json"],
     );
     assert_eq!(
         check_output.status.code(),
@@ -2106,7 +2106,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
 
     let fmt_output = run_aic_in_dir(
         project.path(),
-        &["fmt", "src/generated/validate_user.aic", "--check"],
+        &["fmt", "src/generated/validate_user.liy", "--check"],
     );
     assert_eq!(
         fmt_output.status.code(),
@@ -2137,7 +2137,7 @@ fn synthesize_command_reports_source_mapped_failures() {
     let project = tempdir().expect("tempdir");
     write_synthesize_fixture(project.path());
     fs::write(
-        project.path().join("specs/validate_user.aic"),
+        project.path().join("specs/validate_user.liy"),
         concat!(
             "spec fn validate_user(user: User) -> Bool {\n",
             "    requires user.age >\n",
@@ -2164,7 +2164,7 @@ fn synthesize_command_reports_source_mapped_failures() {
         "missing synthesize parse failure summary:\n{parse_stderr}"
     );
     assert!(
-        parse_stderr.contains("specs/validate_user.aic:2:24"),
+        parse_stderr.contains("specs/validate_user.liy:2:24"),
         "missing mapped parse span:\n{parse_stderr}"
     );
     assert!(
@@ -2173,7 +2173,7 @@ fn synthesize_command_reports_source_mapped_failures() {
     );
 
     fs::write(
-        project.path().join("specs/validate_user.aic"),
+        project.path().join("specs/validate_user.liy"),
         concat!(
             "spec fn validate_user(user: MissingUser) -> Bool {\n",
             "    ensures result == true\n",
@@ -2204,7 +2204,7 @@ fn synthesize_command_reports_source_mapped_failures() {
         "missing unknown type detail:\n{type_stderr}"
     );
     assert!(
-        type_stderr.contains("specs/validate_user.aic:1:29"),
+        type_stderr.contains("specs/validate_user.liy:1:29"),
         "missing mapped type span:\n{type_stderr}"
     );
     assert!(
@@ -2261,7 +2261,7 @@ fn testgen_command_emits_deterministic_harness_artifacts_and_runs_them() {
     assert_eq!(boundary_second.status.code(), Some(0));
     assert_eq!(
         boundary_first.stdout, boundary_second.stdout,
-        "aic testgen --json output must be deterministic for fixed seed"
+        "liyana testgen --json output must be deterministic for fixed seed"
     );
 
     for args in [
@@ -2347,12 +2347,12 @@ fn test_command_runs_the_tests_of_one_file() {
     let project = tempdir().expect("tempdir");
     let source = |name: &str, body: &str| {
         let text = format!("import std.testing;\n#[test]\nfn {name}() -> () {{\n    {body}\n}}\n");
-        fs::write(project.path().join(format!("{name}.aic")), text).expect("write tests");
+        fs::write(project.path().join(format!("{name}.liy")), text).expect("write tests");
     };
     source("adds", "assert_eq(1 + 1, 2);");
     source("fails", "assert_eq(1 + 1, 3);");
 
-    for (file, code, passed, failed) in [("adds.aic", 0, 1, 0), ("fails.aic", 1, 0, 1)] {
+    for (file, code, passed, failed) in [("adds.liy", 0, 1, 0), ("fails.liy", 1, 0, 1)] {
         let output = run_aic_in_dir(project.path(), &["test", file, "--json"]);
         assert_eq!(
             output.status.code(),
@@ -2503,15 +2503,15 @@ fn task_cli_tooling_example_exercises_new_feature_workflow() {
     assert_eq!(testgen_json["phase"], "testgen");
     assert_eq!(
         testgen_json["artifacts"][0]["written_path"],
-        "tests/generated/boundary_validate_task_index.aic"
+        "tests/generated/boundary_validate_task_index.liy"
     );
     assert!(project
         .path()
-        .join("tests/generated/boundary_validate_task_index.aic")
+        .join("tests/generated/boundary_validate_task_index.liy")
         .exists());
     assert!(!project
         .path()
-        .join("tests/generated/tests/generated/boundary_validate_task_index.aic")
+        .join("tests/generated/tests/generated/boundary_validate_task_index.liy")
         .exists());
 
     let patch_preview = run_aic_in_dir(
@@ -2567,14 +2567,14 @@ fn task_cli_tooling_example_exercises_new_feature_workflow() {
             "release",
             "notes",
         ],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(add.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&add.stdout), "task added\n");
 
     let list = run_aic_with_env(
         &["run", &project_arg, "--", "list"],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(list.status.code(), Some(0));
     assert_eq!(
@@ -2584,14 +2584,14 @@ fn task_cli_tooling_example_exercises_new_feature_workflow() {
 
     let done = run_aic_with_env(
         &["run", &project_arg, "--", "done", "0"],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(done.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&done.stdout), "task completed\n");
 
     let stats = run_aic_with_env(
         &["run", &project_arg, "--", "stats"],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(stats.status.code(), Some(0));
     assert_eq!(
@@ -2635,7 +2635,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
     assert_eq!(create_first_json["checkpoint"]["id"], "ckpt-0001");
 
     fs::write(
-        project.path().join("src/main.aic"),
+        project.path().join("src/main.liy"),
         concat!(
             "module demo.checkpoint;\n",
             "fn helper() -> Int {\n",
@@ -2648,7 +2648,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
     )
     .expect("rewrite checkpoint source");
     fs::write(
-        project.path().join("aic.lock"),
+        project.path().join("liyana.lock"),
         "{\n  \"schema_version\": 3\n}\n",
     )
     .expect("rewrite checkpoint lockfile");
@@ -2705,7 +2705,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
         .expect("checkpoint diff files")
         .iter()
         .any(|file| {
-            file["path"] == "src/main.aic"
+            file["path"] == "src/main.liy"
                 && file["status"] == "modified"
                 && file["semantic"]["summary"]["non_breaking"] == 1
         }));
@@ -2714,7 +2714,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
     assert_eq!(diff_second.status.code(), Some(0));
     assert_eq!(
         diff_first.stdout, diff_second.stdout,
-        "aic checkpoint diff --json output must be deterministic"
+        "liyana checkpoint diff --json output must be deterministic"
     );
 
     let restore_output = run_aic_in_dir(
@@ -2740,7 +2740,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
     assert_eq!(restore_json["command"], "restore");
     assert_eq!(restore_json["restored_files"], 3);
     assert_eq!(
-        fs::read_to_string(project.path().join("src/main.aic")).expect("read restored source"),
+        fs::read_to_string(project.path().join("src/main.liy")).expect("read restored source"),
         concat!(
             "module demo.checkpoint;\n",
             "fn main() -> Int {\n",
@@ -2749,7 +2749,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
         )
     );
     assert_eq!(
-        fs::read_to_string(project.path().join("aic.lock")).expect("read restored lock"),
+        fs::read_to_string(project.path().join("liyana.lock")).expect("read restored lock"),
         "{\n  \"schema_version\": 2\n}\n"
     );
 }
@@ -2768,13 +2768,13 @@ fn checkpoint_command_reports_corrupt_snapshot_without_partial_restore() {
     fs::write(
         project
             .path()
-            .join(".aic-checkpoints/ckpt-0001/files/src/main.aic"),
+            .join(".liyana-checkpoints/ckpt-0001/files/src/main.liy"),
         "module demo.checkpoint;\nfn main() -> Int {\n    999\n}\n",
     )
     .expect("tamper checkpoint snapshot");
 
     fs::write(
-        project.path().join("src/main.aic"),
+        project.path().join("src/main.liy"),
         concat!(
             "module demo.checkpoint;\n",
             "fn main() -> Int {\n",
@@ -2798,11 +2798,11 @@ fn checkpoint_command_reports_corrupt_snapshot_without_partial_restore() {
     assert_eq!(restore_output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&restore_output.stderr);
     assert!(
-        stderr.contains("snapshot hash mismatch for src/main.aic"),
+        stderr.contains("snapshot hash mismatch for src/main.liy"),
         "expected hash mismatch diagnostic, got stderr={stderr}"
     );
     assert_eq!(
-        fs::read_to_string(project.path().join("src/main.aic")).expect("read unchanged source"),
+        fs::read_to_string(project.path().join("src/main.liy")).expect("read unchanged source"),
         concat!(
             "module demo.checkpoint;\n",
             "fn main() -> Int {\n",
@@ -3008,7 +3008,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
             "operations": [
                 {
                     "kind": "modify_match_arm",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_function": "handle_result",
                     "match_index": 0,
                     "arm_pattern": "Err(e)",
@@ -3026,7 +3026,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
             "operations": [
                 {
                     "kind": "modify_match_arm",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_function": "handle_result",
                     "match_index": 0,
                     "arm_pattern": "Err(e)",
@@ -3130,7 +3130,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
             "operations": [
                 {
                     "kind": "add_function",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "after_symbol": "handle_result",
                     "function": {
                         "name": "abs_error",
@@ -3151,7 +3151,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
             "operations": [
                 {
                     "kind": "modify_match_arm",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_function": "handle_result",
                     "match_index": 0,
                     "arm_pattern": "Err(e)",
@@ -3215,7 +3215,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
         .as_array()
         .expect("merged files")
         .iter()
-        .any(|entry| entry == "src/main.aic"));
+        .any(|entry| entry == "src/main.liy"));
 
     let acquire_config = run_aic_in_dir(
         project.path(),
@@ -3265,7 +3265,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
             "operations": [
                 {
                     "kind": "add_field",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_struct": "Config",
                     "field": { "name": "timeout", "ty": "Int" }
                 }
@@ -3281,7 +3281,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
             "operations": [
                 {
                     "kind": "modify_match_arm",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_function": "handle_result",
                     "match_index": 0,
                     "arm_pattern": "Err(e)",
@@ -3345,7 +3345,7 @@ fn session_conflicts_and_merge_validation_emit_machine_readable_results() {
 fn patch_command_preview_and_apply_support_structured_operations() {
     let project = tempdir().expect("tempdir");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         concat!(
@@ -3373,13 +3373,13 @@ fn patch_command_preview_and_apply_support_structured_operations() {
             "operations": [
                 {
                     "kind": "add_field",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_struct": "Config",
                     "field": { "name": "timeout", "ty": "Int" }
                 },
                 {
                     "kind": "modify_match_arm",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_function": "handle_result",
                     "match_index": 0,
                     "arm_pattern": "Err(e)",
@@ -3387,7 +3387,7 @@ fn patch_command_preview_and_apply_support_structured_operations() {
                 },
                 {
                     "kind": "add_function",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "after_symbol": "handle_result",
                     "function": {
                         "name": "validate_port",
@@ -3436,7 +3436,7 @@ fn patch_command_preview_and_apply_support_structured_operations() {
     assert!(rewritten.contains("Err(e) => 0 - e"));
     assert!(rewritten.contains("fn validate_port(c: Config) -> Bool"));
 
-    let check = run_aic_in_dir(project.path(), &["check", "src/main.aic"]);
+    let check = run_aic_in_dir(project.path(), &["check", "src/main.liy"]);
     assert_eq!(
         check.status.code(),
         Some(0),
@@ -3450,7 +3450,7 @@ fn patch_command_preview_and_apply_support_structured_operations() {
 fn patch_command_reports_conflicts_without_writing_files() {
     let project = tempdir().expect("tempdir");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         "module demo.patch;\nfn main() -> Int {\n    0\n}\n",
@@ -3464,7 +3464,7 @@ fn patch_command_reports_conflicts_without_writing_files() {
             "operations": [
                 {
                     "kind": "add_field",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_struct": "Missing",
                     "field": { "name": "timeout", "ty": "Int" }
                 }
@@ -3491,7 +3491,7 @@ fn patch_command_reports_conflicts_without_writing_files() {
 #[test]
 fn patch_command_example_fixture_preview_and_apply_are_deterministic() {
     let project = copy_patch_protocol_fixture();
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     let patch_arg = "patches/valid_patch.json";
     let original = fs::read_to_string(&source_path).expect("read original source");
 
@@ -3576,8 +3576,8 @@ fn patch_command_example_fixture_preview_and_apply_are_deterministic() {
 fn patch_command_refuses_the_receipt_of_an_old_preview() {
     let project = copy_patch_protocol_fixture();
     let root = project.path();
-    let main = root.join("src/main.aic");
-    let new_file = root.join("src/demo/limits.aic");
+    let main = root.join("src/main.liy");
+    let new_file = root.join("src/demo/limits.liy");
     let patch = |mode: &str, name: &str| {
         let args = ["patch", mode, name, "--protocol", "1.1", "--json"];
         let output = run_aic_in_dir(root, &args);
@@ -3645,15 +3645,15 @@ fn patch_command_adds_a_function_in_a_new_file_with_its_import_and_arm() {
 
     let (code, response) = patch("--apply", "new_file_patch");
     assert_eq!(code, Some(0), "{response}");
-    let new_file = root.join("src/demo/limits.aic");
+    let new_file = root.join("src/demo/limits.liy");
     assert_eq!(
         response["files_changed"],
         json!([
             canonical_slash(&new_file),
-            canonical_slash(&root.join("src/main.aic"))
+            canonical_slash(&root.join("src/main.liy"))
         ])
     );
-    let main = fs::read_to_string(root.join("src/main.aic")).expect("read main");
+    let main = fs::read_to_string(root.join("src/main.liy")).expect("read main");
     let first = main.find("fn first()").expect("first");
     let second = main.find("fn second()").expect("second");
     assert!(first < second, "{main}");
@@ -3664,7 +3664,7 @@ fn patch_command_adds_a_function_in_a_new_file_with_its_import_and_arm() {
 #[test]
 fn patch_command_invalid_semantic_fixture_is_rejected_without_writes() {
     let project = copy_patch_protocol_fixture();
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     let original = fs::read_to_string(&source_path).expect("read original source");
 
     let apply = run_aic_in_dir(
@@ -3698,7 +3698,7 @@ fn patch_command_invalid_semantic_fixture_is_rejected_without_writes() {
 #[test]
 fn patch_command_overlap_fixture_reports_operation_index_and_keeps_source_unchanged() {
     let project = copy_patch_protocol_fixture();
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     let original = fs::read_to_string(&source_path).expect("read original source");
 
     let preview = run_aic_in_dir(
@@ -3743,7 +3743,7 @@ fn repl_persists_state_and_supports_meta_commands() {
     );
 
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("aic repl ready"));
+    assert!(text.contains("liyana repl ready"));
     assert!(text.contains("x = 41 : Int"), "stdout:\n{text}");
     assert!(text.contains("42 : Int"), "stdout:\n{text}");
     assert!(text.contains("\nInt\n"), "stdout:\n{text}");
@@ -3854,11 +3854,11 @@ fn repl_json_mode_emits_structured_events() {
 
 #[test]
 fn diagnostics_are_deduplicated_and_keep_deterministic_capped_prefix() {
-    let a = make_diag("E1001", "alpha", "main.aic", 10, 12);
-    let b = make_diag("E1001", "alpha", "main.aic", 10, 12);
-    let c = make_diag("E1002", "beta", "main.aic", 10, 12);
-    let d = make_diag("E2001", "gamma", "main.aic", 30, 33);
-    let e = make_diag("E5001", "delta", "main.aic", 2, 3);
+    let a = make_diag("E1001", "alpha", "main.liy", 10, 12);
+    let b = make_diag("E1001", "alpha", "main.liy", 10, 12);
+    let c = make_diag("E1002", "beta", "main.liy", 10, 12);
+    let d = make_diag("E2001", "gamma", "main.liy", 30, 33);
+    let e = make_diag("E5001", "delta", "main.liy", 2, 3);
 
     let left = vec![a.clone(), c.clone(), d.clone(), b.clone(), e.clone()];
     let right = vec![d, b, e, c, a];
@@ -3896,9 +3896,9 @@ fn check_shows_the_cause_and_says_what_it_leaves_out() {
         ));
     }
     source.push_str("fn cause() -> () { print_int(1) }\nfn main() -> Int { \"text\" }\n");
-    fs::write(folder.path().join("main.aic"), source).expect("write the program");
+    fs::write(folder.path().join("main.liy"), source).expect("write the program");
 
-    let output = run_aic_in_dir(folder.path(), &["check", "main.aic", "--json"]);
+    let output = run_aic_in_dir(folder.path(), &["check", "main.liy", "--json"]);
     assert_eq!(output.status.code(), Some(1));
     let shown: Value = serde_json::from_slice(&output.stdout).expect("diagnostics");
     let shown = shown.as_array().expect("a list");
@@ -3912,14 +3912,14 @@ fn check_shows_the_cause_and_says_what_it_leaves_out() {
     let (total, rest) = all.unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(rest, format!("{total}` shows all"));
 
-    let output = run_aic_in_dir(folder.path(), &["check", "main.aic", "--max-errors", total]);
+    let output = run_aic_in_dir(folder.path(), &["check", "main.liy", "--max-errors", total]);
     let text = String::from_utf8_lossy(&output.stdout);
     let count = text.lines().filter(|line| line.contains("]: ")).count();
     assert_eq!(count.to_string(), total, "{text}");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
-/// A `spec fn` is input for `aic synthesize`. One error says so, and the rest of the file
+/// A `spec fn` is input for `liyana synthesize`. One error says so, and the rest of the file
 /// still counts.
 #[test]
 fn check_says_what_a_spec_is_for() {
@@ -3940,8 +3940,8 @@ fn never_reached() {}
         ("let spec = 1;\nspec fn", 2),
     ];
     for (source, count) in specs {
-        fs::write(folder.path().join("m.aic"), source).expect("write the file");
-        let output = run_aic_in_dir(folder.path(), &["check", "m.aic", "--json"]);
+        fs::write(folder.path().join("m.liy"), source).expect("write the file");
+        let output = run_aic_in_dir(folder.path(), &["check", "m.liy", "--json"]);
         assert_eq!(output.status.code(), Some(1));
         let found: Value = serde_json::from_slice(&output.stdout).expect("diagnostics");
         let found = found.as_array().expect("a list");
@@ -3951,19 +3951,22 @@ fn never_reached() {}
         let message = last["message"].as_str().expect("a message");
         assert!(message.ends_with("describes a function, and is no part of a program"));
         let help = last["help"][0].as_str().expect("a help");
-        assert!(help.starts_with("`aic synthesize --from spec "), "{help}");
+        assert!(
+            help.starts_with("`liyana synthesize --from spec "),
+            "{help}"
+        );
     }
 }
 
 #[test]
 fn cli_exit_codes_are_deterministic() {
-    let ok = run_aic(&["check", "examples/e7/cli_smoke.aic"]);
+    let ok = run_aic(&["check", "examples/e7/cli_smoke.liy"]);
     assert_eq!(ok.status.code(), Some(0));
 
-    let diag_fail = run_aic(&["check", "examples/e7/diag_errors.aic"]);
+    let diag_fail = run_aic(&["check", "examples/e7/diag_errors.liy"]);
     assert_eq!(diag_fail.status.code(), Some(1));
 
-    let usage_fail = run_aic(&["check", "examples/e7/diag_errors.aic", "--json", "--sarif"]);
+    let usage_fail = run_aic(&["check", "examples/e7/diag_errors.liy", "--json", "--sarif"]);
     assert_eq!(usage_fail.status.code(), Some(2));
 }
 
@@ -3983,7 +3986,7 @@ fn verify_intrinsics_std_runtime_bindings_emit_stable_json() {
     assert_eq!(report["issue_count"], 0);
     let files = fs::read_dir("std").expect("read std").filter(|entry| {
         let path = entry.as_ref().expect("an entry of std").path();
-        path.extension().is_some_and(|it| it == "aic")
+        support::corpus::is_source(&path)
     });
     assert_eq!(
         report["files_scanned"].as_u64(),
@@ -4010,7 +4013,7 @@ fn verify_intrinsics_std_runtime_bindings_emit_stable_json() {
 #[test]
 fn verify_intrinsics_reports_mapping_and_signature_failures() {
     let fixture = tempdir().expect("fixture");
-    let fixture_file = fixture.path().join("intrinsics_bad.aic");
+    let fixture_file = fixture.path().join("intrinsics_bad.liy");
     fs::write(
         &fixture_file,
         concat!(
@@ -4060,7 +4063,7 @@ fn verify_intrinsics_reports_mapping_and_signature_failures() {
 
 #[test]
 fn diagnostics_json_and_sarif_outputs_are_structured() {
-    let json_out = run_aic(&["check", "examples/e7/diag_errors.aic", "--json"]);
+    let json_out = run_aic(&["check", "examples/e7/diag_errors.liy", "--json"]);
     assert_eq!(json_out.status.code(), Some(1));
     let diagnostics: serde_json::Value =
         serde_json::from_slice(&json_out.stdout).expect("diagnostics json");
@@ -4086,7 +4089,7 @@ fn diagnostics_json_and_sarif_outputs_are_structured() {
         "hypotheses must be sorted by descending confidence: {hypotheses:#?}"
     );
 
-    let diag_json_out = run_aic(&["diag", "examples/e7/diag_errors.aic", "--json"]);
+    let diag_json_out = run_aic(&["diag", "examples/e7/diag_errors.liy", "--json"]);
     assert_eq!(diag_json_out.status.code(), Some(1));
     let diag_json: serde_json::Value =
         serde_json::from_slice(&diag_json_out.stdout).expect("diag diagnostics json");
@@ -4096,7 +4099,7 @@ fn diagnostics_json_and_sarif_outputs_are_structured() {
     );
     assert_eq!(diag_json[0]["reasoning"]["schema_version"], "1.0");
 
-    let sarif_out = run_aic(&["diag", "examples/e7/diag_errors.aic", "--sarif"]);
+    let sarif_out = run_aic(&["diag", "examples/e7/diag_errors.liy", "--sarif"]);
     assert_eq!(sarif_out.status.code(), Some(1));
     let sarif: serde_json::Value = serde_json::from_slice(&sarif_out.stdout).expect("sarif json");
     assert_eq!(sarif["version"], "2.1.0");
@@ -4111,7 +4114,7 @@ fn the_error_about_a_float_remainder_names_the_function() {
     let dir = tempdir().expect("tempdir");
     for (operands, has_help) in [("5.5 % 2.0", true), ("5 % 2.0", false), ("true % 2", false)] {
         let source = format!("fn main() -> Int {{ let rest = {operands}; 0 }}\n");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         fs::write(&file, source).expect("write program");
         let output = run_aic(&["check", &file.to_string_lossy()]);
         let text = [output.stdout, output.stderr].concat();
@@ -4125,7 +4128,7 @@ fn the_error_about_a_float_remainder_names_the_function() {
 fn sarif_bitwise_bool_type_error_includes_logical_operator_hint() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         concat!(
@@ -4173,7 +4176,7 @@ fn sarif_bitwise_bool_type_error_includes_logical_operator_hint() {
 fn suggest_effects_reports_transitive_reasons_and_diag_apply_fixes_adds_effects() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         concat!(
@@ -4295,7 +4298,7 @@ fn suggest_effects_reports_transitive_reasons_and_diag_apply_fixes_adds_effects(
 
 #[test]
 fn check_show_holes_outputs_structured_hole_report() {
-    let out = run_aic(&["check", "examples/e7/typed_holes.aic", "--show-holes"]);
+    let out = run_aic(&["check", "examples/e7/typed_holes.liy", "--show-holes"]);
     assert_eq!(out.status.code(), Some(0));
     let payload: serde_json::Value = serde_json::from_slice(&out.stdout).expect("holes json");
     let holes = payload["holes"].as_array().expect("holes array");
@@ -4341,7 +4344,7 @@ fn main() -> Int {
 #[test]
 fn check_report_shares_prints_every_second_owner() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, SHARES_SOURCE).expect("write source");
     let input = path.to_string_lossy().to_string();
 
@@ -4392,7 +4395,7 @@ fn check_report_shares_prints_every_second_owner() {
 #[test]
 fn check_report_shares_shows_the_place_in_an_f_string() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let source = "import std.io;\nimport std.vec;\n\
                   fn change(v: Vec[Int]) -> Vec[Int] { let mut w = v; w[0] = 5; w }\n\
                   fn main() -> Int effects { io } capabilities { io } {\n\
@@ -4402,7 +4405,7 @@ fn check_report_shares_shows_the_place_in_an_f_string() {
     fs::write(&path, source).expect("write source");
     let out = run_aic(&["check", &path.to_string_lossy(), "--report-shares"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let place = "main.aic:6:29: 'v' gets a second owner here";
+    let place = "main.liy:6:29: 'v' gets a second owner here";
     assert!(stdout.contains(place), "{stdout}");
     assert!(stdout.contains("shares: 1 place"), "{stdout}");
 }
@@ -4410,7 +4413,7 @@ fn check_report_shares_shows_the_place_in_an_f_string() {
 #[test]
 fn check_report_shares_keeps_diagnostics_and_exit_codes() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, "fn main() -> Int { missing(1) }\n").expect("write source");
     let input = path.to_string_lossy().to_string();
 
@@ -4441,13 +4444,13 @@ fn check_report_shares_keeps_diagnostics_and_exit_codes() {
     }
 }
 
-/// A broken `aic.toml` was plain text here, also with `--json`.
+/// A broken `liyana.toml` was plain text here, also with `--json`.
 #[test]
 fn a_report_in_json_has_the_errors_of_the_manifest() {
     let dir = tempdir().expect("tempdir");
-    fs::write(dir.path().join("aic.toml"), "[package]\nname = app\n").expect("write manifest");
+    fs::write(dir.path().join("liyana.toml"), "[package]\nname = app\n").expect("write manifest");
     fs::create_dir(dir.path().join("src")).expect("src");
-    fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write source");
+    fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write source");
     let input = dir.path().to_string_lossy().to_string();
     for option in ["--report-shares", "--show-panics"] {
         let out = run_aic(&["check", &input, option, "--json"]);
@@ -4462,7 +4465,7 @@ fn a_report_in_json_has_the_errors_of_the_manifest() {
 fn check_warn_unused_emits_deterministic_agent_readable_warnings() {
     let first = run_aic(&[
         "check",
-        "examples/e7/unused_warnings.aic",
+        "examples/e7/unused_warnings.liy",
         "--warn-unused",
         "--json",
     ]);
@@ -4523,7 +4526,7 @@ fn check_warn_unused_emits_deterministic_agent_readable_warnings() {
 
     let second = run_aic(&[
         "check",
-        "examples/e7/unused_warnings.aic",
+        "examples/e7/unused_warnings.liy",
         "--warn-unused",
         "--json",
     ]);
@@ -4534,15 +4537,15 @@ fn check_warn_unused_emits_deterministic_agent_readable_warnings() {
     );
 }
 
-/// The entry file of a project does not have to be `src/main.aic`.
+/// The entry file of a project does not have to be `src/main.liy`.
 #[test]
 fn check_warn_unused_reads_the_main_file_of_the_project() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let manifest = "[package]\nname = \"app\"\nmain = \"src/start.aic\"\n";
-    fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
+    let manifest = "[package]\nname = \"app\"\nmain = \"src/start.liy\"\n";
+    fs::write(project.path().join("liyana.toml"), manifest).expect("write manifest");
     let source = "module app.start;\nimport std.io;\nfn main() -> Int { 0 }\n";
-    fs::write(project.path().join("src/start.aic"), source).expect("write source");
+    fs::write(project.path().join("src/start.liy"), source).expect("write source");
     let path = project.path().to_string_lossy().to_string();
     let output = run_aic(&["check", &path, "--warn-unused", "--json"]);
     assert_eq!(output.status.code(), Some(0));
@@ -4553,12 +4556,12 @@ fn check_warn_unused_reads_the_main_file_of_the_project() {
     let span = &found[0]["spans"][0];
     assert_eq!(span["start_line"], 2);
     let file = span["file"].as_str().expect("file");
-    assert!(file.ends_with("src/start.aic"), "{file}");
+    assert!(file.ends_with("src/start.liy"), "{file}");
 }
 
 #[test]
 fn check_without_warn_unused_reports_only_the_variables() {
-    let out = run_aic(&["check", "examples/e7/unused_warnings.aic", "--json"]);
+    let out = run_aic(&["check", "examples/e7/unused_warnings.liy", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let diagnostics: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("diagnostics json");
@@ -4633,15 +4636,15 @@ fn coverage_reports_the_functions_that_the_tests_call() {
         fs::write(path, text).expect("write file");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n",
     );
     write(
-        "src/main.aic",
+        "src/main.liy",
         "module shop.main;\nimport shop.lib;\nfn main() -> Int { lib.count(1) }\n",
     );
     write(
-        "src/lib.aic",
+        "src/lib.liy",
         "module shop.lib;
 import std.io;
 const LIMIT: Int = 18;
@@ -4664,7 +4667,7 @@ pub async fn later(n: Int) -> Int { n }
 ",
     );
     write(
-        "tests/lib_test.aic",
+        "tests/lib_test.liy",
         "module shop.lib_test;
 import shop.lib;
 fn helper() -> Int { lib.count(3) }
@@ -4688,7 +4691,7 @@ fn test_requires() -> () {
 ",
     );
     write(
-        "tests/half_test.aic",
+        "tests/half_test.liy",
         "module shop.half_test;
 import shop.lib;
 #[property(iterations = 3)]
@@ -4696,7 +4699,7 @@ fn prop_half(n: Int) -> () { assert_eq(lib.half(8), 4); }
 ",
     );
     write(
-        "tests/run-pass/later.aic",
+        "tests/run-pass/later.liy",
         "// expect: 7
 import std.io;
 import shop.lib;
@@ -4748,7 +4751,7 @@ async fn main() -> Int effects { io } capabilities { io } { print_int(await lib.
     assert_eq!(summary["coverage_pct"], 64.29);
 
     // One file of the package, with the tests of the whole package.
-    let lib = project.path().join("src/lib.aic");
+    let lib = project.path().join("src/lib.liy");
     let lib = lib.to_string_lossy().to_string();
     for (min, code) in [("69", 0), ("70", 1)] {
         let out = run_aic(&["coverage", &lib, "--check", "--min", min]);
@@ -4762,10 +4765,10 @@ async fn main() -> Int effects { io } capabilities { io } { print_int(await lib.
 #[test]
 fn coverage_fails_when_a_test_fails_or_a_file_does_not_parse() {
     let project = tempdir().expect("project");
-    let source = project.path().join("one.aic");
+    let source = project.path().join("one.liy");
     let source_arg = source.to_string_lossy().to_string();
     // The folder of the file is no package, so only its own tests run.
-    fs::write(project.path().join("other.aic"), "fn (").expect("write other source");
+    fs::write(project.path().join("other.liy"), "fn (").expect("write other source");
     let text = "fn used() -> Int { 1 }
 fn unused() -> Int { 2 }
 #[test]
@@ -4779,7 +4782,7 @@ fn test_wrong() -> () { assert_eq(used(), 2); }
     let failed = report["tests"]["failed"].as_array().expect("failed tests");
     let failed = failed.iter().map(|test| test.as_str().unwrap());
     let failed = failed.map(|test| test.rsplit('/').next().unwrap());
-    assert_eq!(failed.collect::<Vec<_>>(), ["one.aic::test_wrong"]);
+    assert_eq!(failed.collect::<Vec<_>>(), ["one.liy::test_wrong"]);
     assert_eq!(coverage_functions(&report, true), ["used:1"]);
     assert_eq!(coverage_functions(&report, false), ["unused:2"]);
 
@@ -4790,7 +4793,7 @@ fn test_wrong() -> () { assert_eq(used(), 2); }
     let report: Value = serde_json::from_slice(&out.stdout).expect("coverage json");
     assert_eq!(report["summary"]["coverage_pct"], 0.0);
 
-    for input in [project.path(), Path::new("missing.aic")] {
+    for input in [project.path(), Path::new("missing.liy")] {
         let out = run_aic(&["coverage", &input.to_string_lossy()]);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(out.stdout.is_empty(), "{out:?}");
@@ -4800,7 +4803,7 @@ fn test_wrong() -> () { assert_eq(used(), 2); }
 #[test]
 fn metrics_command_emits_deterministic_json_shape() {
     let project = tempdir().expect("project");
-    let source = project.path().join("metrics_demo.aic");
+    let source = project.path().join("metrics_demo.liy");
     fs::write(
         &source,
         concat!(
@@ -4857,7 +4860,7 @@ fn metrics_command_emits_deterministic_json_shape() {
 #[test]
 fn metrics_check_fails_when_cyclomatic_exceeds_cli_threshold() {
     let project = tempdir().expect("project");
-    let source = project.path().join("metrics_gate.aic");
+    let source = project.path().join("metrics_gate.liy");
     fs::write(
         &source,
         concat!(
@@ -4898,18 +4901,18 @@ fn metrics_check_uses_aic_toml_thresholds_and_cli_override() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
     fs::write(
-        project.path().join("aic.toml"),
+        project.path().join("liyana.toml"),
         concat!(
             "[package]\n",
             "name = \"metrics_demo\"\n",
-            "main = \"src/main.aic\"\n\n",
+            "main = \"src/main.liy\"\n\n",
             "[metrics]\n",
             "max_cyclomatic = 2\n",
         ),
     )
     .expect("write manifest");
     fs::write(
-        project.path().join("src/main.aic"),
+        project.path().join("src/main.liy"),
         concat!(
             "module metrics.cfg;\n",
             "fn main(v: Int) -> Int {\n",
@@ -4923,7 +4926,7 @@ fn metrics_check_uses_aic_toml_thresholds_and_cli_override() {
     )
     .expect("write source");
 
-    let fail = run_aic_in_dir(project.path(), &["metrics", "src/main.aic", "--check"]);
+    let fail = run_aic_in_dir(project.path(), &["metrics", "src/main.liy", "--check"]);
     assert_eq!(fail.status.code(), Some(1));
     let fail_json: serde_json::Value = serde_json::from_slice(&fail.stdout).expect("fail json");
     assert_eq!(fail_json["check"]["thresholds"]["max_cyclomatic"], 2);
@@ -4933,7 +4936,7 @@ fn metrics_check_uses_aic_toml_thresholds_and_cli_override() {
         project.path(),
         &[
             "metrics",
-            "src/main.aic",
+            "src/main.liy",
             "--check",
             "--max-cyclomatic",
             "20",
@@ -5054,7 +5057,7 @@ fn bench_compare_reports_regressions_and_fails() {
 
 #[test]
 fn static_contract_verifier_emits_discharge_and_residual_notes() {
-    let out = run_aic(&["check", "examples/verify/range_proofs.aic", "--json"]);
+    let out = run_aic(&["check", "examples/verify/range_proofs.liy", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let diagnostics: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("diagnostics json");
@@ -5071,8 +5074,8 @@ fn static_contract_verifier_emits_discharge_and_residual_notes() {
 
 #[test]
 fn static_contract_verifier_output_is_deterministic() {
-    let first = run_aic(&["check", "examples/verify/range_proofs.aic", "--json"]);
-    let second = run_aic(&["check", "examples/verify/range_proofs.aic", "--json"]);
+    let first = run_aic(&["check", "examples/verify/range_proofs.liy", "--json"]);
+    let second = run_aic(&["check", "examples/verify/range_proofs.liy", "--json"]);
     assert_eq!(first.status.code(), Some(0));
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
@@ -5085,7 +5088,7 @@ fn static_contract_verifier_output_is_deterministic() {
 fn use_after_close_reports_e1277() {
     let out = run_aic(&[
         "check",
-        "examples/verify/file_protocol_invalid.aic",
+        "examples/verify/file_protocol_invalid.liy",
         "--json",
     ]);
     assert_eq!(out.status.code(), Some(1));
@@ -5101,8 +5104,8 @@ fn use_after_close_reports_e1277() {
 #[test]
 fn use_after_close_reports_e1277_for_fs_and_net_proc_examples() {
     for input in [
-        "examples/verify/fs_protocol_invalid.aic",
-        "examples/verify/net_proc_protocol_invalid.aic",
+        "examples/verify/fs_protocol_invalid.liy",
+        "examples/verify/net_proc_protocol_invalid.liy",
     ] {
         let out = run_aic(&["check", input, "--json"]);
         assert_eq!(out.status.code(), Some(1), "input={input}");
@@ -5150,7 +5153,7 @@ fn use_after_close_reports_e1277_for_fs_and_net_proc_examples() {
 fn missing_capability_reports_e2009() {
     let out = run_aic(&[
         "check",
-        "examples/verify/capability_missing_invalid.aic",
+        "examples/verify/capability_missing_invalid.liy",
         "--json",
     ]);
     assert_eq!(out.status.code(), Some(1));
@@ -5540,13 +5543,14 @@ fn explain_and_contract_commands_work() {
 
 #[test]
 fn debug_dap_reports_missing_backend_when_path_is_empty() {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["debug", "dap"])
         .current_dir(repo_root())
         .env("PATH", "")
+        .env_remove("LIYANA_DEBUG_ADAPTER")
         .env_remove("AIC_DEBUG_ADAPTER")
         .output()
-        .expect("run aic debug dap with empty PATH");
+        .expect("run liyana debug dap with empty PATH");
     assert_eq!(
         output.status.code(),
         Some(3),
@@ -5587,7 +5591,7 @@ fn debug_dap_accepts_explicit_adapter_path() {
 fn ast_command_emits_deterministic_typed_json_shape() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         concat!(
@@ -5612,7 +5616,7 @@ fn ast_command_emits_deterministic_typed_json_shape() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         first.stdout, second.stdout,
-        "aic ast --json output must be deterministic"
+        "liyana ast --json output must be deterministic"
     );
 
     let payload: Value = serde_json::from_slice(&first.stdout).expect("ast json");
@@ -5669,7 +5673,7 @@ fn ast_command_emits_deterministic_typed_json_shape() {
 fn ast_command_emits_bitwise_operator_nodes() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         concat!(
@@ -5813,7 +5817,7 @@ fn testgen_schema_references_are_consistent_in_contract_and_docs() {
         "agent tooling README missing schema reference"
     );
     assert!(
-        tooling_readme.contains("aic testgen --strategy"),
+        tooling_readme.contains("liyana testgen --strategy"),
         "agent tooling README missing testgen command reference"
     );
 
@@ -5945,7 +5949,7 @@ fn grammar_command_help_and_outputs_are_contract_stable() {
 fn diag_apply_fixes_dry_run_and_apply_are_deterministic() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         "module fixdemo.main;\nfn main() -> Int {\n    let x = 1\n    x\n}\n",
@@ -6031,7 +6035,7 @@ fn diag_apply_fixes_dry_run_and_apply_are_deterministic() {
 fn diag_apply_fixes_supports_warn_unused_edits() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-    let source_path = project.path().join("src/main.aic");
+    let source_path = project.path().join("src/main.liy");
     fs::write(
         &source_path,
         concat!(
@@ -6105,7 +6109,7 @@ fn check_reports_unsupported_trait_members_without_hanging() {
     let started = std::time::Instant::now();
     let output = run_aic(&[
         "check",
-        "examples/core/trait_unsupported_members_invalid.aic",
+        "examples/core/trait_unsupported_members_invalid.liy",
         "--json",
     ]);
     let elapsed = started.elapsed();
@@ -6120,7 +6124,7 @@ fn check_reports_unsupported_trait_members_without_hanging() {
     // promptly. The bound is generous to tolerate slow CI process startup.
     assert!(
         elapsed < std::time::Duration::from_secs(10),
-        "aic check took {elapsed:?}"
+        "liyana check took {elapsed:?}"
     );
     let diags: Value = serde_json::from_slice(&output.stdout).expect("diagnostics json");
     let codes: Vec<&str> = diags
@@ -6142,7 +6146,7 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
     fs::create_dir_all(root.join("probes/nested")).expect("mkdir probes");
     for idx in 0..2000 {
         fs::write(
-            root.join(format!("probes/nested/p{idx}.aic")),
+            root.join(format!("probes/nested/p{idx}.liy")),
             format!(
                 "module probes.p{};\nfn f{idx}() -> Int {{ {idx} }}\n",
                 idx % 7
@@ -6150,17 +6154,17 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
         )
         .expect("write probe");
     }
-    fs::write(root.join("probes/broken.aic"), "trait T { type X; fn f( ").expect("write broken");
+    fs::write(root.join("probes/broken.liy"), "trait T { type X; fn f( ").expect("write broken");
     fs::create_dir_all(root.join("work")).expect("mkdir work");
-    fs::write(root.join("work/one.aic"), "fn main() -> Int { 0 }\n").expect("write entry");
-    fs::write(root.join("one.aic"), "fn main() -> Int { 0 }\n").expect("write root entry");
+    fs::write(root.join("work/one.liy"), "fn main() -> Int { 0 }\n").expect("write entry");
+    fs::write(root.join("one.liy"), "fn main() -> Int { 0 }\n").expect("write root entry");
 
-    let absolute = root.join("one.aic").to_string_lossy().to_string();
-    let dotted = root.join("work/../one.aic").to_string_lossy().to_string();
+    let absolute = root.join("one.liy").to_string_lossy().to_string();
+    let dotted = root.join("work/../one.liy").to_string_lossy().to_string();
     let cases: Vec<(std::path::PathBuf, String)> = vec![
-        (root.to_path_buf(), "one.aic".to_string()),
-        (root.join("work"), "../one.aic".to_string()),
-        (root.join("work"), "one.aic".to_string()),
+        (root.to_path_buf(), "one.liy".to_string()),
+        (root.join("work"), "../one.liy".to_string()),
+        (root.join("work"), "one.liy".to_string()),
         (repo_root(), absolute.clone()),
         (std::path::PathBuf::from("/"), absolute),
         (repo_root(), dotted),
@@ -6179,7 +6183,7 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
                 break;
             }
         }
-        let output = output.expect("aic check output");
+        let output = output.expect("liyana check output");
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -6190,7 +6194,7 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
         );
         assert!(
             elapsed < std::time::Duration::from_secs(1),
-            "aic check took {elapsed:?} for cwd={} file={file}",
+            "liyana check took {elapsed:?} for cwd={} file={file}",
             cwd.display()
         );
     }
@@ -6199,7 +6203,7 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
 #[test]
 fn check_reports_line_column_positions_once_per_diagnostic() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("positions.aic");
+    let file = dir.path().join("positions.liy");
     fs::write(
         &file,
         "fn helper() -> Int {\n    missing_one\n}\n\nfn main() -> Int {\n    // é\n    missing_two\n}\n",
@@ -6254,7 +6258,7 @@ fn check_reports_line_column_positions_once_per_diagnostic() {
 
 #[test]
 fn check_and_build_reject_unknown_type_names_before_codegen() {
-    let check = run_aic(&["check", "examples/core/unknown_type_invalid.aic", "--json"]);
+    let check = run_aic(&["check", "examples/core/unknown_type_invalid.liy", "--json"]);
     assert_eq!(check.status.code(), Some(1));
     let diags: Value = serde_json::from_slice(&check.stdout).expect("diagnostics json");
     let unknown: Vec<&Value> = diags
@@ -6280,7 +6284,7 @@ fn check_and_build_reject_unknown_type_names_before_codegen() {
     let out = dir.path().join("unknown_type_bin");
     let build = run_aic(&[
         "build",
-        "examples/core/unknown_type_invalid.aic",
+        "examples/core/unknown_type_invalid.liy",
         "-o",
         &out.to_string_lossy(),
     ]);
@@ -6302,7 +6306,7 @@ fn check_and_build_reject_unknown_type_names_before_codegen() {
 fn check_and_build_reject_std_types_without_their_module_before_codegen() {
     let check = run_aic(&[
         "check",
-        "examples/core/std_type_without_import_invalid.aic",
+        "examples/core/std_type_without_import_invalid.liy",
         "--json",
     ]);
     assert_eq!(check.status.code(), Some(1));
@@ -6333,7 +6337,7 @@ fn check_and_build_reject_std_types_without_their_module_before_codegen() {
     let out = dir.path().join("std_type_without_import_bin");
     let build = run_aic(&[
         "build",
-        "examples/core/std_type_without_import_invalid.aic",
+        "examples/core/std_type_without_import_invalid.liy",
         "-o",
         &out.to_string_lossy(),
     ]);
@@ -6357,11 +6361,11 @@ fn std_types_build_when_their_module_is_loaded_directly_or_transitively() {
     // `std.string` imports `std.vec`, so the Vec layout is loaded without a
     // direct `import std.vec;`.
     let cases = [
-        ("direct.aic", "import std.vec;", "Vec[Int]"),
-        ("transitive.aic", "import std.string;", "Vec[String]"),
-        ("bytes.aic", "import std.bytes;", "Bytes"),
-        ("map.aic", "import std.map;", "Map[String, Int]"),
-        ("json.aic", "import std.json;", "JsonValue"),
+        ("direct.liy", "import std.vec;", "Vec[Int]"),
+        ("transitive.liy", "import std.string;", "Vec[String]"),
+        ("bytes.liy", "import std.bytes;", "Bytes"),
+        ("map.liy", "import std.map;", "Map[String, Int]"),
+        ("json.liy", "import std.json;", "JsonValue"),
     ];
     for (name, import, ty) in cases {
         let src = dir.path().join(name);
@@ -6396,7 +6400,7 @@ fn std_types_build_when_their_module_is_loaded_directly_or_transitively() {
 fn check_rejects_closure_assignment_to_captured_variable() {
     let check = run_aic(&[
         "check",
-        "examples/core/closure_capture_mutation_invalid.aic",
+        "examples/core/closure_capture_mutation_invalid.liy",
         "--json",
     ]);
     assert_eq!(check.status.code(), Some(1));
@@ -6424,24 +6428,24 @@ fn module_shadowing_order_local_then_user_then_std() {
     let root = dir.path();
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"proj\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"proj\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
     fs::write(
-        root.join("src/util.aic"),
+        root.join("src/util.liy"),
         "module app.util;\npub fn count(x: Int) -> Int { x + 100 }\npub fn size(x: Int) -> Int { x + 200 }\n",
     )
     .expect("write util");
     fs::write(
-        root.join("src/other.aic"),
+        root.join("src/other.liy"),
         "module app.other;\npub fn size(x: Int) -> Int { x + 300 }\n",
     )
     .expect("write other");
 
     // A user module beats std; the local definition beats both.
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module app.main;\n",
             "import std.io;\n",
@@ -6468,7 +6472,7 @@ fn module_shadowing_order_local_then_user_then_std() {
 
     // Two user modules with the same name are still ambiguous.
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         concat!(
             "module app.main;\n",
             "import app.util;\n",
@@ -6515,7 +6519,7 @@ fn test_harness_runs_categories_and_reports_json() {
 #[test]
 fn test_command_discovers_attribute_tests_and_supports_filter() {
     let dir = tempdir().expect("tempdir");
-    let test_file = dir.path().join("tests.aic");
+    let test_file = dir.path().join("tests.liy");
     fs::write(
         &test_file,
         r#"
@@ -6549,7 +6553,7 @@ fn test_division_by_zero() -> () {
     assert_eq!(report["total"], 2, "report={report:#}");
     assert_eq!(report["failed"], 0, "report={report:#}");
 
-    let report_file = dir.path().join(".aic-cache/test/test_results.json");
+    let report_file = dir.path().join(".liyana-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -6573,12 +6577,12 @@ fn test_division_by_zero() -> () {
 fn write_pkg_project(root: &std::path::Path, name: &str, version: &str, module: &str, body: &str) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\nmain = \"src/main.aic\"\n"),
+        root.join("liyana.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\nmain = \"src/main.liy\"\n"),
     )
     .expect("write manifest");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         format!("module {module}.main;\n{body}\n"),
     )
     .expect("write source");
@@ -6587,12 +6591,12 @@ fn write_pkg_project(root: &std::path::Path, name: &str, version: &str, module: 
 fn write_consumer_project(root: &std::path::Path) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write consumer manifest");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         "module consumer_app.main;\nfn main() -> Int { 0 }\n",
     )
     .expect("write consumer source");
@@ -6602,36 +6606,36 @@ fn write_workspace_demo(root: &std::path::Path) {
     fs::create_dir_all(root.join("packages/util/src")).expect("mkdir util");
     fs::create_dir_all(root.join("packages/app/src")).expect("mkdir app");
     fs::write(
-        root.join("aic.workspace.toml"),
+        root.join("liyana.workspace.toml"),
         "[workspace]\nmembers = [\"packages/app\", \"packages/util\"]\n",
     )
     .expect("write workspace manifest");
 
     fs::write(
-        root.join("packages/util/aic.toml"),
-        "[package]\nname = \"util_pkg\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        root.join("packages/util/liyana.toml"),
+        "[package]\nname = \"util_pkg\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write util manifest");
     fs::write(
-        root.join("packages/util/src/main.aic"),
+        root.join("packages/util/src/main.liy"),
         "module util_pkg.main;\npub fn value() -> Int { 42 }\n",
     )
     .expect("write util source");
 
     fs::write(
-        root.join("packages/app/aic.toml"),
+        root.join("packages/app/liyana.toml"),
         concat!(
             "[package]\n",
             "name = \"app_pkg\"\n",
             "version = \"0.1.0\"\n",
-            "main = \"src/main.aic\"\n\n",
+            "main = \"src/main.liy\"\n\n",
             "[dependencies]\n",
             "util_pkg = { path = \"../util\" }\n",
         ),
     )
     .expect("write app manifest");
     fs::write(
-        root.join("packages/app/src/main.aic"),
+        root.join("packages/app/src/main.liy"),
         "module app_pkg.main;\nimport util_pkg.main;\nfn main() -> Int { util_pkg.main.value() }\n",
     )
     .expect("write app source");
@@ -6642,30 +6646,30 @@ fn write_incremental_daemon_demo(root: &std::path::Path) {
     fs::create_dir_all(root.join("app/src")).expect("mkdir app");
 
     fs::write(
-        root.join("dep/aic.toml"),
-        "[package]\nname = \"inc_dep\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        root.join("dep/liyana.toml"),
+        "[package]\nname = \"inc_dep\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write dep manifest");
     fs::write(
-        root.join("dep/src/main.aic"),
+        root.join("dep/src/main.liy"),
         "module inc_dep.main;\npub fn base() -> Int { 40 }\n",
     )
     .expect("write dep source");
 
     fs::write(
-        root.join("app/aic.toml"),
+        root.join("app/liyana.toml"),
         concat!(
             "[package]\n",
             "name = \"inc_app\"\n",
             "version = \"0.1.0\"\n",
-            "main = \"src/main.aic\"\n\n",
+            "main = \"src/main.liy\"\n\n",
             "[dependencies]\n",
             "inc_dep = { path = \"../dep\" }\n",
         ),
     )
     .expect("write app manifest");
     fs::write(
-        root.join("app/src/main.aic"),
+        root.join("app/src/main.liy"),
         concat!(
             "module inc_app.main;\n",
             "import std.io;\n",
@@ -6719,12 +6723,12 @@ fn pkg_publish_search_install_roundtrip() {
 
     fs::create_dir_all(consumer.path().join("src")).expect("mkdir consumer src");
     fs::write(
-        consumer.path().join("aic.toml"),
-        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        consumer.path().join("liyana.toml"),
+        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write consumer manifest");
     fs::write(
-        consumer.path().join("src/main.aic"),
+        consumer.path().join("src/main.liy"),
         "module consumer_app.main;\nimport http_client.main;\nfn main() -> Int { http_client.main.get() }\n",
     )
     .expect("write consumer source");
@@ -6740,8 +6744,11 @@ fn pkg_publish_search_install_roundtrip() {
     ]);
     assert_eq!(install.status.code(), Some(0));
 
-    assert!(consumer.path().join("deps/http_client/aic.toml").exists());
-    assert!(consumer.path().join("aic.lock").exists());
+    assert!(consumer
+        .path()
+        .join("deps/http_client/liyana.toml")
+        .exists());
+    assert!(consumer.path().join("liyana.lock").exists());
 
     let check = run_aic(&["check", consumer.path().to_str().expect("consumer path")]);
     assert_eq!(
@@ -6760,11 +6767,11 @@ fn build_links_native_c_library_from_manifest_native_section() {
     fs::create_dir_all(project.path().join("native")).expect("mkdir native");
 
     fs::write(
-        project.path().join("aic.toml"),
+        project.path().join("liyana.toml"),
         r#"[package]
 name = "ffi_demo"
 version = "0.1.0"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [native]
 libs = ["ffiadd"]
@@ -6773,7 +6780,7 @@ search_paths = ["native"]
     )
     .expect("write manifest");
     fs::write(
-        project.path().join("src/main.aic"),
+        project.path().join("src/main.liy"),
         r#"module ffi_demo.main;
 import std.io;
 
@@ -6817,7 +6824,7 @@ fn main() -> Int effects { io } capabilities { io } {
         String::from_utf8_lossy(&archive.stderr)
     );
 
-    let run = run_aic_in_dir(project.path(), &["run", "src/main.aic"]);
+    let run = run_aic_in_dir(project.path(), &["run", "src/main.liy"]);
     assert_eq!(
         run.status.code(),
         Some(0),
@@ -6849,17 +6856,17 @@ fn extern_effects_check_and_build_agree() {
     let project = tempdir().expect("project");
     let cases = [
         (
-            "missing_clause.aic",
+            "missing_clause.liy",
             "extern \"C\" fn puts(s: String) -> Int32;\nfn main() -> Int { 0 }\n",
             vec!["E2010"],
         ),
         (
-            "pure_caller.aic",
+            "pure_caller.liy",
             "extern \"C\" fn puts(s: String) -> Int32 effects { io };\nfn greet() -> Int32 { unsafe { puts(\"hi\") } }\nfn main() -> Int { 0 }\n",
             vec!["E2001", "E2009"],
         ),
         (
-            "declared.aic",
+            "declared.liy",
             "extern \"C\" fn putchar(c: Int32) -> Int32 effects { io };\nfn main() -> Int effects { io } capabilities { io } {\n    let written = unsafe { putchar(10i32) };\n    if written == 10i32 { 0 } else { 1 }\n}\n",
             vec![],
         ),
@@ -6912,12 +6919,12 @@ fn build_release_defaults_to_o2_and_allows_opt_level_override() {
         project.path(),
         &[
             "build",
-            "src/main.aic",
+            "src/main.liy",
             "--release",
             "--output",
             &release_output_str,
         ],
-        &[("AIC_TELEMETRY_PATH", &release_telemetry_str)],
+        &[("LIYANA_TELEMETRY_PATH", &release_telemetry_str)],
     );
     assert_eq!(
         release.status.code(),
@@ -6937,14 +6944,14 @@ fn build_release_defaults_to_o2_and_allows_opt_level_override() {
         project.path(),
         &[
             "build",
-            "src/main.aic",
+            "src/main.liy",
             "--release",
             "--opt-level",
             "O3",
             "--output",
             &override_output_str,
         ],
-        &[("AIC_TELEMETRY_PATH", &override_telemetry_str)],
+        &[("LIYANA_TELEMETRY_PATH", &override_telemetry_str)],
     );
     assert_eq!(
         overridden.status.code(),
@@ -6968,8 +6975,8 @@ fn build_short_o_flag_propagates_and_invalid_opt_level_is_rejected() {
 
     let short_o = run_aic_in_dir_with_env(
         project.path(),
-        &["build", "src/main.aic", "-O1", "--output", &output_path_str],
-        &[("AIC_TELEMETRY_PATH", &telemetry_path_str)],
+        &["build", "src/main.liy", "-O1", "--output", &output_path_str],
+        &[("LIYANA_TELEMETRY_PATH", &telemetry_path_str)],
     );
     assert_eq!(
         short_o.status.code(),
@@ -6982,7 +6989,7 @@ fn build_short_o_flag_propagates_and_invalid_opt_level_is_rejected() {
 
     let invalid = run_aic_in_dir(
         project.path(),
-        &["build", "src/main.aic", "--opt-level", "O9"],
+        &["build", "src/main.liy", "--opt-level", "O9"],
     );
     assert_eq!(invalid.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&invalid.stderr);
@@ -6997,7 +7004,7 @@ fn run_profile_writes_profile_json_with_top_functions() {
     let project = tempdir().expect("project");
     write_profile_demo_project(project.path());
 
-    let run = run_aic_in_dir(project.path(), &["run", "src/main.aic", "--profile"]);
+    let run = run_aic_in_dir(project.path(), &["run", "src/main.liy", "--profile"]);
     assert_eq!(
         run.status.code(),
         Some(0),
@@ -7049,7 +7056,7 @@ fn run_profile_output_flag_writes_custom_profile_path() {
         project.path(),
         &[
             "run",
-            "src/main.aic",
+            "src/main.liy",
             "--profile",
             "--profile-output",
             &custom_str,
@@ -7070,7 +7077,7 @@ fn run_check_leaks_reports_clean_exit_without_leak_diagnostic() {
     let project = tempdir().expect("project");
     write_leak_clean_project(project.path());
 
-    let run = run_aic_in_dir(project.path(), &["run", "src/main.aic", "--check-leaks"]);
+    let run = run_aic_in_dir(project.path(), &["run", "src/main.liy", "--check-leaks"]);
     assert_eq!(
         run.status.code(),
         Some(0),
@@ -7095,7 +7102,7 @@ fn run_check_leaks_reports_detected_leaks_and_fails() {
     let project = tempdir().expect("project");
     write_leak_positive_project(project.path());
 
-    let run = run_aic_in_dir(project.path(), &["run", "src/main.aic", "--check-leaks"]);
+    let run = run_aic_in_dir(project.path(), &["run", "src/main.liy", "--check-leaks"]);
     assert_eq!(
         run.status.code(),
         Some(1),
@@ -7140,9 +7147,9 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
     0
 }
 "#;
-    fs::write(project.path().join("wait.aic"), source).expect("write source");
-    let mut run = Command::new(support::aic())
-        .args(["run", "wait.aic"])
+    fs::write(project.path().join("wait.liy"), source).expect("write source");
+    let mut run = Command::new(support::liyana())
+        .args(["run", "wait.liy"])
         .current_dir(project.path())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -7152,7 +7159,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
     output.read_line(&mut line).expect("read output");
     assert_eq!(line, "started\n");
 
-    // Nothing in `aic` can react to this signal.
+    // Nothing in `liyana` can react to this signal.
     run.kill().expect("stop aic");
     run.wait().expect("wait for aic");
 
@@ -7169,7 +7176,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
 
 #[test]
 fn run_refuses_two_sanitizers_at_once() {
-    let run = run_aic(&["run", "main.aic", "--asan", "--tsan"]);
+    let run = run_aic(&["run", "main.liy", "--asan", "--tsan"]);
     assert_eq!(run.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(stderr.contains("cannot be used with"), "{stderr}");
@@ -7181,33 +7188,33 @@ fn an_executable_needs_a_main_in_its_entry_file() {
     let write = |name: &str, text: &str| {
         fs::write(folder.path().join(name), text).expect("write source");
     };
-    write("tool.aic", "module tool;\npub fn main() -> Int { 3 }\n");
+    write("tool.liy", "module tool;\npub fn main() -> Int { 3 }\n");
     // The `main` of an import ran in place of the missing one.
     write(
-        "app.aic",
+        "app.liy",
         "module app;\nimport tool;\npub fn go() -> Int { tool.main() }\n",
     );
 
     for args in [
-        &["build", "app.aic", "-o", "app"][..],
-        &["run", "app.aic"],
-        &["run", "--profile", "app.aic"],
+        &["build", "app.liy", "-o", "app"][..],
+        &["run", "app.liy"],
+        &["run", "--profile", "app.liy"],
     ] {
         let output = run_aic_in_dir(folder.path(), args);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(output.status.code(), Some(1), "{args:?} stdout={stdout}");
         assert!(stdout.contains("error[E5039]"), "{args:?} stdout={stdout}");
-        assert!(stdout.contains("app.aic:1:1"), "{args:?} stdout={stdout}");
+        assert!(stdout.contains("app.liy:1:1"), "{args:?} stdout={stdout}");
         assert!(
             stdout.contains("--artifact lib"),
             "{args:?} stdout={stdout}"
         );
     }
     for args in [
-        &["check", "app.aic"][..],
-        &["build", "app.aic", "--artifact", "obj", "-o", "app.o"],
-        &["build", "app.aic", "--artifact", "lib", "-o", "libapp.a"],
-        &["build", "tool.aic", "-o", "tool"],
+        &["check", "app.liy"][..],
+        &["build", "app.liy", "--artifact", "obj", "-o", "app.o"],
+        &["build", "app.liy", "--artifact", "lib", "-o", "libapp.a"],
+        &["build", "tool.liy", "-o", "tool"],
     ] {
         let output = run_aic_in_dir(folder.path(), args);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -7219,7 +7226,7 @@ fn an_executable_needs_a_main_in_its_entry_file() {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "build",
-        "params": { "input": "app.aic", "output": "app" }
+        "params": { "input": "app.liy", "output": "app" }
     }));
     assert_eq!(answer["result"]["has_errors"], true, "{answer:#}");
     let codes = &answer["result"]["diagnostics"];
@@ -7237,7 +7244,7 @@ fn write_programs_with_and_without_tls(folder: &std::path::Path) {
                 \x20   println_str(if connects() { \"connected\" } else { \"refused\" });\n    0\n}\n\
                 #[test]\nfn test_connects() -> () effects { net } capabilities { net } {\n\
                 \x20   assert_eq(connects(), false);\n}\n";
-    fs::write(folder.join("tls.aic"), format!("{connect}{main}")).expect("write tls.aic");
+    fs::write(folder.join("tls.liy"), format!("{connect}{main}")).expect("write tls.liy");
     let main = "fn main() -> Int effects { io, net } capabilities { io, net } {\n\
                 \x20   let none: Option[TlsStream] = None();\n    match none {\n\
                 \x20       Some(stream) => match tls_version(stream) {\n\
@@ -7245,7 +7252,7 @@ fn write_programs_with_and_without_tls(folder: &std::path::Path) {
                 \x20           Err(_) => println_str(\"an error\"),\n        },\n\
                 \x20       None => println_str(\"no stream\"),\n    };\n    0\n}\n";
     let without = connect.replace("pub fn", "fn") + main;
-    fs::write(folder.join("plain.aic"), without).expect("write plain.aic");
+    fs::write(folder.join("plain.liy"), without).expect("write plain.liy");
 }
 
 /// The shared libraries that the system loads for a program.
@@ -7278,7 +7285,7 @@ fn only_a_program_that_makes_tls_connections_loads_openssl() {
     let empty = folder.path().to_str().expect("folder");
     let no_openssl = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
     for envs in [&[][..], &no_openssl] {
-        let (text, libraries) = libraries("plain.aic", envs);
+        let (text, libraries) = libraries("plain.liy", envs);
         assert_eq!(text, "no stream\n");
         assert!(!libraries.contains("libssl"), "{libraries}");
         assert!(!libraries.contains("libcrypto"), "{libraries}");
@@ -7286,7 +7293,7 @@ fn only_a_program_that_makes_tls_connections_loads_openssl() {
     let mut probe = Command::new("pkg-config");
     let found = probe.args(["--exists", "openssl"]).status();
     if found.is_ok_and(|status| status.success()) {
-        let (text, libraries) = libraries("tls.aic", &[]);
+        let (text, libraries) = libraries("tls.liy", &[]);
         assert_eq!(text, "refused\n");
         assert!(libraries.contains("libssl"), "{libraries}");
         assert!(libraries.contains("libcrypto"), "{libraries}");
@@ -7302,18 +7309,18 @@ fn a_program_with_tls_does_not_build_without_openssl() {
     let no_package = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
     let aic = |args: &[&str], envs: &[(&str, &str)]| {
         let output = run_aic_in_dir_with_env(folder.path(), args, envs);
-        // `aic test` has the error in its report, the others write it to stderr.
+        // `liyana test` has the error in its report, the others write it to stderr.
         let text = [output.stdout, output.stderr].concat();
         let text = String::from_utf8_lossy(&text).into_owned();
         (output.status.code(), text)
     };
 
     for args in [
-        &["build", "tls.aic", "-o", "tls"][..],
-        &["build", "tls.aic", "--artifact", "lib", "-o", "libtls.a"],
-        &["run", "tls.aic"],
-        &["run", "--profile", "tls.aic"],
-        &["test", "tls.aic"],
+        &["build", "tls.liy", "-o", "tls"][..],
+        &["build", "tls.liy", "--artifact", "lib", "-o", "libtls.a"],
+        &["run", "tls.liy"],
+        &["run", "--profile", "tls.liy"],
+        &["test", "tls.liy"],
     ] {
         let (code, text) = aic(args, &no_package);
         assert_eq!(code, Some(1), "{args:?} {text}");
@@ -7328,9 +7335,9 @@ fn a_program_with_tls_does_not_build_without_openssl() {
     assert!(!folder.path().join("tls").exists());
     // These need no runtime with TLS.
     for args in [
-        &["check", "tls.aic"][..],
-        &["build", "tls.aic", "--artifact", "obj", "-o", "tls.o"],
-        &["build", "plain.aic", "--artifact", "obj", "-o", "plain.o"],
+        &["check", "tls.liy"][..],
+        &["build", "tls.liy", "--artifact", "obj", "-o", "tls.o"],
+        &["build", "plain.liy", "--artifact", "obj", "-o", "plain.o"],
     ] {
         let (code, text) = aic(args, &no_package);
         assert_eq!(code, Some(0), "{args:?} {text}");
@@ -7341,7 +7348,7 @@ fn a_program_with_tls_does_not_build_without_openssl() {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "build",
-        "params": { "input": "tls.aic", "output": "tls" }
+        "params": { "input": "tls.liy", "output": "tls" }
     }));
     assert_eq!(answer["result"]["has_errors"], true, "{answer:#}");
     let found = &answer["result"]["diagnostics"];
@@ -7354,8 +7361,8 @@ fn a_program_with_tls_does_not_build_without_openssl() {
     let clang = folders.find(|clang| clang.is_file()).expect("clang");
     let clang = clang.to_str().expect("path of clang");
     let (code, text) = aic(
-        &["build", "tls.aic"],
-        &[("PATH", empty), ("AIC_CLANG", clang)],
+        &["build", "tls.liy"],
+        &[("PATH", empty), ("LIYANA_CLANG", clang)],
     );
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("`pkg-config` is not in `PATH`"), "{text}");
@@ -7368,9 +7375,9 @@ fn a_library_needs_openssl_only_for_an_exported_function_that_uses_it() {
     let folder = tempdir().expect("tempdir");
     let library = "module m;\nimport std.net;\nimport std.tls;\n\
                    pub fn twice(x: Int) -> Int { x * 2 }\n";
-    fs::write(folder.path().join("m.aic"), library).expect("write m.aic");
+    fs::write(folder.path().join("m.liy"), library).expect("write m.liy");
     let empty = folder.path().to_str().expect("folder");
-    let args = ["build", "m.aic", "--artifact", "lib", "-o", "libm.a"];
+    let args = ["build", "m.liy", "--artifact", "lib", "-o", "libm.a"];
     let no_openssl = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
     let output = run_aic_in_dir_with_env(folder.path(), &args, &no_openssl);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -7429,8 +7436,8 @@ fn workspace_lockfile_is_shared_and_offline_check_works() {
         String::from_utf8_lossy(&lock.stderr)
     );
 
-    assert!(workspace.path().join("aic.lock").exists());
-    assert!(!workspace.path().join("packages/app/aic.lock").exists());
+    assert!(workspace.path().join("liyana.lock").exists());
+    assert!(!workspace.path().join("packages/app/liyana.lock").exists());
 
     let offline = run_aic(&[
         "check",
@@ -7452,41 +7459,41 @@ fn workspace_cycle_is_reported_as_diagnostic() {
     fs::create_dir_all(workspace.path().join("packages/a/src")).expect("mkdir a");
     fs::create_dir_all(workspace.path().join("packages/b/src")).expect("mkdir b");
     fs::write(
-        workspace.path().join("aic.workspace.toml"),
+        workspace.path().join("liyana.workspace.toml"),
         "[workspace]\nmembers = [\"packages/a\", \"packages/b\"]\n",
     )
     .expect("write workspace manifest");
     fs::write(
-        workspace.path().join("packages/a/aic.toml"),
+        workspace.path().join("packages/a/liyana.toml"),
         concat!(
             "[package]\n",
             "name = \"a_pkg\"\n",
             "version = \"0.1.0\"\n",
-            "main = \"src/main.aic\"\n\n",
+            "main = \"src/main.liy\"\n\n",
             "[dependencies]\n",
             "b_pkg = { path = \"../b\" }\n",
         ),
     )
     .expect("write a manifest");
     fs::write(
-        workspace.path().join("packages/a/src/main.aic"),
+        workspace.path().join("packages/a/src/main.liy"),
         "module a_pkg.main;\nfn main() -> Int { 0 }\n",
     )
     .expect("write a source");
     fs::write(
-        workspace.path().join("packages/b/aic.toml"),
+        workspace.path().join("packages/b/liyana.toml"),
         concat!(
             "[package]\n",
             "name = \"b_pkg\"\n",
             "version = \"0.1.0\"\n",
-            "main = \"src/main.aic\"\n\n",
+            "main = \"src/main.liy\"\n\n",
             "[dependencies]\n",
             "a_pkg = { path = \"../a\" }\n",
         ),
     )
     .expect("write b manifest");
     fs::write(
-        workspace.path().join("packages/b/src/main.aic"),
+        workspace.path().join("packages/b/src/main.liy"),
         "module b_pkg.main;\nfn main() -> Int { 0 }\n",
     )
     .expect("write b source");
@@ -7516,7 +7523,7 @@ fn workspace_build_is_incremental_for_unchanged_members() {
     assert!(second_stdout.contains("up-to-date"));
 
     fs::write(
-        workspace.path().join("packages/util/src/main.aic"),
+        workspace.path().join("packages/util/src/main.liy"),
         "module util_pkg.main;\npub fn value() -> Int { 7 }\n",
     )
     .expect("rewrite util source");
@@ -7548,7 +7555,7 @@ fn workspace_build_does_not_keep_another_library() {
     assert!(members >= 2);
     assert_eq!(count_of("up-to-date ", &[]), members);
 
-    let with_check = [("AIC_CHECK_LEAKS", "1")];
+    let with_check = [("LIYANA_CHECK_LEAKS", "1")];
     assert_eq!(count_of("built ", &with_check), members);
     assert_eq!(count_of("up-to-date ", &with_check), members);
     assert_eq!(count_of("built ", &[]), members);
@@ -7566,11 +7573,11 @@ fn daemon_builds_again_when_the_c_code_of_a_program_changes() {
     let folder = tempdir().expect("tempdir");
     let write = |name: &str, text: &str| fs::write(folder.path().join(name), text).expect(name);
     write(
-        "aic.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"app.aic\"\n\n[native]\nobjects = [\"level.c\"]\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"app.liy\"\n\n[native]\nobjects = [\"level.c\"]\n",
     );
     write(
-        "app.aic",
+        "app.liy",
         "extern \"C\" fn level() -> Int effects { };\nfn main() -> Int { unsafe { level() } }\n",
     );
     let mut daemon = DaemonHarness::spawn(folder.path());
@@ -7583,7 +7590,7 @@ fn daemon_builds_again_when_the_c_code_of_a_program_changes() {
             "jsonrpc": "2.0",
             "id": id,
             "method": "build",
-            "params": { "input": "app.aic", "output": "app" }
+            "params": { "input": "app.liy", "output": "app" }
         }));
         assert_eq!(answer["result"]["has_errors"], false, "{answer:#}");
         assert_eq!(answer["result"]["cache_hit"], is_hit, "{answer:#}");
@@ -7600,17 +7607,17 @@ fn daemon_skips_caches_for_explicit_sources_outside_package_checksums() {
     fs::create_dir_all(app.join("src")).unwrap();
     fs::create_dir_all(app.join("target")).unwrap();
     fs::write(
-        app.join("aic.toml"),
-        "[package]\nname = \"app\"\nmain = \"../entry.aic\"\n",
+        app.join("liyana.toml"),
+        "[package]\nname = \"app\"\nmain = \"../entry.liy\"\n",
     )
     .unwrap();
     let mut daemon = DaemonHarness::spawn(&app);
     let mut id = 0;
     for (file, input) in [
-        ("src/.hidden.aic", "src/.hidden.aic"),
-        ("target/entry.aic", "target/entry.aic"),
+        ("src/.hidden.liy", "src/.hidden.liy"),
+        ("target/entry.liy", "target/entry.liy"),
         ("src/program.other", "src/program.other"),
-        ("../entry.aic", "."),
+        ("../entry.liy", "."),
     ] {
         for (body, success) in [("14", true), ("missing", false), ("15", true)] {
             fs::write(app.join(file), format!("fn main() -> Int {{ {body} }}\n")).unwrap();
@@ -7628,7 +7635,7 @@ fn daemon_skips_caches_for_explicit_sources_outside_package_checksums() {
         }
         fs::remove_file(app.join(file)).unwrap();
     }
-    let input = "src/.hidden.aic";
+    let input = "src/.hidden.liy";
     for (body, code) in [("14", Some(14)), ("15", Some(15)), ("missing", None)] {
         fs::write(app.join(input), format!("fn main() -> Int {{ {body} }}\n")).unwrap();
         id += 1;
@@ -7656,18 +7663,18 @@ fn daemon_rechecks_a_link_when_the_new_file_has_the_same_text() {
     let app = folder.path().join("app");
     fs::create_dir_all(app.join("src")).unwrap();
     fs::write(
-        app.join("aic.toml"),
-        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+        app.join("liyana.toml"),
+        "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
     )
     .unwrap();
     fs::write(
-        app.join("src/main.aic"),
+        app.join("src/main.liy"),
         "module app.main;\nimport app.lib;\nfn main() -> Int { lib.value() }\n",
     )
     .unwrap();
-    let link = app.join("src/linked.aic");
+    let link = app.join("src/linked.liy");
     let mut daemon = DaemonHarness::spawn(&app);
-    for (id, name) in ["one.aic", "two.aic"].iter().enumerate() {
+    for (id, name) in ["one.liy", "two.liy"].iter().enumerate() {
         let source = folder.path().join(name);
         fs::write(
             &source,
@@ -7702,7 +7709,7 @@ impl StdDaemon {
         write_incremental_daemon_demo(dir.path());
         let app = dir.path().join("app");
         fs::write(
-            app.join("src/main.aic"),
+            app.join("src/main.liy"),
             "module inc_app.main;\nimport std.math;\nimport inc_dep.main;\nfn main() -> Int { math.abs(-3) + inc_dep.main.base() }\n",
         )
         .expect("write main");
@@ -7711,7 +7718,7 @@ impl StdDaemon {
         let root = dir.path().join("std");
         copy_dir_recursive(&repo_root().join("std"), &root);
         let daemon =
-            DaemonHarness::spawn_with_env(&app, &[("AIC_STD_ROOT", root.to_str().unwrap())]);
+            DaemonHarness::spawn_with_env(&app, &[("LIYANA_STD_ROOT", root.to_str().unwrap())]);
         Self { dir, daemon, id: 0 }
     }
 
@@ -7719,7 +7726,7 @@ impl StdDaemon {
         self.id += 1;
         let reply = self.daemon.request(&json!({
             "jsonrpc": "2.0", "id": self.id, "method": method,
-            "params": {"input": "src/main.aic", "output": "warm", "offline": offline}
+            "params": {"input": "src/main.liy", "output": "warm", "offline": offline}
         }));
         assert!(reply.get("error").is_none(), "{reply:#}");
         reply["result"].clone()
@@ -7727,7 +7734,7 @@ impl StdDaemon {
 
     fn fresh(&self, method: &str, offline: bool) -> std::process::Output {
         let root = self.dir.path().join("std");
-        let mut args = vec![method, "src/main.aic"];
+        let mut args = vec![method, "src/main.liy"];
         if method == "check" {
             args.push("--json");
         } else {
@@ -7739,7 +7746,7 @@ impl StdDaemon {
         run_aic_in_dir_with_env(
             &self.dir.path().join("app"),
             &args,
-            &[("AIC_STD_ROOT", root.to_str().unwrap())],
+            &[("LIYANA_STD_ROOT", root.to_str().unwrap())],
         )
     }
 
@@ -7786,7 +7793,7 @@ impl StdDaemon {
 #[test]
 fn daemon_rechecks_an_external_std_after_a_syntax_error_and_recovery() {
     let mut test = StdDaemon::new();
-    let math = test.dir.path().join("std/math.aic");
+    let math = test.dir.path().join("std/math.liy");
     let original = fs::read_to_string(&math).unwrap();
     let first = test.compare(false, false);
     assert_eq!(first["diagnostics"], json!([]));
@@ -7806,10 +7813,10 @@ fn daemon_rechecks_an_external_std_after_a_syntax_error_and_recovery() {
     test.compare(true, false);
     test.compare(false, true);
     // A change to another module changes the version in E2127.
-    fs::write(test.dir.path().join("std/extra.aic"), "module std.extra;\n").unwrap();
+    fs::write(test.dir.path().join("std/extra.liy"), "module std.extra;\n").unwrap();
     let changed = test.compare(false, true);
     assert_ne!(changed["diagnostics"], failed["diagnostics"]);
-    fs::remove_file(test.dir.path().join("std/extra.aic")).unwrap();
+    fs::remove_file(test.dir.path().join("std/extra.liy")).unwrap();
     fs::write(&math, original).unwrap();
     assert_eq!(
         test.compare(false, false)["fingerprint"],
@@ -7822,7 +7829,7 @@ fn daemon_rechecks_an_external_std_after_a_syntax_error_and_recovery() {
 #[test]
 fn daemon_rebuilds_after_same_length_std_edits_fallback_and_restoration() {
     let mut test = StdDaemon::new();
-    let math = test.dir.path().join("std/math.aic");
+    let math = test.dir.path().join("std/math.liy");
     let write = |n| {
         fs::write(
             &math,
@@ -7845,7 +7852,7 @@ fn daemon_rebuilds_after_same_length_std_edits_fallback_and_restoration() {
     write(8);
     test.build(Some(45), false);
     fs::write(
-        test.dir.path().join("dep/src/main.aic"),
+        test.dir.path().join("dep/src/main.liy"),
         "module inc_dep.main;\npub fn base() -> Int { 41 }\n",
     )
     .unwrap();
@@ -7862,7 +7869,7 @@ fn daemon_rebuilds_after_same_length_std_edits_fallback_and_restoration() {
 #[test]
 fn daemon_detects_new_and_removed_nested_std_modules() {
     let mut test = StdDaemon::new();
-    let app = test.dir.path().join("app/src/main.aic");
+    let app = test.dir.path().join("app/src/main.liy");
     fs::write(
         app,
         "module inc_app.main;\nimport std.extra.value;\nfn main() -> Int { value.read() }\n",
@@ -7873,7 +7880,7 @@ fn daemon_detects_new_and_removed_nested_std_modules() {
     test.compare(true, false);
     let extra = test.dir.path().join("std/extra");
     fs::create_dir(&extra).unwrap();
-    let file = extra.join("value.aic");
+    let file = extra.join("value.liy");
     fs::write(&file, "module std.extra.value;\nfn read() -> Int { 1 }\n").unwrap();
     assert_eq!(test.compare(false, false)["ok"], true);
     test.compare(true, false);
@@ -7898,8 +7905,8 @@ fn daemon_checks_the_selected_std_identity_and_trust_boundary() {
     let linked = test.compare(false, false);
     assert_ne!(linked["fingerprint"], original["fingerprint"]);
     test.compare(true, false);
-    let file = root.join("math.aic");
-    let outside = test.dir.path().join("outside.aic");
+    let file = root.join("math.liy");
+    let outside = test.dir.path().join("outside.liy");
     fs::rename(&file, &outside).unwrap();
     symlink(&outside, &file).unwrap();
     let untrusted = test.compare(false, false);
@@ -7921,8 +7928,8 @@ fn daemon_checks_the_selected_std_identity_and_trust_boundary() {
 fn daemon_cache_invalidation_tracks_dependency_content_hashes() {
     let demo = tempdir().expect("demo");
     write_incremental_daemon_demo(demo.path());
-    let app_entry = demo.path().join("app/src/main.aic");
-    let dep_source = demo.path().join("dep/src/main.aic");
+    let app_entry = demo.path().join("app/src/main.liy");
+    let dep_source = demo.path().join("dep/src/main.liy");
     let app_entry_str = app_entry.to_string_lossy().to_string();
 
     let mut daemon = DaemonHarness::spawn(&repo_root());
@@ -7994,7 +8001,7 @@ fn daemon_cache_invalidation_tracks_dependency_content_hashes() {
 fn daemon_warm_and_cold_builds_are_deterministic() {
     let demo = tempdir().expect("demo");
     write_incremental_daemon_demo(demo.path());
-    let app_entry = demo.path().join("app/src/main.aic");
+    let app_entry = demo.path().join("app/src/main.liy");
     let out_a = demo.path().join("app_bin_a");
 
     let mut daemon = DaemonHarness::spawn(&repo_root());
@@ -8148,7 +8155,7 @@ fn daemon_session_methods_round_trip_locking_and_conflict_reports() {
             "operations": [
                 {
                     "kind": "modify_match_arm",
-                    "target_file": "src/main.aic",
+                    "target_file": "src/main.liy",
                     "target_function": "handle_result",
                     "match_index": 0,
                     "arm_pattern": "Err(e)",
@@ -8201,8 +8208,8 @@ fn daemon_error_taxonomy_is_machine_readable_and_stable() {
     let project = tempdir().expect("session project");
     write_session_fixture(project.path());
 
-    let app_entry = demo.path().join("app/src/main.aic");
-    let missing_input = demo.path().join("app/src/does_not_exist.aic");
+    let app_entry = demo.path().join("app/src/main.liy");
+    let missing_input = demo.path().join("app/src/does_not_exist.liy");
 
     let mut daemon = DaemonHarness::spawn(&repo_root());
 
@@ -8297,8 +8304,8 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
             registry.path().to_str().expect("registry"),
         ],
         &[
-            ("AIC_PKG_SIGNING_KEY", "pkg-secret"),
-            ("AIC_PKG_SIGNING_KEY_ID", "corp"),
+            ("LIYANA_PKG_SIGNING_KEY", "pkg-secret"),
+            ("LIYANA_PKG_SIGNING_KEY_ID", "corp"),
         ],
     );
     assert_eq!(
@@ -8312,7 +8319,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
     for consumer in [consumer_ok.path(), consumer_bad.path()] {
         write_consumer_project(consumer);
         fs::write(
-            consumer.join("aic.registry.json"),
+            consumer.join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -8323,7 +8330,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
                     "      \"trust\": {{\n",
                     "        \"default\": \"allow\",\n",
                     "        \"require_signed\": true,\n",
-                    "        \"trusted_keys\": {{ \"corp\": \"AIC_TRUSTED_CORP_KEY\" }}\n",
+                    "        \"trusted_keys\": {{ \"corp\": \"LIYANA_TRUSTED_CORP_KEY\" }}\n",
                     "      }}\n",
                     "    }}\n",
                     "  }}\n",
@@ -8344,7 +8351,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
             consumer_ok.path().to_str().expect("consumer ok"),
             "--json",
         ],
-        &[("AIC_TRUSTED_CORP_KEY", "pkg-secret")],
+        &[("LIYANA_TRUSTED_CORP_KEY", "pkg-secret")],
     );
     assert_eq!(
         install_ok.status.code(),
@@ -8367,7 +8374,7 @@ fn pkg_trust_policy_enforces_signatures_and_emits_audit_records() {
             consumer_bad.path().to_str().expect("consumer bad"),
             "--json",
         ],
-        &[("AIC_TRUSTED_CORP_KEY", "wrong-secret")],
+        &[("LIYANA_TRUSTED_CORP_KEY", "wrong-secret")],
     );
     assert_eq!(install_bad.status.code(), Some(1));
     let diags: serde_json::Value = serde_json::from_slice(&install_bad.stdout).expect("diag json");
@@ -8417,12 +8424,12 @@ fn pkg_install_conflict_is_diagnostic_and_json_structured() {
 
     fs::create_dir_all(consumer.path().join("src")).expect("mkdir consumer src");
     fs::write(
-        consumer.path().join("aic.toml"),
-        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        consumer.path().join("liyana.toml"),
+        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write consumer manifest");
     fs::write(
-        consumer.path().join("src/main.aic"),
+        consumer.path().join("src/main.liy"),
         "module consumer_app.main;\nfn main() -> Int { 0 }\n",
     )
     .expect("write consumer source");
@@ -8487,12 +8494,12 @@ fn pkg_install_lockfile_is_deterministic() {
 
     fs::create_dir_all(consumer.path().join("src")).expect("mkdir consumer src");
     fs::write(
-        consumer.path().join("aic.toml"),
-        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        consumer.path().join("liyana.toml"),
+        "[package]\nname = \"consumer_app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write consumer manifest");
     fs::write(
-        consumer.path().join("src/main.aic"),
+        consumer.path().join("src/main.liy"),
         "module consumer_app.main;\nfn main() -> Int { 0 }\n",
     )
     .expect("write consumer source");
@@ -8507,8 +8514,9 @@ fn pkg_install_lockfile_is_deterministic() {
         registry.path().to_str().expect("registry"),
     ]);
     assert_eq!(install_1.status.code(), Some(0));
-    let first_lock = fs::read_to_string(consumer.path().join("aic.lock")).expect("lock 1");
-    let first_manifest = fs::read_to_string(consumer.path().join("aic.toml")).expect("manifest 1");
+    let first_lock = fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock 1");
+    let first_manifest =
+        fs::read_to_string(consumer.path().join("liyana.toml")).expect("manifest 1");
     assert!(
         first_manifest.contains("resolved_version = \"1.1.0\""),
         "manifest missing resolved_version metadata: {first_manifest}"
@@ -8545,14 +8553,14 @@ fn pkg_install_lockfile_is_deterministic() {
         registry.path().to_str().expect("registry"),
     ]);
     assert_eq!(install_2.status.code(), Some(0));
-    let second_lock = fs::read_to_string(consumer.path().join("aic.lock")).expect("lock 2");
+    let second_lock = fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock 2");
 
     assert_eq!(first_lock, second_lock);
 }
 
 #[test]
 fn pkg_example_consumes_local_http_client_module() {
-    let check = run_aic(&["check", "examples/pkg/consume_http_client.aic"]);
+    let check = run_aic(&["check", "examples/pkg/consume_http_client.liy"]);
     assert_eq!(check.status.code(), Some(0));
 }
 
@@ -8637,7 +8645,7 @@ fn pkg_private_registry_auth_and_scope_workflow() {
     let token_file = consumer.path().join("private.token");
     fs::write(&token_file, "super-secret\n").expect("write token file");
     fs::write(
-        consumer.path().join("aic.registry.json"),
+        consumer.path().join("liyana.registry.json"),
         format!(
             concat!(
                 "{{\n",
@@ -8647,7 +8655,7 @@ fn pkg_private_registry_auth_and_scope_workflow() {
                 "    \"private\": {{\n",
                 "      \"path\": \"{}\",\n",
                 "      \"private\": true,\n",
-                "      \"token_env\": \"AIC_PRIVATE_TOKEN\",\n",
+                "      \"token_env\": \"LIYANA_PRIVATE_TOKEN\",\n",
                 "      \"token_file\": \"{}\"\n",
                 "    }}\n",
                 "  }},\n",
@@ -8684,16 +8692,16 @@ fn pkg_private_registry_auth_and_scope_workflow() {
             consumer.path().to_str().expect("consumer"),
             "--json",
         ],
-        &[("AIC_PRIVATE_TOKEN", "super-secret")],
+        &[("LIYANA_PRIVATE_TOKEN", "super-secret")],
     );
     assert_eq!(install.status.code(), Some(0));
-    assert!(consumer.path().join("deps/utilpkg/aic.toml").exists());
+    assert!(consumer.path().join("deps/utilpkg/liyana.toml").exists());
     assert!(consumer
         .path()
-        .join("deps/corp/http_client/aic.toml")
+        .join("deps/corp/http_client/liyana.toml")
         .exists());
     // The aliases of the configuration name the registries.
-    let manifest = fs::read_to_string(consumer.path().join("aic.toml")).expect("manifest");
+    let manifest = fs::read_to_string(consumer.path().join("liyana.toml")).expect("manifest");
     for line in [
         r#""corp/http_client" = { path = "deps/corp/http_client", resolved_version = "1.2.0", source_provenance = "registry=private" }"#,
         r#"utilpkg = { path = "deps/utilpkg", resolved_version = "1.0.0", source_provenance = "registry=public" }"#,
@@ -8706,7 +8714,7 @@ fn pkg_private_registry_auth_and_scope_workflow() {
 
 #[test]
 fn an_address_is_no_registry() {
-    // It was read as a folder, so `aic pkg search` found no packages (defect 116).
+    // It was read as a folder, so `liyana pkg search` found no packages (defect 116).
     let project = tempdir().expect("project");
     write_consumer_project(project.path());
     let root = project.path().to_str().expect("path");
@@ -8715,7 +8723,7 @@ fn an_address_is_no_registry() {
         let diag = expect_package_diagnostic(output, "E2116");
         assert_eq!(
             diag["message"],
-            format!("{place} has an address, and `aic` supports only a folder as a registry")
+            format!("{place} has an address, and `liyana` supports only a folder as a registry")
         );
         assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
     };
@@ -8726,15 +8734,15 @@ fn an_address_is_no_registry() {
     for command in [&search[..], &install, &publish] {
         let output = run_aic(&[command, &["--registry", address]].concat());
         refused(&output, "`--registry`");
-        let output = run_aic_with_env(command, &[("AIC_PKG_REGISTRY", address)]);
-        refused(&output, "`AIC_PKG_REGISTRY`");
+        let output = run_aic_with_env(command, &[("LIYANA_PKG_REGISTRY", address)]);
+        refused(&output, "`LIYANA_PKG_REGISTRY`");
     }
     for entry in [
         format!(r#"{{ "path": "{address}" }}"#),
         format!(r#"{{ "path": "registry", "mirrors": ["{address}"] }}"#),
     ] {
         let config = format!(r#"{{ "default": "main", "registries": {{ "main": {entry} }} }}"#);
-        fs::write(project.path().join("aic.registry.json"), config).expect("write config");
+        fs::write(project.path().join("liyana.registry.json"), config).expect("write config");
         refused(&run_aic(&install), "the registry `main`");
     }
 }
@@ -8768,7 +8776,7 @@ fn pkg_mirror_fallback_and_misconfigured_credentials_are_diagnostic() {
 
     write_consumer_project(consumer.path());
     fs::write(
-        consumer.path().join("aic.registry.json"),
+        consumer.path().join("liyana.registry.json"),
         format!(
             concat!(
                 "{{\n",
@@ -8795,10 +8803,13 @@ fn pkg_mirror_fallback_and_misconfigured_credentials_are_diagnostic() {
         consumer.path().to_str().expect("consumer"),
     ]);
     assert_eq!(install.status.code(), Some(0));
-    assert!(consumer.path().join("deps/mirror_only/aic.toml").exists());
+    assert!(consumer
+        .path()
+        .join("deps/mirror_only/liyana.toml")
+        .exists());
 
     fs::write(
-        consumer.path().join("aic.registry.json"),
+        consumer.path().join("liyana.registry.json"),
         format!(
             concat!(
                 "{{\n",
@@ -8838,10 +8849,10 @@ fn write_golden_harness_fixture(root: &std::path::Path, source: &str) -> (PathBu
     let golden_dir = harness_root.join("golden");
     fs::create_dir_all(&golden_dir).expect("mkdir golden dir");
 
-    let case_path = golden_dir.join("snapshot_case.aic");
+    let case_path = golden_dir.join("snapshot_case.liy");
     fs::write(&case_path, source).expect("write golden case");
 
-    let snapshot_path = golden_dir.join("snapshot_case.aic.golden");
+    let snapshot_path = golden_dir.join("snapshot_case.liy.golden");
     (harness_root, snapshot_path)
 }
 
@@ -8922,7 +8933,7 @@ fn test_harness_check_golden_reports_readable_diff_on_mismatch() {
 #[test]
 fn test_command_runs_property_tests_with_seed_and_reports_counterexample() {
     let dir = tempdir().expect("tempdir");
-    let test_file = dir.path().join("properties.aic");
+    let test_file = dir.path().join("properties.liy");
     fs::write(
         &test_file,
         r#"
@@ -8979,7 +8990,7 @@ fn prop_fails(x: Int) -> () {
     assert!(details.contains("counterexample="), "details={details}");
     assert!(details.contains("shrunk="), "details={details}");
 
-    let report_file = dir.path().join(".aic-cache/test/test_results.json");
+    let report_file = dir.path().join(".liyana-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -9011,7 +9022,7 @@ fn prop_fails(x: Int) -> () {
 #[test]
 fn test_command_runs_mock_io_tests_with_deterministic_rand_and_time() {
     let dir = tempdir().expect("tempdir");
-    let test_file = dir.path().join("mock_io.aic");
+    let test_file = dir.path().join("mock_io.liy");
     fs::write(
         &test_file,
         r#"
@@ -9114,7 +9125,7 @@ fn test_rand_and_time_are_deterministic() -> () effects { io, rand, time } capab
 
     assert_eq!(first_report, second_report, "reports must be deterministic");
 
-    let report_file = dir.path().join(".aic-cache/test/test_results.json");
+    let report_file = dir.path().join(".liyana-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -9125,7 +9136,7 @@ fn test_rand_and_time_are_deterministic() -> () effects { io, rand, time } capab
 #[test]
 fn test_command_emits_replay_metadata_and_replays_failure() {
     let dir = tempdir().expect("tempdir");
-    let test_file = dir.path().join("replay_failure.aic");
+    let test_file = dir.path().join("replay_failure.liy");
     fs::write(
         &test_file,
         r#"
@@ -9205,15 +9216,28 @@ fn a_new_project_shows_only_files_of_its_author_in_git() {
     let text = String::from_utf8_lossy(&created.stdout).to_string();
     assert!(text.contains("the package is `my_calc`"), "{text}");
     let project = dir.path().join("my-calc");
-    let manifest = fs::read_to_string(project.join("aic.toml")).expect("read manifest");
-    assert!(manifest.contains("name = \"my_calc\""), "{manifest}");
+    let files = files_below(&project);
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(names, [".gitignore", "liyana.toml", "src/main.liy"]);
+    for (name, content) in &files {
+        let text = String::from_utf8_lossy(content).to_lowercase();
+        assert!(
+            !text.contains("aic"),
+            "{name} has a name from before: {text}"
+        );
+    }
+    let manifest = fs::read_to_string(project.join("liyana.toml")).expect("read manifest");
+    assert_eq!(
+        manifest,
+        "[package]\nname = \"my_calc\"\nmain = \"src/main.liy\"\n"
+    );
 
     let run = |args: &[&str], code: i32| {
         let output = run_aic_in_dir(&project, args);
         assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
         String::from_utf8_lossy(&output.stdout).to_string()
     };
-    run(&["fmt", "--check", "src/main.aic"], 0);
+    run(&["fmt", "--check", "src/main.liy"], 0);
     run_git(&project, &["init", "-q"]);
     run_git(&project, &["add", "-A"]);
     run_git(&project, &["commit", "-q", "-m", "init"]);
@@ -9221,65 +9245,74 @@ fn a_new_project_shows_only_files_of_its_author_in_git() {
     run(&["check"], 0);
     run(&["test"], 0);
     assert_eq!(run(&["run"], 0), "10\n");
-    run(&["build", "src/main.aic"], 0);
+    run(&["build", "src/main.liy"], 0);
     // The build puts nothing into the current directory for an output somewhere else.
     let elsewhere = dir.path().join("out");
     fs::create_dir(&elsewhere).expect("mkdir out");
     fs::remove_file(project.join("main")).expect("remove the program");
     let program = elsewhere.join("app").to_string_lossy().to_string();
-    run(&["build", "src/main.aic", "-o", &program], 0);
+    run(&["build", "src/main.liy", "-o", &program], 0);
     assert!(!project.join("main").exists() && !project.join("build.json").exists());
     assert_eq!(git_status(&project), "");
 
     fs::write(
-        project.join("tests/sum.aic"),
+        project.join("tests/sum.liy"),
         "#[test]\nfn test_sum() -> () {\n    assert_eq(1 + 1, 3);\n}\n",
     )
     .expect("write a test");
-    run(&["test", "tests/sum.aic"], 1);
+    run(&["test", "tests/sum.liy"], 1);
     let all = run(&["test"], 1);
-    assert_eq!(git_status(&project), "?? tests/sum.aic\n");
+    assert_eq!(git_status(&project), "?? tests/sum.liy\n");
 
     // The id is enough from each directory of the project.
     let id = all.split("replay: id=").nth(1).expect("a replay id");
     let id = id.split_whitespace().next().expect("a replay id");
     let again = run_aic_in_dir(&project.join("src"), &["test", "..", "--replay", id]);
     let text = String::from_utf8_lossy(&again.stdout).to_string();
-    assert!(text.contains("tests/sum.aic::test_sum"), "{text}");
+    assert!(text.contains("tests/sum.liy::test_sum"), "{text}");
 }
 
 #[test]
 fn init_changes_nothing_in_a_folder_with_a_project() {
     let dir = tempdir().expect("tempdir");
-    let manifest = (
-        "aic.toml",
-        "[package]\nname = \"mine\"\nversion = \"2.0.0\"\n",
-    );
-    let main = ("src/main.aic", "fn main() -> Int { 7 }\n");
     let other = ("README.md", "my notes\n");
-    for (name, files, named) in [
-        (
-            "both",
-            vec![manifest, main, other],
-            "`aic.toml` and `src/main.aic`;",
-        ),
-        ("manifest", vec![manifest, other], "has `aic.toml`;"),
-        ("main", vec![main, other], "has `src/main.aic`;"),
+    // A project from before the new names is one too.
+    for (manifest, main) in [
+        ("liyana.toml", "src/main.liy"),
+        ("aic.toml", "src/main.aic"),
     ] {
-        let project = dir.path().join(name);
-        for (file, text) in files {
-            let path = project.join(file);
-            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-            fs::write(path, text).expect("write a file");
+        for (files, named) in [
+            (
+                vec![manifest, main],
+                format!("has `{manifest}` and `{main}`;"),
+            ),
+            (vec![manifest], format!("has `{manifest}`;")),
+            (vec![main], format!("has `{main}`;")),
+        ] {
+            let name = files.join("-").replace('/', "_");
+            let project = dir.path().join(&name);
+            fs::create_dir_all(project.join("src")).expect("mkdir");
+            for file in files {
+                let text = match file == manifest {
+                    true => format!("[package]\nname = \"mine\"\nmain = \"{main}\"\n"),
+                    false => "fn main() -> Int { 0 }\n".to_string(),
+                };
+                fs::write(project.join(file), text).expect("write a file");
+            }
+            fs::write(project.join(other.0), other.1).expect("write a file");
+            let before = files_below(&project);
+            let refused = run_aic_in_dir(dir.path(), &["init", &name]);
+            assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
+            let text = String::from_utf8_lossy(&refused.stderr).to_string();
+            assert!(text.contains(&named), "{name}: {text}");
+            assert!(refused.stdout.is_empty(), "{name}: {refused:?}");
+            assert!(files_below(&project) == before, "{name}");
+            assert!(!project.join("docs").exists(), "{name}");
         }
-        let before = files_below(&project);
-        let refused = run_aic_in_dir(dir.path(), &["init", name]);
-        assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
-        let text = String::from_utf8_lossy(&refused.stderr).to_string();
-        assert!(text.contains(named), "{name}: {text}");
-        assert!(refused.stdout.is_empty(), "{name}: {refused:?}");
-        assert!(files_below(&project) == before, "{name}");
-        assert!(!project.join("docs").exists(), "{name}");
+        // It works as it is.
+        let project = dir.path().join(format!("{manifest}-src_{}", &main[4..]));
+        let ran = run_aic_in_dir(&project, &["run"]);
+        assert_eq!(ran.status.code(), Some(0), "{manifest}: {ran:?}");
     }
 
     // Other files are no problem, and all of them stay, also the rules for git.
@@ -9293,20 +9326,22 @@ fn init_changes_nothing_in_a_folder_with_a_project() {
     let created = run_aic_in_dir(&folder, &["init", "."]);
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     let mut after = files_below(&folder);
-    assert!(after.remove("aic.toml").is_some() && after.remove("src/main.aic").is_some());
+    assert!(after.remove("liyana.toml").is_some() && after.remove("src/main.liy").is_some());
     assert!(after == before);
 }
 
 #[cfg(unix)]
 #[test]
 fn init_does_not_write_through_a_link() {
-    let dir = tempdir().expect("tempdir");
-    let project = dir.path().join("app");
-    fs::create_dir(&project).expect("mkdir");
-    std::os::unix::fs::symlink("../shared.toml", project.join("aic.toml")).expect("link");
-    let refused = run_aic_in_dir(&project, &["init", "."]);
-    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
-    assert!(!dir.path().join("shared.toml").exists() && !project.join("src").exists());
+    for manifest in ["liyana.toml", "aic.toml"] {
+        let dir = tempdir().expect("tempdir");
+        let project = dir.path().join("app");
+        fs::create_dir(&project).expect("mkdir");
+        std::os::unix::fs::symlink("../shared.toml", project.join(manifest)).expect("link");
+        let refused = run_aic_in_dir(&project, &["init", "."]);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(!dir.path().join("shared.toml").exists() && !project.join("src").exists());
+    }
 }
 
 /// Each file below `root` with its content.
@@ -9344,13 +9379,13 @@ fn a_build_does_not_change_the_published_package() {
 
     run(&["pkg", "publish", "util", "--registry", "before"]);
     // `.aic/` keeps a copy of each program, with its name. One looks like a source.
-    run(&["build", "util/src/main.aic", "-o", "util/tool"]);
-    run(&["build", "util/src/main.aic", "-o", "util/src/tool.aic"]);
+    run(&["build", "util/src/main.liy", "-o", "util/tool"]);
+    run(&["build", "util/src/main.liy", "-o", "util/src/tool.liy"]);
     let object = ["--artifact", "obj", "-o", "util/main.o"];
-    run(&[&["build", "util/src/main.aic"], &object[..]].concat());
+    run(&[&["build", "util/src/main.liy"], &object[..]].concat());
     // One program is next to its copy, and of one only the copy is left.
     fs::remove_file(util.join("tool")).expect("remove a program");
-    assert!(util.join(".aic").exists() && util.join("src/tool.aic").exists());
+    assert!(util.join(".liyana").exists() && util.join("src/tool.liy").exists());
     run(&["pkg", "publish", "util", "--registry", "after"]);
 
     // The index has the checksum, so it is the same too.
@@ -9360,8 +9395,8 @@ fn a_build_does_not_change_the_published_package() {
         names,
         [
             "index/util.json",
-            "packages/util/1.0.0/aic.toml",
-            "packages/util/1.0.0/src/main.aic"
+            "packages/util/1.0.0/liyana.toml",
+            "packages/util/1.0.0/src/main.liy"
         ]
     );
     assert!(files_below(&dir.path().join("after")) == before);
@@ -9369,19 +9404,19 @@ fn a_build_does_not_change_the_published_package() {
     // A project that uses the folder has the same files in its cache.
     let app = dir.path().join("app");
     write_consumer_project(&app);
-    let manifest = fs::read_to_string(app.join("aic.toml")).expect("read manifest");
+    let manifest = fs::read_to_string(app.join("liyana.toml")).expect("read manifest");
     let manifest = format!("{manifest}\n[dependencies]\nutil = {{ path = \"../util\" }}\n");
-    fs::write(app.join("aic.toml"), manifest).expect("write manifest");
+    fs::write(app.join("liyana.toml"), manifest).expect("write manifest");
     run(&["lock", "app"]);
     run(&["check", "app"]);
-    let cache = files_below(&app.join(".aic-cache"));
+    let cache = files_below(&app.join(".liyana-cache"));
     let names: Vec<&str> = cache
         .keys()
         .filter_map(|name| Some(name.split_once('/')?.1))
         .collect();
-    assert_eq!(names, ["aic.toml", "src/main.aic"]);
+    assert_eq!(names, ["liyana.toml", "src/main.liy"]);
 
-    // A file with the name of a program and another content is no program of `aic build`.
+    // A file with the name of a program and another content is no program of `liyana build`.
     fs::write(util.join("main.o"), "notes").expect("write a file");
     run(&["pkg", "publish", "util", "--registry", "notes"]);
     let notes = files_below(&dir.path().join("notes/packages/util/1.0.0"));
@@ -9394,12 +9429,12 @@ fn commands_leave_out_what_a_build_wrote() {
     let dir = tempdir().expect("tempdir");
     let app = dir.path().join("app");
     copy_dir_recursive(&repo_root().join("examples/e7/spec_first"), &app);
-    // `aic coverage` cannot read the files with specs.
+    // `liyana coverage` cannot read the files with specs.
     let specs = dir.path().join("specs");
     fs::rename(app.join("specs"), &specs).expect("move the specs");
     let test = "#[test]\nfn a_test() -> () {\n    assert(true);\n}\n";
     fs::create_dir_all(app.join("tests")).expect("mkdir");
-    fs::write(app.join("tests/one.aic"), test).expect("write a test");
+    fs::write(app.join("tests/one.liy"), test).expect("write a test");
     let run = |args: &[&str]| {
         let output = run_aic_in_dir(&app, args);
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
@@ -9421,9 +9456,9 @@ fn commands_leave_out_what_a_build_wrote() {
     };
     let before = (reports(), checkpoint());
 
-    run(&["build", "src/main.aic", "-o", "tool.aic"]);
+    run(&["build", "src/main.liy", "-o", "tool.liy"]);
     assert_eq!((reports(), checkpoint()), before);
-    fs::remove_file(app.join("tool.aic")).expect("remove a program");
+    fs::remove_file(app.join("tool.liy")).expect("remove a program");
     assert_eq!((reports(), checkpoint()), before);
 
     fs::rename(&specs, app.join("specs")).expect("move the specs");
@@ -9440,14 +9475,14 @@ fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
         fs::write(path, text).expect("write");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
     );
     write(
-        "tests/values.aic",
+        "tests/values.liy",
         "#[property(iterations = 3)]\nfn prop_values(x: Int, y: Int) -> () {\n    assert_eq(x, y + 1);\n}\n",
     );
-    write("tests/golden/spaces.aic", "fn main() -> Int { 0 }\n");
+    write("tests/golden/spaces.liy", "fn main() -> Int { 0 }\n");
     write("tests/golden/spaces.golden", "other\n");
     write("ci/replay/notes.json", "{}");
     for number in 0..30 {
@@ -9465,7 +9500,7 @@ fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
         dir.path(),
         &["test", &whole, "--output-dir", &out, "--json"],
     );
-    assert!(!project.join(".aic-cache/test").exists());
+    assert!(!project.join(".liyana-cache/test").exists());
 
     let results = fs::read_to_string(project.join("ci/test_results.json")).expect("results");
     let mut kept: Vec<String> = fs::read_dir(project.join("ci/replay"))
@@ -9507,7 +9542,7 @@ fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
     for (cwd, args) in [
         ("app", vec!["test", "--json"]),
         ("app/tests", vec!["test", "..", "--json"]),
-        ("app/tests", vec!["test", "values.aic", "--json"]),
+        ("app/tests", vec!["test", "values.liy", "--json"]),
         (
             "app",
             vec!["test", "--json", "--output-dir", "ci", "--replay", id],
@@ -9538,7 +9573,7 @@ fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
 #[test]
 fn test_command_mock_isolation_blocks_real_fs_net_and_proc_side_effects() {
     let dir = tempdir().expect("tempdir");
-    let test_file = dir.path().join("mock_isolation_violation.aic");
+    let test_file = dir.path().join("mock_isolation_violation.liy");
     fs::write(
         &test_file,
         r#"
@@ -9626,7 +9661,7 @@ fn intrinsic_placeholder_guard_policy_passes_and_rejects_placeholder_intrinsics(
     );
 
     let fixture = tempdir().expect("fixture");
-    let bad_file = fixture.path().join("placeholder_intrinsic.aic");
+    let bad_file = fixture.path().join("placeholder_intrinsic.liy");
     fs::write(
         &bad_file,
         concat!(
@@ -9688,10 +9723,10 @@ fn intrinsic_declaration_examples_are_ci_wired_and_checkable() {
         .expect("read scripts/ci/examples.sh");
 
     for rel in [
-        "examples/core/intrinsic_declaration_demo.aic",
-        "examples/core/intrinsic_declaration_invalid_body.aic",
-        "examples/verify/intrinsics/valid_bindings.aic",
-        "examples/verify/intrinsics/invalid_bindings.aic",
+        "examples/core/intrinsic_declaration_demo.liy",
+        "examples/core/intrinsic_declaration_invalid_body.liy",
+        "examples/verify/intrinsics/valid_bindings.liy",
+        "examples/verify/intrinsics/invalid_bindings.liy",
     ] {
         assert!(root.join(rel).is_file(), "missing intrinsic example: {rel}");
         assert!(
@@ -9701,7 +9736,7 @@ fn intrinsic_declaration_examples_are_ci_wired_and_checkable() {
         );
     }
 
-    let ok = run_aic(&["check", "examples/core/intrinsic_declaration_demo.aic"]);
+    let ok = run_aic(&["check", "examples/core/intrinsic_declaration_demo.liy"]);
     assert_eq!(
         ok.status.code(),
         Some(0),
@@ -9712,7 +9747,7 @@ fn intrinsic_declaration_examples_are_ci_wired_and_checkable() {
 
     let bad = run_aic(&[
         "check",
-        "examples/core/intrinsic_declaration_invalid_body.aic",
+        "examples/core/intrinsic_declaration_invalid_body.liy",
         "--json",
     ]);
     assert_eq!(bad.status.code(), Some(1));
@@ -9733,7 +9768,7 @@ fn intrinsic_declaration_examples_are_ci_wired_and_checkable() {
 #[test]
 fn template_literal_example_supports_double_braces_and_is_ci_wired() {
     let root = repo_root();
-    let rel = "examples/data/template_literals.aic";
+    let rel = "examples/data/template_literals.liy";
     assert!(root.join(rel).is_file(), "missing template literal example");
     assert!(
         example_checks::checks_of_example(rel).contains(&"prints 42".to_string()),
@@ -9795,11 +9830,11 @@ fn prod_t3_t7_t9_examples_are_ci_wired_and_run_with_expected_outputs() {
     let root = repo_root();
 
     for (rel, expected) in [
-        ("examples/io/raii_file_cleanup.aic", "42\n"),
-        ("examples/io/drop_trait_cleanup.aic", "42\n"),
-        ("examples/core/tuple_types.aic", "42\n"),
-        ("examples/core/borrow_checker_completeness.aic", "2\n"),
-        ("examples/core/dyn_trait_objects.aic", "57\n"),
+        ("examples/io/raii_file_cleanup.liy", "42\n"),
+        ("examples/io/drop_trait_cleanup.liy", "42\n"),
+        ("examples/core/tuple_types.liy", "42\n"),
+        ("examples/core/borrow_checker_completeness.liy", "2\n"),
+        ("examples/core/dyn_trait_objects.liy", "57\n"),
     ] {
         assert!(root.join(rel).is_file(), "missing example: {rel}");
         assert!(
@@ -9821,7 +9856,7 @@ fn prod_t3_t7_t9_examples_are_ci_wired_and_run_with_expected_outputs() {
 #[test]
 fn doc_command_supports_format_flags_and_doc_comment_metadata() {
     let project = tempdir().expect("project");
-    let source = project.path().join("docs_demo.aic");
+    let source = project.path().join("docs_demo.liy");
     fs::write(
         &source,
         r#"module docs.demo;
@@ -9907,8 +9942,8 @@ fn main() -> Int {
     assert!(
         make_metric["source_path"]
             .as_str()
-            .is_some_and(|path| path.ends_with("docs_demo.aic")),
-        "expected source_path to reference docs_demo.aic"
+            .is_some_and(|path| path.ends_with("docs_demo.liy")),
+        "expected source_path to reference docs_demo.liy"
     );
     assert!(
         make_metric["source_line"]
@@ -10001,7 +10036,7 @@ fn main() -> Int {
 #[test]
 fn doc_command_std_net_json_includes_all_declared_functions() {
     let root = repo_root();
-    let source = root.join("std/net.aic");
+    let source = root.join("std/net.liy");
     let project = tempdir().expect("project");
     let output_dir = project.path().join("target/std-net-docs");
     let output_arg = output_dir.to_string_lossy().to_string();
@@ -10026,7 +10061,7 @@ fn doc_command_std_net_json_includes_all_declared_functions() {
         String::from_utf8_lossy(&run.stderr)
     );
 
-    let source_text = fs::read_to_string(&source).expect("read std/net.aic");
+    let source_text = fs::read_to_string(&source).expect("read std/net.liy");
     // Methods of traits and impls are indented.
     let mut declared_functions = source_text
         .lines()
@@ -10064,7 +10099,7 @@ fn doc_command_std_net_json_includes_all_declared_functions() {
 
     assert_eq!(
         documented_functions, declared_functions,
-        "std.net function coverage mismatch in aic doc json"
+        "std.net function coverage mismatch in liyana doc json"
     );
 }
 
@@ -10094,7 +10129,7 @@ fn checkpoint_docs_and_contract_references_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     assert!(
-        cli_contract_doc.contains("aic checkpoint"),
+        cli_contract_doc.contains("liyana checkpoint"),
         "cli contract doc missing checkpoint command reference"
     );
     assert!(
@@ -10105,15 +10140,15 @@ fn checkpoint_docs_and_contract_references_are_consistent() {
     let tooling_readme = fs::read_to_string(repo_root().join("docs/agent-tooling/README.md"))
         .expect("read agent tooling README");
     assert!(
-        tooling_readme.contains("aic checkpoint diff"),
+        tooling_readme.contains("liyana checkpoint diff"),
         "agent tooling README missing checkpoint command reference"
     );
 
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
     assert!(
-        playbook.contains("aic checkpoint"),
+        playbook.contains("liyana checkpoint"),
         "command playbook missing checkpoint command reference"
     );
 }
@@ -10153,7 +10188,7 @@ fn session_docs_and_contract_references_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     assert!(
-        cli_contract_doc.contains("aic session"),
+        cli_contract_doc.contains("liyana session"),
         "cli contract doc missing session command reference"
     );
     assert!(
@@ -10164,15 +10199,15 @@ fn session_docs_and_contract_references_are_consistent() {
     let tooling_readme = fs::read_to_string(repo_root().join("docs/agent-tooling/README.md"))
         .expect("read agent tooling README");
     assert!(
-        tooling_readme.contains("aic session merge"),
+        tooling_readme.contains("liyana session merge"),
         "agent tooling README missing session merge reference"
     );
 
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
     assert!(
-        playbook.contains("aic session"),
+        playbook.contains("liyana session"),
         "command playbook missing session command reference"
     );
 
@@ -10267,15 +10302,15 @@ fn validate_docs_and_contract_references_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     assert!(
-        cli_contract_doc.contains("aic validate-call"),
+        cli_contract_doc.contains("liyana validate-call"),
         "cli contract doc missing validate-call reference"
     );
     assert!(
-        cli_contract_doc.contains("aic validate-type"),
+        cli_contract_doc.contains("liyana validate-type"),
         "cli contract doc missing validate-type reference"
     );
     assert!(
-        cli_contract_doc.contains("aic suggest --partial"),
+        cli_contract_doc.contains("liyana suggest --partial"),
         "cli contract doc missing suggest reference"
     );
     assert!(
@@ -10298,7 +10333,7 @@ fn validate_docs_and_contract_references_are_consistent() {
         "agent tooling README missing validate-call schema"
     );
     assert!(
-        tooling_readme.contains("aic validate-call"),
+        tooling_readme.contains("liyana validate-call"),
         "agent tooling README missing validate-call command reference"
     );
     assert!(
@@ -10310,31 +10345,31 @@ fn validate_docs_and_contract_references_are_consistent() {
         "agent tooling README missing symbols schema"
     );
     assert!(
-        tooling_readme.contains("aic query"),
+        tooling_readme.contains("liyana query"),
         "agent tooling README missing query command reference"
     );
     assert!(
-        tooling_readme.contains("aic symbols"),
+        tooling_readme.contains("liyana symbols"),
         "agent tooling README missing symbols command reference"
     );
 
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
     assert!(
-        playbook.contains("aic validate-call"),
+        playbook.contains("liyana validate-call"),
         "command playbook missing validate-call reference"
     );
     assert!(
-        playbook.contains("aic suggest --partial"),
+        playbook.contains("liyana suggest --partial"),
         "command playbook missing suggest partial reference"
     );
     assert!(
-        playbook.contains("aic query"),
+        playbook.contains("liyana query"),
         "command playbook missing query reference"
     );
     assert!(
-        playbook.contains("aic symbols"),
+        playbook.contains("liyana symbols"),
         "command playbook missing symbols reference"
     );
 }
@@ -10365,10 +10400,10 @@ fn language_feature_playbook_is_discoverable_and_grounded_in_reference_docs() {
         "[`pattern-matching.md`](../reference/pattern-matching.md)",
         "[`effects.md`](../reference/effects.md)",
         "[`docs/diagnostic-codes.md`](../diagnostic-codes.md)",
-        "aic fmt <file> --check",
-        "aic check <file> --json",
-        "aic ir <entry> --emit json",
-        "aic diff --semantic <old> <new> --fail-on-breaking",
+        "liyana fmt <file> --check",
+        "liyana check <file> --json",
+        "liyana ir <entry> --emit json",
+        "liyana diff --semantic <old> <new> --fail-on-breaking",
     ] {
         assert!(
             playbook.contains(expected),
@@ -10382,19 +10417,21 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     let tooling_readme = fs::read_to_string(repo_root().join("docs/agent-tooling/README.md"))
         .expect("read agent tooling README");
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
-    let init_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-init.md"))
-        .expect("read aic init guide");
-    let lsp_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-lsp.md"))
-        .expect("read aic lsp guide");
-    let diff_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-diff.md"))
-        .expect("read aic diff guide");
+    let init_doc =
+        fs::read_to_string(repo_root().join("docs/agent-tooling/commands/liyana-init.md"))
+            .expect("read liyana init guide");
+    let lsp_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/liyana-lsp.md"))
+        .expect("read liyana lsp guide");
+    let diff_doc =
+        fs::read_to_string(repo_root().join("docs/agent-tooling/commands/liyana-diff.md"))
+            .expect("read liyana diff guide");
 
     for path in [
-        "commands/aic-init.md",
-        "commands/aic-lsp.md",
-        "commands/aic-diff.md",
+        "commands/liyana-init.md",
+        "commands/liyana-lsp.md",
+        "commands/liyana-diff.md",
     ] {
         assert!(
             tooling_readme.contains(path),
@@ -10403,9 +10440,9 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     }
 
     for link in [
-        "[`aic init`](commands/aic-init.md)",
-        "[`aic lsp`](commands/aic-lsp.md)",
-        "[`aic diff --semantic`](commands/aic-diff.md)",
+        "[`liyana init`](commands/liyana-init.md)",
+        "[`liyana lsp`](commands/liyana-lsp.md)",
+        "[`liyana diff --semantic`](commands/liyana-diff.md)",
     ] {
         assert!(
             playbook.contains(link),
@@ -10414,15 +10451,15 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     }
 
     for expected in [
-        "[Agent-First aic Command Playbook](../aic-command-playbook.md)",
-        "`aic init` never replaces a file.",
-        "aic check src/main.aic --json",
-        "aic run src/main.aic",
-        "aic lock .",
+        "[Agent-First Liyana Command Playbook](../liyana-command-playbook.md)",
+        "`liyana init` never replaces a file.",
+        "liyana check src/main.liy --json",
+        "liyana run src/main.liy",
+        "liyana lock .",
     ] {
         assert!(
             init_doc.contains(expected),
-            "aic init guide missing `{expected}`"
+            "liyana init guide missing `{expected}`"
         );
     }
 
@@ -10431,11 +10468,11 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
         "JSON-RPC 2.0",
         "Minimal client launch config (stdio):",
         "## Deterministic agent loop handoff",
-        "aic check src/main.aic --json",
+        "liyana check src/main.liy --json",
     ] {
         assert!(
             lsp_doc.contains(expected),
-            "aic lsp guide missing `{expected}`"
+            "liyana lsp guide missing `{expected}`"
         );
     }
 
@@ -10443,12 +10480,12 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
         "[`src/semantic_diff.rs`](../../../src/semantic_diff.rs)",
         "--fail-on-breaking",
         "## Pre/post refactor snapshot workflow",
-        "aic diff --semantic before/main.aic src/main.aic --fail-on-breaking",
+        "liyana diff --semantic before/main.liy src/main.liy --fail-on-breaking",
         "Semantic diff can fail before comparison if parsing/import resolution fails.",
     ] {
         assert!(
             diff_doc.contains(expected),
-            "aic diff guide missing `{expected}`"
+            "liyana diff guide missing `{expected}`"
         );
     }
 }
@@ -10462,10 +10499,10 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
     for expected in [
         "[Agent tooling docs index](docs/agent-tooling/README.md)",
         "[Language feature playbook](docs/agent-tooling/language-feature-playbook.md)",
-        "[CLI command playbook](docs/agent-tooling/aic-command-playbook.md)",
-        "[aic init deep dive](docs/agent-tooling/commands/aic-init.md)",
-        "[aic lsp deep dive](docs/agent-tooling/commands/aic-lsp.md)",
-        "[aic diff --semantic deep dive](docs/agent-tooling/commands/aic-diff.md)",
+        "[CLI command playbook](docs/agent-tooling/liyana-command-playbook.md)",
+        "[liyana init deep dive](docs/agent-tooling/commands/liyana-init.md)",
+        "[liyana lsp deep dive](docs/agent-tooling/commands/liyana-lsp.md)",
+        "[liyana diff --semantic deep dive](docs/agent-tooling/commands/liyana-diff.md)",
     ] {
         assert!(
             root_readme.contains(expected),
@@ -10478,10 +10515,10 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
         "## Docs Validation Checklist",
         "[protocol-v1.md](protocol-v1.md)",
         "[language-feature-playbook.md](language-feature-playbook.md)",
-        "[aic-command-playbook.md](aic-command-playbook.md)",
-        "[commands/aic-init.md](commands/aic-init.md)",
-        "[commands/aic-lsp.md](commands/aic-lsp.md)",
-        "[commands/aic-diff.md](commands/aic-diff.md)",
+        "[liyana-command-playbook.md](liyana-command-playbook.md)",
+        "[commands/liyana-init.md](commands/liyana-init.md)",
+        "[commands/liyana-lsp.md](commands/liyana-lsp.md)",
+        "[commands/liyana-diff.md](commands/liyana-diff.md)",
     ] {
         assert!(
             tooling_readme.contains(expected),
@@ -10492,10 +10529,10 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
     for path in [
         "docs/agent-tooling/README.md",
         "docs/agent-tooling/language-feature-playbook.md",
-        "docs/agent-tooling/aic-command-playbook.md",
-        "docs/agent-tooling/commands/aic-init.md",
-        "docs/agent-tooling/commands/aic-lsp.md",
-        "docs/agent-tooling/commands/aic-diff.md",
+        "docs/agent-tooling/liyana-command-playbook.md",
+        "docs/agent-tooling/commands/liyana-init.md",
+        "docs/agent-tooling/commands/liyana-lsp.md",
+        "docs/agent-tooling/commands/liyana-diff.md",
     ] {
         assert!(
             repo_root().join(path).exists(),
@@ -10529,7 +10566,7 @@ fn repl_let_underscore_binds_nothing() {
 #[test]
 fn did_you_mean_fixes_repair_misspelled_and_guessed_names() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("guesses.aic");
+    let source_path = dir.path().join("guesses.liy");
     fs::write(
         &source_path,
         concat!(
@@ -10620,7 +10657,7 @@ fn did_you_mean_fixes_repair_misspelled_and_guessed_names() {
 #[test]
 fn did_you_mean_fix_for_vec_new_imports_std_vec() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("vec_new.aic");
+    let source_path = dir.path().join("vec_new.liy");
     fs::write(
         &source_path,
         "fn main() -> Int {\n    let v: Vec[Int] = Vec::new();\n    0\n}\n",
@@ -10649,7 +10686,7 @@ fn did_you_mean_fix_for_vec_new_imports_std_vec() {
 #[test]
 fn apply_fixes_repairs_missing_imports_and_matches_in_one_run() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("repair.aic");
+    let source_path = dir.path().join("repair.liy");
     fs::write(
         &source_path,
         "module repair.main;\n\
@@ -10697,7 +10734,7 @@ fn apply_fixes_repairs_missing_imports_and_matches_in_one_run() {
 #[test]
 fn apply_fixes_reports_not_ok_when_nothing_applies() {
     let dir = tempdir().expect("tempdir");
-    let source_path = dir.path().join("stuck.aic");
+    let source_path = dir.path().join("stuck.liy");
     let source = "fn main() -> Int {\n    let x: Int = \"text\";\n    x\n}\n";
     fs::write(&source_path, source).expect("write source");
     let path = source_path.to_string_lossy().to_string();
@@ -10737,15 +10774,15 @@ fn expect_package_diagnostic(output: &std::process::Output, code: &str) -> Value
         .unwrap_or_else(|| panic!("missing {code} in {diags:#}"))
 }
 
-/// `code line:column message` of each diagnostic that `aic check` gives for a project
+/// `code line:column message` of each diagnostic that `liyana check` gives for a project
 /// with this manifest.
 fn check_manifest(manifest: &str) -> Vec<String> {
     let project = tempdir().expect("project");
-    let file = project.path().join("aic.toml");
+    let file = project.path().join("liyana.toml");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
     fs::write(&file, manifest).expect("write manifest");
     fs::write(
-        project.path().join("src/main.aic"),
+        project.path().join("src/main.liy"),
         "fn main() -> Int { 0 }\n",
     )
     .expect("write main");
@@ -10779,12 +10816,12 @@ fn check_manifest(manifest: &str) -> Vec<String> {
 
 #[test]
 fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
-    // `aic check` said nothing about them (defect 114).
+    // `liyana check` said nothing about them (defect 114).
     let manifest = concat!(
         "[package] # the package\n",
         "name = \"app#1\" # `#` can be in a string\n",
         "\"version\" = \"0.1.0\"\n",
-        "mian = \"src/main.aic\"\n",
+        "mian = \"src/main.liy\"\n",
         "[dependecies]\n",
         "util = \"deps/util\"\n",
         "[tool.other]\n",
@@ -10818,7 +10855,7 @@ fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
         ["E2129 1:1 the key `name` is in no section: it does nothing"]
     );
 
-    // The other commands work, and `aic lock` writes its file.
+    // The other commands work, and `liyana lock` writes its file.
     let project = tempdir().expect("project");
     write_pkg_project(
         project.path(),
@@ -10827,7 +10864,7 @@ fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
         "app",
         "fn main() -> Int { 0 }",
     );
-    let file = project.path().join("aic.toml");
+    let file = project.path().join("liyana.toml");
     let text = fs::read_to_string(&file).expect("read manifest") + "\n[targets]\n";
     fs::write(&file, text).expect("write manifest");
     let root = project.path().to_str().expect("path");
@@ -10842,7 +10879,7 @@ fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
 
 #[test]
 fn a_manifest_line_that_aic_cannot_use_is_an_error() {
-    // Each of them was an internal error, or `aic` said nothing (defects 114, 116).
+    // Each of them was an internal error, or `liyana` said nothing (defects 114, 116).
     for (manifest, expected) in [
         (
             "[package]\nname = app\n",
@@ -10908,7 +10945,7 @@ fn a_manifest_line_that_aic_cannot_use_is_an_error() {
         "app",
         "fn main() -> Int { 0 }",
     );
-    let file = project.path().join("aic.toml");
+    let file = project.path().join("liyana.toml");
     let text = fs::read_to_string(&file).expect("read manifest");
     let text = text + "\n[dependencies]\nutil = { git = \"https://example.com/util\" }\n";
     fs::write(&file, text).expect("write manifest");
@@ -10929,7 +10966,7 @@ fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
     let (app, _) = write_dependency_pair(dir.path());
     add_util_dependency(&app);
     let root = app.to_str().expect("path");
-    let lock = app.join("aic.lock");
+    let lock = app.join("liyana.lock");
     let written = || {
         let output = run_aic(&["lock", root]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -10951,7 +10988,7 @@ fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
         let diag = expect_package_diagnostic(&run_aic(&["check", root, "--json"]), "E2106");
         let shown = diag["message"].as_str().expect("message");
         assert!(shown.starts_with(message), "{shown}");
-        // The help says to run `aic lock`, so this command has to work.
+        // The help says to run `liyana lock`, so this command has to work.
         assert_eq!(written(), good);
         let check = run_aic(&["check", root]);
         assert_eq!(check.status.code(), Some(0), "{check:?}");
@@ -10963,11 +11000,11 @@ fn a_build_prints_the_warnings_of_the_program() {
     let dir = tempdir().expect("dir");
     let body = "fn main() -> Int { let unused = 1; 0 }";
     write_pkg_project(dir.path(), "app", "0.1.0", "app", body);
-    let file = dir.path().join("aic.toml");
+    let file = dir.path().join("liyana.toml");
     let manifest = fs::read_to_string(&file).expect("read manifest") + "mian = \"x\"\n";
     fs::write(&file, manifest).expect("write manifest");
 
-    for args in [["build", "src/main.aic"], ["build", "."]] {
+    for args in [["build", "src/main.liy"], ["build", "."]] {
         let output = run_aic_in_dir(dir.path(), &args);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         // The warnings do not get into the output that says what was built.
@@ -10985,7 +11022,7 @@ fn a_build_prints_the_warnings_of_the_program() {
 
 #[test]
 fn a_path_that_is_not_there_is_an_error_with_its_name() {
-    // `aic test missing` ran 0 tests with success, and `aic symbols --project missing`
+    // `liyana test missing` ran 0 tests with success, and `liyana symbols --project missing`
     // had the symbols of the project around it.
     let dir = tempdir().expect("dir");
     write_pkg_project(dir.path(), "app", "0.1.0", "app", "fn main() -> Int { 0 }");
@@ -11028,8 +11065,8 @@ fn a_path_that_is_not_there_is_an_error_with_its_name() {
         let diagnostic = expect_package_diagnostic(&output, "E2131");
         diagnostic["message"].as_str().expect("message").to_string()
     };
-    fs::rename(dir.path().join("src/main.aic"), dir.path().join("app.aic")).expect("rename main");
-    assert_eq!(message("."), "the package has no file `src/main.aic`");
+    fs::rename(dir.path().join("src/main.liy"), dir.path().join("app.liy")).expect("rename main");
+    assert_eq!(message("."), "the package has no file `src/main.liy`");
     for command in [
         "suggest-contracts",
         "suggest-effects",
@@ -11041,17 +11078,19 @@ fn a_path_that_is_not_there_is_an_error_with_its_name() {
         assert!(output.stdout.is_empty(), "{command}: {output:?}");
         let text = String::from_utf8_lossy(&output.stderr);
         assert!(
-            text.contains("the package has no file `src/main.aic`"),
+            text.contains("the package has no file `src/main.liy`"),
             "{command}: {text}"
         );
     }
     assert_eq!(
         message("src"),
-        "there is no program in `src`: it has no `aic.toml` and no `src/main.aic`"
+        "there is no program in `src`: it has no `liyana.toml` and no `src/main.liy`"
     );
     let lock = run_aic_in_dir(tempdir().expect("empty").path(), &["lock"]);
     assert_eq!(lock.status.code(), Some(1), "{lock:?}");
-    assert!(String::from_utf8_lossy(&lock.stderr).contains("error[E2131]: there is no `aic.toml`"));
+    assert!(
+        String::from_utf8_lossy(&lock.stderr).contains("error[E2131]: there is no `liyana.toml`")
+    );
 }
 
 #[test]
@@ -11059,11 +11098,11 @@ fn a_dependency_without_a_folder_is_an_error_at_its_line() {
     // The program does not use the packages, so no `import` fails.
     assert_eq!(
         check_manifest(
-            "[dependencies]\nutil = \"deps/nothing\"\nfile = { path = \"src/main.aic\" }\nold = { path = \"deps/old\", resolved_version = \"1.2.0\" }\n"
+            "[dependencies]\nutil = \"deps/nothing\"\nfile = { path = \"src/main.liy\" }\nold = { path = \"deps/old\", resolved_version = \"1.2.0\" }\n"
         ),
         [
             "E2107 2:8 the folder `deps/nothing` of the dependency `util` does not exist",
-            "E2107 3:17 the dependency `file` has to be a folder, and `src/main.aic` is a file",
+            "E2107 3:17 the dependency `file` has to be a folder, and `src/main.liy` is a file",
             "E2107 4:16 the folder `deps/old` of the dependency `old` does not exist",
         ]
     );
@@ -11085,17 +11124,20 @@ fn a_dependency_without_a_folder_is_an_error_at_its_line() {
     add_util_dependency(&app);
     let lock = run_aic(&["lock", root]);
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
-    let written = fs::read_to_string(app.join("aic.lock")).expect("read lockfile");
+    let written = fs::read_to_string(app.join("liyana.lock")).expect("read lockfile");
 
-    // With a lockfile there is one error too, and `aic lock` does not forget the package.
+    // With a lockfile there is one error too, and `liyana lock` does not forget the package.
     let moved = dir.path().join("moved");
     fs::rename(&util, &moved).expect("move package");
-    assert_eq!(errors(&["check", root, "--json"]), ["E2107 app/aic.toml"]);
+    assert_eq!(
+        errors(&["check", root, "--json"]),
+        ["E2107 app/liyana.toml"]
+    );
     let lock = run_aic(&["lock", root]);
     assert_eq!(lock.status.code(), Some(1), "{lock:?}");
     assert!(String::from_utf8_lossy(&lock.stderr).starts_with("error[E2107]"));
     assert_eq!(
-        fs::read_to_string(app.join("aic.lock")).expect("read lockfile"),
+        fs::read_to_string(app.join("liyana.lock")).expect("read lockfile"),
         written
     );
     // The cache has the package.
@@ -11104,11 +11146,14 @@ fn a_dependency_without_a_folder_is_an_error_at_its_line() {
     assert_eq!(errors(&["check", root, "--json"]), [""; 0]);
 
     // A dependency of the dependency, and a member of a workspace that is not checked.
-    let mut manifest = fs::read_to_string(util.join("aic.toml")).expect("read manifest");
+    let mut manifest = fs::read_to_string(util.join("liyana.toml")).expect("read manifest");
     manifest.push_str("\n[dependencies]\ndeep = \"../deep\"\n");
-    fs::write(util.join("aic.toml"), manifest).expect("write manifest");
-    fs::remove_file(app.join("aic.lock")).expect("remove lockfile");
-    assert_eq!(errors(&["check", root, "--json"]), ["E2107 util/aic.toml"]);
+    fs::write(util.join("liyana.toml"), manifest).expect("write manifest");
+    fs::remove_file(app.join("liyana.lock")).expect("remove lockfile");
+    assert_eq!(
+        errors(&["check", root, "--json"]),
+        ["E2107 util/liyana.toml"]
+    );
     write_pkg_project(
         &dir.path().join("other"),
         "other",
@@ -11117,11 +11162,14 @@ fn a_dependency_without_a_folder_is_an_error_at_its_line() {
         "fn main() -> Int { 0 }",
     );
     let workspace = "[workspace]\nmembers = [\"app\", \"other\", \"util\"]\n";
-    fs::write(dir.path().join("aic.workspace.toml"), workspace).expect("write workspace");
+    fs::write(dir.path().join("liyana.workspace.toml"), workspace).expect("write workspace");
     let other = dir.path().join("other");
     let other = other.to_str().expect("path");
     assert_eq!(errors(&["check", other, "--json"]), [""; 0]);
-    assert_eq!(errors(&["check", root, "--json"]), ["E2107 util/aic.toml"]);
+    assert_eq!(
+        errors(&["check", root, "--json"]),
+        ["E2107 util/liyana.toml"]
+    );
 }
 
 #[test]
@@ -11134,10 +11182,10 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
         check_manifest("[package]\naic = \">=9.0\"\n"),
         ["E2128 2:7 invalid semantic version '9.0'"]
     );
-    // It is the first error, because a newer `aic` can know the other line.
+    // It is the first error, because a newer `liyana` can know the other line.
     let version = env!("CARGO_PKG_VERSION");
     let message = |line: u32| {
-        format!("E2130 {line}:7 this package needs `aic` in version `>=9.0.0`, and this is `aic` {version}")
+        format!("E2130 {line}:7 this package needs `liyana` in version `>=9.0.0`, and this is `liyana` {version}")
     };
     assert_eq!(
         check_manifest("[package]\nname = app\naic = \">=9.0.0\"\n"),
@@ -11157,7 +11205,7 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
     let published = publish(&[]);
     assert_eq!(published.status.code(), Some(0), "{published:?}");
 
-    let file = util.join("aic.toml");
+    let file = util.join("liyana.toml");
     let text = fs::read_to_string(&file).expect("read manifest");
     let newer = text.replacen("[package]\n", "[package]\naic = \">=9.0.0\"\n", 1);
     fs::write(&file, &newer).expect("write manifest");
@@ -11165,14 +11213,14 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
 
     let stored = registry.path().join("packages/util_pkg/0.1.0");
     let checksum =
-        || aicore::package_workflow::compute_package_checksum_for_path(&stored).expect("checksum");
+        || liyana::package_workflow::compute_package_checksum_for_path(&stored).expect("checksum");
     let old = checksum();
-    fs::write(stored.join("aic.toml"), &newer).expect("write stored manifest");
+    fs::write(stored.join("liyana.toml"), &newer).expect("write stored manifest");
     let index = registry.path().join("index/util_pkg.json");
     let entry = fs::read_to_string(&index).expect("read index");
     assert!(entry.contains(&old), "{entry}");
     fs::write(&index, entry.replace(&old, &checksum())).expect("write index");
-    let manifest = fs::read_to_string(app.join("aic.toml")).expect("read manifest");
+    let manifest = fs::read_to_string(app.join("liyana.toml")).expect("read manifest");
     let install = run_aic(&[
         "pkg",
         "install",
@@ -11186,7 +11234,7 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
     expect_package_diagnostic(&install, "E2130");
     // Nothing is written.
     assert!(!app.join("deps").exists());
-    let after = fs::read_to_string(app.join("aic.toml")).expect("read manifest");
+    let after = fs::read_to_string(app.join("liyana.toml")).expect("read manifest");
     assert_eq!(after, manifest);
 
     add_util_dependency(&app);
@@ -11195,7 +11243,7 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
     assert_eq!(shown, fs::canonicalize(&file).expect("real path"));
 
     let workspace = "[workspace]\nmembers = [\"app\", \"util\"]\n";
-    fs::write(dir.path().join("aic.workspace.toml"), workspace).expect("write workspace");
+    fs::write(dir.path().join("liyana.workspace.toml"), workspace).expect("write workspace");
     let root = dir.path().to_str().expect("path");
     expect_package_diagnostic(&run_aic(&["check", root, "--json"]), "E2130");
     let lock = run_aic(&["lock", root]);
@@ -11223,7 +11271,7 @@ fn write_dependency_pair(root: &std::path::Path) -> (PathBuf, PathBuf) {
 }
 
 fn add_util_dependency(app: &std::path::Path) {
-    let manifest = app.join("aic.toml");
+    let manifest = app.join("liyana.toml");
     let mut text = fs::read_to_string(&manifest).expect("read app manifest");
     text.push_str("\n[dependencies]\nutil_pkg = { path = \"../util\" }\n");
     fs::write(&manifest, text).expect("write app manifest");
@@ -11235,16 +11283,16 @@ fn package_diagnostic_e2101_import_without_module_declaration() {
     let root = dir.path();
     fs::create_dir_all(root.join("src/app")).expect("mkdir src/app");
     fs::write(
-        root.join("aic.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        root.join("liyana.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
     fs::write(
-        root.join("src/main.aic"),
+        root.join("src/main.liy"),
         "module app.main;\nimport app.util;\nfn main() -> Int { util.value() }\n",
     )
     .expect("write main");
-    let util = root.join("src/app/util.aic");
+    let util = root.join("src/app/util.liy");
     fs::write(&util, "pub fn value() -> Int { 0 }\n").expect("write util without module");
     let root_arg = root.to_str().expect("root path");
 
@@ -11255,7 +11303,7 @@ fn package_diagnostic_e2101_import_without_module_declaration() {
         "non-entry module must declare `module ...;`"
     );
     let file = diag["spans"][0]["file"].as_str().expect("span file");
-    assert!(file.ends_with("src/app/util.aic"), "{diag:#}");
+    assert!(file.ends_with("src/app/util.liy"), "{diag:#}");
 
     fs::write(&util, "module app.util;\npub fn value() -> Int { 0 }\n")
         .expect("write util with module");
@@ -11277,18 +11325,18 @@ fn package_diagnostic_e2106_lockfile_drift_after_manifest_edit() {
 
     let lock = run_aic(&["lock", app_arg]);
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
-    assert!(app.join("aic.lock").exists());
+    assert!(app.join("liyana.lock").exists());
 
-    // Editing the dependencies after `aic lock` leaves aic.lock stale.
+    // Editing the dependencies after `liyana lock` leaves liyana.lock stale.
     add_util_dependency(&app);
     let check = run_aic(&["check", app_arg, "--json"]);
     let diag = expect_package_diagnostic(&check, "E2106");
     assert_eq!(
         diag["message"],
-        "lockfile drift detected between aic.toml and aic.lock"
+        "lockfile drift detected between liyana.toml and liyana.lock"
     );
     let file = diag["spans"][0]["file"].as_str().expect("span file");
-    assert!(file.ends_with("aic.lock"), "{diag:#}");
+    assert!(file.ends_with("liyana.lock"), "{diag:#}");
 
     let text = run_aic(&["check", app_arg]);
     assert_eq!(text.status.code(), Some(1));
@@ -11316,22 +11364,22 @@ fn package_diagnostic_e2108_offline_without_lockfile_or_cache() {
     let (app, _util) = write_dependency_pair(dir.path());
     let app_arg = app.to_str().expect("app path");
 
-    // No aic.lock at all.
+    // No liyana.lock at all.
     let no_lock = run_aic(&["check", app_arg, "--offline", "--json"]);
     let diag = expect_package_diagnostic(&no_lock, "E2108");
     assert_eq!(
         diag["message"],
-        "offline mode requires an existing aic.lock lockfile"
+        "offline mode requires an existing liyana.lock lockfile"
     );
 
     // Locked dependency whose offline cache entry was removed.
     add_util_dependency(&app);
     let lock = run_aic(&["lock", app_arg]);
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
-    let cache = app.join(".aic-cache");
+    let cache = app.join(".liyana-cache");
     assert!(
         cache.is_dir(),
-        "aic lock should populate {}",
+        "liyana lock should populate {}",
         cache.display()
     );
     fs::remove_dir_all(&cache).expect("remove offline cache");
@@ -11342,7 +11390,7 @@ fn package_diagnostic_e2108_offline_without_lockfile_or_cache() {
         "offline cache entry missing for dependency 'util_pkg'"
     );
 
-    // Running `aic lock` online repopulates the cache.
+    // Running `liyana lock` online repopulates the cache.
     let relock = run_aic(&["lock", app_arg]);
     assert_eq!(relock.status.code(), Some(0), "{relock:?}");
     let fixed = run_aic(&["check", app_arg, "--offline", "--json"]);
@@ -11364,7 +11412,7 @@ fn package_diagnostic_e2110_invalid_install_specs() {
     let registry_arg = registry.path().to_str().expect("registry path");
     let consumer_arg = consumer.path().to_str().expect("consumer path");
     let manifest_before =
-        fs::read_to_string(consumer.path().join("aic.toml")).expect("read consumer manifest");
+        fs::read_to_string(consumer.path().join("liyana.toml")).expect("read consumer manifest");
 
     for (spec, message) in [
         ("", "empty package spec"),
@@ -11388,10 +11436,10 @@ fn package_diagnostic_e2110_invalid_install_specs() {
         assert_eq!(diag["message"], message, "spec={spec:?}");
     }
     assert_eq!(
-        fs::read_to_string(consumer.path().join("aic.toml")).expect("read consumer manifest"),
+        fs::read_to_string(consumer.path().join("liyana.toml")).expect("read consumer manifest"),
         manifest_before
     );
-    assert!(!consumer.path().join("aic.lock").exists());
+    assert!(!consumer.path().join("liyana.lock").exists());
 
     // The CLI rejects a missing spec as a usage error, so the empty-spec-list
     // branch is only reachable through the library entry point.
@@ -11404,7 +11452,7 @@ fn package_diagnostic_e2110_invalid_install_specs() {
         registry_arg,
     ]);
     assert_eq!(no_spec.status.code(), Some(2));
-    match aicore::package_registry::install(consumer.path(), &[], Some(registry.path())) {
+    match liyana::package_registry::install(consumer.path(), &[], Some(registry.path())) {
         Ok(result) => panic!("install with no specs succeeded: {result:?}"),
         Err(diag) => {
             assert_eq!(diag.code, "E2110");
@@ -11489,10 +11537,10 @@ fn package_diagnostic_e2111_registry_manifest_missing_or_malformed() {
         "manifest_lib",
         "pub fn v() -> Int { 1 }",
     );
-    let manifest = package.path().join("aic.toml");
+    let manifest = package.path().join("liyana.toml");
     fs::write(
         &manifest,
-        "[package]\nname = manifest_lib\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+        "[package]\nname = manifest_lib\nversion = \"1.0.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write unquoted manifest");
     let package_arg = package.path().to_str().expect("package path");
@@ -11521,7 +11569,7 @@ fn package_diagnostic_e2111_registry_manifest_missing_or_malformed() {
 
     fs::write(
         &manifest,
-        "[package]\nname = \"manifest_lib\"\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+        "[package]\nname = \"manifest_lib\"\nversion = \"1.0.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write quoted manifest");
     let fixed = run_aic(&["pkg", "publish", package_arg, "--registry", registry_arg]);
@@ -11539,21 +11587,21 @@ fn package_diagnostic_e2113_publish_manifest_missing_name_or_bad_version() {
         "semver_lib",
         "pub fn v() -> Int { 1 }",
     );
-    let manifest = package.path().join("aic.toml");
+    let manifest = package.path().join("liyana.toml");
     let registry_arg = registry.path().to_str().expect("registry path");
     let package_arg = package.path().to_str().expect("package path");
 
     for (text, message) in [
         (
-            "[package]\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+            "[package]\nversion = \"1.0.0\"\nmain = \"src/main.liy\"\n",
             "manifest is missing [package].name",
         ),
         (
-            "[package]\nname = \"semver_lib\"\nmain = \"src/main.aic\"\n",
+            "[package]\nname = \"semver_lib\"\nmain = \"src/main.liy\"\n",
             "manifest is missing [package].version",
         ),
         (
-            "[package]\nname = \"semver_lib\"\nversion = \"1.x\"\nmain = \"src/main.aic\"\n",
+            "[package]\nname = \"semver_lib\"\nversion = \"1.x\"\nmain = \"src/main.liy\"\n",
             "invalid semantic version '1.x'",
         ),
     ] {
@@ -11573,7 +11621,7 @@ fn package_diagnostic_e2113_publish_manifest_missing_name_or_bad_version() {
 
     fs::write(
         &manifest,
-        "[package]\nname = \"semver_lib\"\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+        "[package]\nname = \"semver_lib\"\nversion = \"1.0.0\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write valid manifest");
     let fixed = run_aic(&[
@@ -11689,10 +11737,10 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
         "app_pkg",
         "fn main() -> Int { 0 }",
     );
-    let workspace_manifest = root.join("aic.workspace.toml");
+    let workspace_manifest = root.join("liyana.workspace.toml");
     let root_arg = root.to_str().expect("workspace path");
 
-    // A member directory without aic.toml.
+    // A member directory without liyana.toml.
     fs::write(
         &workspace_manifest,
         "[workspace]\nmembers = [\"packages/app\", \"packages/missing\"]\n",
@@ -11702,13 +11750,13 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
     let diag = expect_package_diagnostic(&check, "E2125");
     let message = diag["message"].as_str().expect("message");
     assert!(
-        message.starts_with("workspace member '") && message.ends_with("' is missing aic.toml"),
+        message.starts_with("workspace member '") && message.ends_with("' is missing liyana.toml"),
         "{diag:#}"
     );
     let file = diag["spans"][0]["file"].as_str().expect("span file");
-    assert!(file.ends_with("aic.workspace.toml"), "{diag:#}");
+    assert!(file.ends_with("liyana.workspace.toml"), "{diag:#}");
 
-    // `aic lock` reports the same failure as a diagnostic (exit 1), not as an
+    // `liyana lock` reports the same failure as a diagnostic (exit 1), not as an
     // internal error.
     let lock = run_aic(&["lock", root_arg]);
     assert_eq!(lock.status.code(), Some(1), "{lock:?}");
@@ -11721,7 +11769,7 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
         !lock_stderr.contains("internal error"),
         "stderr={lock_stderr}"
     );
-    assert!(!root.join("aic.lock").exists());
+    assert!(!root.join("liyana.lock").exists());
 
     // An empty member list.
     fs::write(&workspace_manifest, "[workspace]\nmembers = []\n")
@@ -11768,7 +11816,7 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
     );
     let relock = run_aic(&["lock", root_arg]);
     assert_eq!(relock.status.code(), Some(0), "{relock:?}");
-    assert!(root.join("aic.lock").exists());
+    assert!(root.join("liyana.lock").exists());
 }
 
 /// A project whose `util.helper` module is in `lib/`, so an import of it
@@ -11779,31 +11827,31 @@ fn write_relative_entry_project(root: &std::path::Path) {
     }
     for (path, text) in [
         (
-            "aic.toml",
-            "[package]\nname = \"rel_entry\"\nmain = \"src/main.aic\"\n\n[dependencies]\nbase = { path = \"deps/base\" }\n",
+            "liyana.toml",
+            "[package]\nname = \"rel_entry\"\nmain = \"src/main.liy\"\n\n[dependencies]\nbase = { path = \"deps/base\" }\n",
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             "module app.main;\n\nimport base.main;\nimport std.io;\nimport util.helper;\n\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(helper.twice(base.main.half()));\n    0\n}\n",
         ),
         (
-            "src/nested/inner.aic",
+            "src/nested/inner.liy",
             "module app.inner;\n\nimport util.helper;\n\nfn main() -> Int {\n    helper.twice(0)\n}\n",
         ),
         (
-            "lib/broken.aic",
+            "lib/broken.liy",
             "module app.broken;\n\nimport util.missing;\n\nfn main() -> Int {\n    0\n}\n",
         ),
         (
-            "lib/helper.aic",
+            "lib/helper.liy",
             "module util.helper;\n\npub fn twice(value: Int) -> Int {\n    value * 2\n}\n",
         ),
         (
-            "deps/base/aic.toml",
-            "[package]\nname = \"base\"\nmain = \"src/main.aic\"\n",
+            "deps/base/liyana.toml",
+            "[package]\nname = \"base\"\nmain = \"src/main.liy\"\n",
         ),
         (
-            "deps/base/src/main.aic",
+            "deps/base/src/main.liy",
             "module base.main;\n\npub fn half() -> Int {\n    21\n}\n",
         ),
     ] {
@@ -11811,24 +11859,24 @@ fn write_relative_entry_project(root: &std::path::Path) {
     }
 }
 
-/// Every way to name `app/src/main.aic` that has to give the same result, as
+/// Every way to name `app/src/main.liy` that has to give the same result, as
 /// (working directory below the project's parent, path argument).
 fn relative_entry_forms(app: &std::path::Path) -> Vec<(&'static str, String)> {
-    let absolute = app.join("src/main.aic").to_string_lossy().to_string();
+    let absolute = app.join("src/main.liy").to_string_lossy().to_string();
     [
-        ("app", "src/main.aic"),
-        ("app", "./src/main.aic"),
+        ("app", "src/main.liy"),
+        ("app", "./src/main.liy"),
         ("app", "."),
-        ("app", "lib/../src/main.aic"),
+        ("app", "lib/../src/main.liy"),
         ("app", absolute.as_str()),
-        ("app/src", "main.aic"),
-        ("app/src", "./main.aic"),
+        ("app/src", "main.liy"),
+        ("app/src", "./main.liy"),
         ("app/src", ".."),
-        ("app/src", "../src/main.aic"),
-        ("app/lib", "../src/main.aic"),
-        ("app/src/nested", "../main.aic"),
-        ("app/src/nested", "../../src/main.aic"),
-        ("", "app/src/main.aic"),
+        ("app/src", "../src/main.liy"),
+        ("app/lib", "../src/main.liy"),
+        ("app/src/nested", "../main.liy"),
+        ("app/src/nested", "../../src/main.liy"),
+        ("", "app/src/main.liy"),
         ("", "app"),
     ]
     .into_iter()
@@ -11858,13 +11906,13 @@ fn every_entry_path_form_finds_the_project_root() {
         );
         assert_eq!(expect_ok(cwd, &["check", &path, "--json"]).trim(), "[]");
     }
-    expect_ok("app/src/nested", &["check", "inner.aic"]);
+    expect_ok("app/src/nested", &["check", "inner.liy"]);
 
-    // A lockfile that matches `aic.toml` is no drift, from any directory, and
-    // `aic lock` finds the project from a subdirectory.
+    // A lockfile that matches `liyana.toml` is no drift, from any directory, and
+    // `liyana lock` finds the project from a subdirectory.
     expect_ok("app/src", &["lock"]);
-    assert!(app.join("aic.lock").exists());
-    assert!(!app.join("src/aic.lock").exists());
+    assert!(app.join("liyana.lock").exists());
+    assert!(!app.join("src/liyana.lock").exists());
     for (cwd, path) in relative_entry_forms(&app) {
         expect_ok(cwd, &["check", &path]);
         expect_ok(cwd, &["check", &path, "--offline"]);
@@ -11877,7 +11925,7 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
     let app = dir.path().join("app");
     write_relative_entry_project(&app);
     fs::write(
-        app.join("src/helper_test.aic"),
+        app.join("src/helper_test.liy"),
         "module app.helper_test;\n\nimport util.helper;\n\n#[test]\nfn doubles() -> () {\n    assert_eq(helper.twice(4), 8);\n}\n",
     )
     .expect("write test source");
@@ -11886,9 +11934,9 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
     let out_arg = |name: &str| out_dir.join(name).to_string_lossy().to_string();
 
     for (cwd, path) in [
-        ("app", "src/main.aic"),
-        ("app/src", "main.aic"),
-        ("app/lib", "../src/main.aic"),
+        ("app", "src/main.liy"),
+        ("app/src", "main.liy"),
+        ("app/lib", "../src/main.liy"),
     ] {
         let cwd_path = dir.path().join(cwd);
         let ok = |args: &[&str]| {
@@ -11904,7 +11952,7 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
             serde_json::from_str(&fs::read_to_string(&manifest).expect("read build manifest"))
                 .expect("build manifest json");
         assert_eq!(
-            manifest["input_path"], "../app/src/main.aic",
+            manifest["input_path"], "../app/src/main.liy",
             "({cwd}) {path}"
         );
 
@@ -11937,9 +11985,9 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
     // `--project` keeps its written form in the JSON output.
     for (cwd, project, root) in [
         ("app", ".", "."),
-        ("app", "src/main.aic", "."),
+        ("app", "src/main.liy", "."),
         ("app/src", ".", ".."),
-        ("app/src", "main.aic", ".."),
+        ("app/src", "main.liy", ".."),
         ("", "app", "app"),
     ] {
         let out = run_aic_in_dir(
@@ -11979,13 +12027,13 @@ fn relative_entry_paths_keep_the_path_form_of_diagnostics() {
     };
 
     // Source files are named by their real path, for every path form.
-    let broken = format!("{real}/lib/broken.aic");
+    let broken = format!("{real}/lib/broken.liy");
     for (cwd, path) in [
-        ("app", "lib/broken.aic"),
-        ("app", "./lib/broken.aic"),
-        ("app/lib", "broken.aic"),
-        ("app/src", "../lib/broken.aic"),
-        ("", "app/lib/broken.aic"),
+        ("app", "lib/broken.liy"),
+        ("app", "./lib/broken.liy"),
+        ("app/lib", "broken.liy"),
+        ("app/src", "../lib/broken.liy"),
+        ("", "app/lib/broken.liy"),
     ] {
         assert_eq!(
             files_of(cwd, &["check", path, "--json"], "E2100"),
@@ -11999,29 +12047,32 @@ fn relative_entry_paths_keep_the_path_form_of_diagnostics() {
     let lock = run_aic_in_dir(&app, &["lock"]);
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
     fs::write(
-        app.join("deps/base/src/main.aic"),
+        app.join("deps/base/src/main.liy"),
         "module base.main;\n\npub fn half() -> Int {\n    22\n}\n",
     )
     .expect("change dependency");
     for (cwd, path, prefix) in [
-        ("app", "src/main.aic", String::new()),
-        ("app", "./src/main.aic", format!("{real}/")),
+        ("app", "src/main.liy", String::new()),
+        ("app", "./src/main.liy", format!("{real}/")),
         ("app", ".", format!("{real}/")),
-        ("app/src", "main.aic", format!("{real}/")),
-        ("", "app/src/main.aic", format!("{real}/")),
+        ("app/src", "main.liy", format!("{real}/")),
+        ("", "app/src/main.liy", format!("{real}/")),
     ] {
         let args = ["check", path, "--json"];
-        assert_eq!(files_of(cwd, &args, "E2106"), [format!("{prefix}aic.lock")]);
+        assert_eq!(
+            files_of(cwd, &args, "E2106"),
+            [format!("{prefix}liyana.lock")]
+        );
         assert_eq!(
             files_of(cwd, &args, "E2107"),
             [format!("{prefix}deps/base")]
         );
     }
 
-    fs::write(app.join("aic.toml"), "[package]\nname = rel_entry\n").expect("break manifest");
+    fs::write(app.join("liyana.toml"), "[package]\nname = rel_entry\n").expect("break manifest");
     for (cwd, path, shown) in [
-        ("app", "src/main.aic", "aic.toml".to_string()),
-        ("app/src", "main.aic", format!("{real}/aic.toml")),
+        ("app", "src/main.liy", "liyana.toml".to_string()),
+        ("app/src", "main.liy", format!("{real}/liyana.toml")),
     ] {
         assert_eq!(files_of(cwd, &["check", path, "--json"], "E2128"), [shown]);
     }
@@ -12035,37 +12086,37 @@ fn entry_paths_outside_a_project_and_missing_entries_are_unchanged() {
     let loose = dir.path().join("loose");
     fs::create_dir_all(loose.join("sub")).expect("mkdir loose");
     fs::write(
-        loose.join("tool.aic"),
+        loose.join("tool.liy"),
         "import other.thing;\n\nfn main() -> Int {\n    other.thing.zero()\n}\n",
     )
     .expect("write loose entry");
     fs::write(
-        loose.join("sub/part.aic"),
+        loose.join("sub/part.liy"),
         "module other.thing;\n\npub fn zero() -> Int {\n    0\n}\n",
     )
     .expect("write loose module");
 
-    // Without `aic.toml` the root is the directory of the entry file. A path
+    // Without `liyana.toml` the root is the directory of the entry file. A path
     // that leaves a project with `..` does not belong to that project.
     for (cwd, path) in [
-        ("loose", "tool.aic"),
-        ("loose", "./tool.aic"),
-        ("loose/sub", "../tool.aic"),
-        ("", "loose/tool.aic"),
-        ("app/src", "../../loose/tool.aic"),
-        ("app", "src/../../loose/tool.aic"),
+        ("loose", "tool.liy"),
+        ("loose", "./tool.liy"),
+        ("loose/sub", "../tool.liy"),
+        ("", "loose/tool.liy"),
+        ("app/src", "../../loose/tool.liy"),
+        ("app", "src/../../loose/tool.liy"),
     ] {
         let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
         assert_eq!(out.status.code(), Some(0), "({cwd}) {path}: {out:?}");
     }
 
     for (cwd, path) in [
-        ("app", "src/nope.aic"),
-        ("app", "nope/nope.aic"),
-        ("app/src", "nope.aic"),
-        ("app/src", "../nope.aic"),
-        ("loose", "nope.aic"),
-        ("loose", "src/main.aic"),
+        ("app", "src/nope.liy"),
+        ("app", "nope/nope.liy"),
+        ("app/src", "nope.liy"),
+        ("app/src", "../nope.liy"),
+        ("loose", "nope.liy"),
+        ("loose", "src/main.liy"),
     ] {
         let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
         assert_eq!(out.status.code(), Some(1), "({cwd}) {path}: {out:?}");
@@ -12090,61 +12141,61 @@ fn workspace_members_are_found_from_a_subdirectory() {
         fs::create_dir_all(package.join("src")).expect("mkdir member");
     }
     fs::write(
-        root.join("aic.workspace.toml"),
+        root.join("liyana.workspace.toml"),
         "[workspace]\nmembers = [\"packages/member\", \"packages/library\"]\n",
     )
     .expect("write workspace");
     fs::write(
-        member.join("aic.toml"),
-        "[package]\nname = \"member\"\nmain = \"src/main.aic\"\n\n[dependencies]\nlibrary = { path = \"../library\" }\n",
+        member.join("liyana.toml"),
+        "[package]\nname = \"member\"\nmain = \"src/main.liy\"\n\n[dependencies]\nlibrary = { path = \"../library\" }\n",
     )
     .expect("write member manifest");
     fs::write(
-        library.join("aic.toml"),
-        "[package]\nname = \"library\"\nmain = \"src/main.aic\"\n",
+        library.join("liyana.toml"),
+        "[package]\nname = \"library\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write library manifest");
     fs::write(
-        library.join("src/main.aic"),
+        library.join("src/main.liy"),
         "module library.main;\n\npub fn zero() -> Int {\n    0\n}\n",
     )
     .expect("write library source");
     fs::write(
-        member.join("src/main.aic"),
+        member.join("src/main.liy"),
         "module member.main;\n\nimport library.main;\n\nfn main() -> Int {\n    library.main.zero()\n}\n",
     )
     .expect("write member source");
 
-    // `aic lock` in the workspace root locks the workspace, and in a member's
+    // `liyana lock` in the workspace root locks the workspace, and in a member's
     // subdirectory it writes the same workspace lockfile.
     for cwd in [root.clone(), member.join("src")] {
         let lock = run_aic_in_dir(&cwd, &["lock"]);
         assert_eq!(lock.status.code(), Some(0), "{lock:?}");
-        assert!(root.join("aic.lock").exists());
-        assert!(!outer.join("aic.lock").exists());
-        assert!(!member.join("aic.lock").exists());
-        fs::remove_file(root.join("aic.lock")).expect("remove lockfile");
+        assert!(root.join("liyana.lock").exists());
+        assert!(!outer.join("liyana.lock").exists());
+        assert!(!member.join("liyana.lock").exists());
+        fs::remove_file(root.join("liyana.lock")).expect("remove lockfile");
     }
 
     let lock = run_aic_in_dir(&root, &["lock"]);
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
     fs::write(
-        library.join("src/main.aic"),
+        library.join("src/main.liy"),
         "module library.main;\n\npub fn zero() -> Int {\n    1 - 1\n}\n",
     )
     .expect("change library source");
     // The default entry path uses the workspace lockfile like the others.
     for (cwd, args) in [
         (member.clone(), vec!["check", "--json"]),
-        (member.clone(), vec!["check", "./src/main.aic", "--json"]),
-        (member.join("src"), vec!["check", "main.aic", "--json"]),
+        (member.clone(), vec!["check", "./src/main.liy", "--json"]),
+        (member.join("src"), vec!["check", "main.liy", "--json"]),
         (root.clone(), vec!["check", "packages/member", "--json"]),
     ] {
         let out = run_aic_in_dir(&cwd, &args);
         let drift = expect_package_diagnostic(&out, "E2106");
         assert_eq!(
             drift["spans"][0]["file"],
-            format!("{}/aic.lock", canonical_slash(&root)),
+            format!("{}/liyana.lock", canonical_slash(&root)),
             "{args:?}"
         );
     }
@@ -12159,17 +12210,18 @@ fn symlinked_entry_paths_use_the_written_path_before_the_real_one() {
     let app = dir.path().join("app");
     write_relative_entry_project(&app);
     symlink(app.join("src"), dir.path().join("src_link")).expect("link src");
-    symlink(app.join("src/main.aic"), dir.path().join("main_link.aic")).expect("link entry");
+    symlink(app.join("src/main.liy"), dir.path().join("main_link.liy")).expect("link entry");
 
     // A second project gets its sources through a link to a shared directory.
     let linked = dir.path().join("linked");
     fs::create_dir_all(linked.join("lib")).expect("mkdir linked project");
     fs::create_dir_all(dir.path().join("shared")).expect("mkdir shared");
-    fs::write(linked.join("aic.toml"), "[package]\nname = \"linked\"\n").expect("write manifest");
-    fs::copy(app.join("lib/helper.aic"), linked.join("lib/helper.aic")).expect("copy helper");
+    fs::write(linked.join("liyana.toml"), "[package]\nname = \"linked\"\n")
+        .expect("write manifest");
+    fs::copy(app.join("lib/helper.liy"), linked.join("lib/helper.liy")).expect("copy helper");
     fs::copy(
-        app.join("src/nested/inner.aic"),
-        dir.path().join("shared/main.aic"),
+        app.join("src/nested/inner.liy"),
+        dir.path().join("shared/main.liy"),
     )
     .expect("copy entry");
     symlink(dir.path().join("shared"), linked.join("src")).expect("link shared sources");
@@ -12177,15 +12229,15 @@ fn symlinked_entry_paths_use_the_written_path_before_the_real_one() {
     let absolute = |path: &str| dir.path().join(path).to_string_lossy().to_string();
     for (cwd, path) in [
         // Outside every project as written: the real path decides.
-        ("", "src_link/main.aic".to_string()),
-        ("", absolute("src_link/main.aic")),
-        ("src_link", "main.aic".to_string()),
-        ("", "main_link.aic".to_string()),
+        ("", "src_link/main.liy".to_string()),
+        ("", absolute("src_link/main.liy")),
+        ("src_link", "main.liy".to_string()),
+        ("", "main_link.liy".to_string()),
         // Inside a project as written: that project wins.
-        ("linked", "src/main.aic".to_string()),
+        ("linked", "src/main.liy".to_string()),
         ("linked", ".".to_string()),
-        ("linked/lib", "../src/main.aic".to_string()),
-        ("", absolute("linked/src/main.aic")),
+        ("linked/lib", "../src/main.liy".to_string()),
+        ("", absolute("linked/src/main.liy")),
     ] {
         let out = run_aic_in_dir(&dir.path().join(cwd), &["check", &path]);
         assert_eq!(out.status.code(), Some(0), "({cwd}) {path}: {out:?}");
@@ -12204,7 +12256,7 @@ fn daemon_tracks_project_files_for_a_relative_entry_path() {
             "jsonrpc": "2.0",
             "id": id,
             "method": "check",
-            "params": { "input": "main.aic" }
+            "params": { "input": "main.liy" }
         }))["result"]
             .clone()
     };
@@ -12212,7 +12264,7 @@ fn daemon_tracks_project_files_for_a_relative_entry_path() {
     assert_eq!(first["has_errors"], false, "{first:#}");
     assert_eq!(check(2)["cache_hit"], true);
 
-    fs::write(app.join("lib/helper.aic"), "module util.helper;\n").expect("empty helper");
+    fs::write(app.join("lib/helper.liy"), "module util.helper;\n").expect("empty helper");
     let changed = check(3);
     assert_eq!(changed["cache_hit"], false, "{changed:#}");
     assert_eq!(changed["has_errors"], true, "{changed:#}");
@@ -12237,12 +12289,12 @@ fn tools_show_which_parameters_a_function_takes() {
     let project = tempdir().expect("tempdir");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");
     fs::write(
-        project.path().join("aic.toml"),
-        "[package]\nname = \"modes_fixture\"\nmain = \"src/main.aic\"\n",
+        project.path().join("liyana.toml"),
+        "[package]\nname = \"modes_fixture\"\nmain = \"src/main.liy\"\n",
     )
     .expect("write manifest");
     fs::write(
-        project.path().join("src/main.aic"),
+        project.path().join("src/main.liy"),
         r#"module demo.modes;
 import std.map;
 import std.string;
@@ -12261,7 +12313,8 @@ fn main() -> Int {
     .expect("write source");
     let std_root = repo_root().join("std").to_string_lossy().to_string();
     let run = |args: &[&str]| {
-        let output = run_aic_in_dir_with_env(project.path(), args, &[("AIC_STD_ROOT", &std_root)]);
+        let output =
+            run_aic_in_dir_with_env(project.path(), args, &[("LIYANA_STD_ROOT", &std_root)]);
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -12277,7 +12330,7 @@ fn main() -> Int {
     assert_eq!(mode_list(&close["target"]), ["m takes unique"]);
     let size = json(&["context", "--for", "function", "map.size", "--json"]);
     assert_eq!(mode_list(&size["target"]), ["m borrows unique"]);
-    let finish = ["context", "--project", "src/main.aic", "--for", "function"];
+    let finish = ["context", "--project", "src/main.liy", "--for", "function"];
     let finish = run(&[&finish[..], &["finish"]].concat());
     assert!(finish.contains("[d1] demo.modes.main"), "{finish}");
     let text = run(&["context", "--for", "function", "map.close_map"]);
@@ -12305,7 +12358,7 @@ fn main() -> Int {
         ("make", vec!["name takes data"]),
         ("main", vec![]),
     ];
-    run(&["doc", "src/main.aic", "--output", "docs"]);
+    run(&["doc", "src/main.liy", "--output", "docs"]);
     let api: Value = serde_json::from_str(
         &fs::read_to_string(project.path().join("docs/api.json")).expect("read api.json"),
     )
@@ -12348,7 +12401,7 @@ fn main() -> Int {
 #[test]
 fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
     let project = tempdir().expect("tempdir");
-    let source = project.path().join("main.aic");
+    let source = project.path().join("main.liy");
     fs::write(
         &source,
         "import std.map;\nfn main() -> Int { let m: Map[String, Int] = map.new_map(); map.close_map(m); map.size(m) }\n",
@@ -12357,7 +12410,7 @@ fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
     let source = source.to_string_lossy().to_string();
     let std_root = repo_root().join("std");
     let env = std_root.to_string_lossy().to_string();
-    let env = [("AIC_STD_ROOT", env.as_str())];
+    let env = [("LIYANA_STD_ROOT", env.as_str())];
 
     let json = run_aic_with_env(&["check", &source, "--json"], &env);
     assert_eq!(json.status.code(), Some(1));
@@ -12371,9 +12424,9 @@ fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
     let file = span["file"].as_str().expect("file");
     assert_eq!(
         canonical_slash(std::path::Path::new(file)),
-        canonical_slash(&std_root.join("map.aic"))
+        canonical_slash(&std_root.join("map.liy"))
     );
-    let map = fs::read_to_string(std_root.join("map.aic")).expect("map.aic");
+    let map = fs::read_to_string(std_root.join("map.liy")).expect("map.liy");
     let start = span["start"].as_u64().expect("start") as usize;
     let end = span["end"].as_u64().expect("end") as usize;
     assert_eq!(&map[start..end], "m");
@@ -12385,7 +12438,7 @@ fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
         String::from_utf8_lossy(&text.stdout),
         String::from_utf8_lossy(&text.stderr)
     );
-    assert!(text.contains(&format!("map.aic:{line}:")), "{text}");
+    assert!(text.contains(&format!("map.liy:{line}:")), "{text}");
     assert!(text.contains("'close_map' passes 'm' to"), "{text}");
 }
 
@@ -12395,12 +12448,12 @@ fn std_compat_reports_what_programs_can_no_longer_use() {
     let std_root = dir.path().join("std");
     fs::create_dir_all(&std_root).expect("mkdir std");
     let root = std_root.to_string_lossy().to_string();
-    let run = |args: &[&str]| run_aic_with_env(args, &[("AIC_STD_ROOT", &root)]);
+    let run = |args: &[&str]| run_aic_with_env(args, &[("LIYANA_STD_ROOT", &root)]);
     let module = |modifier: &str| {
         let text = format!(
             "module std.lease;\n{modifier}struct Lease {{ {modifier}id: Int }}\nimpl Lease {{ {modifier}fn number(self) -> Int {{ self.id }} }}\n{modifier}fn lease() -> Lease {{ Lease {{ id: 1 }} }}\n"
         );
-        fs::write(std_root.join("lease.aic"), text).expect("write std module");
+        fs::write(std_root.join("lease.liy"), text).expect("write std module");
     };
     let baseline = |name: &str| {
         let path = dir.path().join(name);
@@ -12454,12 +12507,12 @@ fn std_compat_reports_a_parameter_that_is_taken_now() {
         let text = format!(
             "module std.lease;\ntrait Drop[T] {{ fn drop(self: T) -> (); }}\nstruct Lease {{ id: Int }}\nimpl Drop[Lease] {{ fn drop(self: Lease) -> () {{ () }} }}\nfn number(lease: Lease) -> Int {{ {number} }}\n"
         );
-        fs::write(std_root.join("lease.aic"), text).expect("write std module");
+        fs::write(std_root.join("lease.liy"), text).expect("write std module");
     };
     const READS: &str = "lease.id";
     const TAKES: &str = "let read = || -> Int { lease.id }; read()";
     let root = std_root.to_string_lossy().to_string();
-    let run = |args: &[&str]| run_aic_with_env(args, &[("AIC_STD_ROOT", &root)]);
+    let run = |args: &[&str]| run_aic_with_env(args, &[("LIYANA_STD_ROOT", &root)]);
     let baseline = |name: &str| {
         let path = dir.path().join(name);
         fs::write(&path, run(&["std-compat"]).stdout).expect("write baseline");
@@ -12518,7 +12571,7 @@ fn the_compiler_has_no_web_framework() {
     let help = run_aic(&["--help"]);
     assert_eq!(help.status.code(), Some(0));
     assert!(!String::from_utf8_lossy(&help.stdout).contains("web-gen"));
-    let command = run_aic(&["web-gen", "src/main.aic"]);
+    let command = run_aic(&["web-gen", "src/main.liy"]);
     assert_eq!(command.status.code(), Some(2), "{command:?}");
     let error = String::from_utf8_lossy(&command.stderr);
     assert!(
@@ -12527,7 +12580,7 @@ fn the_compiler_has_no_web_framework() {
     );
 
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("plain.aic");
+    let path = dir.path().join("plain.liy");
     let source = "module demo.plain;\n\nimport std.io;\n\n#[get(\"/hello\")]\nfn hello() -> Int { 1 }\n\nfn main() -> Int effects { io } capabilities { io } {\n    println_int(hello());\n    0\n}\n";
     fs::write(&path, source).expect("write source");
     for command in ["check", "build"] {

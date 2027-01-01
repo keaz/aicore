@@ -13,11 +13,11 @@ This page describes runtime trait objects using `dyn Trait`. Object safety is ch
 
 A concrete value becomes a `dyn Trait` where that type is expected (a `let` annotation, an argument, a return value, a `Vec[dyn Trait]` element). The concrete type needs an `impl Trait[ConcreteType]`. The compiler uses the vtable for a call such as `h.method(...)`. When the concrete type is known, the native optimizer can resolve the call directly. The table also has the methods that the `impl` leaves out because the trait has a [default body](./generics.md#default-method-bodies) for them.
 
-A trait object usually has a counted box on the heap. When an immutable local holds a small struct of scalar fields and its only use is a method call in the next statement, the compiler can keep that box in the current frame. The method still gets the same receiver. A value stored in a collection, returned or captured by a closure keeps its counted box. Compare [a local receiver](../../benchmarks/memory/traits/receivers.aic) with the [list of handlers](../../examples/core/dyn_trait_objects.aic).
+A trait object usually has a counted box on the heap. When an immutable local holds a small struct of scalar fields and its only use is a method call in the next statement, the compiler can keep that box in the current frame. The method still gets the same receiver. A value stored in a collection, returned or captured by a closure keeps its counted box. Compare [a local receiver](../../benchmarks/memory/traits/receivers.liy) with the [list of handlers](../../examples/core/dyn_trait_objects.liy).
 
 The branches of an `if`, the arms of a `match` and the values of `break` are such places too, so they can give values of different types:
 
-```aic
+```liyana
 trait Handler {
     fn value(self: Self) -> Int;
 }
@@ -37,7 +37,7 @@ When one path is a `dyn Handler` already, the others turn into one, also without
 
 ## Basic usage
 
-```aic
+```liyana
 trait Handler {
     fn value(self: Self) -> Int;
 }
@@ -67,7 +67,7 @@ fn main() -> Int {
 - A new container takes values of different types: `let v: Vec[dyn Handler] = [A { base: 1 }, B { base: 2 }];`. The type that the context expects decides, so the annotation, the parameter type or the return type must name `dyn Handler`. The same holds for `Some(..)`, `Ok(..)`, `Err(..)`, a tuple, the variants of an enum, a generic struct and a generic function whose result has the type.
 - A container that exists already is not converted. With `let a = [A { base: 1 }];`, `let v: Vec[dyn Handler] = a;` is `E1204` and passing `a` for a `Vec[dyn Handler]` is `E1214`. A conversion would have to copy the container and put each element in a new box, which one line of code should not do unseen. The help text of the error says so. Annotate the first name, or build a new container from the elements.
 
-```aic
+```liyana
 import std.vec;
 
 trait Handler {
@@ -120,11 +120,11 @@ A trait can be used as `dyn Trait` only when it is object-safe:
 - [Constants](./generics.md#associated-constants) and [associated types](./generics.md#associated-types) are not allowed: the value does not say which one is meant.
 - All [supertraits](#supertraits) follow these rules too. `Eq`, `Ord` and `Clone` do not, because their methods take or return a second value of the type.
 
-Violations are reported by `aic check` as `E1370` where the trait is used as `dyn Trait`; a trait that is never used as `dyn` is not checked for object safety.
+Violations are reported by `liyana check` as `E1370` where the trait is used as `dyn Trait`; a trait that is never used as `dyn` is not checked for object safety.
 
 Because a `dyn` trait has no type parameters, it cannot be a generic bound (`T: Handler` is `E1259`): bounds need a trait whose one type parameter is the implementing type (see [Generics](./generics.md)). Declare two traits if you need both.
 
-```aic error=E1370
+```liyana error=E1370
 trait Cmp {
     fn same(self: Self, other: Self) -> Bool;
 }
@@ -138,7 +138,7 @@ fn main() -> Int { 0 }
 
 A `dyn Solid` has the methods of `Solid` and of all its [supertraits](./generics.md#supertraits). Where a `dyn Shape` is expected, a `dyn Solid` becomes one when `Shape` is a supertrait of `Solid`, also over several levels.
 
-```aic
+```liyana
 trait Shape {
     fn area(self: Self) -> Int;
 }
@@ -178,7 +178,7 @@ fn main() -> Int {
 
 To implement a non-generic trait for a concrete type, write the type in brackets after the trait name: `impl TraitName[ConcreteType] { ... }`. The receiver can be written `self: ConcreteType` or `self`:
 
-```aic
+```liyana
 trait Greeter {
     fn greet(self: Self) -> Int;
 }
@@ -198,7 +198,7 @@ fn main() -> Int {
 
 This is the current supported trait-impl surface for dyn-dispatchable traits. The Rust form `impl Greeter for Person` is rejected:
 
-```aic error=E1324
+```liyana error=E1324
 trait Greeter {
     fn greet(self: Self) -> Int;
 }

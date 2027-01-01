@@ -2,7 +2,7 @@
   "operations": [
     {
       "kind": "add_function",
-      "target_file": "src/main.aic",
+      "target_file": "src/main.liy",
       "after_symbol": "handle_result",
       "function": {
         "name": "half",

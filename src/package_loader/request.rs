@@ -80,9 +80,9 @@ impl<'a> LoadRequest<'a> {
     ) -> anyhow::Result<PackageLoadResult> {
         #[cfg(test)]
         let _recorded = crate::port_corpus::input_in_library("package_loader", input, self.sources);
-        let entry = resolve_entry_path(input)?;
-        if !entry.is_file() && !self.sources.contains_key(&canonical_or_self(entry.clone())) {
-            return Err(missing_program(input, &entry).into());
+        let entry = resolve_entry_path(input, self.sources)?;
+        if !is_there(&entry, self.sources) {
+            return Err(missing_program(input).into());
         }
         let root = find_project_root(&entry);
         let context = match self.contexts.entry((root.clone(), options.offline)) {
@@ -152,7 +152,7 @@ pub(super) fn index(roots: &[PathBuf], exclusions: &[PathBuf], sources: &Sources
     let mut index = Index::new();
     for root in roots {
         let mut files = Vec::new();
-        collect_aic_files(root, &mut files);
+        collect_sources(root, &mut files);
         let is_new = |file: &&PathBuf| file.starts_with(root) && !file.exists();
         files.extend(sources.keys().filter(is_new).cloned());
         let files = files

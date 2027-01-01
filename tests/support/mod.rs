@@ -23,12 +23,12 @@ extern "C" {
 /// The path of the compiler that the tests start.
 ///
 /// It is a copy for this process. On macOS each `cargo` command deletes
-/// `target/debug/aic` and puts it there again, also when nothing changed. So with
+/// `target/debug/liyana` and puts it there again, also when nothing changed. So with
 /// `make -j` a test that starts that file sometimes does not find it.
 ///
-/// When the tests record what they compile (`AIC_RECORD_CORPUS`), it is a program that
+/// When the tests record what they compile (`LIYANA_RECORD_CORPUS`), it is a program that
 /// writes the sources of the command down and then becomes the copy.
-pub fn aic() -> &'static str {
+pub fn liyana() -> &'static str {
     let copy = copy_of_process();
     #[cfg(unix)]
     if let Some(caller) = corpus::caller(FILE) {
@@ -37,10 +37,22 @@ pub fn aic() -> &'static str {
     copy
 }
 
-/// Like [`aic`], but always the compiler itself, for a test that puts it into an archive.
-/// Nobody writes down what the program of the archive compiles.
+/// Like [`liyana`], but always the compiler itself, for a test that puts it into an archive
+/// together with its [`old_name`]. Nobody writes down what the program of the archive compiles.
 pub fn compiler_for_archive() -> &'static str {
+    old_name();
     copy_of_process()
+}
+
+/// The old name of the command, next to the compiler that it starts. Nobody writes down what
+/// it compiles, so its tests use sources of the repository.
+pub fn old_name() -> &'static str {
+    static OLD_NAME: OnceLock<String> = OnceLock::new();
+    OLD_NAME.get_or_init(|| {
+        let copy = Path::new(copy_of_process()).with_file_name("aic");
+        copy_compiler(Path::new(env!("CARGO_BIN_EXE_aic")), &copy);
+        copy.into_os_string().into_string().expect("a UTF-8 path")
+    })
 }
 
 /// The file of these tests.
@@ -49,11 +61,11 @@ const FILE: &str = concat!("tests/", env!("CARGO_CRATE_NAME"), ".rs");
 fn copy_of_process() -> &'static str {
     COPY.get_or_init(|| {
         let folder = folder_of_copy();
-        std::fs::create_dir_all(&folder).expect("make the folder for the copy of aic");
+        std::fs::create_dir_all(&folder).expect("make the folder for the copy of liyana");
         // SAFETY: `remove_copy` takes nothing and does not panic.
         unsafe { atexit(remove_copy) };
-        let copy = folder.join("aic");
-        copy_compiler(Path::new(env!("CARGO_BIN_EXE_aic")), &copy);
+        let copy = folder.join("liyana");
+        copy_compiler(Path::new(env!("CARGO_BIN_EXE_liyana")), &copy);
         copy.into_os_string().into_string().expect("a UTF-8 path")
     })
 }

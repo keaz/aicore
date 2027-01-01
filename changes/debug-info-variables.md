@@ -1,1 +1,1 @@
-- With `--debug-info`, `AIC_BACKTRACE=1` shows the file and the line of each call after a panic, and `lldb` and `gdb` show the variables with their values ([debugging](../docs/debugging.md)).
+- With `--debug-info`, `LIYANA_BACKTRACE=1` shows the file and the line of each call after a panic, and `lldb` and `gdb` show the variables with their values ([debugging](../docs/debugging.md)).

@@ -5,7 +5,7 @@
     program-speed.py --record         write the baseline of this processor (macOS)
     program-speed.py --accept REPORT...  write the baseline of Linux from reports of GitHub
 
-`benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same
+`benchmarks/speed/NAME.liy` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same
 work, and both must print what `benchmarks/speed.json` has under `outputs`. That
 file has the baselines too, the numbers of the last version that a person accepted.
 A program that needs 20% more than there, or more, makes the test fail. `speed_gate.py` says

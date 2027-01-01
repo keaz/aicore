@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "tasks.aic",
+      "input": "tasks.liy",
       "digest": "11f1915dcec7fadbe493676bcab16ed7c703d4e8c386c853d9553c1b705f2ace",
       "functions": [
         {
           "key": "main",
-          "file": "tasks.aic",
+          "file": "tasks.liy",
           "line": 16,
           "possible": [
             "allocate",
@@ -41,7 +41,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -51,7 +51,7 @@
                 {
                   "function": "main",
                   "site": "return#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 62},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 62},
                   "in_loop": false
                 }
               ]
@@ -61,7 +61,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -71,7 +71,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -81,13 +81,13 @@
                 {
                   "function": "main",
                   "site": "call:send#1",
-                  "at": {"file": "tasks.aic", "line": 38, "column": 21},
+                  "at": {"file": "tasks.liy", "line": 38, "column": 21},
                   "in_loop": true
                 },
                 {
                   "function": "std.concurrent::send[Vec[String]]",
                   "site": "call:aic_conc_send_value_intrinsic#1",
-                  "at": {"file": "std/concurrent.aic", "line": 892, "column": 5},
+                  "at": {"file": "std/concurrent.liy", "line": 892, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -97,7 +97,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -107,7 +107,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -117,7 +117,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -127,7 +127,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -137,7 +137,7 @@
                 {
                   "function": "main",
                   "site": "list#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 34},
+                  "at": {"file": "tasks.liy", "line": 18, "column": 34},
                   "in_loop": false
                 }
               ]
@@ -152,7 +152,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "tasks.aic", "line": 48, "column": 5},
+                    "at": {"file": "tasks.liy", "line": 48, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -166,13 +166,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -186,13 +186,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -206,13 +206,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -226,13 +226,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -246,13 +246,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -266,13 +266,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -286,7 +286,7 @@
                   {
                     "function": "main",
                     "site": "return#3",
-                    "at": {"file": "tasks.aic", "line": 36, "column": 36},
+                    "at": {"file": "tasks.liy", "line": 36, "column": 36},
                     "in_loop": false
                   }
                 ]
@@ -300,13 +300,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -320,13 +320,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -340,13 +340,13 @@
                   {
                     "function": "main",
                     "site": "call:try_spawn#1",
-                    "at": {"file": "tasks.aic", "line": 23, "column": 20},
+                    "at": {"file": "tasks.liy", "line": 23, "column": 20},
                     "in_loop": true
                   },
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
+                    "at": {"file": "std/concurrent.liy", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -606,7 +606,7 @@
         },
         {
           "key": "main::closure#1",
-          "file": "tasks.aic",
+          "file": "tasks.liy",
           "line": 23,
           "possible": ["allocate", "retain", "release", "free", "bookkeeping"],
           "unknown": [],
@@ -617,7 +617,7 @@
                 {
                   "function": "main::closure#1",
                   "site": "scope_end#1",
-                  "at": {"file": "tasks.aic", "line": 29, "column": 9},
+                  "at": {"file": "tasks.liy", "line": 29, "column": 9},
                   "in_loop": false
                 }
               ]
@@ -627,7 +627,7 @@
                 {
                   "function": "main::closure#1",
                   "site": "scope_end#1",
-                  "at": {"file": "tasks.aic", "line": 29, "column": 9},
+                  "at": {"file": "tasks.liy", "line": 29, "column": 9},
                   "in_loop": false
                 }
               ]
@@ -637,7 +637,7 @@
                 {
                   "function": "main::closure#1",
                   "site": "let:texts#1",
-                  "at": {"file": "tasks.aic", "line": 24, "column": 13},
+                  "at": {"file": "tasks.liy", "line": 24, "column": 13},
                   "in_loop": false
                 }
               ]
@@ -647,7 +647,7 @@
                 {
                   "function": "main::closure#1",
                   "site": "let:texts#1",
-                  "at": {"file": "tasks.aic", "line": 24, "column": 13},
+                  "at": {"file": "tasks.liy", "line": 24, "column": 13},
                   "in_loop": false
                 }
               ]
@@ -657,13 +657,13 @@
                 {
                   "function": "main::closure#1",
                   "site": "call:arc_get#1",
-                  "at": {"file": "tasks.aic", "line": 24, "column": 31},
+                  "at": {"file": "tasks.liy", "line": 24, "column": 31},
                   "in_loop": false
                 },
                 {
                   "function": "std.concurrent::arc_get[Vec[String]]",
                   "site": "call:aic_conc_arc_get_value_intrinsic#1",
-                  "at": {"file": "std/concurrent.aic", "line": 1620, "column": 5},
+                  "at": {"file": "std/concurrent.liy", "line": 1620, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -733,7 +733,7 @@
         },
         {
           "key": "numbers",
-          "file": "tasks.aic",
+          "file": "tasks.liy",
           "line": 8,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique"],
           "unknown": [],
@@ -744,7 +744,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -754,7 +754,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -764,7 +764,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -774,7 +774,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -784,7 +784,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -794,7 +794,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -804,7 +804,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -814,7 +814,7 @@
                 {
                   "function": "numbers",
                   "site": "name:vec#1",
-                  "at": {"file": "tasks.aic", "line": 11, "column": 16},
+                  "at": {"file": "tasks.liy", "line": 11, "column": 16},
                   "in_loop": true
                 }
               ]

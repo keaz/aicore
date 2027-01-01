@@ -1826,7 +1826,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
 /// codegen (element sizes, layouts, handles), rather than as one call to a
 /// runtime symbol listed in `INTRINSIC_BINDING_EXPECTATIONS`. Every
 /// `intrinsic fn` declared in std must appear in exactly one of the two
-/// tables; `aic verify-intrinsics` enforces this, and a codegen unit test
+/// tables; `liyana verify-intrinsics` enforces this, and a codegen unit test
 /// checks that each name below is dispatched by the generator.
 const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_arbitrary_intrinsic",
@@ -2607,11 +2607,11 @@ impl RuntimeInstrumentationOptions {
     /// What the environment asks for. The gates build programs with these checks.
     pub fn from_env() -> Self {
         Self {
-            check_leaks: env_flag_enabled("AIC_CHECK_LEAKS"),
-            asan: env_flag_enabled("AIC_ASAN"),
-            tsan: env_flag_enabled("AIC_TSAN"),
+            check_leaks: env_flag_enabled("LIYANA_CHECK_LEAKS"),
+            asan: env_flag_enabled("LIYANA_ASAN"),
+            tsan: env_flag_enabled("LIYANA_TSAN"),
             count_memory: false,
-            check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
+            check_proofs: env_flag_enabled("LIYANA_CHECK_PROOFS"),
             system_allocator: false,
         }
     }
@@ -2998,7 +2998,7 @@ fn check_options(
 /// The version of the text of [`llvm_text`], without the changes of the generated code.
 pub const LLVM_TEXT_VERSION: u32 = 1;
 
-/// The LLVM text that `clang` gets for a build with these options, for `aic build --emit-llvm`.
+/// The LLVM text that `clang` gets for a build with these options, for `liyana build --emit-llvm`.
 /// This starts no `clang`, so debug information has the form for a new one.
 pub fn llvm_text(
     llvm_ir: &str,
@@ -3202,7 +3202,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 if objects.from_cache() == 0 {
                     return Err(error);
                 }
-                eprintln!("aic: the link failed, so the build cache is not used and all objects are made again");
+                eprintln!("liyana: the link failed, so the build cache is not used and all objects are made again");
                 if !objects.make_again(&sources, &files)? {
                     return Err(error);
                 }
@@ -3277,7 +3277,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
 }
 
 pub(crate) fn env_flag_enabled(name: &str) -> bool {
-    let Ok(value) = std::env::var(name) else {
+    let Ok(value) = crate::settings::var(name) else {
         return false;
     };
     let trimmed = value.trim();
@@ -3431,13 +3431,13 @@ fn pkg_config_flags(kind: &str, package: &str) -> Result<Vec<String>, String> {
 
 /// Gives an `obj` or `lib` artifact its own weak `aic_rt_panic` when the
 /// module calls it, so that a C program can link the artifact without the
-/// AICore runtime. Integer overflow checks, division guards and bounds
+/// Liyana runtime. Integer overflow checks, division guards and bounds
 /// checks panic through `aic_rt_panic`; the fallback prints the same
-/// `AICore panic at <file>:<line>:<column>: <message>` line to standard error and
+/// `Liyana panic at <file>:<line>:<column>: <message>` line to standard error and
 /// exits with status 1. The definition is weak: when the runtime is linked
 /// too (the runtime object in a `lib` archive, or a runtime library next to
 /// an `obj`), its strong `aic_rt_panic` takes precedence, which adds the
-/// `AIC_BACKTRACE` stack trace. The fallback uses only `write` (`_write` on
+/// `LIYANA_BACKTRACE` stack trace. The fallback uses only `write` (`_write` on
 /// Windows) and `exit`.
 fn add_library_panic_fallback(llvm_ir: &str, windows: bool) -> String {
     if !llvm_ir.contains("call void @aic_rt_panic(")
@@ -3484,8 +3484,8 @@ fn add_library_panic_fallback(llvm_ir: &str, windows: bool) -> String {
     };
     out.push_str(&format!(
         r#"
-; Weak fallback for `obj`/`lib` artifacts linked without the AICore runtime.
-@aic_rt_panic_fallback.prefix = private unnamed_addr constant [12 x i8] c"AICore panic"
+; Weak fallback for `obj`/`lib` artifacts linked without the Liyana runtime.
+@aic_rt_panic_fallback.prefix = private unnamed_addr constant [12 x i8] c"Liyana panic"
 @aic_rt_panic_fallback.at = private unnamed_addr constant [4 x i8] c" at "
 @aic_rt_panic_fallback.colon = private unnamed_addr constant [1 x i8] c":"
 @aic_rt_panic_fallback.sep = private unnamed_addr constant [2 x i8] c": "
@@ -3637,7 +3637,7 @@ done:
     (
         "i8* @aic_rt_heap_alloc(",
         // Says the same as `aic_rt_out_of_memory` in `runtime/part01.c`.
-        r#"@aic_rt_library_no_memory = private unnamed_addr constant [47 x i8] c"AICore runtime: out of memory: cannot allocate "
+        r#"@aic_rt_library_no_memory = private unnamed_addr constant [47 x i8] c"Liyana runtime: out of memory: cannot allocate "
 @aic_rt_library_bytes = private unnamed_addr constant [7 x i8] c" bytes\0A"
 define weak i8* @aic_rt_heap_alloc(i64 %size) {
 entry:
@@ -4000,7 +4000,7 @@ const LIBRARY_EQ_STATE: &str =
 /// Gives an `obj` or `lib` artifact weak definitions of the reference
 /// counting functions it calls, so that a C program can still link a module
 /// that only passes strings, closures or values with `Drop` around without
-/// the AICore runtime. A linked runtime replaces them (see
+/// the Liyana runtime. A linked runtime replaces them (see
 /// `add_library_panic_fallback`).
 fn add_library_memory_fallback(llvm_ir: &str) -> String {
     let uses = |signature: &str| {
@@ -4037,7 +4037,7 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
         }
     }
     out.push_str(
-        "\n; Weak fallbacks for `obj`/`lib` artifacts linked without the AICore runtime.\n",
+        "\n; Weak fallbacks for `obj`/`lib` artifacts linked without the Liyana runtime.\n",
     );
     // An `extern "C"` declaration of `malloc`/`free` in the module is reused.
     for (symbol, declaration, used) in [
@@ -4141,7 +4141,7 @@ fn probe_toolchain(clang_bin: &str) -> anyhow::Result<ToolchainInfo> {
 /// The `clang` for this build and its version.
 fn resolve_clang_binary() -> anyhow::Result<(String, ToolchainInfo)> {
     let working = |path: String| probe_toolchain(&path).ok().map(|info| (path, info));
-    let explicit = std::env::var("AIC_CLANG").ok();
+    let explicit = crate::settings::var("LIYANA_CLANG").ok();
     let explicit = explicit.filter(|path| !path.trim().is_empty());
     let mut found = explicit.and_then(working);
     found = found.or_else(|| working("clang".to_string()));
@@ -4151,7 +4151,7 @@ fn resolve_clang_binary() -> anyhow::Result<(String, ToolchainInfo)> {
             .or_else(|| resolve_xcrun_clang_path().and_then(working));
     }
     found.context(
-        "failed to locate a working clang toolchain. Set AIC_CLANG to a valid clang binary",
+        "failed to locate a working clang toolchain. Set LIYANA_CLANG to a valid clang binary",
     )
 }
 
@@ -4173,11 +4173,12 @@ fn resolve_xcrun_clang_path() -> Option<String> {
 }
 
 fn ensure_supported_toolchain(info: &ToolchainInfo) -> anyhow::Result<()> {
-    let pinned_major = std::env::var("AIC_LLVM_PIN_MAJOR")
+    let pinned_major = crate::settings::var("LIYANA_LLVM_PIN_MAJOR")
         .ok()
         .map(|value| {
             value.parse::<u32>().with_context(|| {
-                format!("AIC_LLVM_PIN_MAJOR must be an integer major version, got '{value}'")
+                let name = crate::settings::name_in_use("LIYANA_LLVM_PIN_MAJOR");
+                format!("{name} must be an integer major version, got '{value}'")
             })
         })
         .transpose()?;
@@ -4192,7 +4193,7 @@ fn ensure_supported_toolchain_with_pin(
     if info.llvm_major < MIN_SUPPORTED_LLVM_MAJOR {
         anyhow::bail!(
             "unsupported LLVM/clang major version {}. Minimum supported major is {}. \
-Install a newer clang or set AIC_LLVM_PIN_MAJOR to a supported major for reproducible builds.",
+Install a newer clang or set LIYANA_LLVM_PIN_MAJOR to a supported major for reproducible builds.",
             info.llvm_major,
             MIN_SUPPORTED_LLVM_MAJOR
         );
@@ -4201,8 +4202,8 @@ Install a newer clang or set AIC_LLVM_PIN_MAJOR to a supported major for reprodu
     if let Some(expected) = pinned_major {
         if info.llvm_major != expected {
             anyhow::bail!(
-                "toolchain pin mismatch: AIC_LLVM_PIN_MAJOR={} but detected clang major {}. \
-Install a matching clang or adjust AIC_LLVM_PIN_MAJOR.",
+                "toolchain pin mismatch: LIYANA_LLVM_PIN_MAJOR={} but detected clang major {}. \
+Install a matching clang or adjust LIYANA_LLVM_PIN_MAJOR.",
                 expected,
                 info.llvm_major
             );
@@ -4525,7 +4526,7 @@ fn codesign_macos_binary(path: &Path) -> anyhow::Result<()> {
 }
 
 fn resolve_codesign_binary() -> PathBuf {
-    if let Ok(path) = std::env::var("AIC_CODESIGN") {
+    if let Ok(path) = crate::settings::var("LIYANA_CODESIGN") {
         if !path.trim().is_empty() {
             return PathBuf::from(path);
         }
@@ -6492,12 +6493,12 @@ fn main() -> Int {
     consume_i8(a) + consume_u16(b) + consume_i32(c) + consume_u64(d)
 }
 "#;
-        let (program, parse_diags) = parse(src, "fixed_width_codegen.aic");
+        let (program, parse_diags) = parse(src, "fixed_width_codegen.liy");
         assert!(parse_diags.is_empty(), "parse diagnostics={parse_diags:#?}");
 
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
-        match emit_llvm(&lowered, "fixed_width_codegen.aic") {
+        match emit_llvm(&lowered, "fixed_width_codegen.liy") {
             Ok(output) => {
                 assert!(output.llvm_ir.contains("define internal i64 @aic_main()"));
                 assert!(output
@@ -6534,12 +6535,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, parse_diags) = parse(src, "size_integer_codegen.aic");
+        let (program, parse_diags) = parse(src, "size_integer_codegen.liy");
         assert!(parse_diags.is_empty(), "parse diagnostics={parse_diags:#?}");
 
         let ir = build(&program.expect("program"));
         let lowered = lower_runtime_asserts(&ir);
-        match emit_llvm(&lowered, "size_integer_codegen.aic") {
+        match emit_llvm(&lowered, "size_integer_codegen.liy") {
             Ok(output) => {
                 assert!(output.llvm_ir.contains("define internal i64 @aic_main()"));
                 assert!(output

@@ -1,12 +1,12 @@
 # Std API Documentation
 
-This page defines how AICore standard-library API documentation is generated and maintained.
+This page defines how Liyana standard-library API documentation is generated and maintained.
 
 ## Source of truth
 
-- `std/*.aic` (including `std/bytes.aic`): canonical API declarations.
+- `std/*.liy` (including `std/bytes.liy`): canonical API declarations.
 - `src/std_policy.rs`: snapshot collector and compatibility comparator.
-- `docs/std-api-baseline.json`: machine-readable baseline consumed by `aic std-compat`.
+- `docs/std-api-baseline.json`: machine-readable baseline consumed by `liyana std-compat`.
 
 ## Generation workflow
 
@@ -14,13 +14,13 @@ This page defines how AICore standard-library API documentation is generated and
 2. Regenerate snapshot:
 
 ```bash
-AIC_STD_ROOT=$PWD/std cargo run --quiet --bin aic -- std-compat > docs/std-api-baseline.json
+LIYANA_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat > docs/std-api-baseline.json
 ```
 
 3. Validate compatibility against baseline:
 
 ```bash
-AIC_STD_ROOT=$PWD/std cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseline.json
+LIYANA_STD_ROOT=$PWD/std cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
 ```
 
 4. If `--check` reports `E6002`, either:
@@ -29,11 +29,11 @@ AIC_STD_ROOT=$PWD/std cargo run --quiet --bin aic -- std-compat --check --baseli
 
 The check treats removed/changed symbols as breaking and additive symbols as compatible. A function that takes a parameter it only borrowed before is breaking too: restore the borrow, or add a new function.
 
-`aic std-compat` reads the std that programs use: `AIC_STD_ROOT`, else the shared one of an installed compiler (`$AIC_HOME/toolchains/<version>/std`), or the `std/` of the source folder for a compiler that runs from its build folder (`cargo run`). Point `AIC_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
+`liyana std-compat` reads the std that programs use: `LIYANA_STD_ROOT`, else the shared one of an installed compiler (`$LIYANA_HOME/toolchains/<version>/std`), or the `std/` of the source folder for a compiler that runs from its build folder (`cargo run`). Point `LIYANA_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
 
 ## Std doc gate
 
-`make std-doc-check` enforces `///` documentation in `std/*.aic` for:
+`make std-doc-check` enforces `///` documentation in `std/*.liy` for:
 
 - module headers (`module ...;`)
 - `struct`, `enum`, and `trait` declarations
@@ -53,9 +53,9 @@ It also refuses placeholder text, which an old version of the gate wrote for a d
 
 `tests/std_doc_examples_tests.rs` runs the examples of all modules, and fails for a function or a method without an example. A method of a trait, a `pub(crate) fn`, an `intrinsic fn` and an `aic_*` function, which programs cannot call, need none. Add a new module to `finished_modules!` in this test.
 
-## `aic doc` generation contract
+## `liyana doc` generation contract
 
-`aic doc <input> --output <dir>` creates `<dir>` when missing. With the default `--format all`, it emits:
+`liyana doc <input> --output <dir>` creates `<dir>` when missing. With the default `--format all`, it emits:
 
 - `index.html`: human-readable browsable API reference with client-side search.
 - `index.md`: human-readable markdown API reference suitable for repository docs.
@@ -64,8 +64,8 @@ It also refuses placeholder text, which an old version of the gate wrote for a d
 Use these commands to validate module and std documentation generation behavior:
 
 <!-- std-api:docgen:start -->
-aic doc examples/e4/verified_abs.aic --output target/docs-contract/module-docs
-aic doc std/fs.aic --output target/docs-contract/std-fs-docs
+liyana doc examples/e4/verified_abs.liy --output target/docs-contract/module-docs
+liyana doc std/fs.liy --output target/docs-contract/std-fs-docs
 <!-- std-api:docgen:end -->
 
 Each command above must produce the following files inside its output directory:
@@ -167,7 +167,7 @@ For APIs returning `Result[T, E]`:
 
 ## Examples policy
 
-Examples must stay concise and compile-intent aligned with AIC syntax.
+Examples must stay concise and compile-intent aligned with Liyana syntax.
 
 Required structure for each std API page section:
 
@@ -177,7 +177,7 @@ Required structure for each std API page section:
 
 Example style:
 
-```aic
+```liyana
 module demo.main;
 import std.fs;
 

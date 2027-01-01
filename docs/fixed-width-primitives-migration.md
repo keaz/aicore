@@ -1,6 +1,6 @@
 # Fixed-Width Primitives Migration Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide covers practical migration from `Int`/`Float` usage to fixed-width primitives:
 
@@ -41,10 +41,10 @@ Migration guidance for Wave 1:
 
 Canonical Wave 1 examples for CI wiring:
 
-- `examples/types/int128_counter.aic` (literals and operators of `Int128`)
-- `examples/types/u128_id_roundtrip.aic` (the largest `UInt128`, and one above the range of 64 bits)
-- `examples/types/bigint_factorial.aic` (`BigInt` of `std.numeric`)
-- `examples/types/decimal_invoice_total.aic` (`Decimal` of `std.numeric`)
+- `examples/types/int128_counter.liy` (literals and operators of `Int128`)
+- `examples/types/u128_id_roundtrip.liy` (the largest `UInt128`, and one above the range of 64 bits)
+- `examples/types/bigint_factorial.liy` (`BigInt` of `std.numeric`)
+- `examples/types/decimal_invoice_total.liy` (`Decimal` of `std.numeric`)
 
 ## Wave 2A size-family contract (`#318`)
 
@@ -60,8 +60,8 @@ Canonical Wave 1 examples for CI wiring:
 
 Canonical Wave 2A examples for CI wiring:
 
-- `examples/types/uint_counter_policy.aic` (`UInt` is an alias of `USize`)
-- `examples/types/usize_indexing.aic` (parameters and results of the type `USize`)
+- `examples/types/uint_counter_policy.liy` (`UInt` is an alias of `USize`)
+- `examples/types/usize_indexing.liy` (parameters and results of the type `USize`)
 
 ## Wave 2B float-width contract (`#319`)
 
@@ -78,8 +78,8 @@ Canonical Wave 2A examples for CI wiring:
 
 Canonical Wave 2B examples for CI wiring:
 
-- `examples/types/float32_float64_precision.aic` (precision and alias behavior across float widths)
-- `examples/types/float_ffi_contract.aic` (extern ABI signature contract for `Float32` vs `Float64`/`Float`)
+- `examples/types/float32_float64_precision.liy` (precision and alias behavior across float widths)
+- `examples/types/float_ffi_contract.liy` (extern ABI signature contract for `Float32` vs `Float64`/`Float`)
 
 ## Wave 5A numeric adoption matrix (`#330`)
 
@@ -110,14 +110,14 @@ Command-style guard references (tracking only; `#329` state is unchanged):
 
 Wave 5D examples:
 
-- `examples/data/wave5_numeric_end_to_end.aic`
-- `examples/data/wave5_migration_buffer_u32.aic`
+- `examples/data/wave5_numeric_end_to_end.liy`
+- `examples/data/wave5_migration_buffer_u32.liy`
 
 ## Net endpoint/port migration (`#332`, Wave 5C)
 
 Before (legacy string endpoint API):
 
-```aic
+```liyana
 import std.net;
 
 fn connect_legacy(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
@@ -127,7 +127,7 @@ fn connect_legacy(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net 
 
 After (typed host/port wrapper API with compatibility bridge retained):
 
-```aic
+```liyana
 import std.net;
 
 fn connect_typed(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
@@ -150,7 +150,7 @@ Wave 5C ABI/compatibility contract:
 
 Before (typed payloads, but capacity/cursor/count still `Int`):
 
-```aic
+```liyana
 import std.buffer;
 
 fn main() -> Int {
@@ -166,7 +166,7 @@ fn main() -> Int {
 
 After (Wave 5B wrapper adoption for capacity/cursor/count domains):
 
-```aic
+```liyana
 import std.buffer;
 
 fn read_u32_or(v: Result[UInt32, BufferError], fallback: UInt32) -> UInt32 {
@@ -203,7 +203,7 @@ Wave 5B conversion policy notes:
 
 Before (rejected today with `E1214`, because `from_byte_values` takes `Vec[UInt8]`):
 
-```aic error=E1214
+```liyana error=E1214
 import std.bytes;
 import std.vec;
 
@@ -217,7 +217,7 @@ fn legacy_payload() -> Result[Bytes, BytesError] {
 
 After:
 
-```aic
+```liyana
 import std.bytes;
 import std.vec;
 
@@ -241,7 +241,7 @@ Scenario: process emits a one-byte status code in stdout.
 
 Before (rejected today with `E1204`, because `to_byte_values` returns `Vec[UInt8]` and type arguments do not widen):
 
-```aic error=E1204
+```liyana error=E1204
 import std.proc;
 import std.bytes;
 import std.string;
@@ -259,7 +259,7 @@ fn status_code(out: ProcResult) -> Int {
 
 After:
 
-```aic
+```liyana
 import std.proc;
 import std.bytes;
 import std.string;

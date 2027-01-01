@@ -20,7 +20,7 @@ south opens with 2 kinds
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -61,7 +61,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -95,7 +95,7 @@ apple opens with 1 kinds
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -136,7 +136,7 @@ fn total(shop: Shop, item: String) -> Int {
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.io;
 import std.map;
 import std.vec;
@@ -174,7 +174,7 @@ fn total(shop: Shop, item: String) -> Int {
 }
 ```
 
-```aic E1277
+```liyana E1277
 import std.io;
 import std.map;
 import std.vec;

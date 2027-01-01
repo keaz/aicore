@@ -30,8 +30,10 @@ use crate::package_loader::{LoadOptions, LoadRequest, PackageLoadResult, Sources
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
+use crate::project_files::ProjectFile;
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
+use crate::source_files::is_source;
 use crate::telemetry;
 use crate::type_names;
 use crate::typecheck::{self, TypecheckOutput};
@@ -103,7 +105,7 @@ impl FrontendOutput {
             return None;
         };
         let file = error.spans.first().map(|span| Path::new(&span.file));
-        let is_source = file.is_some_and(|file| file.extension().is_some_and(|it| it == "aic"));
+        let is_source = file.is_some_and(is_source);
         let is_of_package = error.code == "E2131" || !is_source;
         let is_alone = self.ast.items.is_empty() && error.is_error();
         (is_alone && is_of_package).then(|| error.clone().into())
@@ -139,7 +141,7 @@ impl FrontendOutput {
         })
     }
 
-    /// Finds the values of data types that get a second owner (`aic check
+    /// Finds the values of data types that get a second owner (`liyana check
     /// --report-shares`). The program must have no errors: the analysis relies
     /// on resolved calls and checked types.
     pub fn share_report(&mut self) -> Vec<ownership::ShareEntry> {
@@ -237,8 +239,8 @@ impl FrontendOutput {
                 crate::span::Span::new(0, 0),
             )
             .with_help(
-                "add `fn main() -> Int { 0 }`, build a library with `aic build --artifact lib`, \
-                 or run the tests of the file with `aic test`",
+                "add `fn main() -> Int { 0 }`, build a library with `liyana build --artifact lib`, \
+                 or run the tests of the file with `liyana test`",
             )];
             attach_line_columns(&mut missing);
             diagnostics.extend(missing);
@@ -259,7 +261,7 @@ impl FrontendOutput {
         found
     }
 
-    /// Adds the errors and warnings of `[checks] panic = ".."` in `aic.toml` (see
+    /// Adds the errors and warnings of `[checks] panic = ".."` in `liyana.toml` (see
     /// [`panic_setting`]). A command that checks or builds a program calls this. One that
     /// only reads a program does not: its answer helps to repair such an error.
     pub fn check_panic_setting(&mut self, sources: &Sources) {
@@ -885,7 +887,7 @@ fn run_frontend_and_keep_costs(
     Ok(front)
 }
 
-/// What the loader and the resolver know about a program, for `aic names`.
+/// What the loader and the resolver know about a program, for `liyana names`.
 pub struct NamedProgram {
     /// Nothing when the compiler read no program.
     pub(crate) names: Option<(ir::Program, Resolution)>,
@@ -917,7 +919,7 @@ impl NamedProgram {
             )
         });
         if load_failed {
-            // Like `aic check`: the others are mostly results of the first ones.
+            // Like `liyana check`: the others are mostly results of the first ones.
             diagnostics.truncate(loaded);
         }
         let mut item_modules = Vec::new();
@@ -940,9 +942,9 @@ impl NamedProgram {
 
 /// The file where the program at `path` starts.
 fn entry_of(path: &Path) -> anyhow::Result<PathBuf> {
-    match package_loader::resolve_entry_path(path) {
+    match package_loader::resolve_entry_path(path, &ON_DISK) {
         // The load reports the error of the manifest.
-        Err(err) if err.is::<DiagnosticError>() => Ok(path.join("aic.toml")),
+        Err(err) if err.is::<DiagnosticError>() => Ok(ProjectFile::Manifest.path_in(path)),
         entry => entry,
     }
 }
@@ -2723,7 +2725,7 @@ pub fn build_with_artifact_options(
 
 pub fn run(path: &Path) -> anyhow::Result<i32> {
     let work = WorkDir::new("run-bin")?;
-    let exe = work.path().join("aicore_run_bin");
+    let exe = work.path().join("liyana_run_bin");
     let output = build_with_artifact(path, &exe, BuildArtifact::Exe)?;
     let status = Command::new(output).status()?;
     Ok(status.code().unwrap_or(1))
@@ -2820,7 +2822,7 @@ mod tests {
     fn build_proofs_stay_with_their_body_and_assumptions() {
         run_on_compiler_stack("aic-test-build-proofs", || {
             let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("app.aic");
+            let path = folder.path().join("app.liy");
             let link = LinkOptions::default();
             let check = |requires: &str, body: &str| {
                 let source = format!(
@@ -2870,7 +2872,7 @@ mod tests {
     fn foreign_targets_and_failed_builds_do_not_keep_clause_proofs() {
         run_on_compiler_stack("aic-test-build-settings", || {
             let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("app.aic");
+            let path = folder.path().join("app.liy");
             fs::write(&path, "fn main() -> Int ensures result == 0 { 0 }").unwrap();
             let link = LinkOptions::default();
             let foreign = LinkOptions {

@@ -3,14 +3,14 @@
 This document defines the machine-readable contract for std API snapshots produced by:
 
 ```bash
-cargo run --quiet --bin aic -- std-compat
+cargo run --quiet --bin liyana -- std-compat
 ```
 
 The command prints JSON matching `src/std_policy.rs` data structures.
 
-## `aic doc` outputs (human-readable + machine-readable)
+## `liyana doc` outputs (human-readable + machine-readable)
 
-`aic doc <input> --output <dir>` emits both documentation formats from the same frontend/docgen pass:
+`liyana doc <input> --output <dir>` emits both documentation formats from the same frontend/docgen pass:
 
 - `<dir>/index.html`: human-readable browsable API reference.
 - `<dir>/index.md`: human-readable rendered API reference.
@@ -19,7 +19,7 @@ The command prints JSON matching `src/std_policy.rs` data structures.
 Example generation command:
 
 ```bash
-aic doc std/fs.aic --output target/docs-contract/std-fs-docs
+liyana doc std/fs.liy --output target/docs-contract/std-fs-docs
 ```
 
 ## Snapshot schema
@@ -73,7 +73,7 @@ A method of a trait, or of an `impl` without a trait, is a symbol of the kind `f
 
 Snapshot generation is deterministic for a given std tree:
 
-- `.aic` files under `std/` are collected recursively and sorted by path.
+- `.liy` files under `std/` are collected recursively and sorted by path.
 - symbols are rendered from parsed AST items.
 - rendered symbol list is globally sorted and deduplicated.
 
@@ -81,7 +81,7 @@ This enables stable CI comparisons and reproducible baseline updates.
 
 ## Compatibility semantics
 
-`aic std-compat --check --baseline <path>` compares:
+`liyana std-compat --check --baseline <path>` compares:
 
 - `baseline.symbols - current.symbols` => breaking changes
 - `current.symbols - baseline.symbols` => additive changes
@@ -105,7 +105,7 @@ Recommended CI assertions:
 Example CI command:
 
 ```bash
-cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseline.json
+cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
 ```
 
 ## Updating the baseline intentionally
@@ -125,4 +125,4 @@ The JSON snapshot itself records signatures, not runtime behavior. Human-facing 
 
 - effect requirements,
 - error enum semantics for `Result` APIs,
-- concise compile-intent examples aligned with AIC syntax.
+- concise compile-intent examples aligned with Liyana syntax.

@@ -250,10 +250,10 @@ after: false, false
 fn write_project(dir: &Path) {
     let write = |name: &str, content: &[u8]| std::fs::write(dir.join(name), content);
     std::fs::create_dir_all(dir.join("src")).expect("make a folder");
-    let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+    let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
     let native = "[native]\nobjects = [\"scan.o\"]\n";
-    write("aic.toml", format!("{package}\n{native}").as_bytes()).expect("write the manifest");
-    write("src/main.aic", PROGRAM.as_bytes()).expect("write the program");
+    write("liyana.toml", format!("{package}\n{native}").as_bytes()).expect("write the manifest");
+    write("src/main.liy", PROGRAM.as_bytes()).expect("write the program");
     write("scan.c", SCAN.as_bytes()).expect("write the function in C");
     write("short", &secret(0, 24)).expect("write a secret");
     write("long", &secret(1, 96)).expect("write a secret");
@@ -318,9 +318,9 @@ fn no_byte_of_a_secret_stays_in_the_memory() {
             let dir = dir.path();
             scope.spawn(support::corpus::in_new_thread(move || {
                 let program = format!("app{level}");
-                let built = Command::new(support::aic())
-                    .args(["build", "src/main.aic", level, "-o", &program])
-                    .env("AIC_CHECK_LEAKS", "1")
+                let built = Command::new(support::liyana())
+                    .args(["build", "src/main.liy", level, "-o", &program])
+                    .env("LIYANA_CHECK_LEAKS", "1")
                     .current_dir(dir)
                     .output()
                     .expect("run aic");
@@ -352,9 +352,9 @@ fn a_secret_cannot_get_into_a_text() {
              fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n    \
              let key = secret.from_bytes(bytes.from_string(\"tea\"));\n    {line}\n    0\n}}\n"
         );
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         std::fs::write(&file, source).expect("write the program");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("check")
             .arg(&file)
             .output()

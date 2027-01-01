@@ -12,6 +12,7 @@ use crate::package_workflow::is_hidden;
 use crate::parameter_modes::{changes_without_lending, has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::resolver::effective_visibility;
+use crate::source_files::is_source;
 use crate::unstable::is_unstable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,7 +298,7 @@ pub fn help_for_removed_module(module: &str) -> Option<String> {
     let (_, successor) = REMOVED_MODULES.iter().find(|(name, _)| *name == module)?;
     Some(match successor {
         Successor::Package { address, module } => format!(
-            "a package has it: add {address} to `[dependencies]` in `aic.toml`, and write `import {module};`"
+            "a package has it: add {address} to `[dependencies]` in the manifest, and write `import {module};`"
         ),
         Successor::Advice(text) => text.to_string(),
     })
@@ -357,17 +358,17 @@ pub static REMOVED_ITEMS: &[(&str, &[&str], &str)] = &[
     (
         "std.net",
         &["tcp_stream_frame_len_be_u32", "tcp_stream_frame_len_be", "tcp_stream_recv_framed_payload_u32", "tcp_stream_recv_framed_payload", "tcp_stream_recv_framed_deadline_u32", "tcp_stream_recv_framed_u32", "tcp_stream_recv_framed_deadline", "tcp_stream_recv_framed", "FrameLengthU32"],
-        "read the length with `tcp_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+        "read the length with `tcp_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
     ),
     (
         "std.tls",
         &["tls_frame_len_be_u32", "tls_frame_len_be", "tls_recv_framed_payload_u32", "tls_recv_framed_payload", "tls_recv_framed_deadline", "tls_recv_framed_deadline_u32", "tls_recv_framed", "tls_recv_framed_u32", "TlsFrameLengthU32"],
-        "read the length with `tls_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+        "read the length with `tls_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
     ),
     (
         "std.tls",
         &["byte_stream_recv_framed_deadline", "byte_stream_recv_framed_deadline_u32", "byte_stream_recv_framed", "byte_stream_recv_framed_u32"],
-        "read the length with `byte_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.aic",
+        "read the length with `byte_stream_recv_exact`, and then so many bytes: see examples/io/exact_reads.liy",
     ),
 ];
 
@@ -786,7 +787,7 @@ fn api_parameters(
     index.complete(std::iter::once(place));
     let Some(modes) = index.get(place.0, place.1, place.2) else {
         anyhow::bail!(
-            "the parameter modes of `{}` are not known: {} does not compile; run `aic check` on it",
+            "the parameter modes of `{}` are not known: {} does not compile; run `liyana check` on it",
             func.name,
             file.display()
         );
@@ -980,7 +981,7 @@ fn collect_std_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
             collect_std_files(&path, out)?;
             continue;
         }
-        if path.extension().and_then(|e| e.to_str()) == Some("aic") {
+        if is_source(&path) {
             out.push(path);
         }
     }
@@ -1292,7 +1293,7 @@ mod tests {
     fn collects_snapshot_from_std_dir() {
         let dir = tempdir().expect("tempdir");
         std::fs::write(
-            dir.path().join("time.aic"),
+            dir.path().join("time.liy"),
             r#"module std.time;
 fn now_ms() -> Int effects { time } { 0 }
 const LIMIT: Int = 3;

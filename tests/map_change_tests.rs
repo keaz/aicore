@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -40,7 +40,7 @@ fn main() -> Int { 0 }
 
 fn write_program(source: &str) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write program");
     (dir, file)
 }
@@ -69,7 +69,7 @@ fn assert_codes(lines: &str) {
 }
 
 fn aic(args: &[&str], dir: &Path) -> (Option<i32>, String, String) {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let output = command
         .args(args)
         .current_dir(dir)
@@ -137,8 +137,8 @@ fn the_question_that_inserts_is_an_error_at_both_places() {
     // `check` and `build` say the same.
     let (dir, _) = write_program(QUESTION);
     for args in [
-        &["check", "main.aic"][..],
-        &["build", "main.aic", "-o", "out"][..],
+        &["check", "main.liy"][..],
+        &["build", "main.liy", "-o", "out"][..],
     ] {
         let (code, stdout, stderr) = aic(args, dir.path());
         assert_eq!(code, Some(1), "{args:?}: {stdout}{stderr}");
@@ -300,7 +300,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#,
     );
-    let (code, stdout, stderr) = aic(&["run", "--check-leaks", "main.aic"], dir.path());
+    let (code, stdout, stderr) = aic(&["run", "--check-leaks", "main.liy"], dir.path());
     assert_eq!((code, stdout.as_str()), (Some(0), "1\n2\n"), "{stderr}");
 }
 
@@ -357,11 +357,11 @@ fn write_project() -> TempDir {
         std::fs::write(dir.path().join(name), text).expect("write file");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
-    write("src/stock.aic", LIBRARY);
-    write("src/main.aic", PROGRAM);
+    write("src/stock.liy", LIBRARY);
+    write("src/main.liy", PROGRAM);
     dir
 }
 
@@ -372,21 +372,24 @@ fn migrate_lends_the_maps_and_reports_what_it_cannot_lend() {
 
     // The fixes are only a guess about what the program means.
     let (_, fixes, _) = aic(
-        &["diag", "apply-fixes", "src/main.aic", "--json"],
+        &["diag", "apply-fixes", "src/main.liy", "--json"],
         dir.path(),
     );
     let fixes: Value = serde_json::from_str(&fixes).expect("JSON");
     assert_eq!(fixes["applied_count"], 0, "{fixes:#}");
     assert_eq!(fixes["skipped"][0]["reason"], "unsafe-fix", "{fixes:#}");
-    assert_eq!(read("src/stock.aic"), LIBRARY);
+    assert_eq!(read("src/stock.liy"), LIBRARY);
 
-    let (code, stdout, stderr) = aic(&["migrate", ".", "--dry-run", "--json"], dir.path());
+    let (code, stdout, stderr) = aic(
+        &["migrate", ".", "--keep-names", "--dry-run", "--json"],
+        dir.path(),
+    );
     assert_eq!(code, Some(0), "{stderr}");
     let report: Value = serde_json::from_str(&stdout).expect("JSON");
     assert_eq!(report["files_changed"], 2, "{report:#}");
-    assert_eq!(read("src/stock.aic"), LIBRARY);
+    assert_eq!(read("src/stock.liy"), LIBRARY);
 
-    let (code, stdout, stderr) = aic(&["migrate", ".", "--json"], dir.path());
+    let (code, stdout, stderr) = aic(&["migrate", ".", "--keep-names", "--json"], dir.path());
     assert_eq!(code, Some(0), "{stderr}");
     let report: Value = serde_json::from_str(&stdout).expect("JSON");
     let files = report["files"].as_array().expect("files");
@@ -400,7 +403,7 @@ fn migrate_lends_the_maps_and_reports_what_it_cannot_lend() {
         .collect();
     assert_eq!(
         warnings,
-        ["src/stock.aic:23: 'drain' changes its parameter 'stock', and its signature does not say so (E1378). No edit, because the argument has no name, so there is no place to lend (src/main.aic:12)"]
+        ["src/stock.liy:23: 'drain' changes its parameter 'stock', and its signature does not say so (E1378). No edit, because the argument has no name, so there is no place to lend (src/main.liy:12)"]
     );
     let library = LIBRARY
         .replace("sell(&self", "sell(&mut self")
@@ -415,23 +418,23 @@ fn migrate_lends_the_maps_and_reports_what_it_cannot_lend() {
             "    fill(stock, \"kept\")",
             "    let mut stock = stock;\n    fill(&mut stock, \"kept\")",
         );
-    assert_eq!(read("src/stock.aic"), library);
+    assert_eq!(read("src/stock.liy"), library);
     let program = PROGRAM
         .replace("let shop", "let mut shop")
         .replace("fill(shop.stock", "fill(&mut shop.stock")
         .replace("let kept", "let mut kept")
         .replace("&kept", "&mut kept");
-    assert_eq!(read("src/main.aic"), program);
+    assert_eq!(read("src/main.liy"), program);
 
     // The rest is for a person: `drain` can take the map over.
     let by_hand = library.replace(
         "{ map.clear(stock); }",
         "{ map.close_map(map.clear(stock)); }",
     );
-    std::fs::write(dir.path().join("src/stock.aic"), by_hand).expect("write file");
-    let (code, stdout, stderr) = aic(&["run", "--check-leaks", "src/main.aic"], dir.path());
+    std::fs::write(dir.path().join("src/stock.liy"), by_hand).expect("write file");
+    let (code, stdout, stderr) = aic(&["run", "--check-leaks", "src/main.liy"], dir.path());
     assert_eq!((code, stdout.as_str()), (Some(0), "2\n5\n"), "{stderr}");
-    let (_, again, _) = aic(&["migrate", "."], dir.path());
+    let (_, again, _) = aic(&["migrate", ".", "--keep-names"], dir.path());
     assert!(again.contains("changed=0 edits=0"), "{again}");
 }
 
@@ -491,7 +494,10 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
     let (dir, file) = write_program(before);
-    let (code, stdout, stderr) = aic(&["migrate", "main.aic", "--json"], dir.path());
+    let (code, stdout, stderr) = aic(
+        &["migrate", "main.liy", "--keep-names", "--json"],
+        dir.path(),
+    );
     assert_eq!(code, Some(0), "{stderr}");
     let report: Value = serde_json::from_str(&stdout).expect("JSON");
     let warnings = report["warnings"].as_array().expect("warnings");
@@ -549,10 +555,10 @@ fn the_tools_show_that_a_function_changes_a_parameter() {
         std::fs::write(dir.path().join(name), text).expect("write file");
     };
     write(
-        "aic.toml",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
-    write("src/main.aic", &program("map.insert(stock, \"b\", 1)"));
+    write("src/main.liy", &program("map.insert(stock, \"b\", 1)"));
     // Outside of the project, which can have the module only once.
     let (_old, old) = write_program(&program("stock"));
     let old = old.to_str().expect("a path of text");
@@ -576,7 +582,7 @@ fn the_tools_show_that_a_function_changes_a_parameter() {
     assert_eq!(changes("count"), Value::Null);
 
     // The signature of `with` stays, but its callers see something new.
-    let (_, diff, _) = aic(&["diff", "--semantic", old, "src/main.aic"], dir.path());
+    let (_, diff, _) = aic(&["diff", "--semantic", old, "src/main.liy"], dir.path());
     let diff: Value = serde_json::from_str(&diff).expect("JSON");
     let found = diff["changes"].as_array().expect("changes");
     assert_eq!(found.len(), 1, "{diff:#}");

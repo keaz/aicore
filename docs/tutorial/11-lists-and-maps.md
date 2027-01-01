@@ -17,7 +17,7 @@ A list needs `import std.vec;`, and a map needs `import std.map;`.
 ## Runnable snippet
 This program counts how often each word is in a text. `text.split(" ")` makes a list of the words, and `string.join` makes one text of a list. Both need `import std.string;`.
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;
@@ -49,9 +49,9 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 ## Run it
-Save the program as `words.aic`, and run it:
+Save the program as `words.liy`, and run it:
 ```bash
-aic run words.aic
+liyana run words.liy
 ```
 
 Expected output:
@@ -67,6 +67,6 @@ red: 3
 - `map.insert` changes the map itself, and returns it. With `m =` in front, both look the same.
 - Read a map with `match`, because a key can be missing. Here, a missing word has the count `0`.
 - `map.entries` goes from the smallest key to the largest, so the words are in the order of the alphabet.
-- All functions have comments with examples in [`std/vec.aic`](../../std/vec.aic) and [`std/map.aic`](../../std/map.aic).
+- All functions have comments with examples in [`std/vec.liy`](../../std/vec.liy) and [`std/map.liy`](../../std/map.liy).
 
 Next chapter: [12 Tests](12-tests.md)

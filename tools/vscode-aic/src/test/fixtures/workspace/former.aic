@@ -1,0 +1,5 @@
+module tests.vscode.extension_suite.former;
+
+fn main() -> Int {
+    0
+}

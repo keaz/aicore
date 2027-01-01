@@ -76,7 +76,7 @@ class ProvedPlaces(unittest.TestCase):
             self.assertEqual((lost, len(notes)), ([], 1))
 
     def test_the_file_reads_as_it_was_written(self) -> None:
-        programs = {"b.aic": {"g": {"panic": "of 1"}}, "a.aic": {"f": {"index": "1 of 1"}}}
+        programs = {"b.liy": {"g": {"panic": "of 1"}}, "a.liy": {"f": {"index": "1 of 1"}}}
         self.assertEqual(json.loads(proved_places.written(programs)), programs)
 
 

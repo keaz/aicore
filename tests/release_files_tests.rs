@@ -51,6 +51,14 @@ fn write_program(path: &Path, content: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make it a program");
 }
 
+/// Scripts in the place of `liyana` and `aic`. Returns the path of `liyana`.
+fn write_programs(dir: &Path, liyana: &str, aic: &str) -> PathBuf {
+    write_program(&dir.join("aic"), aic);
+    let program = dir.join("liyana");
+    write_program(&program, liyana);
+    program
+}
+
 fn release_files(args: &[&str]) -> Output {
     Command::new("python3")
         .arg("scripts/release/release_files.py")
@@ -107,11 +115,11 @@ impl Release {
         release
     }
 
-    /// The same with a script that says that it is `aic`.
+    /// The same with scripts in the place of the programs.
     fn with_script() -> Release {
         let dir = tempdir().expect("tempdir");
-        let program = dir.path().join("aic");
-        write_program(&program, "#!/bin/sh\necho \"started\"\nexit 9\n");
+        let script = "#!/bin/sh\necho \"started\"\nexit 9\n";
+        let program = write_programs(dir.path(), script, script);
         Release::new(&program)
     }
 
@@ -132,6 +140,10 @@ impl Release {
     }
 
     fn check(&self) -> Output {
+        self.check_version(&version())
+    }
+
+    fn check_version(&self, version: &str) -> Output {
         let path = format!(
             "{}:{}",
             self.dir.path().join("bin").display(),
@@ -139,7 +151,7 @@ impl Release {
         );
         Command::new(repo_root().join(CHECK))
             .arg(self.folder())
-            .args([version(), target()])
+            .args([version, &target()])
             .current_dir(self.dir.path())
             .env("PATH", path)
             .output()
@@ -157,14 +169,14 @@ impl Release {
 }
 
 /// On macOS the script gives the archive the mark of a browser first. The home
-/// folder is empty, so this is a computer that never had `aic`.
+/// folder is empty, so this is a computer that never had `liyana`.
 #[test]
 fn a_user_can_check_install_and_use_a_download() {
     let release = Release::new(Path::new(support::compiler_for_archive()));
     let output = release.check();
     let text = text(&output);
     assert!(output.status.success(), "{text}");
-    assert!(text.contains("installed AICore standard library"), "{text}");
+    assert!(text.contains("installed Liyana standard library"), "{text}");
     assert!(text.contains("check: ok"), "{text}");
     assert!(text.contains("served 2"), "{text}");
 
@@ -203,22 +215,180 @@ fn a_download_that_is_not_in_the_list_of_checksums_fails() {
     release.check_fails("== checksum", "no file was verified");
 }
 
+/// Puts the files of the archive into an archive with another name, with new checksums
+/// and an attestation. `keep` has the files that stay.
+fn archive_with_names(release: &Release, folder: &str, archive: &str, keep: &[&str]) {
+    let work = tempdir().expect("tempdir");
+    let tar = |arguments: &[&str]| {
+        let output = Command::new("tar")
+            .args(arguments)
+            .current_dir(work.path())
+            .output()
+            .expect("run tar");
+        assert!(output.status.success(), "{}", text(&output));
+    };
+    let of_release = release.archive.to_str().expect("path");
+    tar(&["-xzf", of_release]);
+    let unpacked = work
+        .path()
+        .join(format!("liyana-{}-{}", version(), target()));
+    for entry in fs::read_dir(&unpacked).expect("read the files") {
+        let entry = entry.expect("entry");
+        let name = entry.file_name();
+        if !keep.iter().any(|it| name.to_str() == Some(it)) {
+            fs::remove_file(entry.path()).expect("remove");
+        }
+    }
+    let moved = work.path().join(folder);
+    if moved != unpacked {
+        fs::rename(&unpacked, &moved).expect("rename");
+    }
+    fs::remove_file(&release.archive).expect("remove the archive");
+    let new = release.folder().join(format!("{archive}.tar.gz"));
+    tar(&["-czf", new.to_str().expect("path"), folder]);
+    release.write_sums();
+    let sums = release.folder().join("SHA256SUMS");
+    fs::copy(sums, release.folder().join("attestations.jsonl")).expect("write attestations");
+}
+
+const LICENSES: [&str; 5] = [
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "COPYRIGHT.md",
+    "THIRD-PARTY-LICENSES.txt",
+    "RUST-LIBRARY-LICENSES.html",
+];
+
+/// The releases before 0.3.0 are from before the language got its name. Their archives have
+/// another name and only the program `aic`. The signature is from the same workflow.
+#[test]
+fn a_release_from_before_the_new_name_keeps_its_names_and_its_signer() {
+    let dir = tempdir().expect("tempdir");
+    let old = r#"#!/bin/sh
+echo "aic $*" >> "COMMANDS"
+case "$1" in
+  --version) echo "aic 0.1.0" ;;
+  build)
+    for output; do :; done
+    printf '#!/bin/sh\necho "/hello: HTTP/1.1 200 OK: hello from Liyana"\necho "served 2"\n' > "$output"
+    chmod +x "$output" ;;
+esac
+"#;
+    let commands = dir.path().join("commands");
+    let old = old.replace("COMMANDS", commands.to_str().expect("path"));
+    let program = write_programs(dir.path(), "#!/bin/sh\nexit 9\n", &old);
+    let release = Release::new(&program);
+    let name = format!("aicore-v0.1.0-{}", target());
+    archive_with_names(&release, &name, &name, &[&LICENSES[..], &["aic"]].concat());
+
+    let output = release.check_version("v0.1.0");
+    assert!(output.status.success(), "{}", text(&output));
+    let called = fs::read_to_string(commands).expect("aic was called");
+    for command in [
+        "aic setup",
+        "aic init hello",
+        "aic run hello",
+        "http_exchange.aic",
+    ] {
+        assert!(called.contains(command), "missing `{command}` in {called}");
+    }
+    let signature = fs::read_to_string(release.calls()).expect("gh was called");
+    for part in [
+        &format!("verify {name}.tar.gz "),
+        "--signer-workflow keaz/aicore/.github/workflows/release.yml ",
+        "--source-ref refs/tags/v0.1.0 ",
+    ] {
+        assert!(signature.contains(part), "missing `{part}` in {signature}");
+    }
+
+    // A later release does not have the former name.
+    let later = format!("aicore-v0.9.0-{}", target());
+    fs::rename(
+        release.folder().join(format!("{name}.tar.gz")),
+        release.folder().join(format!("{later}.tar.gz")),
+    )
+    .expect("rename");
+    let output = text(&release.check_version("v0.9.0"));
+    let reason = format!("there is no liyana-v0.9.0-{}.tar.gz", target());
+    assert!(output.contains(&reason), "{output}");
+}
+
+/// The checksums and the signature are right, but the archive is not the one of its name.
+#[test]
+fn an_archive_of_another_release_fails() {
+    let release = Release::with_script();
+    let archive = format!("liyana-{}-{}", version(), target());
+    let keep = [&LICENSES[..], &["liyana", "aic"]].concat();
+    let other = format!("liyana-v9.9.9-{}", target());
+    archive_with_names(&release, &other, &archive, &keep);
+    let output = release.check();
+    let text = text(&output);
+    assert!(!output.status.success(), "{text}");
+    let reason = format!("{archive}.tar.gz has no folder {archive}");
+    assert!(text.contains(&reason), "{text}");
+}
+
 #[test]
 fn a_program_of_another_version_fails() {
     let dir = tempdir().expect("tempdir");
-    let program = dir.path().join("aic");
-    write_program(&program, "#!/bin/sh\necho 'aic 0.0.1'\n");
+    let script = "#!/bin/sh\necho 'liyana 0.0.1'\n";
+    let program = write_programs(dir.path(), script, script);
     let output = Release::new(&program).check();
     let text = text(&output);
     assert!(!output.status.success(), "{text}");
-    assert!(text.contains("the program says `aic 0.0.1`"), "{text}");
+    assert!(text.contains("the program says `liyana 0.0.1`"), "{text}");
+}
+
+#[test]
+fn an_old_name_that_starts_another_version_fails() {
+    let dir = tempdir().expect("tempdir");
+    let new = format!(
+        "#!/bin/sh\necho 'liyana {}'\n",
+        version().trim_start_matches('v')
+    );
+    let program = write_programs(dir.path(), &new, "#!/bin/sh\necho 'aic 0.0.1'\n");
+    let output = Release::new(&program).check();
+    let text = text(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("`aic` says `aic 0.0.1`"), "{text}");
+}
+
+#[test]
+fn an_archive_needs_both_programs() {
+    let dir = tempdir().expect("tempdir");
+    let program = write_programs(dir.path(), "#!/bin/sh\n", "#!/bin/sh\n");
+    let output = dir.path().join("release");
+    let pack = |program: &Path| {
+        let packed = release_files(&[
+            "pack",
+            "--program",
+            program.to_str().expect("path"),
+            "--version",
+            &version(),
+            "--target",
+            &target(),
+            "--output",
+            output.to_str().expect("path"),
+        ]);
+        assert!(!packed.status.success(), "{}", text(&packed));
+        assert!(!output.exists(), "nothing is written");
+        text(&packed)
+    };
+    let old = dir.path().join("aic");
+    let message = pack(&old);
+    assert!(
+        message.contains("must have the name `liyana`, not `aic`"),
+        "{message}"
+    );
+    fs::remove_file(&old).expect("remove");
+    let message = pack(&program);
+    assert!(message.contains("there is no program at"), "{message}");
 }
 
 #[test]
 fn the_archive_has_the_licenses_and_depends_only_on_its_input() {
     let dir = tempdir().expect("tempdir");
-    let program = dir.path().join("aic");
-    write_program(&program, "#!/bin/sh\n");
+    let program = write_programs(dir.path(), "#!/bin/sh\n", "#!/bin/sh\n");
     let first = Release::new(&program);
     let second = Release::new(&program);
     assert_eq!(
@@ -231,8 +401,9 @@ fn the_archive_has_the_licenses_and_depends_only_on_its_input() {
         .arg(&first.archive)
         .output()
         .expect("run tar");
-    let folder = format!("aicore-{}-{}", version(), target());
+    let folder = format!("liyana-{}-{}", version(), target());
     let expected: Vec<String> = [
+        "liyana",
         "aic",
         "LICENSE-MIT",
         "LICENSE-APACHE",
@@ -599,10 +770,10 @@ fn the_script_uses_the_commands_of_the_page() {
         "gh attestation verify ",
         "tar ",
         "xattr -dr ",
-        "aic setup",
-        "aic init ",
-        "aic check ",
-        "aic run ",
+        "liyana setup",
+        "liyana init ",
+        "liyana check ",
+        "liyana run ",
     ] {
         let of_page: Vec<_> = page.iter().filter(|line| line.starts_with(start)).collect();
         assert_eq!(of_page.len(), 1, "commands of the page with `{start}`");
@@ -664,7 +835,7 @@ fn a_release_runs_the_solver_tests() {
         let workflow = read(&format!(".github/workflows/{name}"));
         let (_, rest) = workflow.split_once("- name: Install z3\n").expect("z3");
         let (step, rest) = rest.split_once(end).expect(end);
-        assert!(rest.contains("AIC_REQUIRE_Z3: \"1\""), "{name}");
+        assert!(rest.contains("LIYANA_REQUIRE_Z3: \"1\""), "{name}");
         step.trim_end().to_string()
     };
     assert_eq!(

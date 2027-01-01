@@ -1,4 +1,4 @@
-//! What `aic diff --semantic` compares of structs, enums and type aliases.
+//! What `liyana diff --semantic` compares of structs, enums and type aliases.
 //!
 //! A type that is new or gone is one change, without its fields. A field that no other
 //! module can use, in a type that other modules can name, never breaks a caller.

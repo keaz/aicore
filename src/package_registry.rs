@@ -13,12 +13,15 @@ use crate::package_workflow::{
     compute_package_checksum_for_path, diagnostic_of, generate_and_write_lockfile, is_hidden,
     is_part_of_package, manifest, manifest::Line, read_manifest,
 };
+use crate::project_files::ProjectFile;
+use crate::settings;
 use crate::span::Span;
+use crate::toolchain::folder_in_home;
 
-const ENV_REGISTRY_ROOT: &str = "AIC_PKG_REGISTRY";
-const ENV_REGISTRY_CONFIG: &str = "AIC_PKG_REGISTRY_CONFIG";
-const ENV_SIGNING_KEY: &str = "AIC_PKG_SIGNING_KEY";
-const ENV_SIGNING_KEY_ID: &str = "AIC_PKG_SIGNING_KEY_ID";
+const ENV_REGISTRY_ROOT: &str = "LIYANA_PKG_REGISTRY";
+const ENV_REGISTRY_CONFIG: &str = "LIYANA_PKG_REGISTRY_CONFIG";
+const ENV_SIGNING_KEY: &str = "LIYANA_PKG_SIGNING_KEY";
+const ENV_SIGNING_KEY_ID: &str = "LIYANA_PKG_SIGNING_KEY_ID";
 const REGISTRY_INDEX_DIR: &str = "index";
 const REGISTRY_PACKAGES_DIR: &str = "packages";
 const DEPS_DIR: &str = "deps";
@@ -388,7 +391,7 @@ fn canonical_or_self(path: PathBuf) -> PathBuf {
 }
 
 fn registry_root() -> Result<PathBuf, Diagnostic> {
-    if let Ok(path) = std::env::var(ENV_REGISTRY_ROOT) {
+    if let Ok(path) = settings::var(ENV_REGISTRY_ROOT) {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
             check_is_folder(trimmed, &format!("`{ENV_REGISTRY_ROOT}`"), Path::new("."))?;
@@ -396,20 +399,31 @@ fn registry_root() -> Result<PathBuf, Diagnostic> {
         }
     }
 
-    let Some(home) = std::env::var_os("HOME") else {
-        return Err(diag_with_help(
+    folder_in_home(".liyana").map(registry_in).ok_or_else(|| {
+        diag_with_help(
             "E2116",
             "registry root is not configured",
             Path::new("."),
             format!(
                 "set {ENV_REGISTRY_ROOT} or HOME to resolve the default local package registry"
             ),
-        ));
-    };
+        )
+    })
+}
 
-    Ok(canonical_or_self(
-        PathBuf::from(home).join(".aic").join("registry"),
-    ))
+fn registry_in(home: PathBuf) -> PathBuf {
+    canonical_or_self(home.join("registry"))
+}
+
+/// The registry of the user from before the language was called Liyana, when no setting names
+/// another one. Its packages can be installed, and nothing is published to it.
+fn earlier_registry_root() -> Option<PathBuf> {
+    let configured = settings::var(ENV_REGISTRY_ROOT).ok();
+    if configured.is_some_and(|path| !path.trim().is_empty()) {
+        return None;
+    }
+    let root = folder_in_home(".aic").map(registry_in)?;
+    root.is_dir().then_some(root)
 }
 
 /// Refuses an address as the place of a registry. The message names only where the
@@ -420,7 +434,7 @@ fn check_is_folder(place: &str, written_in: &str, file: &Path) -> Result<(), Dia
     }
     Err(diag_with_help(
         "E2116",
-        format!("{written_in} has an address, and `aic` supports only a folder as a registry"),
+        format!("{written_in} has an address, and `liyana` supports only a folder as a registry"),
         file,
         "give the path of a folder, for example of a shared drive or of a copy of the registry",
     ))
@@ -434,19 +448,17 @@ fn resolve_config_path(
         return Ok(Some(canonical_or_self(path.clone())));
     }
 
-    if let Ok(path) = std::env::var(ENV_REGISTRY_CONFIG) {
+    if let Ok(path) = settings::var(ENV_REGISTRY_CONFIG) {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
             return Ok(Some(canonical_or_self(PathBuf::from(trimmed))));
         }
     }
 
-    let candidate = project_root.join("aic.registry.json");
-    if candidate.exists() {
-        return Ok(Some(canonical_or_self(candidate)));
-    }
-
-    Ok(None)
+    ProjectFile::Registry.check_names(project_root, normalize_path)?;
+    Ok(ProjectFile::Registry
+        .find(project_root)
+        .map(canonical_or_self))
 }
 
 fn load_registry_config(
@@ -610,9 +622,10 @@ fn resolve_registry(
         });
     }
 
-    let root = registry_root()?;
+    let mut roots = vec![registry_root()?];
+    roots.extend(earlier_registry_root());
     Ok(ResolvedRegistry {
-        roots: vec![root],
+        roots,
         private: false,
         token_env: None,
         token_file: None,
@@ -634,7 +647,7 @@ fn resolve_auth_token(
     }
 
     let env_name = registry.token_env.as_deref()?;
-    let Ok(value) = std::env::var(env_name) else {
+    let Ok(value) = settings::var_named_in_file(env_name) else {
         return None;
     };
     let trimmed = value.trim();
@@ -733,7 +746,7 @@ fn ensure_registry_layout(root: &Path) -> Result<(), Diagnostic> {
 
 /// Checks the manifest in `project_root` before a command copies or writes files.
 fn check_manifest(project_root: &Path) -> Result<(), Diagnostic> {
-    let manifest_path = project_root.join("aic.toml");
+    let manifest_path = ProjectFile::Manifest.path_in(project_root);
     read_manifest(project_root).map_err(|err| {
         diagnostic_of(err, |err| {
             diag_with_help(
@@ -743,7 +756,7 @@ fn check_manifest(project_root: &Path) -> Result<(), Diagnostic> {
                     manifest_path.display()
                 ),
                 &manifest_path,
-                "ensure the project contains a readable aic.toml",
+                "the project needs a `liyana.toml` that `liyana` can read",
             )
         })
     })?;
@@ -751,7 +764,7 @@ fn check_manifest(project_root: &Path) -> Result<(), Diagnostic> {
 }
 
 fn parse_package_meta(project_root: &Path) -> Result<PackageMeta, Diagnostic> {
-    let manifest_path = project_root.join("aic.toml");
+    let manifest_path = ProjectFile::Manifest.path_in(project_root);
     let text = fs::read_to_string(&manifest_path).map_err(|err| {
         diag_with_help(
             "E2111",
@@ -760,7 +773,7 @@ fn parse_package_meta(project_root: &Path) -> Result<PackageMeta, Diagnostic> {
                 manifest_path.display()
             ),
             &manifest_path,
-            "ensure the project contains a readable aic.toml",
+            "the project needs a `liyana.toml` that `liyana` can read",
         )
     })?;
 
@@ -934,13 +947,13 @@ fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
 }
 
 fn maybe_sign_release(package: &str, version: &str, checksum: &str) -> Option<RegistryRelease> {
-    let key = std::env::var(ENV_SIGNING_KEY).ok()?;
+    let key = settings::var(ENV_SIGNING_KEY).ok()?;
     let key = key.trim();
     if key.is_empty() {
         return None;
     }
 
-    let key_id = std::env::var(ENV_SIGNING_KEY_ID)
+    let key_id = settings::var(ENV_SIGNING_KEY_ID)
         .ok()
         .map(|raw| raw.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -982,7 +995,7 @@ fn trust_default_allows(policy: &RegistryTrustPolicy, path: &Path) -> Result<boo
             "E2118",
             format!("invalid trust policy default action '{other}' (expected 'allow' or 'deny')"),
             path,
-            "set `trust.default` to `allow` or `deny` in aic.registry.json",
+            "set `trust.default` to `allow` or `deny` in the registry settings",
         )),
     }
 }
@@ -1035,11 +1048,11 @@ fn verify_release_signature(
                 key_id, package, version
             ),
             source_path,
-            "add `trust.trusted_keys.<key_id> = \"ENV_VAR\"` in aic.registry.json",
+            "add `trust.trusted_keys.<key_id> = \"ENV_VAR\"` to the registry settings",
         ));
     }
 
-    let trusted_key = std::env::var(&env_name).map_err(|_| {
+    let trusted_key = settings::var_named_in_file(&env_name).map_err(|_| {
         diag_with_help(
             "E2124",
             format!(
@@ -1263,7 +1276,7 @@ fn rewrite_dependencies_section(
                 manifest_path.display()
             ),
             manifest_path,
-            "ensure the project contains a readable aic.toml",
+            "the project needs a `liyana.toml` that `liyana` can read",
         )
     })?;
 
@@ -1275,7 +1288,7 @@ fn rewrite_dependencies_section(
                 manifest_path.display()
             ),
             manifest_path,
-            "check write permissions for aic.toml",
+            "check the write permission of this file",
         )
     })?;
 
@@ -1511,7 +1524,13 @@ pub fn publish_with_options(
     let mut index = read_index(&index_path, &meta.name)?;
 
     let version_str = meta.version.to_string();
-    if index.releases.iter().any(|r| r.version == version_str) {
+    let mut earlier = Vec::new();
+    let earlier_root = earlier_registry_root().filter(|root| registry.roots.contains(root));
+    if let Some(root) = earlier_root {
+        earlier = read_index(&package_index_path(&root, &meta.name), &meta.name)?.releases;
+    }
+    let mut releases = index.releases.iter().chain(&earlier);
+    if releases.any(|release| release.version == version_str) {
         return Err(diag_with_help(
             "E2112",
             format!(
@@ -1640,7 +1659,7 @@ pub fn install_with_options(
     }
 
     let project_root = canonical_or_self(project_root.to_path_buf());
-    let manifest_path = project_root.join("aic.toml");
+    let manifest_path = ProjectFile::Manifest.path_in(&project_root);
     if !manifest_path.exists() {
         return Err(diag_with_help(
             "E2111",
@@ -1649,7 +1668,7 @@ pub fn install_with_options(
                 manifest_path.display()
             ),
             &manifest_path,
-            "run `aic init <dir>` or create aic.toml before installing packages",
+            "run `liyana init <dir>` or create `liyana.toml` before you install packages",
         ));
     }
     check_manifest(&project_root)?;
@@ -1851,7 +1870,7 @@ pub fn install_with_options(
                     package, version_text
                 ),
                 &resolved_source,
-                "publish with AIC_PKG_SIGNING_KEY and configure trust.trusted_keys for verification",
+                "publish with LIYANA_PKG_SIGNING_KEY and configure trust.trusted_keys for verification",
             ));
         }
 
@@ -1936,7 +1955,7 @@ pub fn install_with_options(
                 "E2116",
                 format!("failed to update lockfile after install: {err}"),
                 &project_root,
-                "fix manifest/dependency issues then re-run `aic pkg install`",
+                "fix manifest/dependency issues then re-run `liyana pkg install`",
             )
         })
     })?;
@@ -1971,15 +1990,15 @@ mod tests {
     fn write_package(root: &Path, name: &str, version: &str, module: &str, value: i32) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
+            root.join("liyana.toml"),
             format!(
-                "[package]\nname = \"{}\"\nversion = \"{}\"\nmain = \"src/main.aic\"\n",
+                "[package]\nname = \"{}\"\nversion = \"{}\"\nmain = \"src/main.liy\"\n",
                 name, version
             ),
         )
         .expect("write manifest");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             format!(
                 "module {}.main;\nfn value() -> Int {{ {} }}\n",
                 module, value
@@ -2028,12 +2047,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2049,10 +2068,13 @@ mod tests {
         assert_eq!(installed.audit.len(), 1);
         assert_eq!(installed.audit[0].decision, "allow");
         assert!(installed.audit[0].checksum_verified);
-        assert!(consumer.path().join("deps/http_client/aic.toml").exists());
-        assert!(consumer.path().join("aic.lock").exists());
+        assert!(consumer
+            .path()
+            .join("deps/http_client/liyana.toml")
+            .exists());
+        assert!(consumer.path().join("liyana.lock").exists());
 
-        let manifest = fs::read_to_string(consumer.path().join("aic.toml")).expect("manifest");
+        let manifest = fs::read_to_string(consumer.path().join("liyana.toml")).expect("manifest");
         assert!(
             manifest.contains("resolved_version = \"1.2.0\""),
             "manifest={manifest}"
@@ -2063,7 +2085,7 @@ mod tests {
         );
 
         let lock: crate::package_workflow::Lockfile = serde_json::from_str(
-            &fs::read_to_string(consumer.path().join("aic.lock")).expect("lock"),
+            &fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock"),
         )
         .expect("parse lock");
         let dep = lock
@@ -2155,19 +2177,19 @@ mod tests {
         let published = publish(package.path(), Some(registry.path())).expect("publish");
         let published_root = PathBuf::from(&published.registry_path);
         fs::write(
-            published_root.join("src/main.aic"),
+            published_root.join("src/main.liy"),
             "module tamper_pkg.main;\nfn value() -> Int { 999 }\n",
         )
         .expect("tamper package");
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2193,17 +2215,17 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
         fs::write(
-            consumer.path().join("aic.registry.json"),
+            consumer.path().join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -2248,12 +2270,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2295,12 +2317,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2311,7 +2333,7 @@ mod tests {
             Some(registry.path()),
         )
         .expect("install first");
-        let lock1 = fs::read_to_string(consumer.path().join("aic.lock")).expect("lock1");
+        let lock1 = fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock1");
 
         install(
             consumer.path(),
@@ -2319,7 +2341,7 @@ mod tests {
             Some(registry.path()),
         )
         .expect("install second");
-        let lock2 = fs::read_to_string(consumer.path().join("aic.lock")).expect("lock2");
+        let lock2 = fs::read_to_string(consumer.path().join("liyana.lock")).expect("lock2");
 
         assert_eq!(lock1, lock2);
     }
@@ -2335,12 +2357,12 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
@@ -2348,7 +2370,7 @@ mod tests {
         let token_file = consumer.path().join("private.token");
         fs::write(&token_file, "secret-token\n").expect("token file");
         fs::write(
-            consumer.path().join("aic.registry.json"),
+            consumer.path().join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -2411,18 +2433,18 @@ mod tests {
 
         fs::create_dir_all(consumer.path().join("src")).expect("mkdir src");
         fs::write(
-            consumer.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            consumer.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         )
         .expect("manifest");
         fs::write(
-            consumer.path().join("src/main.aic"),
+            consumer.path().join("src/main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("source");
 
         fs::write(
-            consumer.path().join("aic.registry.json"),
+            consumer.path().join("liyana.registry.json"),
             format!(
                 concat!(
                     "{{\n",
@@ -2448,6 +2470,6 @@ mod tests {
         )
         .expect("mirror fallback install");
         assert_eq!(installed.installed.len(), 1);
-        assert!(consumer.path().join("deps/mirror_pkg/aic.toml").exists());
+        assert!(consumer.path().join("deps/mirror_pkg/liyana.toml").exists());
     }
 }

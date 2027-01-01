@@ -11,7 +11,7 @@ Static `ensures` proof failure (`E4002`) followed by verifier-friendly fix.
 ## Step 1: Reproduce Failure
 
 ```bash
-aic check examples/verify/qv_contract_proof_fail.aic --json
+liyana check examples/verify/qv_contract_proof_fail.liy --json
 ```
 
 Expected signal:
@@ -24,7 +24,7 @@ Expected signal:
 Use the corrected contract formulation:
 
 ```bash
-aic check examples/verify/qv_contract_proof_fixed.aic --json
+liyana check examples/verify/qv_contract_proof_fixed.liy --json
 ```
 
 Expected signal:
@@ -35,7 +35,7 @@ Expected signal:
 ## Step 3: Runtime Sanity
 
 ```bash
-aic run examples/verify/qv_contract_proof_fixed.aic
+liyana run examples/verify/qv_contract_proof_fixed.liy
 ```
 
 Expected output: `7`
@@ -54,5 +54,5 @@ If `make test-e8` fails in `e8_concurrency_stress_tests`, use generated replay m
 
 ```bash
 cat target/e8/concurrency-stress-replay.txt
-AIC_CONC_STRESS_REPLAY='<seed>:<round>:<case_id>' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
+LIYANA_CONC_STRESS_REPLAY='<seed>:<round>:<case_id>' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
 ```

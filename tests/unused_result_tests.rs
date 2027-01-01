@@ -9,8 +9,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
+use liyana::diagnostics::{Diagnostic, Severity};
 
 const DECLARATIONS: &str = r#"
 import std.deque;
@@ -58,7 +58,7 @@ fn program(body: &str) -> String {
 
 fn diagnostics(source: &str) -> Vec<Diagnostic> {
     let dir = tempfile::tempdir().expect("tempdir");
-    let main = dir.path().join("main.aic");
+    let main = dir.path().join("main.liy");
     fs::write(&main, source).expect("write source");
     run_on_compiler_stack("unused-results", move || run_frontend(&main))
         .expect("compiler thread")
@@ -77,7 +77,7 @@ fn help(body: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// The program after the fixes of `aic diag apply-fixes`.
+/// The program after the fixes of `liyana diag apply-fixes`.
 fn fixed(source: &str) -> String {
     let plan = collect_safe_fix_plan(&diagnostics(source));
     assert!(plan.conflicts.is_empty(), "{:#?}", plan.conflicts);
@@ -403,11 +403,11 @@ fn a_value_that_must_be_ended_keeps_its_error() {
 fn apply_fixes_makes_the_program_right() {
     let dir = tempfile::tempdir().expect("tempdir");
     let example =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/core/unused_result_invalid.aic");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/core/unused_result_invalid.liy");
     let source = fs::read_to_string(example).expect("read the example");
-    let main = dir.path().join("main.aic");
+    let main = dir.path().join("main.liy");
     let aic = |args: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         let output = command
             .args(args)
             .arg(&main)

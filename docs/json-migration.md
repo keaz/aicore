@@ -1,6 +1,6 @@
 # JSON Migration Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide covers two changes: the path in an error ([#570](https://github.com/keaz/aicore/issues/570)), and `Serialize` and `Deserialize` ([#482](https://github.com/keaz/aicore/issues/482)). [JSON Forms of Types](reference/json.md) has the rules of today.
 
@@ -18,7 +18,7 @@ An older program with one of these variants does not compile. No program gets an
 
 | In the program | Error | Write |
 |---|---|---|
-| `Err(MissingField) => ..` | `E1242` | `Err(MissingField(_)) => ..`, or `Err(MissingField(path)) => ..` to use the path. `aic diag apply-fixes` writes the first form. |
+| `Err(MissingField) => ..` | `E1242` | `Err(MissingField(_)) => ..`, or `Err(MissingField(path)) => ..` to use the path. `liyana diag apply-fixes` writes the first form. |
 | `Err(UnknownVariant(text)) => ..` | an error where the program uses `text`, because it is a tuple now | `Err(UnknownVariant(_, text)) => ..` |
 | `Err(InvalidInput)`, `Err(InvalidInput())` in an `impl` | `E1208`, `E1215` | `Err(InvalidInput(""))` for the whole value, or the name of the part: `Err(InvalidInput("day"))`. `decode_with` puts the path of the value before it. |
 | `Err(UnknownVariant(text))` in an `impl` | `E1215` | `Err(UnknownVariant("", text))` |
@@ -33,7 +33,7 @@ The path has no value of the JSON, only names and positions. The keys of a map a
 
 - A `match` that lists every variant of `JsonError` needs one more arm. Without it the program does not compile (`E1249`):
 
-```aic
+```liyana
 import std.json;
 
 fn text_of(error: JsonError) -> String {
@@ -53,7 +53,7 @@ fn main() -> Int { 0 }
 ```
 
 - A `match` with `_` compiles as before. Give `UnknownVariant` an arm there, too, if the program has a reaction to a variant that it does not know.
-- `aic migrate` does not make these changes.
+- `liyana migrate` does not make these changes.
 
 ### Type names
 
@@ -107,7 +107,7 @@ All other types have the text that they had.
 
 ## Checklist
 
-1. Run `aic check`, and add the arm for `UnknownVariant` where it reports `E1249`.
+1. Run `liyana check`, and add the arm for `UnknownVariant` where it reports `E1249`.
 2. Search for `"tag":` with a number in tests and in code that reads the text itself.
 3. Search for types with a field of the type `JsonValue`, and convert their stored texts.
 4. Make stored `schema` texts again.

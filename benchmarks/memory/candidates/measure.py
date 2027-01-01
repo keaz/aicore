@@ -10,7 +10,7 @@ the best run, and how far the worst one is away from it. The numbers of memory o
 come from the build that counts, which has to print the same.
 
 `--raw` adds one JSON object for each line to FILE, with every run. LABEL says there which
-compiler it was. The std library is the one of this checkout, or of AIC_STD_ROOT.
+compiler it was. The std library is the one of this checkout, or of LIYANA_STD_ROOT.
 
 Only macOS counts instructions and cycles for every process. Elsewhere there are only
 seconds. This is no gate: nothing compares the numbers with an earlier run.
@@ -32,6 +32,10 @@ from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent
 ROOT = FOLDER.parents[2]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+import liyana_names  # noqa: E402
+
 SECONDS = 300
 # The time is part of what this program prints.
 CHANGING_OUTPUT = {"release"}
@@ -59,7 +63,7 @@ def run(binary: Path, argument: str, report: Path | None = None) -> tuple[str, d
         command = ["/usr/bin/time", "-l", *command]
     env = dict(os.environ)
     if report is not None:
-        env["AIC_COUNT_MEMORY_OUTPUT"] = str(report)
+        env["LIYANA_COUNT_MEMORY_OUTPUT"] = str(report)
     before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
     started = time.monotonic()
     done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=SECONDS)
@@ -92,16 +96,16 @@ def main() -> None:
     parser.add_argument("--system-allocator", action="store_true",
                         help="build the release programs with this option of `aic build`")
     options = parser.parse_args()
-    os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+    liyana_names.set_default("STD_ROOT", str(ROOT / "std"))
     aic = str(Path(options.aic).resolve())
-    programs = options.programs or sorted(path.stem for path in FOLDER.glob("*.aic"))
+    programs = options.programs or [path.stem for path in liyana_names.sources(FOLDER, "*")]
     key = "instructions" if platform.system() == "Darwin" else "user_seconds"
     print(f"{'program':28}{'M instr':>10}{'spread':>8}{'M cycles':>10}{'peak MB':>9}"
           f"{'blocks':>10}{'grown':>9}{'copied KB':>11}{'retains':>10}{'questions':>11}")
     with tempfile.TemporaryDirectory() as folder:
         for item in programs:
             name, _, chosen = item.partition(":")
-            program = FOLDER / f"{name}.aic"
+            program = liyana_names.same(FOLDER / f"{name}.aic")
             timed, counting = Path(folder) / name, Path(folder) / f"{name}_counts"
             build(aic, program, timed, "--release",
                   *(["--system-allocator"] if options.system_allocator else []))

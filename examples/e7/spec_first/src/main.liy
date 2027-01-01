@@ -1,0 +1,44 @@
+module demo.spec_first;
+
+import std.io;
+
+struct User {
+    age: Int,
+    name: String,
+} invariant age >= 0
+
+enum ValidationError {
+    Internal,
+    EmptyName,
+}
+
+type Percent = Int where 0 <= self && self <= 100;
+
+/// The price in cents. `specs/price_after.liy` is the spec of this function, and the tests
+/// for the spec call it: `liyana synthesize --from spec price_after --emit-dir .`
+pub fn price_after(price: Int, off: Percent) -> Int
+    requires price > 0
+    ensures 0 <= result && result <= price
+{
+    price - price * off / 100
+}
+
+/// The price in cents, but not less than `least`. The clause compares two parameters, so one
+/// test of `specs/price_from.liy` calls the function with a `least` above `price`.
+pub fn price_from(price: Int, least: Int, off: Percent) -> Int
+    requires least > 0 && least <= price
+    ensures least <= result && result <= price
+{
+    let reduced = price_after(price, off);
+    if reduced < least {
+        least
+    } else {
+        reduced
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(price_after(80, Percent(25)));
+    print_int(price_from(80, 70, Percent(25)));
+    0
+}

@@ -11,7 +11,7 @@
       "message": "requires contract for 'first' kept as residual runtime obligation",
       "spans": [
         {
-          "file": "examples/verify/show_checks.aic",
+          "file": "examples/verify/show_checks.liy",
           "start": 326,
           "end": 342,
           "label": null,
@@ -30,7 +30,7 @@
       "message": "requires contract for 'add_points' kept as residual runtime obligation",
       "spans": [
         {
-          "file": "examples/verify/show_checks.aic",
+          "file": "examples/verify/show_checks.liy",
           "start": 833,
           "end": 857,
           "label": null,
@@ -47,7 +47,7 @@
   "programs": [
     {
       "package": "",
-      "input": "show_checks.aic",
+      "input": "show_checks.liy",
       "counts": {
         "index": {
           "proved": 2,
@@ -82,7 +82,7 @@
       "functions": [
         {
           "key": "verify.show_checks::first",
-          "file": "show_checks.aic",
+          "file": "show_checks.liy",
           "line": 11,
           "is_too_large": false,
           "places": [
@@ -91,7 +91,7 @@
         },
         {
           "key": "verify.show_checks::pick",
-          "file": "show_checks.aic",
+          "file": "show_checks.liy",
           "line": 16,
           "is_too_large": false,
           "places": [
@@ -100,7 +100,7 @@
         },
         {
           "key": "verify.show_checks::pick_or",
-          "file": "show_checks.aic",
+          "file": "show_checks.liy",
           "line": 21,
           "is_too_large": false,
           "places": [
@@ -109,7 +109,7 @@
         },
         {
           "key": "verify.show_checks::add_points",
-          "file": "show_checks.aic",
+          "file": "show_checks.liy",
           "line": 30,
           "is_too_large": false,
           "places": [
@@ -118,7 +118,7 @@
         },
         {
           "key": "verify.show_checks::count_above",
-          "file": "show_checks.aic",
+          "file": "show_checks.liy",
           "line": 39,
           "is_too_large": false,
           "places": [
@@ -127,7 +127,7 @@
         },
         {
           "key": "verify.show_checks::main",
-          "file": "show_checks.aic",
+          "file": "show_checks.liy",
           "line": 49,
           "is_too_large": false,
           "places": [

@@ -380,7 +380,7 @@ mod tests {
             ("{ return 1; }", Guess),
         ] {
             let source = format!("fn f(a: Int, b: Int) {body}\n");
-            let (_, errors) = parse(&source, "test.aic");
+            let (_, errors) = parse(&source, "test.liy");
             assert_eq!(errors.len(), 1, "{source}: {errors:#?}");
             assert_eq!(errors[0].code, "E1006", "{source}");
             let fix = &errors[0].suggested_fixes[0];
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn each_parameter_without_a_type_is_reported() {
-        let (_, errors) = parse("fn f(a, b) { a + b }", "test.aic");
+        let (_, errors) = parse("fn f(a, b) { a + b }", "test.liy");
         let codes: Vec<&str> = errors.iter().map(|it| it.code.as_str()).collect();
         assert_eq!(codes, ["E1023", "E1023", "E1006"], "{errors:#?}");
         assert_eq!(errors[1].help, ["each parameter has a type: `b: Int`"]);

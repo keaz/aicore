@@ -1,12 +1,12 @@
-//! Contracts with the solver: `aic check --solver` (VERIFY-T3, #489).
+//! Contracts with the solver: `liyana check --solver` (VERIFY-T3, #489).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
 use std::path::Path;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::Severity;
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::Severity;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -45,7 +45,7 @@ fn half(o: Option[Int]) -> Option[Int] { let v = o?; if v % 2 == 0 { Some(v / 2)
 extern "C" fn labs(x: Int) -> Int effects { } requires x > -100 ensures result >= x && result >= 0;
 "#;
 
-/// `findings_on_this_stack` on the stack that `aic` uses, because the thread of a
+/// `findings_on_this_stack` on the stack that `liyana` uses, because the thread of a
 /// test has too little for deep conditions in a build without optimization.
 fn findings(function: &str) -> Vec<String> {
     let function = function.to_string();
@@ -57,7 +57,7 @@ fn findings(function: &str) -> Vec<String> {
 /// the code. The other functions of the program have the text above.
 fn findings_on_this_stack(function: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("solver.aic");
+    let file = dir.path().join("solver.liy");
     let source = format!("{FUNCTIONS}{function}\nfn main() -> Int {{ 0 }}\n");
     std::fs::write(&file, &source).expect("write source");
     let mut front = run_frontend(&file).expect("frontend");
@@ -606,7 +606,7 @@ fn a_closure_has_no_error_for_its_calls() {
     );
 }
 
-/// Says the right version when `aic` asks for it, and else reads the question.
+/// Says the right version when `liyana` asks for it, and else reads the question.
 #[cfg(unix)]
 const READ_QUESTION: &str = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi
 while read -r line; do :; done"#;
@@ -621,7 +621,7 @@ impl Program {
         let dir = tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("bin")).expect("bin");
         let program = Self { dir };
-        // Only a run with a large argument breaks the clause: `aic check` tries small ones.
+        // Only a run with a large argument breaks the clause: `liyana check` tries small ones.
         program.set_clause("result != 100003");
         program
     }
@@ -629,10 +629,10 @@ impl Program {
     fn set_clause(&self, clause: &str) {
         let source =
             format!("fn f(x: Int) -> Int ensures {clause} {{ x / 3 }}\nfn main() -> Int {{ 0 }}\n");
-        std::fs::write(self.dir.path().join("main.aic"), source).expect("write source");
+        std::fs::write(self.dir.path().join("main.liy"), source).expect("write source");
     }
 
-    /// Runs `aic check --solver` with a `PATH` that has only `z3` with this text, or
+    /// Runs `liyana check --solver` with a `PATH` that has only `z3` with this text, or
     /// nothing.
     fn check(&self, z3: Option<&str>) -> (String, Option<i32>) {
         let path = self.dir.path().join("bin");
@@ -646,8 +646,8 @@ impl Program {
                 std::fs::set_permissions(&program, mode).expect("mode");
             }
         }
-        let output = Command::new(support::aic())
-            .args(["check", "--solver", "main.aic"])
+        let output = Command::new(support::liyana())
+            .args(["check", "--solver", "main.liy"])
             .current_dir(self.dir.path())
             .env("PATH", &path)
             .output()
@@ -674,7 +674,7 @@ fn a_missing_or_different_solver_is_an_error() {
     ] {
         let (stdout, code) = Program::new().check(z3);
         let expected =
-            format!("error[E4009]: `aic check --solver` cannot use the solver: {expected}");
+            format!("error[E4009]: `liyana check --solver` cannot use the solver: {expected}");
         assert!(stdout.contains(&expected), "{stdout}");
         assert_eq!(code, Some(1), "{stdout}");
     }
@@ -702,7 +702,7 @@ fn a_project_keeps_the_answers() {
     let program = Program::new();
     let log = program.dir.path().join("log");
     let z3 = format!("{READ_QUESTION}\necho >> '{}'\necho unsat", log.display());
-    let answers = program.dir.path().join(".aic-cache/solver");
+    let answers = program.dir.path().join(".liyana-cache/solver");
     let check = |expected: &str, questions: usize| {
         let (stdout, code) = program.check(Some(&z3));
         assert!(stdout.contains(expected), "{stdout}");
@@ -723,9 +723,9 @@ fn a_project_keeps_the_answers() {
     // A file outside of a project has no place for the answers.
     check(proof, 1);
     check(proof, 2);
-    assert!(!program.dir.path().join(".aic-cache").exists());
-    let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
-    std::fs::write(program.dir.path().join("aic.toml"), manifest).expect("write manifest");
+    assert!(!program.dir.path().join(".liyana-cache").exists());
+    let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.liy\"\n";
+    std::fs::write(program.dir.path().join("liyana.toml"), manifest).expect("write manifest");
     check(proof, 3);
     check(proof, 3);
     damage_answers();
@@ -741,7 +741,7 @@ fn a_project_keeps_the_answers() {
     check("a run with `x = 5` did not confirm the solver", 5);
 }
 
-/// The examples say what `aic check --solver` finds, and the kept answers give the
+/// The examples say what `liyana check --solver` finds, and the kept answers give the
 /// same output.
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
@@ -758,14 +758,14 @@ fn the_examples_show_a_proof_and_a_counterexample() {
             2,
         ),
     ] {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/verify/{name}.aic"));
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/verify/{name}.liy"));
         let project = tempdir().expect("tempdir");
-        std::fs::copy(example, project.path().join("main.aic")).expect("copy example");
-        let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
-        std::fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
+        std::fs::copy(example, project.path().join("main.liy")).expect("copy example");
+        let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.liy\"\n";
+        std::fs::write(project.path().join("liyana.toml"), manifest).expect("write manifest");
         let check = || {
-            let output = Command::new(support::aic())
-                .args(["check", "--solver", "main.aic"])
+            let output = Command::new(support::liyana())
+                .args(["check", "--solver", "main.liy"])
                 .current_dir(project.path())
                 .output()
                 .expect("run aic");
@@ -773,7 +773,7 @@ fn the_examples_show_a_proof_and_a_counterexample() {
             String::from_utf8_lossy(&output.stdout).into_owned()
         };
         let first = check();
-        assert!(project.path().join(".aic-cache/solver").exists(), "{name}");
+        assert!(project.path().join(".liyana-cache/solver").exists(), "{name}");
         assert_eq!(check(), first, "{name}");
         let found = first.lines().filter(|it| it.starts_with("error["));
         assert_eq!(found.collect::<Vec<_>>(), errors, "{first}");

@@ -1,6 +1,6 @@
-//! Calls two versions of a function with the same arguments (`aic diff --behavior`).
+//! Calls two versions of a function with the same arguments (`liyana diff --behavior`).
 //!
-//! The runs and the values are those of `aic check` (see [`super::trial`]). The numbers and
+//! The runs and the values are those of `liyana check` (see [`super::trial`]). The numbers and
 //! texts for the values come from the code of both versions. A stop of the program is a
 //! result too. Two stops are no difference, as in a proof of the solver, but the first ones
 //! with two kinds of reasons are kept.

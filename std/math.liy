@@ -1,0 +1,510 @@
+/// Functions for `Int` and `Float`: powers, roots, logarithms, angles, and rounding. No
+/// function of this module panics; outside of its domain a function gives a NaN.
+///
+/// ## Example
+/// ```liyana
+/// import std.math;
+///
+/// assert_eq(math.sqrt(9.0), 3.0);
+/// ```
+module std.math;
+
+/// The nearest `Float` to the ratio of a circle to its diameter.
+const PI: Float = 3.141592653589793;
+/// The nearest `Float` to the base of the natural logarithm.
+const E: Float = 2.718281828459045;
+
+/// The runtime part of `abs`.
+intrinsic fn aic_math_abs_intrinsic(x: Int) -> Int;
+/// The runtime part of `abs_float`.
+intrinsic fn aic_math_abs_float_intrinsic(x: Float) -> Float;
+/// The runtime part of `min`.
+intrinsic fn aic_math_min_intrinsic(a: Int, b: Int) -> Int;
+/// The runtime part of `max`.
+intrinsic fn aic_math_max_intrinsic(a: Int, b: Int) -> Int;
+/// The runtime part of `pow`.
+intrinsic fn aic_math_pow_intrinsic(base: Float, exp: Float) -> Float;
+/// The runtime part of `sqrt`.
+intrinsic fn aic_math_sqrt_intrinsic(x: Float) -> Float;
+/// The runtime part of `floor`.
+intrinsic fn aic_math_floor_intrinsic(x: Float) -> Int;
+/// The runtime part of `ceil`.
+intrinsic fn aic_math_ceil_intrinsic(x: Float) -> Int;
+/// The runtime part of `round`.
+intrinsic fn aic_math_round_intrinsic(x: Float) -> Int;
+/// The runtime part of `log`.
+intrinsic fn aic_math_log_intrinsic(x: Float) -> Float;
+/// The runtime part of `sin`.
+intrinsic fn aic_math_sin_intrinsic(x: Float) -> Float;
+/// The runtime part of `cos`.
+intrinsic fn aic_math_cos_intrinsic(x: Float) -> Float;
+/// The runtime part of `tan`.
+intrinsic fn aic_math_tan_intrinsic(x: Float) -> Float;
+/// The runtime part of `asin`.
+intrinsic fn aic_math_asin_intrinsic(x: Float) -> Float;
+/// The runtime part of `acos`.
+intrinsic fn aic_math_acos_intrinsic(x: Float) -> Float;
+/// The runtime part of `atan`.
+intrinsic fn aic_math_atan_intrinsic(x: Float) -> Float;
+/// The runtime part of `sinh`.
+intrinsic fn aic_math_sinh_intrinsic(x: Float) -> Float;
+/// The runtime part of `cosh`.
+intrinsic fn aic_math_cosh_intrinsic(x: Float) -> Float;
+/// The runtime part of `tanh`.
+intrinsic fn aic_math_tanh_intrinsic(x: Float) -> Float;
+/// The runtime part of `asinh`.
+intrinsic fn aic_math_asinh_intrinsic(x: Float) -> Float;
+/// The runtime part of `acosh`.
+intrinsic fn aic_math_acosh_intrinsic(x: Float) -> Float;
+/// The runtime part of `atanh`.
+intrinsic fn aic_math_atanh_intrinsic(x: Float) -> Float;
+/// The runtime part of `exp`.
+intrinsic fn aic_math_exp_intrinsic(x: Float) -> Float;
+/// The runtime part of `expm1`.
+intrinsic fn aic_math_expm1_intrinsic(x: Float) -> Float;
+/// The runtime part of `log1p`.
+intrinsic fn aic_math_log1p_intrinsic(x: Float) -> Float;
+/// The runtime part of `log10`.
+intrinsic fn aic_math_log10_intrinsic(x: Float) -> Float;
+/// The runtime part of `log2`.
+intrinsic fn aic_math_log2_intrinsic(x: Float) -> Float;
+/// The runtime part of `cbrt`.
+intrinsic fn aic_math_cbrt_intrinsic(x: Float) -> Float;
+/// The runtime part of `trunc`.
+intrinsic fn aic_math_trunc_intrinsic(x: Float) -> Float;
+/// The runtime part of `floor_float`.
+intrinsic fn aic_math_floor_float_intrinsic(x: Float) -> Float;
+/// The runtime part of `ceil_float`.
+intrinsic fn aic_math_ceil_float_intrinsic(x: Float) -> Float;
+/// The runtime part of `round_float`.
+intrinsic fn aic_math_round_float_intrinsic(x: Float) -> Float;
+/// The runtime part of `atan2`.
+intrinsic fn aic_math_atan2_intrinsic(y: Float, x: Float) -> Float;
+/// The runtime part of `hypot`.
+intrinsic fn aic_math_hypot_intrinsic(x: Float, y: Float) -> Float;
+/// The runtime part of `rem`.
+intrinsic fn aic_math_rem_intrinsic(x: Float, y: Float) -> Float;
+/// The runtime part of `min_float`.
+intrinsic fn aic_math_min_float_intrinsic(a: Float, b: Float) -> Float;
+/// The runtime part of `max_float`.
+intrinsic fn aic_math_max_float_intrinsic(a: Float, b: Float) -> Float;
+
+/// The number without its sign. The smallest `Int` stays negative, because its positive number
+/// does not fit into an `Int`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.abs(-3), 3);
+/// ```
+fn abs(x: Int) -> Int {
+    aic_math_abs_intrinsic(x)
+}
+
+/// The number without its sign: `0.0` for `-0.0`, and infinity for both infinities.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.abs_float(-2.5), 2.5);
+/// ```
+fn abs_float(x: Float) -> Float {
+    aic_math_abs_float_intrinsic(x)
+}
+
+/// The smaller of two numbers. `min_float` is for `Float`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.min(3, -7), -7);
+/// ```
+fn min(a: Int, b: Int) -> Int {
+    aic_math_min_intrinsic(a, b)
+}
+
+/// The larger of two numbers. `max_float` is for `Float`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.max(3, -7), 3);
+/// ```
+fn max(a: Int, b: Int) -> Int {
+    aic_math_max_intrinsic(a, b)
+}
+
+/// `base` to the power of `exp`. It is `1.0` for the exponent `0.0`, infinity when the result
+/// is too large, and a NaN for a negative `base` with an `exp` that is not a whole number.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.pow(2.0, 10.0), 1024.0);
+/// assert(math.is_nan(math.pow(-8.0, 0.5)));
+/// ```
+fn pow(base: Float, exp: Float) -> Float {
+    aic_math_pow_intrinsic(base, exp)
+}
+
+/// The square root, rounded to the nearest `Float`. It is a NaN for a negative number.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.sqrt(9.0), 3.0);
+/// assert(math.is_nan(math.sqrt(-1.0)));
+/// ```
+fn sqrt(x: Float) -> Float {
+    aic_math_sqrt_intrinsic(x)
+}
+
+/// The largest `Int` that is not above `x`. A result that does not fit into an `Int` becomes
+/// the nearest `Int`, and a NaN becomes `0`; `floor_float` has no such limit.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.floor(-3.1), -4);
+/// ```
+fn floor(x: Float) -> Int {
+    aic_math_floor_intrinsic(x)
+}
+
+/// The smallest `Int` that is not below `x`. A result that does not fit into an `Int` becomes
+/// the nearest `Int`, and a NaN becomes `0`; `ceil_float` has no such limit.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.ceil(3.1), 4);
+/// ```
+fn ceil(x: Float) -> Int {
+    aic_math_ceil_intrinsic(x)
+}
+
+/// The nearest `Int`; a half goes away from zero. A result that does not fit into an `Int`
+/// becomes the nearest `Int`, and a NaN becomes `0`; `round_float` has no such limit.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.round(-2.5), -3);
+/// ```
+fn round(x: Float) -> Int {
+    aic_math_round_intrinsic(x)
+}
+
+/// The natural logarithm, with the base `E`. It is negative infinity for `0.0`, and a NaN for a
+/// negative number. `log10` and `log2` have other bases.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.log(1.0), 0.0);
+/// ```
+fn log(x: Float) -> Float {
+    aic_math_log_intrinsic(x)
+}
+
+/// The sine of an angle in radians. It is a NaN for an infinity.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.sin(0.0), 0.0);
+/// assert(math.abs_float(math.sin(math.PI / 2.0) - 1.0) < 1.0e-15);
+/// ```
+fn sin(x: Float) -> Float {
+    aic_math_sin_intrinsic(x)
+}
+
+/// The cosine of an angle in radians. It is a NaN for an infinity.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.cos(0.0), 1.0);
+/// assert(math.abs_float(math.cos(math.PI) + 1.0) < 1.0e-15);
+/// ```
+fn cos(x: Float) -> Float {
+    aic_math_cos_intrinsic(x)
+}
+
+/// The tangent of an angle in radians. A NaN for an infinite angle.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.tan(0.0), 0.0);
+/// ```
+fn tan(x: Float) -> Float {
+    aic_math_tan_intrinsic(x)
+}
+
+/// The angle in radians, from `-PI / 2.0` to `PI / 2.0`, whose sine is `x`. A NaN when `x` is
+/// not from `-1.0` to `1.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.asin(0.0), 0.0);
+/// ```
+fn asin(x: Float) -> Float {
+    aic_math_asin_intrinsic(x)
+}
+
+/// The angle in radians, from `0.0` to `PI`, whose cosine is `x`. A NaN when `x` is not from
+/// `-1.0` to `1.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.acos(1.0), 0.0);
+/// ```
+fn acos(x: Float) -> Float {
+    aic_math_acos_intrinsic(x)
+}
+
+/// The angle in radians, from `-PI / 2.0` to `PI / 2.0`, whose tangent is `x`. `atan2` knows
+/// the quadrant of a point too.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.atan(0.0), 0.0);
+/// ```
+fn atan(x: Float) -> Float {
+    aic_math_atan_intrinsic(x)
+}
+
+/// The hyperbolic sine.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.sinh(0.0), 0.0);
+/// ```
+fn sinh(x: Float) -> Float {
+    aic_math_sinh_intrinsic(x)
+}
+
+/// The hyperbolic cosine.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.cosh(0.0), 1.0);
+/// ```
+fn cosh(x: Float) -> Float {
+    aic_math_cosh_intrinsic(x)
+}
+
+/// The hyperbolic tangent, from `-1.0` to `1.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.tanh(0.0), 0.0);
+/// ```
+fn tanh(x: Float) -> Float {
+    aic_math_tanh_intrinsic(x)
+}
+
+/// The number whose hyperbolic sine is `x`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.asinh(0.0), 0.0);
+/// assert(math.abs_float(math.asinh(math.sinh(2.0)) - 2.0) < 1.0e-14);
+/// ```
+fn asinh(x: Float) -> Float {
+    aic_math_asinh_intrinsic(x)
+}
+
+/// The number, `0.0` or above, whose hyperbolic cosine is `x`. A NaN when `x` is below `1.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.acosh(1.0), 0.0);
+/// assert(math.is_nan(math.acosh(0.5)));
+/// ```
+fn acosh(x: Float) -> Float {
+    aic_math_acosh_intrinsic(x)
+}
+
+/// The number whose hyperbolic tangent is `x`. An infinity for `1.0` and `-1.0`, and a NaN when
+/// `x` is not from `-1.0` to `1.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.atanh(0.0), 0.0);
+/// assert(math.is_nan(math.atanh(2.0)));
+/// ```
+fn atanh(x: Float) -> Float {
+    aic_math_atanh_intrinsic(x)
+}
+
+/// `E` to the power of `x`. More exact than `pow(E, x)`, because `E` is rounded. Infinity for a
+/// result above the largest `Float`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.exp(0.0), 1.0);
+/// ```
+fn exp(x: Float) -> Float {
+    aic_math_exp_intrinsic(x)
+}
+
+/// `exp(x) - 1.0`. It keeps the digits of an `x` close to zero, where `exp(x)` is almost `1.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.expm1(1.0e-20), 1.0e-20);
+/// assert_eq(math.exp(1.0e-20) - 1.0, 0.0);
+/// ```
+fn expm1(x: Float) -> Float {
+    aic_math_expm1_intrinsic(x)
+}
+
+/// `log(1.0 + x)`. It keeps the digits of an `x` close to zero, where `1.0 + x` is almost `1.0`.
+/// Negative infinity for `-1.0`, and a NaN below it.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.log1p(1.0e-20), 1.0e-20);
+/// assert_eq(math.log(1.0 + 1.0e-20), 0.0);
+/// ```
+fn log1p(x: Float) -> Float {
+    aic_math_log1p_intrinsic(x)
+}
+
+/// The logarithm with the base 10. Negative infinity for `0.0`, and a NaN for a negative
+/// number.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.log10(1000.0), 3.0);
+/// ```
+fn log10(x: Float) -> Float {
+    aic_math_log10_intrinsic(x)
+}
+
+/// The logarithm with the base 2. Negative infinity for `0.0`, and a NaN for a negative number.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.log2(8.0), 3.0);
+/// ```
+fn log2(x: Float) -> Float {
+    aic_math_log2_intrinsic(x)
+}
+
+/// The cube root, also of a negative number.
+///
+/// ## Example
+/// ```liyana
+/// assert(math.abs_float(math.cbrt(-27.0) + 3.0) < 1.0e-15);
+/// ```
+fn cbrt(x: Float) -> Float {
+    aic_math_cbrt_intrinsic(x)
+}
+
+/// `x` without its fraction, as a `Float`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.trunc(-3.9), -3.0);
+/// ```
+fn trunc(x: Float) -> Float {
+    aic_math_trunc_intrinsic(x)
+}
+
+/// The largest whole number that is not above `x`, as a `Float`. A NaN and an infinity stay.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.floor_float(1e30), 1e30);
+/// ```
+fn floor_float(x: Float) -> Float {
+    aic_math_floor_float_intrinsic(x)
+}
+
+/// The smallest whole number that is not below `x`, as a `Float`. A NaN and an infinity stay.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.ceil_float(3.1), 4.0);
+/// ```
+fn ceil_float(x: Float) -> Float {
+    aic_math_ceil_float_intrinsic(x)
+}
+
+/// The nearest whole number as a `Float`; a half goes away from zero. A NaN and an infinity
+/// stay.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.round_float(1e30), 1e30);
+/// ```
+fn round_float(x: Float) -> Float {
+    aic_math_round_float_intrinsic(x)
+}
+
+/// The angle in radians, from `-PI` to `PI`, of the point with the coordinates `x` and `y`. The
+/// first argument is `y`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.atan2(0.0, 1.0), 0.0);
+/// ```
+fn atan2(y: Float, x: Float) -> Float {
+    aic_math_atan2_intrinsic(y, x)
+}
+
+/// The length of the vector with the coordinates `x` and `y`. The squares cannot get too large
+/// for a `Float` on the way.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.hypot(3.0, 4.0), 5.0);
+/// ```
+fn hypot(x: Float, y: Float) -> Float {
+    aic_math_hypot_intrinsic(x, y)
+}
+
+/// The remainder of `x / y`, with the sign of `x`, as `%` has it for integers. The result is
+/// exact. A NaN when `y` is `0.0` or `x` is infinite.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.rem(-17.0, 5.0), -2.0);
+/// ```
+fn rem(x: Float, y: Float) -> Float {
+    aic_math_rem_intrinsic(x, y)
+}
+
+/// The smaller number. A NaN counts as no number, so the result is the other one. `-0.0` is
+/// smaller than `0.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.min_float(1.5, -2.0), -2.0);
+/// ```
+fn min_float(a: Float, b: Float) -> Float {
+    aic_math_min_float_intrinsic(a, b)
+}
+
+/// The larger number. A NaN counts as no number, so the result is the other one. `0.0` is
+/// larger than `-0.0`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(math.max_float(1.5, -2.0), 1.5);
+/// ```
+fn max_float(a: Float, b: Float) -> Float {
+    aic_math_max_float_intrinsic(a, b)
+}
+
+/// Whether `x` is a NaN ("not a number"), such as the result of `sqrt(-1.0)`. A NaN is not
+/// equal to itself, so `==` cannot find it.
+///
+/// ## Example
+/// ```liyana
+/// assert(math.is_nan(math.sqrt(-1.0)));
+/// ```
+fn is_nan(x: Float) -> Bool {
+    x != x
+}
+
+/// Whether `x` is positive or negative infinity, such as the result of `1.0 / 0.0`. A NaN is
+/// not.
+///
+/// ## Example
+/// ```liyana
+/// assert(math.is_infinite(math.exp(1000.0)));
+/// ```
+fn is_infinite(x: Float) -> Bool {
+    x == x && x - x != 0.0
+}

@@ -16,7 +16,7 @@ fn compare(text: &str, unrelated: usize) -> (TypecheckOutput, usize, usize) {
     }
     src.push_str(text);
     src.push_str("\nfn main() -> Int { 0 }\n");
-    let file = "inference.aic";
+    let file = "inference.liy";
     let (program, diagnostics) = parse(&src, file);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let ir = build(&program.expect("program"));

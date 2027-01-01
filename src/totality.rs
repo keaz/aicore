@@ -555,7 +555,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn first_loop_body(src: &str) -> ir::Block {
-        let (program, diagnostics) = crate::parser::parse(src, "test.aic");
+        let (program, diagnostics) = crate::parser::parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let ir = crate::ir_builder::build(&program.expect("program"));
         let ir::Item::Function(func) = &ir.items[0] else {
@@ -647,7 +647,7 @@ mod tests {
             caller: ir::SymbolId(caller),
             callee: ir::SymbolId(callee),
             callee_name: format!("f{callee}"),
-            file: "test.aic".to_string(),
+            file: "test.liy".to_string(),
             span: crate::span::Span::new(0, 0),
         };
         let names = (1..=4)

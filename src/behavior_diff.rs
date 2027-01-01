@@ -1,5 +1,5 @@
 //! Which functions give another result in the new version of a program
-//! (`aic diff --behavior`).
+//! (`liyana diff --behavior`).
 //!
 //! [`definitions`] says which functions can do something else. Each of them that has no
 //! effects runs in both versions with the same arguments ([`crate::contracts::versions`]).
@@ -30,11 +30,11 @@ pub const DEFAULT_MAX_STEPS: u32 = 20_000;
 const SCHEMA_VERSION: &str = "1.0";
 
 const CONTRACT_NOTE: &str = "a change of the contract does not count for \
-    `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`";
+    `--fail-on-difference`; use `liyana diff --semantic --fail-on-breaking`";
 const SOLVER_NOTE: &str = "a difference that only the solver found does not count for \
     `--fail-on-difference`, because it is not found without `z3`";
 
-/// The report of `aic diff --behavior`.
+/// The report of `liyana diff --behavior`.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct BehaviorReport {
     pub schema_version: &'static str,
@@ -234,7 +234,7 @@ pub fn diff_files(old: &Path, new: &Path, max_steps: u32) -> anyhow::Result<Beha
     Ok(report)
 }
 
-/// Compares two versions of a program that the caller compiled, for `aic review`. Both have
+/// Compares two versions of a program that the caller compiled, for `liyana review`. Both have
 /// no errors. The solver runs only when `uses_solver` says so.
 pub(crate) fn diff_programs(
     old: &FrontendOutput,

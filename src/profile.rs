@@ -4,17 +4,18 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use aicore::cli_contract::EXIT_DIAGNOSTIC_ERROR;
-use aicore::codegen::{
+use liyana::cli_contract::EXIT_DIAGNOSTIC_ERROR;
+use liyana::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CodegenOptions,
     CompileOptions, OptimizationLevel,
 };
-use aicore::cost::Settings;
-use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_for_build, FrontendOptions};
-use aicore::project_root::find_project_root;
-use aicore::sandbox::{run_with_policy, SandboxPolicy};
-use aicore::telemetry;
-use aicore::work_dir::WorkDir;
+use liyana::cost::Settings;
+use liyana::driver::{diagnostics_pretty, has_errors, run_frontend_for_build, FrontendOptions};
+use liyana::project_files::ProjectFile;
+use liyana::project_root::find_project_root;
+use liyana::sandbox::{run_with_policy, SandboxPolicy};
+use liyana::telemetry;
+use liyana::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 
 use crate::RunEnd;
@@ -55,7 +56,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     let project_root = find_project_root(options.input);
     let link = crate::resolve_native_link_options(&project_root)?;
     let work = WorkDir::new("run-profile")?;
-    let executable = work.path().join("aicore_run_bin");
+    let executable = work.path().join("liyana_run_bin");
 
     let checked = run_frontend_for_build(
         options.input,
@@ -67,7 +68,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     )?;
     let front = checked.frontend();
     let mut diagnostics = checked.diagnostics();
-    let manifest = project_root.join("aic.toml");
+    let manifest = ProjectFile::Manifest.path_in(&project_root);
     diagnostics.extend(options.policy.errors_for_c_code(front, &link, &manifest));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));

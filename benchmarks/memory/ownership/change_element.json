@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "change_element.aic",
+      "input": "change_element.liy",
       "digest": "3595f523a31472525c49e94cfbeb48eb80d0738b8dc012dd6270d523d65ee5ae",
       "functions": [
         {
           "key": "main",
-          "file": "change_element.aic",
+          "file": "change_element.liy",
           "line": 6,
           "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
           "unknown": ["library"],
@@ -30,7 +30,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "change_element.aic", "line": 16, "column": 5},
+                  "at": {"file": "change_element.liy", "line": 16, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -50,7 +50,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -60,7 +60,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -70,7 +70,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -80,7 +80,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -90,7 +90,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -100,7 +100,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -110,7 +110,7 @@
                 {
                   "function": "main",
                   "site": "call:vec.push#1",
-                  "at": {"file": "change_element.aic", "line": 9, "column": 17},
+                  "at": {"file": "change_element.liy", "line": 9, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -125,7 +125,7 @@
                   {
                     "function": "main",
                     "site": "assign:items#2",
-                    "at": {"file": "change_element.aic", "line": 13, "column": 13},
+                    "at": {"file": "change_element.liy", "line": 13, "column": 13},
                     "in_loop": true
                   }
                 ]
@@ -139,7 +139,7 @@
                   {
                     "function": "main",
                     "site": "assign:items#2",
-                    "at": {"file": "change_element.aic", "line": 13, "column": 13},
+                    "at": {"file": "change_element.liy", "line": 13, "column": 13},
                     "in_loop": true
                   }
                 ]
@@ -153,7 +153,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "change_element.aic", "line": 16, "column": 5},
+                    "at": {"file": "change_element.liy", "line": 16, "column": 5},
                     "in_loop": false
                   }
                 ]

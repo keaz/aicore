@@ -1,0 +1,346 @@
+/// Statements and `match` arms of other languages.
+module parser.foreign_statements;
+
+import lexer.tokens;
+import parser.foreign_loops;
+import parser.foreign_view;
+import parser.statements;
+import std.option;
+import std.vec;
+import tables.foreign_names;
+
+/// The forms, each with its name and the function that looks for it at the place of an error with
+/// a code. The first one that fits counts.
+pub(crate) fn statement_forms() -> Vec[(String, Fn(View, Int, String) -> Option[Found])] {
+    [
+        ("x := 1", short_declaration),
+        ("const x = 1", local_const),
+        ("int x = 1", typed_declaration),
+        ("let a, b = c", several_names),
+        ("for (i, x) in v", tuple_loop),
+        ("for (let i = 0; i < n; i++)", counting_loop),
+        ("for (x of v)", loop_of),
+        ("foreach x in v", foreach_loop),
+        ("do { } while (a)", do_while),
+        ("switch x { }", switch),
+        ("try { } catch { }", try_catch),
+        ("throw e", throw),
+        ("go f()", go),
+        ("defer f()", defer),
+        ("del x", delete),
+        ("# text", hash_comment),
+        ("if (a) b;", body_without_braces),
+        ("if a:", block_after_colon),
+        ("if a = 1", assignment_in_condition),
+        ("1 => x = 2", assignment_in_arm),
+        ("1 = 2 in a match", equals_in_arm),
+        ("case 1 => 2", case_arm),
+        ("else => 2", else_arm),
+    ]
+}
+
+/// Whether a statement starts with the token.
+fn starts_statement(view: View, i: Int) -> Bool {
+    view.is_one_of(i - 1, [Semi, LBrace, RBrace])
+}
+
+/// `let`, or `let mut` when the block changes the variable later.
+fn let_for(view: View, name: String, after: Int) -> String {
+    if view.changes(name, run(after, view.end_of_block(after))) {
+        "let mut"
+    } else {
+        "let"
+    }
+}
+
+/// `x := 1` of Go and Python.
+fn short_declaration(view: View, i: Int, _code: String) -> Option[Found] {
+    let name = view.word(i - 1)?;
+    let is_it = view.is(i, Colon)
+        && view.is(i + 1, TokenKind::Eq)
+        && view.touches_next(i)
+        && starts_statement(view, i - 1);
+    if !is_it {
+        return None;
+    };
+    let word = let_for(view, name, i + 2);
+    let message = f"`:=` declares no variable: write `{word} {name} = ..`";
+    Some(Found::swap(run(i - 1, i + 2), f"{word} {name} =", message))
+}
+
+/// `const x = 1;` in a function.
+fn local_const(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1041" || !view.is(i, KwConst) || !starts_statement(view, i) {
+        return None;
+    };
+    let message = "`const` is for a constant of a module: write `let` in a function";
+    Some(Found::swap(run(i, i + 1), "let", message))
+}
+
+/// The type that another language writes before a name, as it stands behind the name here.
+/// Empty for a word that is no type.
+fn type_behind_name(word: String) -> Option[String] {
+    if ["auto", "val", "final", "local", "my", "dim"].contains(word) {
+        return Some("");
+    };
+    let types = foreign_types();
+    match types.find(|it: ForeignType| it.words.contains(word)) {
+        Some(found) => Some(f": {found.name}"),
+        None if is_value_type(word) => Some(f": {word}"),
+        None => None,
+    }
+}
+
+/// Whether `word` is a number type of this language, or one that others write in the same way.
+fn is_value_type(word: String) -> Bool {
+    let integers = [
+        "Int",
+        "Int8",
+        "Int16",
+        "Int32",
+        "Int64",
+        "Int128",
+        "UInt",
+        "UInt8",
+        "UInt16",
+        "UInt32",
+        "UInt64",
+        "UInt128",
+        "ISize",
+        "USize",
+    ];
+    integers.contains(word)
+        || ["Bool", "Char", "Float", "Float32", "Float64", "String"].contains(word)
+}
+
+/// `int x = 1;` of C and Java, `auto x = 1;`, `val x = 1;`.
+fn typed_declaration(view: View, i: Int, _code: String) -> Option[Found] {
+    let word = view.word(i - 1)?;
+    let name = view.word(i)?;
+    let is_let = view.is(i - 2, KwLet);
+    if !view.is(i + 1, TokenKind::Eq) || !(is_let || starts_statement(view, i - 1)) {
+        return None;
+    };
+    let ty = type_behind_name(word)?;
+    let start = if is_let {
+        i - 2
+    } else {
+        i - 1
+    };
+    let by = f"{let_for(view, name, i + 1)} {name}{ty}";
+    Some(Found::swap(run(start, i + 1), by, f"a variable starts with `let`: write `{by} = ..`"))
+}
+
+/// `let a, b = f();`
+fn several_names(view: View, i: Int, _code: String) -> Option[Found] {
+    let first = i - 1;
+    if !view.is(i, Comma) || !view.is(first - 1, KwLet) {
+        return None;
+    };
+    let equals = view.find(run(i, view.tokens.len()), TokenKind::Eq)?;
+    if !view.is_name_list(run(first, equals)) {
+        return None;
+    };
+    let mut end = view.end_from(equals + 1);
+    let has_several = view.is(end, Comma);
+    while view.is(end, Comma) {
+        end = view.end_from(end + 1);
+    };
+    let value = Kept(run(equals + 1, end));
+    let becomes = [Written("("), Kept(run(first, equals)), Written(") = ")].append(if has_several {
+        [Written("("), value, Written(")")]
+    } else {
+        [value]
+    });
+    let message = "several variables are a tuple: write `let (a, b) = ..`";
+    Some(Found::new(run(first, end), becomes, message))
+}
+
+/// The statement that has the token `i` in it, when it starts with one of the words.
+fn statement_with(view: View, i: Int, words: Vec[String]) -> Option[Int] {
+    if i == 0 {
+        return None;
+    };
+    let start = view.start_of_statement(i - 1);
+    if view.is_word(start, words) && !view.is_one_of(start + 1, [TokenKind::Eq, Dot]) {
+        Some(start)
+    } else {
+        None
+    }
+}
+
+fn switch(view: View, i: Int, _code: String) -> Option[Found] {
+    let start = statement_with(view, i, ["switch"])?;
+    let end = view.end_of_statement(start);
+    if !view.is(end - 1, RBrace) {
+        return None;
+    };
+    let message = "Liyana has no `switch`: write `match x { 1 => a, 2 | 3 => b, _ => c }`";
+    let found = Found::swap(run(start, end), "", message).with_help(
+        "an arm of a `match` ends by itself, without a `break`, and all values need an arm",
+    );
+    Some(found.without_fix())
+}
+
+fn try_catch(view: View, i: Int, _code: String) -> Option[Found] {
+    let start = statement_with(view, i, ["try"])?;
+    if !view.is(start + 1, LBrace) {
+        return None;
+    };
+    let mut end = view.end_of_statement(start);
+    while view.is_word(end, ["catch", "except", "finally"]) {
+        end = view.end_of_statement(end);
+    };
+    let message = "Liyana has no exceptions: a function that can fail gives a `Result[T, E]`";
+    let found = Found::swap(run(start, end), "", message).with_help(
+        "`f()?` gives an error on to the caller, and `match f() { Ok(value) => a, Err(error) => b }` handles it",
+    );
+    Some(found.without_fix())
+}
+
+fn throw(view: View, i: Int, _code: String) -> Option[Found] {
+    let start = statement_with(view, i, ["throw", "raise"])?;
+    let end = view.end_from(start + 1);
+    let becomes = [Written("return Err("), Kept(run(start + 1, end)), Written(")")];
+    let message = "Liyana has no exceptions: write `return Err(e)` in a function that gives a `Result[T, E]`";
+    let found = Found::new(run(start, end), becomes, message).with_help(
+        "`panic(\"text\")` stops the program, for an error that nobody can handle",
+    );
+    Some(found.guess_if(true))
+}
+
+fn go(view: View, i: Int, _code: String) -> Option[Found] {
+    let start = statement_with(view, i, ["go"])?;
+    let message = "Liyana has no `go`: write `concurrent.try_spawn(|| -> () { f() })` with `import std.concurrent;`";
+    let found = Found::swap(run(start, view.end_of_statement(start)), "", message).with_help(
+        "`concurrent.join(task)` waits for the task and gives its result",
+    );
+    Some(found.without_fix())
+}
+
+fn defer(view: View, i: Int, _code: String) -> Option[Found] {
+    let start = statement_with(view, i, ["defer"])?;
+    let message = "Liyana has no `defer`: a value with an `impl Drop` cleans up at the end of its block";
+    let found = Found::swap(run(start, view.end_of_statement(start)), "", message).with_help(
+        "`impl Drop[Lease] { fn drop(self: Lease) -> () { .. } }` runs on each way out of the block",
+    );
+    Some(found.without_fix())
+}
+
+/// `del x;` of Python, `delete x;` of C++.
+fn delete(view: View, i: Int, _code: String) -> Option[Found] {
+    let start = statement_with(view, i, ["del", "delete"])?;
+    let message = "Liyana frees a value at the end of its block";
+    let found = Found::swap(run(start, view.end_of_statement(start)), "", message).with_help(
+        "`map.remove(m, key)` takes one entry out of a `Map`, and `vec.remove_at(v, index)` one value out of a `Vec`",
+    );
+    if view.has_word(start + 1) && view.is(start + 2, Semi) {
+        Some(found.guess_if(true))
+    } else {
+        Some(found.without_fix())
+    }
+}
+
+/// `# text` of Python and of a shell.
+fn hash_comment(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is(i, Hash) || view.is(i + 1, LBracket) {
+        return None;
+    };
+    let line = run(i, view.end_of_line(i));
+    if view.touches_next(i) && view.is_word(i + 1, ["include", "define"]) {
+        let help = "`import std.io;` makes the functions of a module visible, and `const LIMIT: Int = 5;` is a constant";
+        let found = Found::swap(line, "", "Liyana has no preprocessor").with_help(help);
+        return Some(found.without_fix());
+    };
+    let mut found = Found::new(line, [], "a comment starts with `//`");
+    found.place = Some(view.span(i));
+    found.replacement = Some("//");
+    Some(found)
+}
+
+/// `if (a) b;`, `else b;`, `while (a) b;`
+fn body_without_braces(view: View, i: Int, code: String) -> Option[Found] {
+    let is_body = if view.is(i - 1, RParen) {
+        view.is_one_of(view.opener(i - 1)? - 1, [KwIf, KwWhile, KwFor])
+    } else {
+        view.is(i - 1, KwElse)
+    };
+    let is_statement = view.starts_expression(i)
+        || view.is_one_of(i, [KwReturn, KwBreak, KwContinue]);
+    let is_operator = view.is_word(i, ["and", "or", "is", "not", "mod", "div", "xor"]);
+    if code != "E1029" || !is_body || !is_statement || is_operator {
+        return None;
+    };
+    let end = view.end_from(i);
+    if !view.is(end, Semi) {
+        return None;
+    };
+    let becomes = [Written("{ "), Kept(run(i, end + 1)), Written(" }")];
+    let message = "a block needs its braces: write `if a { b; }`";
+    Some(Found::new(run(i, end + 1), becomes, message))
+}
+
+/// `if a:` and the lines after it, of Python.
+fn block_after_colon(view: View, i: Int, code: String) -> Option[Found] {
+    let is_it = ["E1029", "E1041", "E1030"].contains(code)
+        && view.is(i, Colon)
+        && view.starts_line(i + 1);
+    let start = view.start_of_statement(i);
+    if !is_it || !view.is_one_of(start, [KwIf, KwElse, KwWhile, KwFor, KwMatch]) {
+        return None;
+    };
+    let message = "a block is in braces: write `if a { .. }`, without a `:`";
+    let found = Found::swap(run(i, i + 1), "", message);
+    Some(found.with_help("the indentation of a line has no meaning").last())
+}
+
+/// `if a = 1 { .. }`
+fn assignment_in_condition(view: View, i: Int, code: String) -> Option[Found] {
+    let start = view.start_of_statement(i);
+    if code != "E1029" || !view.is(i, TokenKind::Eq) || !view.is_one_of(start, [KwIf, KwWhile]) {
+        return None;
+    };
+    let message = "`=` gives a variable a new value: write `==` to compare";
+    Some(Found::swap(run(i, i + 1), "==", message).guess_if(true))
+}
+
+/// `1 => x = 2,`
+fn assignment_in_arm(view: View, i: Int, _code: String) -> Option[Found] {
+    if i == 0 || assignment_operator(view.kind(i)).is_none() {
+        return None;
+    };
+    let start = view.start_of(i - 1);
+    if !view.is(start - 1, FatArrow) {
+        return None;
+    };
+    let end = view.end_from(i + 1);
+    let becomes = [Written("{ "), Kept(run(start, end)), Written("; }")];
+    let message = "an assignment is a statement: write `1 => { x = 2; },`";
+    Some(Found::new(run(start, end), becomes, message))
+}
+
+/// `match n { 1 = 2 }`
+fn equals_in_arm(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1044" || !view.is(i, TokenKind::Eq) {
+        return None;
+    };
+    Some(Found::swap(run(i, i + 1), "=>", "an arm of a `match` has `=>` before its value"))
+}
+
+/// `case 1 => 2` of Scala, Swift and C.
+fn case_arm(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1044" || !view.is_word(i - 1, ["case", "when"]) {
+        return None;
+    };
+    let message = "an arm of a `match` starts with its pattern: write `1 => a`";
+    let found = Found::swap(run(i - 1, i), "", message);
+    Some(found.with_place(view.span(i - 1).start, view.span(i).start))
+}
+
+/// `else => 2` of Kotlin and Zig.
+fn else_arm(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is(i, KwElse) || !view.is_one_of(i + 1, [FatArrow, Arrow, Colon]) {
+        return None;
+    };
+    Some(Found::swap(run(i, i + 1), "_", "the arm for all other values is `_ => ..`"))
+}

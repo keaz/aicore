@@ -1,4 +1,4 @@
-//! The layout of `aic fmt` for the text that a patch adds (#635).
+//! The layout of `liyana fmt` for the text that a patch adds (#635).
 //!
 //! A new text gets this layout before it goes into a file, so it has it also in a file with
 //! another one. When the file had the layout before, [`settle`] formats the result as a whole.
@@ -143,7 +143,7 @@ fn less_indented(text: &str, spaces: usize) -> String {
     })
 }
 
-/// The plan and the new text of a file. When `old` has the layout of `aic fmt`, the new text
+/// The plan and the new text of a file. When `old` has the layout of `liyana fmt`, the new text
 /// has it too, and the edits show it.
 pub(in crate::patch_protocol) fn settle(old: &str, new: String, plan: Plan) -> (Plan, String) {
     let is_laid_out = |text: &str| format_source(text, "").is_ok_and(|it| it == text);

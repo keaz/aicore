@@ -26,14 +26,14 @@ gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 
 PROGRAMS = gate.SELECTED[:3]
-# `aic build <target> -o <output> ..`. A target in the cache has all its objects there, and
+# `liyana build <target> -o <output> ..`. A target in the cache has all its objects there, and
 # the changed compiler has all but one. The program ends with the number in the source.
 COMPILER = """#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
 
-target, output, cache = Path(sys.argv[2]), Path(sys.argv[4]), os.environ["AIC_BUILD_CACHE"]
-file = target / "src/main.aic"
+target, output, cache = Path(sys.argv[2]), Path(sys.argv[4]), os.environ["LIYANA_BUILD_CACHE"]
+file = target / "src/main.liy"
 is_changed = file.is_file() and "EXIT_USAGE_ERROR: Int = 3;" in file.read_text()
 found = 0
 if cache != "off":
@@ -50,7 +50,7 @@ if is_measured:
 output.write_text(f"#!/bin/sh\\n# {text}\\nexit {3 if is_changed else 0}\\n")
 output.chmod(0o755)
 event = {"attrs": {"objects": 3, "objects_from_cache": found}}
-Path(os.environ["AIC_TELEMETRY_PATH"]).write_text(json.dumps(event) + "\\n")
+Path(os.environ["LIYANA_TELEMETRY_PATH"]).write_text(json.dumps(event) + "\\n")
 with open(os.environ["TEST_LOG"], "a") as log:
     log.write(json.dumps([is_measured, start, time.monotonic()]) + "\\n")
 """
@@ -99,7 +99,7 @@ class CachedBuildsTests(unittest.TestCase):
         with self.limits(debug=0.5, release=60):
             code, text = self.run_gate(seconds=0.6)
             self.assertEqual(code, 1, text)
-            self.assertIn("compiler/aicc: a build after a change of one file needs", text)
+            self.assertIn("compiler/liyanac: a build after a change of one file needs", text)
             code, text = self.run_gate("--option=--release", seconds=0.6)
             self.assertEqual(code, 0, text)
         with self.limits(debug=60, release=0.5):
@@ -120,7 +120,7 @@ class CachedBuildsTests(unittest.TestCase):
         with mock.patch.object(gate, "COMPILER_TIMEOUT_SECONDS", 3):
             code, text = self.run_gate(seconds=60)
         self.assertEqual(code, 1, text)
-        self.assertIn("compiler/aicc: no result after 3 s", text)
+        self.assertIn("compiler/liyanac: no result after 3 s", text)
 
 
 if __name__ == "__main__":

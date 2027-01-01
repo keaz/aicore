@@ -1,0 +1,119 @@
+/// `x++`, `var x = ..` and `elif` of other languages, which the parser reads as their form in this
+/// one, so one error covers each.
+module parser.other_words;
+
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.state;
+import source.span;
+import std.option;
+import std.vec;
+
+impl Parser {
+    /// `x++;` is `x += 1;`, and `x--;` is `x -= 1;`.
+    pub(crate) fn recover_increment_stmt(&mut self) -> Option[Stmt] {
+        let Ident(name) = self.kind() else {
+            return None;
+        };
+        let (op, written, replacement) = match self.kind_after(1) {
+            Plus => (BinOp::Add, "++", "+= 1"),
+            Minus => (BinOp::Sub, "--", "-= 1"),
+            _ => {
+                return None;
+            },
+        };
+        let ends_statement = self.kind_after(3) == Semi || self.kind_after(3) == RBrace;
+        if self.kind_after(2) != self.kind_after(1) || !ends_statement {
+            return None;
+        };
+        let target = self.current_span();
+        let first = self.tokens[self.index + 1].span;
+        let second = self.tokens[self.index + 2].span;
+        if first.start != target.end || second.start != first.end {
+            return None;
+        };
+        let operator = Span::new(first.start, second.end);
+        let fix = certain_fix(
+            f"replace '{written}' with '{replacement}'",
+            f" {replacement}",
+            operator.start,
+            operator.end,
+        );
+        let message = f"`{name}{written}` is not supported: write `{name} {replacement}`";
+        let place = Span::new(target.start, operator.end);
+        self.report(
+            Diagnostic::error("E1325", message, self.file, place)
+                .with_help("Liyana has no increment or decrement operators")
+                .with_fix(fix),
+        );
+        self.bump(); // name
+        self.bump();
+        self.bump();
+        let end = self.current_span().end;
+        let end = if self.takes(Semi) {
+            end
+        } else {
+            operator.end
+        };
+        Some(
+            Stmt::Assign {
+                target: name,
+                path: [],
+                op: Some(op),
+                expr: Expr {kind: ExprKind::Int(1, None), span: operator},
+                span: Span::new(target.start, end),
+            },
+        )
+    }
+
+    /// `var x = ..` is `let mut x = ..`. The tokens change, so the `let` can be read.
+    pub(crate) fn recover_var_keyword(&mut self) -> () {
+        let has_value = self.kind_after(2) == TokenKind::Eq || self.kind_after(2) == Colon;
+        let is_var = self.at_word("var") && is_name(self.kind_after(1)) && has_value;
+        if !is_var || self.budget_exhausted() {
+            return;
+        };
+        let place = self.current_span();
+        let message = "`var` is not a keyword: declare a mutable binding with `let mut`";
+        self.report(
+            Diagnostic::error("E1325", message, self.file, place)
+                .with_help("write `let mut name = value;` (or `let` when it never changes)")
+                .with_fix(
+                    certain_fix("replace 'var' with 'let mut'", "let mut", place.start, place.end),
+                ),
+        );
+        self.tokens[self.index].kind = KwLet;
+        let word = Token {kind: KwMut, span: Span::new(place.end, place.end)};
+        self.tokens = self.tokens.insert(self.index + 1, word);
+    }
+
+    /// `elif` after the block of an `if` is `else if`. The token becomes `if`.
+    pub(crate) fn recover_elif_keyword(&mut self) -> Bool {
+        let Ident(written) = self.kind() else {
+            return false;
+        };
+        // `elif = 1;` or `elif.x` after an `if` is a variable.
+        let is_variable = match self.kind_after(1) {
+            TokenKind::Eq | Semi | Dot | LParen => true,
+            _ => false,
+        };
+        if !["elif", "elsif", "elseif"].contains(written)
+            || is_variable
+            || self.budget_exhausted()
+        {
+            return false;
+        };
+        let place = self.current_span();
+        let message = f"`{written}` is not a keyword: write `else if`";
+        let fix = certain_fix(
+            f"replace '{written}' with 'else if'",
+            "else if",
+            place.start,
+            place.end,
+        );
+        self.report(Diagnostic::error("E1325", message, self.file, place).with_fix(fix));
+        self.tokens[self.index].kind = KwIf;
+        true
+    }
+}

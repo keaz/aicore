@@ -15,7 +15,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -47,14 +47,14 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Keep
 
-```aic
+```liyana
 #[no_alloc]
 fn count_known(index: Index, words: Vec[String]) -> Int {
 ```
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -82,7 +82,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -112,7 +112,7 @@ fn count_known(index: Index, words: Vec[String]) -> Int {
 
 ## Mistake
 
-```aic changed what must stay
+```liyana changed what must stay
 import std.io;
 import std.string;
 import std.vec;
@@ -133,7 +133,7 @@ fn count_known(index: Index, words: Vec[String]) -> Int {
 }
 ```
 
-```aic E1382
+```liyana E1382
 import std.io;
 import std.string;
 import std.vec;

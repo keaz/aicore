@@ -24,7 +24,7 @@ type Files = BTreeMap<String, Option<String>>;
 #[serde(deny_unknown_fields)]
 pub struct PatchReceipt {
     pub protocol_version: String,
-    /// The version of the `aic` that made the preview.
+    /// The version of the `liyana` that made the preview.
     pub compiler: String,
     pub project_root: String,
     /// The digest of the operations in their order.
@@ -133,7 +133,7 @@ pub(super) fn check_document(
     let now = without_files(project_root, document);
     let mut conflicts = Vec::new();
     let mut add = |reason, message| conflicts.push(stale(reason, message, Vec::new()));
-    let version = |it: &PatchReceipt| format!("aic {} ({})", it.compiler, it.protocol_version);
+    let version = |it: &PatchReceipt| format!("liyana {} ({})", it.compiler, it.protocol_version);
     if version(receipt) != version(&now) {
         let message = format!(
             "the preview is from {}, and this is {}",
@@ -224,7 +224,7 @@ pub(super) fn stale(reason: StaleReason, message: String, paths: Vec<String>) ->
         operation_index: 0,
         kind: "receipt".to_string(),
         message: format!(
-            "{message}. No file is changed: make a new preview with `aic patch --preview --protocol {GUARDED_PROTOCOL_VERSION} --json`"
+            "{message}. No file is changed: make a new preview with `liyana patch --preview --protocol {GUARDED_PROTOCOL_VERSION} --json`"
         ),
         file: paths.first().cloned(),
         stale: Some(StalePreview {

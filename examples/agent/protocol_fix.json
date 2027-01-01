@@ -4,11 +4,11 @@
   "mode": "dry-run",
   "ok": true,
   "files_changed": [
-    "examples/agent/fixable_imports.aic"
+    "examples/agent/fixable_imports.liy"
   ],
   "applied_edits": [
     {
-      "file": "examples/agent/fixable_imports.aic",
+      "file": "examples/agent/fixable_imports.liy",
       "start": 38,
       "end": 38,
       "replacement": ";",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lets agents make the same change in the same project in AICore and in Rust, and compares.
+"""Lets agents make the same change in the same project in Liyana and in Rust, and compares.
 
     agent-pairs.py self-test               test the pairs and the judge, without an agent
     agent-pairs.py prepare DIR             make a folder for each trial
@@ -38,6 +38,7 @@ import agent_runs as runs
 import agent_task_record as record
 import agent_trial_tool as trial_tool
 import example_programs as examples
+import liyana_names
 import memory_limit
 import speed_gate
 from agent_pairs import BrokenPair, BrokenTool, Files, Language, Pair, Problem, Side
@@ -70,9 +71,9 @@ You change a small project in {language}.
 
 TOOLS = {
     "aic": """\
-- `./aic` is the compiler. `./aic check .` looks for errors, `./aic run` runs the program, and
-  `./aic test .` runs the tests. `./aic explain E1277` explains an error, and
-  `./aic context --for function map.insert` shows a function of the library.
+- `./liyana` is the compiler. `./liyana check .` looks for errors, `./liyana run` runs the program, and
+  `./liyana test .` runs the tests. `./liyana explain E1277` explains an error, and
+  `./liyana context --for function map.insert` shows a function of the library.
 - `guide.md` explains the memory rules of the language.""",
     "rust": """\
 - `./cargo` is the build tool. `./cargo check` looks for errors, `./cargo run` runs the
@@ -122,7 +123,7 @@ class Case:
         side = self.pair.sides[self.language.name]
         applied = [event.name for event in side.events]
         found = []
-        with tempfile.TemporaryDirectory(prefix="aic-agent-pair.") as name:
+        with tempfile.TemporaryDirectory(prefix="liyana-agent-pair.") as name:
             scratch = Path(name)
             try:
                 if self.name == "start":
@@ -215,7 +216,7 @@ def manifest_of(options: argparse.Namespace, tools: Path, chosen: list[Pair]) ->
         "id": record.new_run_id(),
         "prepared": record.now(),
         "kind": "pairs",
-        "compiler": runs.compiler_of(options, tools / "aic"),
+        "compiler": runs.compiler_of(options, tools / "liyana"),
         "std": {
             **revision(options.std, "std"),
             "sha256": runs.hash_of_std(tools / "std"),
@@ -263,14 +264,13 @@ def prepare_trial(folder: Path, trial: Trial, pair: Pair, language: Language, bu
     is_aic = trial.language == "aic"
     state = {
         "language": trial.language,
-        "ending": language.ending,
+        "endings": language.endings,
         "project": str(work),
         "log": str(folder / "log" / trial.name),
         "tool": language.tool,
-        "environment": {
-            "AIC_STD_ROOT": str(tools / "std"),
-            "AIC_BUILD_CACHE": str(folder / "build" / trial.name),
-        }
+        "environment": liyana_names.for_any_compiler(
+            {"STD_ROOT": str(tools / "std"), "BUILD_CACHE": str(folder / "build" / trial.name)}
+        )
         if is_aic
         else {
             "CARGO_TARGET_DIR": str(folder / "build" / trial.name),
@@ -287,7 +287,7 @@ def prepare_trial(folder: Path, trial: Trial, pair: Pair, language: Language, bu
     (work / "TASK.md").write_text(prompt_of(pair, trial.language, budget), encoding="utf-8")
     if is_aic:
         shutil.copy2(tools / "guide.md", work / "guide.md")
-    wrapper = work / ("aic" if is_aic else "cargo")
+    wrapper = work / ("liyana" if is_aic else "cargo")
     command = [sys.executable, str(tools / "agent_trial_tool.py"), str(state_file)]
     wrapper.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
     wrapper.chmod(0o755)
@@ -297,12 +297,12 @@ def prepare_run(options: argparse.Namespace) -> dict[str, Any]:
     folder, chosen = runs.new_folder(options), chosen_pairs(options)
     tools = folder / "tools"
     tools.mkdir(parents=True)
-    shutil.copy2(examples.compiler(options), tools / "aic")
+    shutil.copy2(examples.compiler(options), tools / "liyana")
     shutil.copytree(options.std or examples.ROOT / "std", tools / "std")
     shutil.copy2(options.guide or GUIDE, tools / "guide.md")
     for module in (trial_tool, memory_limit):
         shutil.copy2(module.__file__, tools)
-    languages, by_name = pairs.languages(str(tools / "aic")), {pair.name: pair for pair in chosen}
+    languages, by_name = pairs.languages(str(tools / "liyana")), {pair.name: pair for pair in chosen}
     for trial in trials_of(by_name, options.repetitions):
         pair, language = by_name[trial.pair], languages[trial.language]
         prepare_trial(folder, trial, pair, language, options.budget)
@@ -327,10 +327,10 @@ def read_replay(path: Path) -> dict[str, list[str]]:
 def play(options: argparse.Namespace) -> int:
     """The agent of a replay: writes one recorded version after the other and tests each."""
     side = next(p for p in pairs.read_pairs() if p.name == options.name).sides[options.language]
-    tool = {"aic": ["./aic", "test", "."], "rust": ["./cargo", "test"]}[options.language]
+    tool = {"aic": ["./liyana", "test", "."], "rust": ["./cargo", "test"]}[options.language]
     subprocess.run(tool)
     for step in options.step:
-        now = pairs.code_in(Path(), {"aic": ".aic", "rust": ".rs"}[options.language])
+        now = pairs.code_in(Path(), pairs.ENDINGS[options.language])
         for path, text in pairs.state_of(side, step).items():
             if now.get(path) != text:
                 Path(path).write_text(text, encoding="utf-8")
@@ -359,7 +359,7 @@ def run(options: argparse.Namespace) -> int:
         def play_the_other_person() -> None:
             # An agent that edits before its first command must not miss the other person.
             if state["events"] and not Path(state["events_done"]).exists():
-                if trial_tool.code_of(Path(state["project"]), state["ending"]) != start:
+                if trial_tool.code_of(Path(state["project"]), state["endings"]) != start:
                     trial_tool.apply_events(state)
 
         ended = runs.run_agent(
@@ -474,7 +474,7 @@ class Judge:
         if key not in self.references:
             side = pair.sides[language.name]
             applied = [event.name for event in side.events]
-            with tempfile.TemporaryDirectory(prefix="aic-agent-pair.") as scratch:
+            with tempfile.TemporaryDirectory(prefix="liyana-agent-pair.") as scratch:
                 files = pairs.state_of(side, "reference")
                 verdict = pairs.judge(pair, language, files, applied, Path(scratch))
             self.references[key] = verdict.problem
@@ -506,7 +506,7 @@ class Judge:
         result.agent, warning = record.read_agent(trial_file, usage)
         if warning:
             print(f"agent-pairs: {name}: {warning}", file=sys.stderr)
-        files = pairs.code_in(self.folder / "work" / name, language.ending)
+        files = pairs.code_in(self.folder / "work" / name, language.endings)
         done = self.folder / "events" / f"{name}.json"
         applied = record.read_object(done).get("applied", []) if done.exists() else []
         unchanged = [side.start, pairs.with_events(side, side.start)]
@@ -530,7 +530,7 @@ class Judge:
             text = "the change of the other person did not get into the project"
             result.problem = Problem("event-not-applied", text)
             return
-        with tempfile.TemporaryDirectory(prefix="aic-agent-pair.") as scratch:
+        with tempfile.TemporaryDirectory(prefix="liyana-agent-pair.") as scratch:
             verdict = pairs.judge(pair, language, files, applied, Path(scratch))
         result.parts["weakened_checks"] = len(verdict.weakened_checks)
         result.parts["lost_edits"] = None
@@ -563,7 +563,7 @@ def score(options: argparse.Namespace) -> int:
 
 
 def is_same_compiler(folder: Path, manifest: dict[str, Any]) -> bool:
-    aic, std = folder / "tools/aic", folder / "tools/std"
+    aic, std = folder / "tools/liyana", folder / "tools/std"
     return (
         aic.is_file()
         and record.hash_of(aic.read_bytes()) == manifest["compiler"]["sha256"]
@@ -580,7 +580,7 @@ def score_run(options: argparse.Namespace, manifest: dict[str, Any]) -> int:
     use_std(folder)
     judge = Judge(
         folder,
-        pairs.languages(str(folder / "tools/aic")),
+        pairs.languages(str(folder / "tools/liyana")),
         {pair.name: pair for pair in pairs.read_pairs()},
         manifest,
     )
@@ -590,7 +590,7 @@ def score_run(options: argparse.Namespace, manifest: dict[str, Any]) -> int:
 
 def use_std(folder: Path) -> None:
     """The judge uses the library of the run."""
-    examples.os.environ["AIC_STD_ROOT"] = str(folder / "tools/std")
+    examples.os.environ |= liyana_names.for_any_compiler({"STD_ROOT": str(folder / "tools/std")})
 
 
 def finish(
@@ -637,8 +637,8 @@ def cost_of(
 ) -> dict[str, Any]:
     """Builds the hidden check with an answer, optimized, and counts one run of it."""
     side = pair.sides[language.name]
-    with tempfile.TemporaryDirectory(prefix="aic-agent-pair.") as name:
-        code = {**files, language.check: side.check}
+    with tempfile.TemporaryDirectory(prefix="liyana-agent-pair.") as name:
+        code, _ = pairs.with_check(files, side, language)
         folder = pairs.write_project(Path(name) / "project", code, side.other)
         ran, program = language.build(folder, "hidden_check", release=True)
         if ran.code != 0:
@@ -662,7 +662,7 @@ def measure(options: argparse.Namespace) -> int:
     if results["run"]["id"] != manifest["id"] or not is_same_compiler(folder, manifest):
         runs.refuse("the results or the compilers do not belong to this run")
     use_std(folder)
-    languages = pairs.languages(str(folder / "tools/aic"))
+    languages = pairs.languages(str(folder / "tools/liyana"))
     by_name = {pair.name: pair for pair in pairs.read_pairs()}
     host, missing = None, None
     try:
@@ -701,8 +701,8 @@ def measure(options: argparse.Namespace) -> int:
             reason = "the answer is not right"
             programs.append({**entry, "state": "unavailable", "reason": reason, "counts": None})
             continue
-        work, ending = folder / "work" / name, languages[language].ending
-        add(pair, language, name, lambda: pairs.code_in(work, ending))
+        work, endings = folder / "work" / name, languages[language].endings
+        add(pair, language, name, lambda: pairs.code_in(work, endings))
     if missing:
         print(f"agent-pairs: no costs: {missing}", file=sys.stderr)
     counted = sum(program["state"] == "measured" for program in programs)
@@ -730,9 +730,11 @@ def time_diagnostics(options: argparse.Namespace) -> int:
             language, seconds = languages[name], {"first": [], "with_error": []}
             files = pairs.state_of(side, "reference")
             for _ in range(rounds):
-                with tempfile.TemporaryDirectory(prefix="aic-agent-pair.") as scratch:
+                with tempfile.TemporaryDirectory(prefix="liyana-agent-pair.") as scratch:
                     folder = pairs.write_project(Path(scratch) / "project", files, side.other)
-                    cache = {"AIC_BUILD_CACHE": str(Path(scratch) / "cache")}
+                    cache = liyana_names.for_any_compiler(
+                        {"BUILD_CACHE": str(Path(scratch) / "cache")}
+                    )
                     for part, code in (("first", 0), ("with_error", 1)):
                         if code:
                             broken = pairs.with_an_error(files)
@@ -780,8 +782,8 @@ def main() -> int:
             command.add_argument(
                 "--budget", type=positive, default=BUDGET, help="commands that judge code"
             )
-            command.add_argument("--std", type=Path, help="the library that belongs to --aic")
-            command.add_argument("--guide", type=Path, help="another guide for AICore")
+            command.add_argument("--std", type=Path, help="the library that belongs to --liyana")
+            command.add_argument("--guide", type=Path, help="another guide for Liyana")
             runs.add_agent_options(command)
         if function is run:
             who = command.add_mutually_exclusive_group(required=True)

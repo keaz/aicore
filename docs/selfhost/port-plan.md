@@ -1,6 +1,6 @@
 # The Plan Of The Port
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: Accepted (2026-12-29)
 
@@ -16,18 +16,18 @@ Decided on 2026-12-29:
 |---|---|
 | When does the work start? | Phase A starts now, and phase B when phase A is done. Phases C to F wait for the tag `v1.0.0`. |
 | Which numbers does a gate have? | At most 3.0 for S1, 2.0 for S2 to S4, and 1.5 for S5, for time and for peak memory. |
-| Which commands are ported? | All commands of `aic`. |
-| Where is the new compiler? | In `compiler/aicc/`. The program is `aicc`. |
-| What does the gate of S1 compare? | `aic tokens` and `aic syntax` (`#663`). `aic ast --json` follows in S2. |
-| How deep does `aic ast --json` indent? | At most 100 levels, as `aic ir --emit json` does (`#663`). The text of a source of 45 kB with very deep code had 6.9 GB, and has 84 MB with the limit. The value of the JSON stays the same. |
+| Which commands are ported? | All commands of `liyana`. |
+| Where is the new compiler? | In `compiler/liyanac/`. The program is `liyanac`. |
+| What does the gate of S1 compare? | `liyana tokens` and `liyana syntax` (`#663`). `liyana ast --json` follows in S2. |
+| How deep does `liyana ast --json` indent? | At most 100 levels, as `liyana ir --emit json` does (`#663`). The text of a source of 45 kB with very deep code had 6.9 GB, and has 84 MB with the limit. The value of the JSON stays the same. |
 
 [port-decision.md](port-decision.md) puts the whole port after version 1.0, because the language changes until then. Phase A changes tests, scripts and general features of the language, and phase B needs only the lexer and the parser. So these two do not wait. From phase C on, each change of the type checker goes into two compilers. So phase C waits for the tag.
 
 ## Words
 
-- **Reference:** the Rust compiler in `src/`, the program `aic`.
-- **Candidate:** the new compiler in AICore, in `compiler/aicc/`. Its program is `aicc` until it becomes `aic` (`#695`).
-- **Frozen compiler:** an older compiler in AICore, a demonstrator. It was not the start of the candidate, and `#672` removed it on 2026-12-30.
+- **Reference:** the Rust compiler in `src/`, the program `liyana`.
+- **Candidate:** the new compiler in Liyana, in `compiler/liyanac/`. Its program is `liyanac` until it becomes `liyana` (`#695`).
+- **Frozen compiler:** an older compiler in Liyana, a demonstrator. It was not the start of the candidate, and `#672` removed it on 2026-12-30.
 - **Corpus:** all inputs of the comparison (`#661`), see [below](#the-corpus).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal (`#662`). An issue adds pairs. No change removes a pair without a reason in the commit message.
@@ -42,7 +42,7 @@ Decided on 2026-12-29:
 | C | S2 | `#673` to `#680` | after the tag `v1.0.0` and phase B with the decision "continue" | All diagnostics and the intermediate form are equal |
 | D | S3 | `#681` to `#685` | after phase C | The LLVM text is equal, and built programs behave the same |
 | E | S4 | `#686` to `#691` | after phase D | The candidate builds itself, and `make ci` passes with it |
-| F | S5 | `#692` to `#701`, then `#419` | after phase E | The candidate is `aic`. The Rust compiler is removed or kept by a decision |
+| F | S5 | `#692` to `#701`, then `#419` | after phase E | The candidate is `liyana`. The Rust compiler is removed or kept by a decision |
 
 Each issue also names the issues that it depends on.
 
@@ -62,11 +62,11 @@ A ratio is the number of the candidate divided by the number of the reference, o
 
 The equal bytes of [port-decision.md](port-decision.md#milestones) are a condition of each gate too. A change of a number needs a decision of the owner and a line in this record.
 
-S1 measures `aic syntax`, and not `aic ast --json`. `aic ast --json` also has the types, the effects and the errors of later parts, so a compiler with only a parser cannot write it. It has to be equal in S2.
+S1 measures `liyana syntax`, and not `liyana ast --json`. `liyana ast --json` also has the types, the effects and the errors of later parts, so a compiler with only a parser cannot write it. It has to be equal in S2.
 
 ## The Corpus
 
-`tests/port/corpus.json` lists all inputs of the comparison (`#661`): each `.aic` file that git tracks, and each source that a Rust test compiles.
+`tests/port/corpus.json` lists all inputs of the comparison (`#661`): each `.liy` or `.aic` file that git tracks, and each source that a Rust test compiles.
 
 **A test with a new source needs a new corpus.** `make ci` fails and names the command. For the tests of one file it is:
 
@@ -79,20 +79,20 @@ make port-corpus TEST=ownership_tests
 ### The Files
 
 - `tests/port/corpus.json` has one line for each entry. The key is the identifier: the path for a file or a folder of the repository, and a checksum of the names and texts for all others.
-  - `kind`: `file`, `package` (a folder with more than one file, or with `aic.toml`) or `workspace` (with `aic.workspace.toml`).
+  - `kind`: `file`, `package` (a folder with more than one file, or with `liyana.toml`) or `workspace` (with `liyana.workspace.toml`).
   - `package`: for a file of the repository, the folder of its package.
-  - `used`: the Rust file, the test, and the commands of the test. `run` has the arguments of `aic`, and `call` has the function of the library. `{file}` is the only file of the entry, and `{entry}` is its folder. `{host}` is the target of the computer, and `{other}` is Linux on the other processor (`x86_64-linux` or `aarch64-linux`). `in` is the working folder inside the entry. `of` is the input of a function. When it is a path without `{entry}`, the entry is a new file for that place of the repository, such as a new module of `std`. A tracked file that no test compiles has no `used`.
+  - `used`: the Rust file, the test, and the commands of the test. `run` has the arguments of `liyana`, and `call` has the function of the library. `{file}` is the only file of the entry, and `{entry}` is its folder. `{host}` is the target of the computer, and `{other}` is Linux on the other processor (`x86_64-linux` or `aarch64-linux`). `in` is the working folder inside the entry. `of` is the input of a function. When it is a path without `{entry}`, the entry is a new file for that place of the repository, such as a new module of `std`. A tracked file that no test compiles has no `used`.
 - `tests/port/corpus/<test file>.jsonl` has the texts of the entries that are not in the repository, one line for each entry. When tests of more files use an entry, it is in the first one. A file with the same text as a tracked file is only `same_as` with its path. So a change of `std` does not change the packages that have a copy of it.
 
 `python3 scripts/port/corpus.py extract <folder>` writes these entries as normal files, each in a folder with its identifier.
 
-The texts are lines of JSON and not thousands of small files for three reasons: git and all tools that look for `.aic` files stay fast, no such tool takes a wrong program of a test for a program of this repository, and two branches that both add entries merge without a conflict (`merge=union` in `.gitattributes`). After a merge, two lines can have the same identifier, or the order can be wrong. That is no error, and the next `make port-corpus` corrects it.
+The texts are lines of JSON and not thousands of small files for three reasons: git and all tools that look for sources stay fast, no such tool takes a wrong program of a test for a program of this repository, and two branches that both add entries merge without a conflict (`merge=union` in `.gitattributes`). After a merge, two lines can have the same identifier, or the order can be wrong. That is no error, and the next `make port-corpus` corrects it.
 
 ### How The Tests Write It
 
-With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that folder. Without the variable, nothing changes for the tests.
+With `LIYANA_RECORD_CORPUS=<folder>`, each test writes what it compiles into that folder. Without the variable, nothing changes for the tests.
 
-- `support::aic()` gives the path of a small program (`tests/port/recorder.rs`) in place of the compiler. It writes the sources of the command and becomes the compiler. For `aic lsp` and `aic daemon` it reads the messages. Each message gives the files as the server has them then, with the texts that are open in the editor. A test that changes a file waits for the answer to its last message first, because the message is recorded when the server gets it.
+- `support::liyana()` gives the path of a small program (`tests/port/recorder.rs`) in place of the compiler. It writes the sources of the command and becomes the compiler. For `liyana lsp` and `liyana daemon` it reads the messages. Each message gives the files as the server has them then, with the texts that are open in the editor. A test that changes a file waits for the answer to its last message first, because the message is recorded when the server gets it.
 - `support::library` has the functions of the library that compile a source. Use them, and not those of `aicore`. `tests/repo_hygiene_tests.rs` fails for a test that does not.
 - In the unit tests of `src/`, the parser and the loader of packages write the source. No test has to do something for it.
 - A thread that a test starts has no name of a test. Give it its work with `support::corpus::in_new_thread(work)`.
@@ -103,22 +103,22 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 ### Equal On Each Computer
 
 - The folder of a test is `/entry` in the texts, another temporary folder is `/temporary/1`, and the repository is `/repository`. `/tmp` in a source is `/temporary` too, because on Linux nothing tells such a text from the folder of a test. The corpus has no path of a computer, no time and no name of a user.
-- Some tests make a repository of git, and a commit has the time in its checksum. So the commits, and the checksums of the packages from git, are zeros in `aic.toml`, `aic.lock` and the arguments. The same is true for an argument that a test takes from an answer and that the compiler makes from a path: a cursor of `aic context` and the identifier of a replay.
+- Some tests make a repository of git, and a commit has the time in its checksum. So the commits, and the checksums of the packages from git, are zeros in `liyana.toml`, `liyana.lock` and the arguments. The same is true for an argument that a test takes from an answer and that the compiler makes from a path: a cursor of `liyana context` and the identifier of a replay.
 - A test must compile the same source in each run. A source with a port, a process number, a time, a new key or a result of the C library is an error of the test. Give the value to the program as an argument or in its environment, or put it into a module that the test adds to `std`. `make port-corpus` refuses a private key.
 - A test for one system does not run on the others. Its entries stay as long as the function of the test is in its file. The same is true for tests that need `z3` or a debugger that is not there. To add such a test, run `make port-corpus TEST=<file>` on that system.
 
 ### What Is Not In It
 
-- Random programs, and files that a generator changes: `aicore::fuzzing`, `run_randomized_roundtrip` and `parse_with_stats`. `#693` compares random programs. `LIBRARY_WITHOUT_SOURCES` in `tests/repo_hygiene_tests.rs` lists these functions.
-- Texts that the compiler makes from an entry: the output of the formatter, the variants of `aic review`, the tests of `aic testgen`. The comparison gets them when it runs the command.
+- Random programs, and files that a generator changes: `liyana::fuzzing`, `run_randomized_roundtrip` and `parse_with_stats`. `#693` compares random programs. `LIBRARY_WITHOUT_SOURCES` in `tests/repo_hygiene_tests.rs` lists these functions.
+- Texts that the compiler makes from an entry: the output of the formatter, the variants of `liyana review`, the tests of `liyana testgen`. The comparison gets them when it runs the command.
 - Parts of a source, such as the signature or the expression that a unit test gives to a function inside the compiler.
 - `std` as a part of an entry. A program is compiled with the `std` of this repository, also when its test changed a copy.
 - Packages from git or from a registry that a test makes. The entry has the project, and its commands can fail without them.
-- Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.aic`.
+- Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.liy`.
 
 ## The Workspace Of The Candidate
 
-`compiler/aicc/` is a workspace. An issue that ports a part adds its package to `aic.workspace.toml`.
+`compiler/liyanac/` is a workspace. An issue that ports a part adds its package to `liyana.workspace.toml`.
 
 | Package | Content | Place in the reference |
 |---|---|---|
@@ -130,9 +130,9 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 | `libs/parser` | The syntax tree of a source, and all errors of the parser | `src/parser.rs`, `src/parser/` and small files that it uses |
 | `libs/forms` | The text forms of [port-interfaces.md](port-interfaces.md), and the files that a form is about | `src/port_forms.rs` |
 | `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
-| `tools/aicc` | The program `aicc` | `src/main.rs` |
+| `tools/liyanac` | The program `liyanac` | `src/main.rs` |
 
-`aicc` has `--version`, `tokens` and `syntax`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens` and `syntax`, because a form always has such paths. `std/` stands for the folder in `AIC_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
+`liyanac` has `--version`, `tokens` and `syntax`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens` and `syntax`, because a form always has such paths. `std/` stands for the folder in `LIYANA_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
 
 The parser gives a reasoning only for `E1033`, so `libs/diagnostics` has only that part of `src/diagnostic_reasoning.rs`, with its texts written out. `#676` ports the rest, and the catalog that the texts come from.
 
@@ -140,8 +140,8 @@ The parser gives a reasoning only for `E1033`, so `libs/diagnostics` has only th
 
 | Command | What it does |
 |---|---|
-| `make port-build` | Builds `target/port/aicc` with the reference, as a release build |
-| `make port-test` | Runs `aic test` for all packages |
+| `make port-build` | Builds `target/port/liyanac` with the reference, as a release build |
+| `make port-test` | Runs `liyana test` for all packages |
 | `make port-rules-check` | Checks the form of the source, see below |
 | `make port-names-check` | Checks the texts in the source, see below |
 
@@ -149,8 +149,8 @@ All four are parts of `make ci`.
 
 ### Rules For The Source
 
-- Each file has the form of `aic fmt`.
-- `aic check --warn-unused` has no finding.
+- Each file has the form of `liyana fmt`.
+- `liyana check --warn-unused` has no finding.
 - No function has more than 150 lines. This rule is not for the files that `make port-tables` writes.
 - No text names a part of this repository: a file, a folder, a function, a module or a package. The frozen compiler had such names, and so it could compile itself and little else. `std` is not meant, and a word that is in a text of the reference is allowed, because the candidate writes the same texts. The files that `make port-tables` writes are left out, because their texts are those of the reference.
 
@@ -158,7 +158,7 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 ### Tests Against The Reference
 
-`tests/port_libraries_tests.rs` sends JSON values, trees and diagnostics to a program with these libraries, `tests/port/libraries`, and compares the answer with the bytes of the reference. A library that no command of `aicc` shows gets such a test. When a command shows it, the pairs of the ratchet list are the test.
+`tests/port_libraries_tests.rs` sends JSON values, trees and diagnostics to a program with these libraries, `tests/port/libraries`, and compares the answer with the bytes of the reference. A library that no command of `liyanac` shows gets such a test. When a command shows it, the pairs of the ratchet list are the test.
 
 ## The Comparison
 
@@ -170,19 +170,19 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 | Variable | Meaning |
 |---|---|
-| `REFERENCE` | The command of the reference. Without it: a copy of `target/debug/aic`. |
-| `CANDIDATE` | The command of the candidate. Without it, `make port-build` builds `target/port/aicc` first. |
+| `REFERENCE` | The command of the reference. Without it: a copy of `target/debug/liyana`. |
+| `CANDIDATE` | The command of the candidate. Without it, `make port-build` builds `target/port/liyanac` first. |
 | `OPTIONS` | More options of the tool, see below. |
 
-`CANDIDATE=target/debug/aic` with `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
+`CANDIDATE=target/debug/liyana` with `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
 
 The whole corpus needs up to 1 GB of free disk space for each job, because `ast --json` writes 250 MB for each side of the largest program.
 
 A gate needs release builds, and a computer that does nothing else:
 
 ```bash
-cargo build --locked --release --bin aic
-make port-gate REFERENCE=target/release/aic OPTIONS="--time-limit 3 --memory-limit 3"
+cargo build --locked --release --bin liyana
+make port-gate REFERENCE=target/release/liyana OPTIONS="--time-limit 3 --memory-limit 3"
 ```
 
 `make port-gate` prints tables for the whole corpus in three rounds, for the five largest files of the corpus and of the repository, and for the shortest file, which shows the start of a compiler. The limits are for the corpus, and the middle round counts. `target/port-equal/gate.json` has all numbers. Its options are `--command`, `--jobs`, `--rounds`, `--runs` (of each single file), `--timeout` and the two limits.
@@ -202,10 +202,10 @@ The commands that the tool knows are in `COMMANDS` at its start. [port-interface
 
 ### What A Compiler Gets
 
-Both compilers run in the same folder, so that a path in the output is the same. They use the `std` of this repository. No variable `AIC_*` of the user counts.
+Both compilers run in the same folder, so that a path in the output is the same. They use the `std` of this repository. No variable `LIYANA_*` or `AIC_*` of the user counts.
 
 - A file or a package of the repository: its path. The working folder is the repository.
-- Another entry: its files are in `target/port-equal/entries/<identifier>`, and that is the working folder. The input is `main.aic` or `src/main.aic`, or the folder of the package. An entry with more packages has more inputs. When a package or a folder has no program, each of its sources is an input too. The pair is equal when all inputs are equal.
+- Another entry: its files are in `target/port-equal/entries/<identifier>`, and that is the working folder. The input is `main.liy` or `src/main.liy`, or the same with `.aic`, or the folder of the package. An entry with more packages has more inputs. When a package or a folder has no program, each of its sources is an input too. The pair is equal when all inputs are equal.
 
 ### A Difference
 
@@ -215,7 +215,7 @@ The tool names the pair, the first different line on both sides, and a command t
 `check --json` for 000525b05853589f098a: standard output, line 3
     reference: '    "code": "E1214",\n'
     candidate: '    "code": "E1215",\n'
-    cd target/port-equal/entries/000525b05853589f098a && aicc check --json main.aic
+    cd target/port-equal/entries/000525b05853589f098a && liyanac check --json main.liy
 ```
 
 It prints the first ten pairs. `target/port-equal/report.json` has all of them.
@@ -279,7 +279,7 @@ Each exception needs a reason and the number of an issue. The tool fails when an
 "src/lexer.rs": {"issue": 668, "package": "libs/lexer", "state": "not-started"},
 ```
 
-- `package`: the folder in `compiler/aicc/` that gets the file. Several files can have one package, and the issue that makes the package can change its name. A file with the state `stays-in-rust` has `null`.
+- `package`: the folder in `compiler/liyanac/` that gets the file. Several files can have one package, and the issue that makes the package can change its name. A file with the state `stays-in-rust` has `null`.
 - `issue`: the issue that ports the file. For `stays-in-rust` it is the issue with the reason, or the one that removes the file.
 - `state`: one of these:
 
@@ -315,11 +315,11 @@ The ledger replaced `rust-reference-retirement.v1.json` with `#672`. It finds a 
 
 ## The Tables
 
-Some parts of the reference are only lists. Nobody writes them a second time: `make port-tables` writes them as AICore source into the package `compiler/aicc/libs/tables/`.
+Some parts of the reference are only lists. Nobody writes them a second time: `make port-tables` writes them as Liyana source into the package `compiler/liyanac/libs/tables/`.
 
 | Module | Function | Content | Place in the reference |
 |---|---|---|---|
-| `tables.version` | `COMPILER_VERSION`, a constant | the version that `aicc --version` prints | `Cargo.toml` |
+| `tables.version` | `COMPILER_VERSION`, a constant | the version that `liyanac --version` prints | `Cargo.toml` |
 | `tables.keywords` | `keywords` | each keyword with the name of its token | `KEYWORDS` in `src/lexer.rs` |
 | `tables.diagnostic_codes` | `diagnostic_codes` | each code with its row of the catalog | `src/diagnostic_codes.rs`, `docs/errors/catalog.md` |
 | `tables.intrinsics` | `runtime_intrinsics` | each intrinsic function that is one call of the C runtime: that function, and the types | `INTRINSIC_BINDING_EXPECTATIONS` in `src/codegen/mod.rs` |
@@ -337,9 +337,9 @@ Some functions of the runtime are declared only in a module that calls them. The
 make port-tables
 ```
 
-Commit `compiler/aicc/libs/tables/` together with the change, and do not edit these files. `make port-tables-check` compares them with the tables of the compiler. It also runs `aic check` and `aic fmt --check` for each one, and a program that prints all values.
+Commit `compiler/liyanac/libs/tables/` together with the change, and do not edit these files. `make port-tables-check` compares them with the tables of the compiler. It also runs `liyana check` and `liyana fmt --check` for each one, and a program that prints all values.
 
-Each function makes a new list, so call it once and keep the result. `aic port-tables` is a hidden command. It prints the tables as JSON for `scripts/port/tables.py`, and it is no part of the contract of the command line.
+Each function makes a new list, so call it once and keep the result. `liyana port-tables` is a hidden command. It prints the tables as JSON for `scripts/port/tables.py`, and it is no part of the contract of the command line.
 
 A new table needs three changes: its JSON in `src/port_tables.rs`, its form in `sources` in `scripts/port/tables.py`, and its name in `NAMES` in `scripts/port/tables_tests.py`.
 
@@ -349,7 +349,7 @@ A new table needs three changes: its JSON in `src/port_tables.rs`, its form in `
 
 ## The Nodes
 
-The declarations in `src/ast.rs` are the only description of the syntax tree. `make port-tables` reads them too, and writes two files of the package `compiler/aicc/libs/ast/`:
+The declarations in `src/ast.rs` are the only description of the syntax tree. `make port-tables` reads them too, and writes two files of the package `compiler/liyanac/libs/ast/`:
 
 | Module | Content |
 |---|---|
@@ -360,7 +360,7 @@ The declarations in `src/ast.rs` are the only description of the syntax tree. `m
 **A change of a node needs new files**, as a change of a table does. `make port-tables-check` fails until `make port-tables` ran.
 
 - The JSON has the fields that `serde` writes, in the same order and with the same names. The tool knows the attributes `default`, `skip`, `skip_serializing_if` and `with`, and the types that the nodes have now. Each other attribute or type is an error, so nothing gets lost. Add its meaning to the lists at the start of `scripts/port/nodes.py`.
-- A field with the name of a keyword of AICore has another name in the source: `module_decl` for `module`. `#[name("module")]` in front of it says the name in the JSON. The list `FIELDS` in the tool has these names.
+- A field with the name of a keyword of Liyana has another name in the source: `module_decl` for `module`. `#[name("module")]` in front of it says the name in the JSON. The list `FIELDS` in the tool has these names.
 - Each variant with parts has a writer of its own, so a node needs only the stack for its own parts. The deepest tree that the parser of the reference allows has 2,000 levels. The stack of the main thread is enough for it: on macOS a program without optimization writes an `else if` chain with 3,800 levels.
 - The functions of `src/ast.rs` that answer a question about a node are not in the package. The issue that needs one ports it.
 
@@ -369,7 +369,7 @@ The declarations in `src/ast.rs` are the only description of the syntax tree. `m
 ## Rules For Each Issue Of The Port
 
 1. The Definition of Done of [AGENTS.md](../../AGENTS.md) is valid for each issue. An issue is closed only when its pairs are on the ratchet list and `make ci` is green.
-2. The candidate has the design of the reference: the same parts, the same order of steps, the same names where AICore allows it. A cleaner design waits until the reference is gone.
+2. The candidate has the design of the reference: the same parts, the same order of steps, the same names where Liyana allows it. A cleaner design waits until the reference is gone.
 3. No part of the candidate knows a name of its own source, of a test or of a package. `make port-names-check` looks for such names in all texts of its source.
 4. A change of a Rust file with the state `equal` changes the candidate in the same commit. The ratchet list in `make ci` enforces that.
 5. A gap of the language or of `std` becomes an issue of its own, with the general feature in the title and not the compiler. The rule "Language Features Only" of [AGENTS.md](../../AGENTS.md) is valid.
@@ -379,7 +379,7 @@ The declarations in `src/ast.rs` are the only description of the syntax tree. `m
 
 This rule is for each issue of the language, not only for the port:
 
-- Change the Rust compiler, `std` and the runtime. When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit.
+- Change the Rust compiler, `std` and the runtime. When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/liyanac/` in the same commit.
 - A Rust file with the state `in-work` belongs to an open issue of the port. Name your change in that issue, so that the port gets it too.
 - For each other state, nothing changes in the candidate.
 - A new file in `src/` needs an entry in [the ledger](#the-ledger), and a change of a shared list or of a node of the syntax tree needs `make port-tables` ([The Tables](#the-tables), [The Nodes](#the-nodes)).

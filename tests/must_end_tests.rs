@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::diagnostics::{Diagnostic, Severity};
 
 mod support;
 
@@ -52,7 +52,7 @@ fn end_all(items: Vec[Txn]) -> Int {
 fn errors(source: &str) -> (String, Vec<Diagnostic>) {
     let source = format!("{PRELUDE}{source}\nfn main() -> Int {{ 0 }}\n");
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, &source).expect("write source");
     let front = run_on_compiler_stack("must_end", move || run_frontend(&path))
         .expect("compiler thread")
@@ -1052,7 +1052,7 @@ fn main() -> Int {{ 0 }}
 "
     );
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("must_end", move || run_frontend(&path))
         .expect("compiler thread")

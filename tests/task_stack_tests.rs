@@ -13,7 +13,7 @@ mod support;
 
 const STACK_OVERFLOW: i32 = 70;
 const OVERFLOW_MESSAGE: &str =
-    "AICore runtime: stack overflow: the program has too many nested calls\n";
+    "Liyana runtime: stack overflow: the program has too many nested calls\n";
 const LEVELS: i64 = 200_000;
 
 /// The sum after the call uses each parameter, so the call is not in tail position and LLVM
@@ -67,10 +67,10 @@ fn text_of(output: &Output) -> String {
 }
 
 fn build(folder: &Path, source: &str, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
-    let file = folder.join("main.aic");
+    let file = folder.join("main.liy");
     let program = folder.join("program");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("build")
         .arg(&file)
         .args(flags)
@@ -78,7 +78,7 @@ fn build(folder: &Path, source: &str, flags: &[&str], env: &[(&str, &str)]) -> P
         .arg(&program)
         .envs(env.iter().copied())
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{}", text_of(&output));
     program
 }
@@ -123,7 +123,7 @@ fn a_deep_recursion_works_in_a_task_with_a_large_stack() {
 #[test]
 fn a_deep_recursion_works_with_a_sanitizer() {
     let result = format!("start\n{}\n", walk(LEVELS));
-    for sanitizer in ["AIC_ASAN", "AIC_TSAN"] {
+    for sanitizer in ["LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(&walk_in_a_task(LARGE, LEVELS), &[], &[(sanitizer, "1")]);
         assert_ends(&output, 0, &result, "");
     }
@@ -150,11 +150,11 @@ fn racy() -> () { unsafe { touch() } }
         source(functions, body).replace("import std.io;", "import std.io;\nimport std.panic;");
     let folder = tempdir().expect("tempdir");
     let path = |name: &str| folder.path().join(name);
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n\
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n\n\
                     [native]\nobjects = [\"touch.o\"]\n";
     std::fs::create_dir(path("src")).expect("create folder");
-    std::fs::write(path("aic.toml"), manifest).expect("write manifest");
-    std::fs::write(path("src/main.aic"), source).expect("write source");
+    std::fs::write(path("liyana.toml"), manifest).expect("write manifest");
+    std::fs::write(path("src/main.liy"), source).expect("write source");
     let code = "int shared;\nvoid touch(void) { shared++; }\n";
     std::fs::write(path("touch.c"), code).expect("write C");
     let run = |command: &mut Command| {
@@ -163,12 +163,12 @@ fn racy() -> () { unsafe { touch() } }
     };
     run(Command::new("clang").args(["-g", "-fsanitize=thread", "-c", "touch.c"]));
     let build = ["build", ".", "-o", "program"];
-    run(Command::new(support::aic())
+    run(Command::new(support::liyana())
         .args(build)
-        .env("AIC_TSAN", "1"));
+        .env("LIYANA_TSAN", "1"));
     let program = path("program");
     let output = Command::new(program)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run program");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "caught\n");
@@ -246,7 +246,7 @@ fn start(size: Int, name: String) -> String effects { io, concurrency } capabili
     ] {
         wanted += &format!("end of note\n{size}: {answer}\n");
     }
-    for check in ["AIC_CHECK_LEAKS", "AIC_ASAN", "AIC_TSAN"] {
+    for check in ["LIYANA_CHECK_LEAKS", "LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(&source, &[], &[(check, "1")]);
         assert_ends(&output, 0, &wanted, "");
     }
@@ -261,7 +261,7 @@ fn the_smallest_stack_has_room_for_a_panic_and_for_texts() {
     }) else { return 9; };
     println_str(match concurrent.join(task) { Err(Panic) => "panic", _ => "no panic" });"#;
     let source = source("", body);
-    for env in [&[][..], &[("AIC_ASAN", "1")], &[("AIC_TSAN", "1")]] {
+    for env in [&[][..], &[("LIYANA_ASAN", "1")], &[("LIYANA_TSAN", "1")]] {
         for flags in [&[][..], &["--debug-info"]] {
             let output = run(&source, flags, env);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -328,7 +328,7 @@ fn started(name: String, panics: Bool) -> Task[Note] effects { io, panic, concur
     let source = source(functions, body);
     let wanted = "end of first, captured\nresult with 15\nend of result with 15\n\
                   end of second, captured\npanic\n1\n1\nno result\n";
-    for check in ["AIC_CHECK_LEAKS", "AIC_ASAN", "AIC_TSAN"] {
+    for check in ["LIYANA_CHECK_LEAKS", "LIYANA_ASAN", "LIYANA_TSAN"] {
         let output = run(&source, &[], &[(check, "1")]);
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
@@ -343,14 +343,14 @@ fn started(name: String, panics: Bool) -> Task[Note] effects { io, panic, concur
 #[test]
 fn a_program_for_webassembly_gets_an_error() {
     let folder = tempdir().expect("tempdir");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     std::fs::write(&file, walk_in_a_task(LARGE, 10)).expect("write source");
     let program = folder.path().join("main.wasm");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "--target", "wasm32", "-o"])
         .args([&program, &file])
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     let text = text_of(&output);
     if text.contains("wasm32-unknown-unknown") {
         eprintln!("no toolchain for WebAssembly: {text}");

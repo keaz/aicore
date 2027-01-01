@@ -1,6 +1,6 @@
 //! A command removes its temporary folders, however it ends.
 //!
-//! Every test gives `aic` a temporary folder of its own and looks what is left.
+//! Every test gives `liyana` a temporary folder of its own and looks what is left.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -42,7 +42,7 @@ impl Project {
     }
 
     fn command<S: AsRef<OsStr>>(&self, args: &[S]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(args)
             .current_dir(self.root.path())
@@ -55,12 +55,12 @@ impl Project {
         self.command(args).output().expect("run aic")
     }
 
-    /// The folders of `aic` that are left. Other programs, such as `xcrun`,
+    /// The folders of `liyana` that are left. Other programs, such as `xcrun`,
     /// keep files of their own there.
     fn left(&self) -> Vec<PathBuf> {
         let mut found = Vec::new();
         collect(&self.root.path().join("tmp"), &mut found);
-        collect(&self.root.path().join(".aic-cache"), &mut found);
+        collect(&self.root.path().join(".liyana-cache"), &mut found);
         found
     }
 
@@ -76,7 +76,7 @@ fn collect(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).into_iter().flatten() {
         let path = entry.expect("entry").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with("aicore-") && name.ends_with(|last: char| last.is_ascii_digit()) {
+        if name.starts_with("liyana-") && name.ends_with(|last: char| last.is_ascii_digit()) {
             found.push(path);
         } else if path.is_dir() {
             collect(&path, found);
@@ -87,28 +87,28 @@ fn collect(folder: &Path, found: &mut Vec<PathBuf>) {
 #[test]
 fn run_and_build_remove_their_folders() {
     let project = Project::new(&[
-        ("good.aic", GOOD),
-        ("wrong.aic", WRONG_TYPE),
-        ("panics.aic", PANICS),
+        ("good.liy", GOOD),
+        ("wrong.liy", WRONG_TYPE),
+        ("panics.liy", PANICS),
     ]);
-    project.assert_ends(&["run", "good.aic"], 0);
-    project.assert_ends(&["run", "good.aic", "--check-leaks"], 0);
-    project.assert_ends(&["run", "good.aic", "--profile"], 0);
-    project.assert_ends(&["run", "wrong.aic"], 1);
-    project.assert_ends(&["run", "wrong.aic", "--profile"], 1);
-    project.assert_ends(&["run", "panics.aic"], 1);
+    project.assert_ends(&["run", "good.liy"], 0);
+    project.assert_ends(&["run", "good.liy", "--check-leaks"], 0);
+    project.assert_ends(&["run", "good.liy", "--profile"], 0);
+    project.assert_ends(&["run", "wrong.liy"], 1);
+    project.assert_ends(&["run", "wrong.liy", "--profile"], 1);
+    project.assert_ends(&["run", "panics.liy"], 1);
     for artifact in ["exe", "obj", "lib"] {
         let output = format!("out/{artifact}");
         project.assert_ends(
-            &["build", "good.aic", "--artifact", artifact, "-o", &output],
+            &["build", "good.liy", "--artifact", artifact, "-o", &output],
             0,
         );
     }
-    project.assert_ends(&["build", "good.aic", "--debug-info", "-o", "out/debug"], 0);
-    project.assert_ends(&["build", "wrong.aic", "-o", "out/wrong"], 1);
+    project.assert_ends(&["build", "good.liy", "--debug-info", "-o", "out/debug"], 0);
+    project.assert_ends(&["build", "wrong.liy", "-o", "out/wrong"], 1);
     // The linker cannot write to a folder.
     fs::create_dir_all(project.root.path().join("out/folder/inner")).expect("folder");
-    project.assert_ends(&["build", "good.aic", "-o", "out/folder"], 3);
+    project.assert_ends(&["build", "good.liy", "-o", "out/folder"], 3);
 }
 
 #[test]
@@ -129,41 +129,41 @@ fn never_holds(n: Int) -> () { assert_eq(n, n + 1); }
 ";
     let not_typed = "#[test]\nfn wrong() -> () { let n: Int = \"text\"; }\n";
     let harness = [
-        ("cases/run-pass/good.aic", "// expect: 42\n"),
-        ("cases/run-pass/other.aic", "// expect: 41\n"),
+        ("cases/run-pass/good.liy", "// expect: 42\n"),
+        ("cases/run-pass/other.liy", "// expect: 41\n"),
     ]
     .map(|(name, expected)| (name, format!("{expected}{GOOD}")));
-    let mut files = vec![("cases/suite.aic", tests), ("cases/wrong.aic", not_typed)];
+    let mut files = vec![("cases/suite.liy", tests), ("cases/wrong.liy", not_typed)];
     files.extend(harness.iter().map(|(name, text)| (*name, text.as_str())));
 
     let project = Project::new(&files);
     project.assert_ends(&["test", "cases"], 1);
     // In a package the folders are in its cache.
     files.push((
-        "aic.toml",
-        "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n",
     ));
-    files.push(("src/main.aic", GOOD));
+    files.push(("src/main.liy", GOOD));
     let package = Project::new(&files);
     package.assert_ends(&["test", "cases"], 1);
-    assert!(package.root.path().join(".aic-cache/harness").is_dir());
+    assert!(package.root.path().join(".liyana-cache/harness").is_dir());
 }
 
 #[test]
 fn a_test_folder_stays_on_request() {
     let project = Project::new(&[(
-        "cases/suite.aic",
+        "cases/suite.liy",
         "#[test]\nfn passes() -> () { assert_eq(1, 1); }\n",
     )]);
     let output = project
         .command(&["test", "cases"])
-        .env("AIC_TEST_KEEP_HARNESS", "1")
+        .env("LIYANA_TEST_KEEP_HARNESS", "1")
         .output()
         .expect("run aic");
     assert_eq!(output.status.code(), Some(0), "{output:#?}");
     let left = project.left();
     assert_eq!(left.len(), 1, "{left:?}");
-    assert!(left[0].join("test_case.aic").is_file());
+    assert!(left[0].join("test_case.liy").is_file());
 }
 
 #[cfg(unix)]
@@ -177,7 +177,7 @@ fn wait_until(case: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// Ctrl-C and a time limit reach `aic` and the programs that it started, but
+/// Ctrl-C and a time limit reach `liyana` and the programs that it started, but
 /// not the shell that removes the folder. Nobody can catch `KILL`.
 #[cfg(unix)]
 #[test]
@@ -187,7 +187,7 @@ fn an_interrupted_command_removes_its_folders() {
 
     let project = Project::new(&[
         (
-            "waits.aic",
+            "waits.liy",
             "import std.fs;
 import std.time;
 
@@ -219,9 +219,9 @@ esac
         ("KILL", "group", true),
     ] {
         let case = format!("{signal} to {target}, during build: {during_build}");
-        let mut command = project.command(&["run", "waits.aic"]);
+        let mut command = project.command(&["run", "waits.liy"]);
         if during_build {
-            command.env("AIC_CLANG", &slow_clang);
+            command.env("LIYANA_CLANG", &slow_clang);
         }
         let mut run = command.process_group(0).spawn().expect("run aic");
         // The program, or the compiler in its place, writes this file.
@@ -245,13 +245,13 @@ esac
     }
 }
 
-/// The program started before the shell that stops it, and `aic test` had no such shell.
+/// The program started before the shell that stops it, and `liyana test` had no such shell.
 #[cfg(unix)]
 #[test]
 fn a_program_ends_with_a_killed_command() {
     let project = Project::new(&[
         (
-            "waits.aic",
+            "waits.liy",
             "import std.time;
 
 fn main() -> Int effects { time } capabilities { time } {
@@ -261,7 +261,7 @@ fn main() -> Int effects { time } capabilities { time } {
 ",
         ),
         (
-            "tests/waits.aic",
+            "tests/waits.liy",
             "import std.time;
 
 #[test]
@@ -274,13 +274,13 @@ fn waits() -> () effects { time } capabilities { time } { sleep_ms(120000); }
         let output = Command::new("ps").args(["-axo", "args="]).output();
         let output = output.expect("run ps");
         let commands = String::from_utf8_lossy(&output.stdout);
-        // The arguments of `aic` and of the compiler do not start with the folder.
+        // The arguments of `liyana` and of the compiler do not start with the folder.
         let mut commands = commands
             .lines()
             .map(|line| line.trim_start_matches("/private"));
         commands.any(|command| command.starts_with(folder.trim_start_matches("/private")))
     };
-    for args in [["run", "waits.aic"], ["test", "tests"]] {
+    for args in [["run", "waits.liy"], ["test", "tests"]] {
         for signal in ["KILL", "TERM"] {
             let case = format!("{signal} to {args:?}");
             let mut aic = project.command(&args).spawn().expect("run aic");

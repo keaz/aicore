@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aicore::diagnostics::Severity;
-use aicore::lexer::{lex_template_expression, template_expressions, Token, TokenKind, KEYWORDS};
-use aicore::parser::parse_with_stats;
+use liyana::diagnostics::Severity;
+use liyana::lexer::{lex_template_expression, template_expressions, Token, TokenKind, KEYWORDS};
+use liyana::parser::parse_with_stats;
 
 mod support;
 
@@ -492,7 +492,7 @@ fn variant_name(kind: &TokenKind) -> String {
 
 /// Lexes `text` as exactly one token.
 fn single_token(text: &str) -> Option<TokenKind> {
-    let (tokens, diagnostics) = lex(text, "terminal.aic");
+    let (tokens, diagnostics) = lex(text, "terminal.liy");
     match tokens.as_slice() {
         [token, eof] if diagnostics.is_empty() && eof.kind == TokenKind::Eof => {
             Some(token.kind.clone())
@@ -903,7 +903,7 @@ fn recognize_source(
     source: &str,
     used: &mut BTreeSet<String>,
 ) -> Result<(), String> {
-    let (tokens, diagnostics) = lex(source, "corpus.aic");
+    let (tokens, diagnostics) = lex(source, "corpus.liy");
     if !diagnostics.is_empty() {
         return Err(format!("lexer diagnostics: {diagnostics:?}"));
     }
@@ -932,7 +932,7 @@ fn recognize_source(
         };
         for hole in template_expressions(raw) {
             let hole = &raw[hole];
-            let (hole_tokens, _) = lex_template_expression(hole, "hole.aic");
+            let (hole_tokens, _) = lex_template_expression(hole, "hole.liy");
             let kinds: Vec<TokenKind> = hole_tokens
                 .into_iter()
                 .map(|t| t.kind)
@@ -957,14 +957,14 @@ fn aic_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            // Tests that run at the same time change caches such as `.aic-cache`.
+            // Tests that run at the same time change caches such as `.liyana-cache`.
             let is_cache = path
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with('.'));
             if recursive && !is_cache {
                 aic_files(&path, true, out);
             }
-        } else if path.extension().is_some_and(|ext| ext == "aic") {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }
@@ -1274,7 +1274,7 @@ impl<'g> Generator<'g> {
 
 /// The rule from the grammar header (L1 and L2) that a generated program
 /// breaks, if any. These are parser rules that depend on nearby tokens, so
-/// EBNF cannot state them; such programs are not valid AICore and are
+/// EBNF cannot state them; such programs are not valid Liyana and are
 /// skipped.
 fn broken_lookahead_rule(grammar: &Grammar, tokens: &[GenToken]) -> Option<&'static str> {
     let ends_type_name = |token: &GenToken| {
@@ -1487,7 +1487,7 @@ fn generated_programs_parse_without_errors() {
         hits.extend(generator.hits.iter().copied());
         let source = render(&tokens);
         // The corpus of the port has no random programs, so this is not `parse`.
-        let (_, diagnostics, _) = parse_with_stats(&source, "generated.aic");
+        let (_, diagnostics, _) = parse_with_stats(&source, "generated.liy");
         let errors: Vec<String> = diagnostics
             .iter()
             // The generated names are no names of attributes (rule L4), and
@@ -1576,7 +1576,7 @@ fn parser_accepted_corpus_matches_grammar() {
             "{path} is listed in RECOGNIZER_EXCEPTIONS but the grammar accepts it now"
         );
     }
-    // These files are in the corpus of the port, so the parser of `compiler/aicc` reads each rule.
+    // These files are in the corpus of the port, so the parser of `compiler/liyanac` reads each rule.
     let without_a_file: Vec<String> = syntactic_rules(&main_grammar())
         .into_iter()
         .filter(|rule| !report.used.contains(rule))
@@ -1636,7 +1636,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",
         "fn f(x: Int) -> Int { match x { 1 => { 1 } -5..=-2 => { 2 } ..=0 if x < 0 => { x } (2) => { x }(1), _ => { 0 } - 1 } }",
     ] {
-        let (_, diagnostics) = parse(source, "accepted.aic");
+        let (_, diagnostics) = parse(source, "accepted.liy");
         assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
         assert_eq!(recognize_source(&recognizer, source, &mut BTreeSet::new()), Ok(()), "{source}");
     }
@@ -1662,7 +1662,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "extern \"C\" fn puts(s: String) -> Int;",
         "trait T { total fn f(self) -> Int; }",
     ] {
-        let (_, diagnostics) = parse(source, "rejected.aic");
+        let (_, diagnostics) = parse(source, "rejected.liy");
         assert!(
             diagnostics
                 .iter()

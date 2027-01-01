@@ -41,9 +41,9 @@ struct Project(TempDir);
 impl Project {
     fn new(main: &str) -> Self {
         let project = Self(tempdir().expect("a folder"));
-        project.write("aic.toml", MANIFEST);
-        project.write("src/main.aic", main);
-        project.write("src/util.aic", UTIL);
+        project.write("liyana.toml", MANIFEST);
+        project.write("src/main.liy", main);
+        project.write("src/util.liy", UTIL);
         project
     }
 
@@ -54,11 +54,11 @@ impl Project {
     }
 
     fn command(&self, arguments: &str) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(arguments.split_whitespace())
             .current_dir(self.0.path())
-            .env("AIC_STD_ROOT", Path::new(ROOT).join("std"));
+            .env("LIYANA_STD_ROOT", Path::new(ROOT).join("std"));
         command
     }
 
@@ -90,18 +90,18 @@ fn table() -> Vec<Vec<String>> {
         let cells = row.trim_matches('|').split('|');
         cells.map(|it| it.trim().to_string()).collect::<Vec<_>>()
     });
-    let is_form = |row: &Vec<String>| row.len() == 4 && row[1].starts_with("`aic ");
+    let is_form = |row: &Vec<String>| row.len() == 4 && row[1].starts_with("`liyana ");
     cells.filter(is_form).collect()
 }
 
 fn command_in(row: &[String]) -> &str {
-    let command = row[1].trim_matches('`').strip_prefix("aic ");
-    command.expect("a command of aic")
+    let command = row[1].trim_matches('`').strip_prefix("liyana ");
+    command.expect("a command of liyana")
 }
 
 fn version_of(command: &str) -> Value {
     let row = table().into_iter().find(|row| command_in(row) == command);
-    let row = row.unwrap_or_else(|| panic!("the table has no `aic {command}`"));
+    let row = row.unwrap_or_else(|| panic!("the table has no `liyana {command}`"));
     serde_json::from_str(&row[2]).unwrap_or(json!(row[2]))
 }
 
@@ -119,9 +119,9 @@ fn names<'a>(records: &'a [Value], kind: &'a str) -> Vec<&'a str> {
 #[test]
 fn tokens_have_the_comments_the_code_in_texts_and_the_errors() {
     let project = Project::new("fn a() { f\"{b(1u8)} c\" } // d\nfn b() { \"e\n");
-    let (records, has_errors) = project.records("tokens", "src/main.aic");
+    let (records, has_errors) = project.records("tokens", "src/main.liy");
     assert!(has_errors);
-    assert_eq!(records[0], json!({"file": "src/main.aic"}));
+    assert_eq!(records[0], json!({"file": "src/main.liy"}));
     let kinds = |kind| {
         let found = of_kind(&records, kind).into_iter();
         found.map(|it| it["kind"].clone()).collect::<Vec<_>>()
@@ -149,13 +149,13 @@ fn tokens_have_the_comments_the_code_in_texts_and_the_errors() {
     assert!(!errors.is_empty());
     for error in errors {
         assert_eq!(error["code"], "E0006");
-        assert_eq!(error["spans"][0]["file"], "src/main.aic");
+        assert_eq!(error["spans"][0]["file"], "src/main.liy");
         assert_eq!(error["spans"][0]["start_line"], 2);
     }
 
     // A folder: each source below it.
     let (records, _) = project.records("tokens", ".");
-    let files = [json!("src/main.aic"), json!("src/util.aic")];
+    let files = [json!("src/main.liy"), json!("src/util.liy")];
     assert_eq!(of_kind(&records, "file"), files.iter().collect::<Vec<_>>());
 }
 
@@ -163,7 +163,7 @@ fn tokens_have_the_comments_the_code_in_texts_and_the_errors() {
 fn syntax_has_the_items_and_the_errors_of_the_parser_only() {
     // The type of `a` is wrong, and that is no error of the parser.
     let project = Project::new("import std.io;\nfn a() -> Bool { 1 }\nfn b( -> Int { 1 }\n");
-    let (records, has_errors) = project.records("syntax", "src/main.aic");
+    let (records, has_errors) = project.records("syntax", "src/main.liy");
     assert!(has_errors);
     let imports = of_kind(&records, "import");
     assert_eq!(imports[0]["path"], json!(["std", "io"]));
@@ -174,7 +174,7 @@ fn syntax_has_the_items_and_the_errors_of_the_parser_only() {
     let places = errors.iter().map(|it| &it["spans"][0]["start_line"]);
     assert!(places.clone().all(|line| line == 3), "{errors:?}");
 
-    let (records, has_errors) = project.records("syntax", "src/util.aic");
+    let (records, has_errors) = project.records("syntax", "src/util.liy");
     assert!(!has_errors);
     assert_eq!(
         of_kind(&records, "module")[0]["path"],
@@ -195,10 +195,10 @@ fn names_have_the_modules_and_what_each_name_stands_for() {
         *found.unwrap_or_else(|| panic!("no module {name}"))
     };
     assert_eq!(module("app.main")["aliases"]["util"], "app.util");
-    assert_eq!(module("app.util")["file"], "src/util.aic");
+    assert_eq!(module("app.util")["file"], "src/util.liy");
     assert_eq!(module("app.util")["package"], "app");
     assert_eq!(module("app.util")["exported_functions"], json!(["twice"]));
-    assert_eq!(module("std.io")["file"], "std/io.aic");
+    assert_eq!(module("std.io")["file"], "std/io.liy");
     assert!(names(&records, "constant").contains(&"LIMIT"));
     assert!(names(&records, "alias").contains(&"Count"));
     let functions = of_kind(&records, "function");
@@ -240,10 +240,10 @@ fn names_have_the_errors_of_names_and_not_those_of_types() {
     assert!(has_errors);
     let errors = of_kind(&records, "diagnostic");
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0]["spans"][0]["file"], "src/main.aic");
+    assert_eq!(errors[0]["spans"][0]["file"], "src/main.liy");
 
     project.write(
-        "src/main.aic",
+        "src/main.liy",
         "module app.main;\nfn a() -> Bool { 1 }\nfn a() -> Int { 0 }\n",
     );
     let (records, has_errors) = project.records("names", ".");
@@ -263,7 +263,7 @@ fn a_build_writes_the_llvm_text_and_starts_no_program() {
         let mut command = project.command(&format!("build . --emit-llvm {options}"));
         command
             .env("PATH", nothing.path())
-            .env("AIC_CLANG", "/no/clang");
+            .env("LIYANA_CLANG", "/no/clang");
         let output = command.output().expect("run aic");
         assert!(output.status.success(), "{options}: {output:?}");
         String::from_utf8(output.stdout).expect("UTF-8")
@@ -284,7 +284,7 @@ fn a_build_writes_the_llvm_text_and_starts_no_program() {
         assert!(text.contains("define "), "{options}");
     }
     let mut files = fs::read_dir(project.0.path()).expect("a folder");
-    let is_input = |name: &str| ["aic.toml", "src"].contains(&name);
+    let is_input = |name: &str| ["liyana.toml", "src"].contains(&name);
     assert!(files.all(|it| is_input(&it.expect("a file").file_name().to_string_lossy())));
 
     // `clang` takes the text as it is.
@@ -301,7 +301,7 @@ fn a_build_writes_the_llvm_text_and_starts_no_program() {
     let output = wrong.run("--relative-paths build . --emit-llvm");
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("  --> src/main.aic:2:"), "{text}");
+    assert!(text.contains("  --> src/main.liy:2:"), "{text}");
     assert!(!text.contains("define "), "{text}");
 }
 
@@ -313,7 +313,7 @@ fn each_form_is_the_same_in_another_folder() {
         if main != RIGHT {
             // The message about it names the file, and not only the place of the error.
             for project in [&first, &second] {
-                project.write("src/again.aic", "module app.util;\n");
+                project.write("src/again.liy", "module app.util;\n");
             }
         }
         for row in table() {
@@ -331,7 +331,7 @@ fn each_form_is_the_same_in_another_folder() {
                 !text.contains(&*folder) && !text.contains(ROOT),
                 "{command}"
             );
-            assert!(one == two, "`aic {command}` depends on its folder");
+            assert!(one == two, "`liyana {command}` depends on its folder");
         }
     }
 }
@@ -397,7 +397,7 @@ fn the_help_shows_no_command_of_the_comparison() {
             "{text}"
         );
     }
-    let missing = project.run("tokens nothing.aic");
+    let missing = project.run("tokens nothing.liy");
     assert_eq!(missing.status.code(), Some(1));
     assert!(missing.stdout.is_empty(), "{missing:?}");
     assert!(String::from_utf8_lossy(&missing.stderr).contains("error[E2131]"));

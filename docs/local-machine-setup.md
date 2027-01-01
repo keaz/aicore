@@ -1,8 +1,8 @@
 # Local Machine Setup
 
-*For users of AICore.*
+*For users of Liyana.*
 
-This guide shows how to build `aic` from the source on a local development machine. For the finished program of a release, see [Check And Install A Download](release/verify-download.md).
+This guide shows how to build `liyana` from the source on a local development machine. For the finished program of a release, see [Check And Install A Download](release/verify-download.md).
 
 ## 1. Prerequisites
 
@@ -41,11 +41,11 @@ python3 --version
 pkg-config --modversion openssl
 ```
 
-Without the last one, `aic` still builds and runs programs that open no TLS connections. For the others, `aic build` stops with the error `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
+Without the last one, `liyana` still builds and runs programs that open no TLS connections. For the others, `liyana build` stops with the error `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
 
 ### Optional: `z3`
 
-Only `aic check --solver` needs the program `z3`, in `PATH` and in version 5.5.0. Other versions give the error `E4009`. Download it from the [z3 5.5.0 release](https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0), then check it:
+Only `liyana check --solver` needs the program `z3`, in `PATH` and in version 5.5.0. Other versions give the error `E4009`. Download it from the [z3 5.5.0 release](https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0), then check it:
 
 ```bash
 z3 --version
@@ -64,10 +64,10 @@ cargo build --release
 This produces the binary at:
 
 ```text
-target/release/aic
+target/release/liyana
 ```
 
-## 3. Install `aic` for shell usage
+## 3. Install `liyana` for shell usage
 
 Choose one of these options.
 
@@ -89,77 +89,83 @@ This compiler still runs from its build folder, so it uses the `std/` folder of 
 
 ## 4. The standard library for all projects
 
-An installed `aic` uses one folder with the standard library for all projects. The first command that needs it writes it, from the files that this `aic` was built with. To do it now, or after an update of `aic`, run:
+An installed `liyana` uses one folder with the standard library for all projects. The first command that needs it writes it, from the files that this `liyana` was built with. To do it now, or after an update of `liyana`, run:
 
 ```bash
-aic setup
+liyana setup
 ```
 
 The path of the folder:
 
 ```text
-~/.aic/toolchains/<aic-version>/std
+~/.liyana/toolchains/<version>/std
 ```
 
 Optional overrides:
 
-- `AIC_HOME`: changes base directory (`<AIC_HOME>/toolchains/<aic-version>/std`)
-- `AIC_STD_ROOT`: sets an explicit std directory
-- `aic setup --std-root /absolute/path/to/std`
+- `LIYANA_HOME`: changes base directory (`<LIYANA_HOME>/toolchains/<version>/std`)
+- `LIYANA_STD_ROOT`: sets an explicit std directory
+- `liyana setup --std-root /absolute/path/to/std`
 
-An installed `aic` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/aic`) is not installed: it needs its source folder, and says so when the folder is gone.
+Until version 1.0, each setting also has the name `AIC_*` that it had before, such as `AIC_HOME`. The new name counts when both are set. Without a setting, `liyana` leaves `~/.aic` as it is, and older versions can go on with it. Delete that folder when no older version and no project needs it any more.
 
-The files are read-only, so that nobody changes them by accident, for example in an editor that shows the source of a function. `aic setup` replaces them, but it does not touch a folder that has other files.
+An installed `liyana` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/liyana`) is not installed: it needs its source folder, and says so when the folder is gone.
 
-Run `aic setup` again after each update of `aic`. No other command replaces a `std` that is there. When this folder has a `std` that does not belong to the compiler, a program that uses it gets the error `E2127`. The message has the folder and the versions of both. For a `std` that you name with `AIC_STD_ROOT`, it is a warning.
+The files are read-only, so that nobody changes them by accident, for example in an editor that shows the source of a function. `liyana setup` replaces the whole folder, so no file of an older `std` stays, and you can run it as often as you want. It does not touch a folder that has other files.
+
+A `std` with files that end in `.aic`, as older versions wrote it, stays valid as long as the text of each file is the one of this `liyana`. After `liyana setup` the files have the names that this `liyana` was built with.
+
+Run `liyana setup` again after each update of `liyana`. No other command replaces a `std` that is there. When this folder has a `std` that does not belong to the compiler, a program that uses it gets the error `E2127`. The message has the folder and the versions of both. For a `std` that you name with `LIYANA_STD_ROOT`, it is a warning.
 
 ## 5. Verify installation
 
 ```bash
-aic --version
-aic setup --std-root "$(mktemp -d)/std"
+liyana --version
+liyana setup --std-root "$(mktemp -d)/std"
 ```
 
 The `setup` command should print:
 
 ```text
-installed AICore standard library at <path>
+installed Liyana standard library at <path>
 ```
 
 ## 6. Create and run a project
 
 ```bash
-aic init hello_aic
-cd hello_aic
-aic check src/main.aic
-aic run src/main.aic
+liyana init hello_liyana
+cd hello_liyana
+liyana check
+liyana run
 ```
 
-The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `aic` writes. In a folder that has an `aic.toml` or a `src/main.aic` already, `aic init` changes nothing and ends with the exit code 1.
+The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `liyana` writes. In a folder that has a `liyana.toml` or a `src/main.liy` already, or `aic.toml` or `src/main.aic` from before, `liyana init` changes nothing and ends with the exit code 1.
 
-`aic init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
+`liyana init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
+
+[Your First Project](first-project.md) goes on from here, with a module, tests and a package.
 
 ## Troubleshooting
 
-### `aic: command not found`
+### `liyana: command not found`
 
 - Re-open the terminal after install.
 - Confirm `cargo bin` is in `PATH` (typically `~/.cargo/bin`).
 - Or add `target/release` to `PATH` if using the local binary directly.
 
-### `aic setup` cannot resolve install location
+### `liyana setup` cannot resolve install location
 
 When the message says that the folder has other files, choose a folder for `std` alone. Otherwise, set one of these and retry:
 
 ```bash
-export AIC_HOME="$HOME/.aic"
+export LIYANA_HOME="$HOME/.liyana"
 # or
-export AIC_STD_ROOT="$HOME/.aic/toolchains/manual/std"
+export LIYANA_STD_ROOT="$HOME/.liyana/toolchains/manual/std"
 ```
 
 ### `error[E5040]`: the program uses a function that needs OpenSSL
 
-`aic` found no OpenSSL for a program that opens TLS connections. The message says if `pkg-config` or the package `openssl` is missing. If `pkg-config --modversion openssl` prints no version, install the packages from section 1. If OpenSSL is installed with Homebrew and `pkg-config` still does not find it, name its folder:
+`liyana` found no OpenSSL for a program that opens TLS connections. The message says if `pkg-config` or the package `openssl` is missing. If `pkg-config --modversion openssl` prints no version, install the packages from section 1. If OpenSSL is installed with Homebrew and `pkg-config` still does not find it, name its folder:
 
 ```bash
 export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
@@ -167,6 +173,6 @@ export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
 
 ### `std.*` imports fail
 
-- Read the help of the error `E2100`. It says when `aic` cannot write the folder, when the folder has the `std` of another compiler, or when a compiler that is not installed lost its source folder.
-- Run `aic setup` again.
-- If needed, pin explicit location with `AIC_STD_ROOT`.
+- Read the help of the error `E2100`. It says when `liyana` cannot write the folder, when the folder has the `std` of another compiler, or when a compiler that is not installed lost its source folder.
+- Run `liyana setup` again.
+- If needed, pin explicit location with `LIYANA_STD_ROOT`.

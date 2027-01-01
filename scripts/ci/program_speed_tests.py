@@ -53,7 +53,7 @@ class Programs(speed.Fixture):
         report = self.assert_ends("passed", "all 2 programs are less than 20% slower")
         self.assertEqual(report["rust"]["two"], {"instructions": 800_000})
         self.assertEqual(report["tools"]["rustc"], "rustc 1")
-        self.assertEqual(report["builds"]["one"]["bytes"], (self.programs / "one.aic").stat().st_size)
+        self.assertEqual(report["builds"]["one"]["bytes"], (self.programs / "one.liy").stat().st_size)
         self.assertGreaterEqual(report["builds"]["one"]["seconds"], 0)
         _, output = self.call("--aic", self.aic)
         self.assertRegex(output, r"one .* 1\.0 million instructions \( ?\+0\.0%\), 2\.00 times the instructions of Rust, 0 kB in")
@@ -115,27 +115,28 @@ class NightlyCommand(unittest.TestCase):
     """The command of `nightly-speed.yml`, in a small copy of the repository."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-speed-command.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-speed-command.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.tools = self.root / "tools"
         self.checkout = self.root / "checkout"
         (self.checkout / "scripts/ci").mkdir(parents=True)
-        for name in ("program-speed", "speed_gate", "gate_report", "example_programs", "memory_limit"):
+        scripts = ("program-speed", "speed_gate", "gate_report", "example_programs", "memory_limit")
+        for name in (*scripts, "liyana_names"):
             script = f"scripts/ci/{name}.py"
             shutil.copy2(examples.ROOT / script, self.checkout / script)
         shutil.copy2(examples.ROOT / "Makefile", self.checkout / "Makefile")
         self.write("python/sitecustomize.py", LINUX)
-        built = json.dumps({"reason": "compiler-artifact", "executable": str(self.root / "aic")})
+        built = json.dumps({"reason": "compiler-artifact", "executable": str(self.root / "liyana")})
         release = CARGO.removeprefix("#!/bin/sh\n")
         cargo = f"#!/bin/sh\ncase \"$*\" in *json) echo '{built}'; exit 0 ;; esac\n{release}"
-        self.write("aic", speed.COMPILER)
+        self.write("liyana", speed.COMPILER)
         self.write("tools/cargo", cargo)
         self.write("tools/valgrind", VALGRIND)
         self.write("tools/clang", "#!/bin/sh\necho 'clang version 1'\n")
         self.write("tools/rustc", "#!/bin/sh\necho 'rustc 1'\n")
         for name, output in (("one", "11"), ("two", "22")):
-            self.write(f"checkout/benchmarks/speed/{name}.aic", speed.program(output))
+            self.write(f"checkout/benchmarks/speed/{name}.liy", speed.program(output))
             self.write(f"checkout/benchmarks/speed/rust/bin/{name}", speed.program(output))
         self.baselines(1_000_000)
 
@@ -160,7 +161,7 @@ class NightlyCommand(unittest.TestCase):
         path = f"{self.tools}{os.pathsep}{self.root / 'python3'}{os.pathsep}/usr/bin{os.pathsep}/bin"
         self.write("python3/python3", f'#!/bin/sh\nexec "{speed.sys.executable}" "$@"\n')
         env = {"PATH": path, "HOME": str(self.root), "PYTHONPATH": str(self.root / "python")}
-        env["AIC_REQUIRE_SPEED_VERDICT"] = required
+        env["LIYANA_REQUIRE_SPEED_VERDICT"] = required
         result = subprocess.run(
             ["/bin/sh", "-ec", command], cwd=self.checkout, env=env, capture_output=True, text=True
         )
@@ -174,7 +175,7 @@ class NightlyCommand(unittest.TestCase):
         code, report, output = self.run_step()
         self.assertEqual((code, report["status"], report["required"]), (0, "passed", True), output)
 
-        self.write("checkout/benchmarks/speed/two.aic", speed.program("22", "==7== I   refs:      1,200,000"))
+        self.write("checkout/benchmarks/speed/two.liy", speed.program("22", "==7== I   refs:      1,200,000"))
         code, report, output = self.run_step()
         self.assertNotEqual(code, 0, output)
         self.assertEqual(report["status"], "failed", output)
@@ -188,7 +189,7 @@ class NightlyCommand(unittest.TestCase):
             self.assertNotEqual(code, 0, output)
             self.assertEqual(report["status"], status, output)
             self.assertIn(reason, report["reason"])
-            self.assertIn("AIC_REQUIRE_SPEED_VERDICT=1 needs a result", output)
+            self.assertIn("LIYANA_REQUIRE_SPEED_VERDICT=1 needs a result", output)
             code, report, output = self.run_step(required="0")
             self.assertEqual((code, report["status"]), (0, status), output)
 
@@ -211,7 +212,7 @@ class NightlyCommand(unittest.TestCase):
         code, report, output = self.run_step()
         self.assertEqual((code, report["status"]), (0, "passed"), output)
         self.assertIn(mismatch, report["reason"])
-        self.write("checkout/benchmarks/speed/two.aic", speed.program("22", "==7== I   refs:      1,300,000"))
+        self.write("checkout/benchmarks/speed/two.liy", speed.program("22", "==7== I   refs:      1,300,000"))
         code, report, output = self.run_step()
         self.assertNotEqual(code, 0, output)
         self.assertIn(mismatch, report["reason"])

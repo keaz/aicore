@@ -20,6 +20,7 @@ use crate::package_loader::{Sources, ON_DISK};
 use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
+use crate::source_files::{with_ending_of, ENDINGS};
 use crate::span::Span;
 use crate::spec_files::is_spec_file;
 use crate::std_names::type_named;
@@ -490,11 +491,12 @@ pub fn synthesize_from_spec(
     };
 
     let base_name = sanitize_identifier(&spec.function.name);
+    let path = |stem: String| with_ending_of(&spec.file, &stem);
     let mut artifacts = vec![
         SynthesizeArtifact {
             kind: "function".to_string(),
             name: spec.function.name.clone(),
-            path_hint: format!("src/generated/{base_name}.aic"),
+            path_hint: path(format!("src/generated/{base_name}")),
             content: function_content,
             form: None,
             written_path: None,
@@ -506,7 +508,7 @@ pub fn synthesize_from_spec(
         SynthesizeArtifact {
             kind: "attribute-test-fixture".to_string(),
             name: format!("{}_spec_tests", spec.function.name),
-            path_hint: format!("tests/generated/{base_name}_spec_tests.aic"),
+            path_hint: path(format!("tests/generated/{base_name}_spec_tests")),
             content,
             form: Some(form),
             written_path: None,
@@ -595,8 +597,9 @@ fn load_spec(project_root: &Path, target: &str) -> anyhow::Result<ParsedSpec> {
 
     match selected.len() {
         0 => bail!(
-            "no `spec fn {target}` found under {}; place specs in `specs/*.aic` or any non-generated `.aic` file outside the compile path",
-            project_root.display()
+            "no `spec fn {target}` found under {}; place specs in `specs/*.{}` or in another file that no program imports",
+            project_root.display(),
+            ENDINGS[0]
         ),
         1 => Ok(selected.remove(0)),
         _ => {
@@ -718,7 +721,7 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
                 render_manual_synthesize_diagnostic(
                     None,
                     "error",
-                    "keep `effects`, `capabilities`, `requires`, and `ensures` inside the spec body for `aic synthesize`",
+                    "keep `effects`, `capabilities`, `requires`, and `ensures` inside the spec body for `liyana synthesize`",
                     file,
                     source,
                     Span::new(
@@ -964,7 +967,7 @@ fn parse_spec_body(
                     "Supported clauses are `requires`, `ensures`, `effects { ... }`, and `capabilities { ... }`.".to_string(),
                 ],
                 vec![
-                    "Rewrite the line to one of the supported clause forms before re-running `aic synthesize`.".to_string(),
+                    "Rewrite the line to one of the supported clause forms before re-running `liyana synthesize`.".to_string(),
                 ],
             ),
         ));
@@ -1185,7 +1188,7 @@ fn render_mapped_synthesize_diagnostic(
         .collect::<Vec<_>>();
     if remediations.is_empty() {
         remediations.push(
-            "Correct the spec clause syntax and rerun `aic synthesize --from spec <name>`."
+            "Correct the spec clause syntax and rerun `liyana synthesize --from spec <name>`."
                 .to_string(),
         );
     }
@@ -1256,7 +1259,7 @@ fn validate_signature_type(
             render_manual_synthesize_diagnostic(
                 None,
                 "error",
-                format!("type holes are not supported in the {context} for `aic synthesize`"),
+                format!("type holes are not supported in the {context} for `liyana synthesize`"),
                 &spec.file,
                 &spec.source,
                 spec.source_map.resolve_span(ty.span).span,
@@ -1270,7 +1273,7 @@ fn validate_signature_type(
             render_manual_synthesize_diagnostic(
                 None,
                 "error",
-                format!("dynamic trait type `dyn {trait_name}` is not supported in the {context} for `aic synthesize`"),
+                format!("dynamic trait type `dyn {trait_name}` is not supported in the {context} for `liyana synthesize`"),
                 &spec.file,
                 &spec.source,
                 spec.source_map.resolve_span(ty.span).span,
@@ -1286,13 +1289,13 @@ fn validate_signature_type(
             render_manual_synthesize_diagnostic(
                 None,
                 "error",
-                format!("function types are not supported in the {context} for `aic synthesize`"),
+                format!("function types are not supported in the {context} for `liyana synthesize`"),
                 &spec.file,
                 &spec.source,
                 spec.source_map.resolve_span(ty.span).span,
                 None,
                 vec![
-                    "The generated test needs a value for each parameter, and `aic synthesize` cannot make up a function.".to_string(),
+                    "The generated test needs a value for each parameter, and `liyana synthesize` cannot make up a function.".to_string(),
                 ],
                 vec!["Write this function and its tests without a spec.".to_string()],
             ),
@@ -1316,7 +1319,7 @@ fn validate_signature_type(
                         render_manual_synthesize_diagnostic(
                             None,
                             "error",
-                            format!("type `{name}` is not supported in the {context} for `aic synthesize`"),
+                            format!("type `{name}` is not supported in the {context} for `liyana synthesize`"),
                             &spec.file,
                             &spec.source,
                             spec.source_map.resolve_span(ty.span).span,
@@ -1454,7 +1457,7 @@ fn path_has_component(path: &Path, needle: &str) -> bool {
         .any(|component| component.as_os_str().to_string_lossy() == needle)
 }
 
-/// Whether the module is a file of `aic testgen` or `aic synthesize`.
+/// Whether the module is a file of `liyana testgen` or `liyana synthesize`.
 fn is_generated_module(module: Option<&str>) -> bool {
     let mut parts = module.unwrap_or_default().split('.');
     parts.next() == Some("generated") && matches!(parts.next(), Some("testgen" | "synthesize"))
@@ -2874,12 +2877,12 @@ mod tests {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::create_dir_all(root.join("specs")).expect("mkdir specs");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"spec_first\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"spec_first\"\nmain = \"src/main.liy\"\n",
         )
-        .expect("write aic.toml");
+        .expect("write liyana.toml");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             concat!(
                 "module demo.spec_first;\n",
                 "struct User {\n",
@@ -2897,8 +2900,8 @@ mod tests {
                 "}\n",
             ),
         )
-        .expect("write main.aic");
-        fs::write(root.join("specs/validate_user.aic"), spec_body).expect("write spec");
+        .expect("write main.liy");
+        fs::write(root.join("specs/validate_user.liy"), spec_body).expect("write spec");
     }
 
     fn format_stable(source: &str) -> String {
@@ -2946,7 +2949,7 @@ mod tests {
             .expect("fixture artifact");
         assert!(fixture.content.contains("#[should_panic]"));
 
-        fs::write(project.path().join("generated_tests.aic"), &fixture.content)
+        fs::write(project.path().join("generated_tests.liy"), &fixture.content)
             .expect("write generated fixture");
         let report =
             run_attribute_tests(project.path(), Some("validate_user"), 0).expect("run tests");
@@ -2984,7 +2987,7 @@ mod tests {
             let fixture = (response.artifacts.iter())
                 .find(|artifact| artifact.kind == "attribute-test-fixture")
                 .expect("fixture artifact");
-            fs::write(project.path().join("generated_tests.aic"), &fixture.content)
+            fs::write(project.path().join("generated_tests.liy"), &fixture.content)
                 .expect("write generated fixture");
             let report =
                 run_attribute_tests(project.path(), Some("validate_user"), 0).expect("run tests");
@@ -3037,7 +3040,7 @@ mod tests {
         let generated = project.path().join("tests/generated");
         fs::create_dir_all(&generated).expect("mkdir generated tests");
         fs::write(
-            generated.join("boundary_validate_user.aic"),
+            generated.join("boundary_validate_user.liy"),
             concat!(
                 "module generated.testgen.boundary.validate_user;\n\n",
                 "enum ValidationError {\n",
@@ -3073,7 +3076,7 @@ mod tests {
             .expect_err("expected parse error");
         let parse_message = parse_error.to_string();
         assert!(parse_message.contains("failed to parse synthesized runtime function from spec"));
-        assert!(parse_message.contains("specs/validate_user.aic:2:24"));
+        assert!(parse_message.contains("specs/validate_user.liy:2:24"));
         assert!(parse_message.contains("remediation: insert an expression"));
 
         write_spec_project(
@@ -3090,7 +3093,7 @@ mod tests {
         let type_message = type_error.to_string();
         assert!(type_message.contains("invalid spec type"));
         assert!(type_message.contains("unknown type `MissingUser` in parameter `user`"));
-        assert!(type_message.contains("specs/validate_user.aic:1:29"));
+        assert!(type_message.contains("specs/validate_user.liy:1:29"));
         assert!(type_message.contains("remediation:"));
     }
 

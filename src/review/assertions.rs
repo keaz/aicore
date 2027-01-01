@@ -17,7 +17,7 @@ use super::pairs::Pairs;
 use super::version::{Function, Source, Version};
 use super::{Check, Found, Item};
 
-/// The lines of a fixture that say what `aic test` expects.
+/// The lines of a fixture that say what `liyana test` expects.
 const EXPECTATION: &str = "// expect";
 
 /// What names stand for, as text.
@@ -336,7 +336,7 @@ impl Review<'_> {
         }
     }
 
-    /// The files with the expected text of `aic test --mode golden`.
+    /// The files with the expected text of `liyana test --mode golden`.
     fn snapshots(&self, found: &mut Found) {
         for (path, checksum) in &self.old.files.checksums {
             if !is_snapshot(path) || !self.old.is_in_project(path) {

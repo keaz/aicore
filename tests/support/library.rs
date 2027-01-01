@@ -1,8 +1,8 @@
 //! The functions of the library that compile a source, with the names of the library.
 //!
-//! When the tests record what they compile (`AIC_RECORD_CORPUS`), these write the source
+//! When the tests record what they compile (`LIYANA_RECORD_CORPUS`), these write the source
 //! down first. So a test uses `support::library::driver::run_frontend` and not
-//! `aicore::driver::run_frontend`, and `tests/repo_hygiene_tests.rs` finds a test that
+//! `liyana::driver::run_frontend`, and `tests/repo_hygiene_tests.rs` finds a test that
 //! does not.
 
 use std::path::Path;
@@ -27,8 +27,8 @@ fn text(call: &str, file: &str, source: &str) {
 
 pub mod attr_test_runner {
     use super::Path;
-    use aicore::attr_test_runner as library;
-    use aicore::test_harness::HarnessReport;
+    use liyana::attr_test_runner as library;
+    use liyana::test_harness::HarnessReport;
 
     pub fn run_attribute_tests(
         root: &Path,
@@ -42,7 +42,7 @@ pub mod attr_test_runner {
 
 pub mod conformance {
     use super::Path;
-    use aicore::conformance::{self as library, ConformanceCatalog, ConformanceReport};
+    use liyana::conformance::{self as library, ConformanceCatalog, ConformanceReport};
 
     pub fn run_catalog(
         root: &Path,
@@ -55,7 +55,7 @@ pub mod conformance {
 
 pub mod differential {
     use super::Path;
-    use aicore::differential::{self as library, DifferentialCaseResult, DifferentialReport};
+    use liyana::differential::{self as library, DifferentialCaseResult, DifferentialReport};
 
     pub fn run_roundtrip_corpus(path: &Path) -> anyhow::Result<DifferentialReport> {
         super::path("differential::run_roundtrip_corpus", path);
@@ -72,8 +72,8 @@ pub mod driver {
     use std::path::PathBuf;
 
     use super::Path;
-    use aicore::driver::{self as library, FrontendOptions, FrontendOutput};
-    use aicore::package_loader::Sources;
+    use liyana::driver::{self as library, FrontendOptions, FrontendOutput};
+    use liyana::package_loader::Sources;
 
     use super::corpus;
 
@@ -134,7 +134,7 @@ pub mod driver {
 
 pub mod execution_matrix {
     use super::Path;
-    use aicore::execution_matrix::{self as library, ExecutionMatrixDefinition, MatrixReport};
+    use liyana::execution_matrix::{self as library, ExecutionMatrixDefinition, MatrixReport};
 
     pub fn run_host_matrix(
         root: &Path,
@@ -146,7 +146,7 @@ pub mod execution_matrix {
 }
 
 pub mod formatter {
-    use aicore::formatter::{self as library, FormatError};
+    use liyana::formatter::{self as library, FormatError};
 
     pub fn format_source(source: &str, file: &str) -> Result<String, FormatError> {
         super::text("formatter::format_source", file, source);
@@ -155,8 +155,8 @@ pub mod formatter {
 }
 
 pub mod lexer {
-    use aicore::diagnostics::Diagnostic;
-    use aicore::lexer::{self as library, Comment, Token};
+    use liyana::diagnostics::Diagnostic;
+    use liyana::lexer::{self as library, Comment, Token};
 
     pub fn lex(source: &str, file: &str) -> (Vec<Token>, Vec<Diagnostic>) {
         super::text("lexer::lex", file, source);
@@ -174,7 +174,7 @@ pub mod lexer {
 
 pub mod metrics {
     use super::Path;
-    use aicore::metrics::{self as library, MetricsReport};
+    use liyana::metrics::{self as library, MetricsReport};
 
     pub fn build_report(input: &Path) -> anyhow::Result<MetricsReport> {
         super::path("metrics::build_report", input);
@@ -184,7 +184,7 @@ pub mod metrics {
 
 pub mod package_loader {
     use super::Path;
-    use aicore::package_loader::{self as library, PackageLoadResult};
+    use liyana::package_loader::{self as library, PackageLoadResult};
 
     pub fn load_entry(input: &Path) -> anyhow::Result<PackageLoadResult> {
         super::path("package_loader::load_entry", input);
@@ -193,9 +193,9 @@ pub mod package_loader {
 }
 
 pub mod parser {
-    use aicore::ast::Program;
-    use aicore::diagnostics::Diagnostic;
-    use aicore::parser as library;
+    use liyana::ast::Program;
+    use liyana::diagnostics::Diagnostic;
+    use liyana::parser as library;
 
     pub fn parse(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
         super::text("parser::parse", file, source);
@@ -205,8 +205,8 @@ pub mod parser {
 
 pub mod property_test_runner {
     use super::Path;
-    use aicore::property_test_runner as library;
-    use aicore::test_harness::HarnessReport;
+    use liyana::property_test_runner as library;
+    use liyana::test_harness::HarnessReport;
 
     pub fn run_property_tests(
         root: &Path,
@@ -220,7 +220,7 @@ pub mod property_test_runner {
 
 pub mod semantic_diff {
     use super::Path;
-    use aicore::semantic_diff::{self as library, SemanticDiffReport};
+    use liyana::semantic_diff::{self as library, SemanticDiffReport};
 
     pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDiffReport> {
         super::path("semantic_diff::diff_files", old_file);
@@ -231,7 +231,7 @@ pub mod semantic_diff {
 
 pub mod symbol_query {
     use super::Path;
-    use aicore::symbol_query::{
+    use liyana::symbol_query::{
         self as library, QueryError, QueryFilters, QueryReport, SymbolRecord,
     };
 
@@ -251,8 +251,8 @@ pub mod symbol_query {
 
 pub mod test_harness {
     use super::Path;
-    use aicore::test_harness::{self as library, GoldenMode, HarnessMode, HarnessReport};
-    use aicore::test_program::RunSettings;
+    use liyana::test_harness::{self as library, GoldenMode, HarnessMode, HarnessReport};
+    use liyana::test_program::RunSettings;
 
     pub fn run_harness(root: &Path, mode: HarnessMode) -> anyhow::Result<HarnessReport> {
         super::path("test_harness::run_harness", root);
@@ -272,7 +272,7 @@ pub mod test_harness {
 
 pub mod testgen {
     use super::Path;
-    use aicore::testgen::{self as library, TestStrategy, TestgenResponse};
+    use liyana::testgen::{self as library, TestStrategy, TestgenResponse};
 
     pub fn generate(
         project_root: &Path,

@@ -2,7 +2,7 @@
 
 *For contributors to the compiler.*
 
-`scripts/ci/rust-comparison.py` runs AICore programs next to the same programs in Rust, for a named set of programs and a named profile. The report says how each number was made. So two people get answers to the same question, and two reports that answer different questions are not compared.
+`scripts/ci/rust-comparison.py` runs Liyana programs next to the same programs in Rust, for a named set of programs and a named profile. The report says how each number was made. So two people get answers to the same question, and two reports that answer different questions are not compared.
 
 It is no gate: a slower program does not make it fail, and CI does not measure with it. [`make program-speed`](program-speed.md) finds a loss of speed and has its own baseline.
 
@@ -11,7 +11,7 @@ python3 scripts/ci/rust-comparison.py list
 python3 scripts/ci/rust-comparison.py run --set lists --profile checked
 ```
 
-The report goes to `target/e8/rust-comparison/lists-checked.json`, or to the file of `--output`. `--aic FILE --std FOLDER` measures another compiler with its own `std`. The commit in the report is then the one of the script, and `compiler` has the checksum of the compiler.
+The report goes to `target/e8/rust-comparison/lists-checked.json`, or to the file of `--output`. `--liyana FILE --std FOLDER` measures another compiler with its own `std`. The commit in the report is then the one of the script, and `compiler` has the checksum of the compiler.
 
 ## Which question do you ask?
 
@@ -19,12 +19,12 @@ A factor to Rust depends on two things that a single number does not show: the p
 
 | Profile | Rust | An overflow in Rust | Use it for |
 |---|---|---|---|
-| `checked` | `opt-level=3` | stops the program | how good is the code of AICore, when both do the same work |
+| `checked` | `opt-level=3` | stops the program | how good is the code of Liyana, when both do the same work |
 | `release` | `opt-level=3` | wraps | what does a user get, next to an ordinary `cargo build --release` |
 | `checked-o2` | `opt-level=2` | stops the program | the comparison of commit `2efa4857` |
 | `program-speed` | `opt-level=2` | wraps | the factors that `make program-speed` shows |
 
-AICore is always `aic build --release`, and an overflow always stops it. **With `release` and `program-speed`, a part of each factor is the price of this check, and no fault of the compiler.** The script tests each profile with a program that overflows, before it measures.
+Liyana is always `liyana build --release`, and an overflow always stops it. **With `release` and `program-speed`, a part of each factor is the price of this check, and no fault of the compiler.** The script tests each profile with a program that overflows, before it measures.
 
 The check covers the code of the programs and their crates. The standard library of Rust is already compiled, so the setting does not reach most of it.
 
@@ -38,7 +38,7 @@ The check covers the code of the programs and their crates. The standard library
 `benchmarks/comparison/manifest.json` has each program with its amount of work, what it prints, and where it comes from:
 
 - **In the repository:** the 17 programs of `make program-speed`.
-- **Only the Rust program written again:** `for_in`, `read_fields`, `change_element`, `push` and `pass_string`. Their AICore programs are the ones of the speed gate.
+- **Only the Rust program written again:** `for_in`, `read_fields`, `change_element`, `push` and `pass_string`. Their Liyana programs are the ones of the speed gate.
 - **Both written again**, from the description of the earlier comparison: `verify_updates`, `compound`, `one`, `two`, `preone` and `pretwo`. Their results need not be the same as the earlier ones.
 - **Original:** the pairs of `original-2efa4857`, byte for byte. They have the same names as those of `lists`, and most of them are other programs. Never put the numbers of both sets next to each other.
 - **Recovered:** `shapes`, `grid`, `tasks` and `server` are the programs of the plan. They were not in the repository before.
@@ -72,14 +72,14 @@ The report and the output have two factors for each metric, and they need not be
 
 | Factor | How it is made | In the report |
 |---|---|---|
-| The median of the factors of the rounds | AICore / Rust in each round, then the median. Both programs of a round run one after the other, so a machine that gets slower changes it less. | `paired`, with the lowest and the highest round |
-| The factor of both medians | the median of AICore / the median of Rust | `ratio` |
+| The median of the factors of the rounds | Liyana / Rust in each round, then the median. Both programs of a round run one after the other, so a machine that gets slower changes it less. | `paired`, with the lowest and the highest round |
+| The factor of both medians | the median of Liyana / the median of Rust | `ratio` |
 
-Use the first one to say how far AICore is from Rust, and say which one you give. When a round has a time of 0, there is no first factor. `compare` shows the second one, because it also shows the values that it comes from.
+Use the first one to say how far Liyana is from Rust, and say which one you give. When a round has a time of 0, there is no first factor. `compare` shows the second one, because it also shows the values that it comes from.
 
 ## The pairs of an old comparison
 
-The set `original-2efa4857` has the 11 pairs of the comparison of commit `2efa4857` from 26 December 2026. They are in `benchmarks/comparison/original-2efa4857/`, exactly as they were measured. The programs of `lists` were written again before the old ones were found. All of its Rust programs and six of its AICore programs are other ones. For example, the loop of the old `compound` runs over `0..3000`, and the new one over `0..items.len`, which the compiler can prove in another way.
+The set `original-2efa4857` has the 11 pairs of the comparison of commit `2efa4857` from 26 December 2026. They are in `benchmarks/comparison/original-2efa4857/`, exactly as they were measured. The programs of `lists` were written again before the old ones were found. All of its Rust programs and six of its Liyana programs are other ones. For example, the loop of the old `compound` runs over `0..3000`, and the new one over `0..items.len`, which the compiler can prove in another way.
 
 ```bash
 python3 scripts/ci/rust-comparison.py check-sources
@@ -87,10 +87,10 @@ python3 scripts/ci/rust-comparison.py check-work --set original-2efa4857
 python3 scripts/ci/rust-comparison.py run --set original-2efa4857 --profile checked-o2
 ```
 
-This works in a clean checkout, without another file. The profile `checked-o2` and the default of one warmup and 11 rounds are the settings of the old comparison. The old comparison used Apple clang for AICore. On a Mac with another `clang` first in the path, put `AIC_CLANG=/usr/bin/clang` in front of `run`. The report names the clang that it used. The programs are built with these commands, and the report has them too:
+This works in a clean checkout, without another file. The profile `checked-o2` and the default of one warmup and 11 rounds are the settings of the old comparison. The old comparison used Apple clang for Liyana. On a Mac with another `clang` first in the path, put `LIYANA_CLANG=/usr/bin/clang` in front of `run`. The report names the clang that it used. The programs are built with these commands, and the report has them too:
 
 ```text
-aic build NAME.aic --release -o PROGRAM
+liyana build NAME.liy --release -o PROGRAM
 rustc -C opt-level=2 -C overflow-checks=yes NAME.rs -o PROGRAM
 ```
 
@@ -101,7 +101,7 @@ So Rust has no crate and no cargo here, as in the old comparison, and uses editi
 - **Compare only with the matching Rust program of the same run.** The old numbers come from another day, another load and other versions, so do not divide a new time by an old one.
 - It is no gate, and the CI does not measure it. It has nothing to do with the baseline of `make program-speed`.
 
-Two runs with these commands in a clean checkout, one after the other, on an Apple M4 Max with Homebrew clang 23.1.7 and Rust 1.100.1 on 28 December 2026. The load average was between 9 and 17 on 14 cores. Each number is AICore / Rust, the median of the factors of 11 rounds.
+Two runs with these commands in a clean checkout, one after the other, on an Apple M4 Max with Homebrew clang 23.1.7 and Rust 1.100.1 on 28 December 2026. The load average was between 9 and 17 on 14 cores. Each number is Liyana / Rust, the median of the factors of 11 rounds.
 
 | Program | `instructions`, both runs | `peak_rss`, both runs | `user_cpu`, first run | `user_cpu`, second run |
 |---|---|---|---|---|
@@ -144,7 +144,7 @@ It makes each number under `work` larger in both programs, such as the items of 
 
 ## Add a pair
 
-1. Write `benchmarks/comparison/programs/NAME.aic` and `benchmarks/comparison/rust/src/bin/NAME.rs`. Use the same steps in both, and write the Rust program as a Rust programmer would. Print a result that depends on all of the work.
+1. Write `benchmarks/comparison/programs/NAME.liy` and `benchmarks/comparison/rust/src/bin/NAME.rs`. Use the same steps in both, and write the Rust program as a Rust programmer would. Print a result that depends on all of the work.
 2. Add it to `cases` in the list, with its work and its output, and to a set. A set with another program is another set: old reports of it do not fit any more. So give a new collection a new name.
 3. Run `check-work` for the set, and `python3 scripts/ci/rust_comparison_tests.py`.
 
@@ -152,7 +152,7 @@ It makes each number under `work` larger in both programs, such as the items of 
 
 The set `lists` with the profile `checked`, twice with the same compiler on an Apple M4 Max on 28 December 2026. Other work ran at the same time, with a load average of about 18 on 14 cores. So this shows how far two runs are apart, and it is no measurement of the speed.
 
-| Metric | AICore / Rust, average of the first run | Average of the second run | Largest change of one AICore program |
+| Metric | Liyana / Rust, average of the first run | Average of the second run | Largest change of one Liyana program |
 |---|---|---|---|
 | `instructions` | 1.32 | 1.33 | 1.0% |
 | `peak_rss` | 0.94 | 0.94 | 0.5% |

@@ -21,7 +21,7 @@ use crate::driver::{
 };
 use crate::machine_paths;
 use crate::package_check::check_package_entries;
-use crate::package_loader::{LoadRequest, SyntaxCache, ON_DISK};
+use crate::package_loader::{resolve_entry_path, LoadRequest, SyntaxCache, ON_DISK};
 use crate::package_workflow::{
     find_workspace_root, lockfile_path, native_link_config, package_revision,
     resolve_with_checksums, workspace_manifest_path, NativeLinkConfig, PackageOptions,
@@ -29,6 +29,7 @@ use crate::package_workflow::{
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::session;
+use crate::source_files::is_source;
 use crate::unused_analysis::unused_variables;
 use crate::work_dir::WorkDir;
 
@@ -799,14 +800,14 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
     let project_root = canonical_or_self(find_project_root(input));
     // A caller may explicitly name a source that package discovery skips.
     // If even the entry is outside the checksum, a hit cannot be validated.
-    let Ok(entry) = crate::package_loader::resolve_entry_path(&canonical_input) else {
+    let Ok(entry) = resolve_entry_path(&canonical_input, &ON_DISK) else {
         return Ok(String::new());
     };
     let entry = canonical_or_self(entry);
     let Ok(relative) = entry.strip_prefix(&project_root) else {
         return Ok(String::new());
     };
-    if entry.extension().is_none_or(|ext| ext != "aic")
+    if !is_source(&entry)
         || relative
             .ancestors()
             .filter(|path| !path.as_os_str().is_empty())
@@ -841,9 +842,11 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
         ));
     }
     if dep_context.lockfile_used {
+        let lock = lockfile_path(&project_root);
         lines.push(format!(
-            "lock={}",
-            sha256_file(&lockfile_path(&project_root))?
+            "lock:{}={}",
+            normalize_path(&lock),
+            sha256_file(&lock)?
         ));
     }
     // Offline builds may load a locked copy instead of the source directory.
@@ -1081,18 +1084,18 @@ mod tests {
         let src = root.join("src");
         fs::create_dir(&src).unwrap();
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
         )
         .unwrap();
         fs::write(
-            src.join("main.aic"),
+            src.join("main.liy"),
             "module app.main;\nfn main() -> Int { 0 }\n",
         )
         .unwrap();
         for n in 0..super::MAX_FRONTENDS + 1 {
             fs::write(
-                src.join(format!("p{n}.aic")),
+                src.join(format!("p{n}.liy")),
                 format!("module app.p{n};\npub fn f() -> Int {{ let x = {n}; 1 }}\n"),
             )
             .unwrap();
@@ -1111,7 +1114,7 @@ mod tests {
             daemon.stats.frontend_cache_misses
         );
         fs::write(
-            src.join("p0.aic"),
+            src.join("p0.liy"),
             "module app.p0;\npub fn f() -> Int { missing }\n",
         )
         .unwrap();
@@ -1135,12 +1138,12 @@ mod tests {
             let dir = tmp.path().join(n.to_string());
             fs::create_dir_all(dir.join("src")).unwrap();
             fs::write(
-                dir.join("aic.toml"),
-                "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+                dir.join("liyana.toml"),
+                "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
             )
             .unwrap();
             fs::write(
-                dir.join("src/main.aic"),
+                dir.join("src/main.liy"),
                 "module app.main; fn main() -> Int { 0 }",
             )
             .unwrap();
@@ -1153,7 +1156,7 @@ mod tests {
         daemon.handle_check(inputs.last().unwrap()).unwrap();
         assert_eq!(daemon.recent.len(), super::MAX_FRONTENDS);
         assert_eq!(daemon.handle_check(&inputs[0]).unwrap()["cache_hit"], true);
-        let file = tmp.path().join("0/src/main.aic");
+        let file = tmp.path().join("0/src/main.liy");
         fs::write(&file, "module app.main; fn main() -> Int { z }").unwrap();
         let broken = daemon.handle_check(&inputs[0]).unwrap();
         assert_eq!(broken["cache_hit"], false);

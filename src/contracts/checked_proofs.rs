@@ -1,12 +1,12 @@
 //! The proofs that a program checks when it runs, for the tests of the compiler.
 //!
 //! A wrong proof is the worst fault of a compiler that proves things: somebody believes
-//! it. With `AIC_CHECK_PROOFS=1`, a build keeps each check, also those that a normal build
+//! it. With `LIYANA_CHECK_PROOFS=1`, a build keeps each check, also those that a normal build
 //! leaves out. A check that fails at a proved place then stops the program with a message
 //! about the compiler, and nothing can catch that. So each test and each example is also
 //! a test of the proofs.
 //!
-//! `AIC_CHECK_PROOFS=wrong` says that each place is proved. Then the first panic of a
+//! `LIYANA_CHECK_PROOFS=wrong` says that each place is proved. Then the first panic of a
 //! program must end like this. The tests see with it that no kind of place is left out.
 //!
 //! A build without the variable knows nothing of this module.
@@ -22,7 +22,7 @@ use crate::loop_clauses::measure;
 use crate::span::Span;
 
 /// The name of the variable.
-const VARIABLE: &str = "AIC_CHECK_PROOFS";
+const VARIABLE: &str = "LIYANA_CHECK_PROOFS";
 
 /// The check in the code that belongs to a place. Two checks can have the same span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,7 +58,8 @@ impl CheckedProofs {
     /// The proofs for a build, when the environment asks for them.
     pub(crate) fn from_env(front: &FrontendOutput) -> Option<Self> {
         Self::requested().then(|| {
-            let trusts_each = std::env::var(VARIABLE).is_ok_and(|value| value.trim() == "wrong");
+            let trusts_each =
+                crate::settings::var(VARIABLE).is_ok_and(|value| value.trim() == "wrong");
             let is_proved = |place: &Place| trusts_each || place.state.is_claimed();
             Self::of(front, is_proved, |_, _| {})
         })

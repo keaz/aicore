@@ -106,17 +106,17 @@ fn stops(options: &[&str], marks: &[&str], parts: &str) -> Vec<Stop> {
     stops_with(options, marks, parts, false)
 }
 
-/// The same, with the script that `aic build` puts into the debug information.
+/// The same, with the script that `liyana build` puts into the debug information.
 fn stops_with(options: &[&str], marks: &[&str], parts: &str, has_script: bool) -> Vec<Stop> {
     // Not in `TMPDIR`: macOS asks the user before a program that lldb starts can read a
     // removable disk, and the program waits for the answer.
     let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
-    let main = dir.path().join("main.aic");
+    let main = dir.path().join("main.liy");
     fs::write(&main, MAIN).expect("write main");
-    let output = Command::new(support::aic())
-        .args(["build", "main.aic", "--debug-info", "-o", "program"])
+    let output = Command::new(support::liyana())
+        .args(["build", "main.liy", "--debug-info", "-o", "program"])
         .args(options)
-        .env("AIC_BUILD_PARTS", parts)
+        .env("LIYANA_BUILD_PARTS", parts)
         .current_dir(dir.path())
         .output()
         .expect("run aic");
@@ -135,7 +135,7 @@ fn stops_with(options: &[&str], marks: &[&str], parts: &str, has_script: bool) -
     };
     let parts = text.split("== stop ").skip(1);
     let stops = parts.map(|part| {
-        let at = part.find("main.aic:").expect("a place") + "main.aic:".len();
+        let at = part.find("main.liy:").expect("a place") + "main.liy:".len();
         let digits = part[at..].split(|c: char| !c.is_ascii_digit()).next();
         Stop {
             line: digits.expect("a line").parse().expect("a number"),
@@ -189,7 +189,7 @@ fn lldb(dir: &Path, lines: &[usize], has_script: bool) -> String {
     let mut commands = String::from("settings set stop-line-count-before 0\n");
     commands += "settings set stop-line-count-after 0\n";
     for line in lines {
-        commands += &format!("breakpoint set --file main.aic --line {line}\n");
+        commands += &format!("breakpoint set --file main.liy --line {line}\n");
     }
     commands += "run\n";
     for _ in 0..STOPS {
@@ -215,7 +215,7 @@ fn gdb(dir: &Path, lines: &[usize], has_script: bool) -> String {
     let mut commands = String::from("set pagination off\nset confirm off\nset width 0\n");
     commands += "set print frame-arguments none\nset disable-randomization off\n";
     for line in lines {
-        commands += &format!("break main.aic:{line}\n");
+        commands += &format!("break main.liy:{line}\n");
     }
     commands += "run\n";
     for _ in 0..STOPS {

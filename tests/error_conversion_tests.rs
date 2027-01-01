@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -15,11 +15,11 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 /// the module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"errors\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"errors\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     let source_dir = dir.path().join("src");
     for (module, source) in files {
-        let file = source_dir.join(format!("{}.aic", module.replace('.', "/")));
+        let file = source_dir.join(format!("{}.liy", module.replace('.', "/")));
         std::fs::create_dir_all(file.parent().expect("parent")).expect("create folder");
         let name = match *module {
             "main" => "errors.main",
@@ -27,15 +27,15 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
         };
         std::fs::write(file, format!("module {name};\n{source}")).expect("write source");
     }
-    let entry = source_dir.join("main.aic");
+    let entry = source_dir.join("main.liy");
     (dir, entry)
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(path)
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }
@@ -213,11 +213,11 @@ fn a_conversion_works_across_modules_without_an_import() {
     // The tools name the method that `?` runs.
     let (dir, entry) = project(&files);
     let method = Path::new("into_error");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("impact")
         .args([method, &entry])
         .output()
-        .expect("run aic impact");
+        .expect("run liyana impact");
     let impact: serde_json::Value = serde_json::from_slice(&output.stdout).expect("impact");
     assert_eq!(impact["function"], "app.errors.LoadError::into_error");
     assert_eq!(impact["direct_callers"][0], "errors.main.first");

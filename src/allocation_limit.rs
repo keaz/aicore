@@ -1,7 +1,7 @@
 //! `#[allocation_limit(N)]`: a test that fails when it requests more than `N` bytes of heap
 //! memory.
 //!
-//! `aic test` runs such a test in a program that counts its memory operations (see
+//! `liyana test` runs such a test in a program that counts its memory operations (see
 //! [`crate::count_memory`]) and compares the counts with the limit. So a limit says something
 //! about this one run, with the arguments of the test. It proves nothing about others: ADR
 //! 0004 says why there is no limit that the compiler proves.

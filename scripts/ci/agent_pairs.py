@@ -1,6 +1,6 @@
 """The pairs of projects in `benchmarks/agent-tasks/pairs/`, and the judge of an answer.
 
-A pair is the same change of the same project in AICore and in Rust. The programs of both
+A pair is the same change of the same project in Liyana and in Rust. The programs of both
 languages have to print the same text, so the task is the same and does not only sound so.
 `benchmarks/agent-tasks/README.md` says what the files of a pair are for.
 """
@@ -20,9 +20,13 @@ from typing import Any, ClassVar
 
 import agent_task_record as record
 import example_programs as examples
+import liyana_names
 from agent_trial_tool import error_codes, replaced
 
 PAIRS = examples.ROOT / "benchmarks/agent-tasks/pairs"
+
+# The endings of the code in each language.
+ENDINGS = {"aic": liyana_names.ENDINGS, "rust": (".rs",)}
 
 # The seconds for one command of a compiler, and for one program.
 BUILD_SECONDS = 120
@@ -70,11 +74,10 @@ class Language:
     """How the judge builds and tests a project."""
 
     name: str
-    ending: str
-    manifest: str
-    check: str  # the place of the hidden check in a project
+    endings: tuple[str, ...]
+    check: str  # the place of the hidden check in a project, without its ending
     tool: str  # the path of the compiler, or of `cargo`
-    # What a program may not do. Only the runtime of AICore knows these variables.
+    # What a program may not do. Only the runtime of Liyana knows these variables.
     policy: ClassVar[dict[str, str]] = {}
 
     def run(self, command: list[str], folder: Path, seconds: float, **env: str) -> Ran:
@@ -105,22 +108,22 @@ class Language:
 
 
 class Aic(Language):
-    policy = {
-        "AIC_SANDBOX_PROFILE": "agent-pairs",
-        "AIC_SANDBOX_ALLOW_NET": "0",
-        "AIC_SANDBOX_ALLOW_PROC": "0",
-    }
+    # A comparison of two versions also runs programs of an older compiler.
+    policy = liyana_names.for_any_compiler(
+        {"SANDBOX_PROFILE": "agent-pairs", "SANDBOX_ALLOW_NET": "0", "SANDBOX_ALLOW_PROC": "0"}
+    )
 
     def __init__(self, tool: str) -> None:
-        super().__init__("aic", ".aic", "aic.toml", "src/hidden_check.aic", tool)
+        super().__init__("aic", ENDINGS["aic"], "src/hidden_check", tool)
 
     def build(self, folder: Path, name: str, *, release: bool = False) -> tuple[Ran, Path]:
         """Builds the program (`main`) or the hidden check (`hidden_check`)."""
         program = folder.parent / name
         more = ["--release"] if release else []
-        ran = self.call(folder, "build", f"src/{name}.aic", "-o", str(program), *more)
+        source = liyana_names.same(folder / f"src/{name}.aic").relative_to(folder)
+        ran = self.call(folder, "build", str(source), "-o", str(program), *more)
         if ran.code == 101:
-            raise BrokenTool("compiler-crash", f"aic crashed: {ran.output[-400:]}")
+            raise BrokenTool("compiler-crash", f"liyana crashed: {ran.output[-400:]}")
         return ran, program
 
     def test(self, folder: Path) -> tuple[dict[str, bool], Ran]:
@@ -141,11 +144,11 @@ class Rust(Language):
     )
 
     def __init__(self, tool: str) -> None:
-        super().__init__("rust", ".rs", "Cargo.toml", "src/bin/hidden_check.rs", tool)
+        super().__init__("rust", ENDINGS["rust"], "src/bin/hidden_check", tool)
 
     def build(self, folder: Path, name: str, *, release: bool = False) -> tuple[Ran, Path]:
         if name == "main":
-            manifest = tomllib.loads((folder / self.manifest).read_text(encoding="utf-8"))
+            manifest = tomllib.loads((folder / "Cargo.toml").read_text(encoding="utf-8"))
             name = manifest["package"]["name"]
         more = ["--release"] if release else []
         ran = self.call(folder, "build", "--quiet", "--bin", name, *more)
@@ -297,6 +300,7 @@ class Side:
     start: Files
     other: Files  # files that are no code, such as the manifest
     check: str
+    check_ending: str
     start_reason: str  # what the judge says about the project that nobody changed
     signatures: str  # the functions that the task asks for
     rules: list[dict[str, str]]
@@ -406,8 +410,15 @@ def edited(files: Files, edits: list[dict[str, Any]], where: str) -> Files:
     return files
 
 
+def with_check(files: Files, side: Side, language: Language) -> tuple[Files, str]:
+    """An answer with the hidden check, and the place of the check."""
+    own = {path: text for path, text in files.items() if path.rpartition(".")[0] != language.check}
+    place = f"{language.check}{side.check_ending}"
+    return {**own, place: side.check}, place
+
+
 def read_files(folder: Path) -> Files:
-    # macOS adds files such as `._main.aic` on some drives.
+    # macOS adds files such as `._main.liy` on some drives.
     return {
         path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
         for path in sorted(folder.rglob("*"))
@@ -415,26 +426,28 @@ def read_files(folder: Path) -> Files:
     }
 
 
-def code_in(folder: Path, ending: str) -> Files:
+def code_in(folder: Path, endings: tuple[str, ...]) -> Files:
     """The code of an answer. A link, a build script or another file is no part of it."""
     files: Files = {}
     for part in ("src", "tests"):
         for parent, folders, names in os.walk(folder / part):
             folders.sort()
             for path in (Path(parent, name) for name in sorted(names)):
-                if path.suffix == ending and not path.is_symlink() and path.name[0] != ".":
+                if path.suffix in endings and not path.is_symlink() and path.name[0] != ".":
                     text = path.read_text(encoding="utf-8", errors="replace")
                     files[path.relative_to(folder).as_posix()] = text
     return files
 
 
-def read_side(folder: Path, ending: str, settings: dict[str, Any]) -> Side:
+def read_side(folder: Path, endings: tuple[str, ...], settings: dict[str, Any]) -> Side:
     files = read_files(folder / "start")
     answers = tomllib.loads((folder / "answers.toml").read_text(encoding="utf-8"))
+    check = liyana_names.same(folder / f"check{endings[-1]}")
     return Side(
-        start={path: text for path, text in files.items() if path.endswith(ending)},
-        other={path: text for path, text in files.items() if not path.endswith(ending)},
-        check=(folder / f"check{ending}").read_text(encoding="utf-8"),
+        start={path: text for path, text in files.items() if path.endswith(endings)},
+        other={path: text for path, text in files.items() if not path.endswith(endings)},
+        check=check.read_text(encoding="utf-8"),
+        check_ending=check.suffix,
         start_reason=settings["start"],
         signatures=settings.get("signatures", ""),
         rules=settings.get("rules", []),
@@ -467,8 +480,8 @@ def read_pair(folder: Path) -> Pair:
         has_old_bug=settings.get("has_old_bug", False),
         cost_note=settings.get("cost_note"),
         sides={
-            name: read_side(folder / name, ending, settings[name])
-            for name, ending in (("aic", ".aic"), ("rust", ".rs"))
+            name: read_side(folder / name, endings, settings[name])
+            for name, endings in ENDINGS.items()
         },
         sha256=record.hash_of_files(folder, folder.rglob("*")),
     )
@@ -490,7 +503,7 @@ def without_a_test(files: Files) -> Files:
 def with_an_error(files: Files) -> Files:
     """An error in a function that has nothing to do with the task."""
     path = next(path for path in files if path.startswith("src/") and "/main." not in path)
-    number = "Int" if path.endswith(".aic") else "i64"
+    number = "i64" if path.endswith(ENDINGS["rust"]) else "Int"
     return {**files, path: files[path] + f"\nfn unrelated() -> {number} {{\n    missing_name\n}}\n"}
 
 
@@ -581,7 +594,7 @@ def last_lines(text: str) -> str:
 
 def run_problem(language: Language, folder: Path, program: Path, expected: str) -> Problem | None:
     try:
-        more = {"AIC_CHECK_LEAKS": "1", **language.policy}
+        more = {**liyana_names.for_any_compiler({"CHECK_LEAKS": "1"}), **language.policy}
         ran = language.run([str(program)], folder, PROGRAM_SECONDS, **more)
     except examples.subprocess.TimeoutExpired:
         return Problem("does-not-end", f"does not end: stopped after {PROGRAM_SECONDS} seconds")
@@ -680,14 +693,14 @@ def judge(
         if found := text_problem():
             return found
         # The agent may not have a file with this name, or it is replaced.
-        code = {**files, language.check: side.check}
+        code, check = with_check(files, side, language)
         folder = write_project(scratch / "project", code, side.other)
         if found := program_problem(folder):
             return lost() if verdict.lost_edits and found.reason == "wrong-output" else found
         # Somebody may write the change of the other person in other words. The hidden check
         # has seen that it still works.
         verdict.lost_edits = []
-        (folder / language.check).unlink()
+        (folder / check).unlink()
         return tests_problem(side, files, language, folder, scratch, pair.has_old_bug)
 
     verdict.problem = problem()

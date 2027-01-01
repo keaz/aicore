@@ -38,7 +38,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
 
-const MESSAGE: &str = "AICore panic at src/shop/stock.aic:6:5: ";
+const MESSAGE: &str = "Liyana panic at src/shop/stock.liy:6:5: ";
 
 struct Program {
     dir: TempDir,
@@ -53,13 +53,13 @@ fn build_with(options: &[&str], environment: &[(&str, &str)]) -> Program {
     let dir = tempdir().expect("tempdir");
     let source = dir.path().join("src/shop");
     fs::create_dir_all(&source).expect("make folders");
-    let manifest = "[package]\nname = \"shop\"\nmain = \"src/shop/main.aic\"\n";
-    fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
-    fs::write(source.join("main.aic"), MAIN).expect("write main");
-    fs::write(source.join("stock.aic"), STOCK).expect("write stock");
+    let manifest = "[package]\nname = \"shop\"\nmain = \"src/shop/main.liy\"\n";
+    fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
+    fs::write(source.join("main.liy"), MAIN).expect("write main");
+    fs::write(source.join("stock.liy"), STOCK).expect("write stock");
     let path = dir.path().join("program");
-    let output = Command::new(support::aic())
-        .args(["build", "src/shop/main.aic", "-o", "program"])
+    let output = Command::new(support::liyana())
+        .args(["build", "src/shop/main.liy", "-o", "program"])
         .args(options)
         .envs(environment.iter().copied())
         .current_dir(dir.path())
@@ -73,7 +73,7 @@ fn build_with(options: &[&str], environment: &[(&str, &str)]) -> Program {
 /// The trace of `program`, which must end with the panic and its exit code.
 fn trace(program: &Path) -> String {
     let output = Command::new(program)
-        .env("AIC_BACKTRACE", "1")
+        .env("LIYANA_BACKTRACE", "1")
         .output()
         .expect("run the program");
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -92,9 +92,9 @@ fn places(trace: &str) -> Vec<String> {
 }
 
 const PLACES: [&str; 3] = [
-    "src/shop/stock.aic:6",
-    "src/shop/main.aic:8",
-    "src/shop/main.aic:13",
+    "src/shop/stock.liy:6",
+    "src/shop/main.liy:8",
+    "src/shop/main.liy:13",
 ];
 
 #[test]
@@ -105,7 +105,7 @@ fn a_panic_in_the_third_function_shows_three_lines() {
 /// The three functions are in three objects, and each one has lines of its own.
 #[test]
 fn a_program_in_parts_shows_the_same_lines() {
-    let in_parts = [("AIC_BUILD_PARTS", "32")];
+    let in_parts = [("LIYANA_BUILD_PARTS", "32")];
     a_trace_has_three_lines(&build_with(&["--debug-info"], &in_parts));
 }
 
@@ -131,7 +131,7 @@ fn another_working_folder_and_a_link_find_the_lines() {
     std::os::unix::fs::symlink(&program.path, &link).expect("link");
     let output = Command::new(&link)
         .current_dir(other.path())
-        .env("AIC_BACKTRACE", "1")
+        .env("LIYANA_BACKTRACE", "1")
         .output()
         .expect("run the program");
     let stderr = String::from_utf8_lossy(&output.stderr);

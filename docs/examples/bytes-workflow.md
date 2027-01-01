@@ -18,12 +18,12 @@ This workflow demonstrates first-class `std.bytes` payloads and compile-intent u
 
 ## Runnable Example
 
-- `examples/data/bytes_api_roundtrip.aic`
+- `examples/data/bytes_api_roundtrip.liy`
 
 Run:
 
 ```bash
-cargo run --quiet --bin aic -- run examples/data/bytes_api_roundtrip.aic
+cargo run --quiet --bin liyana -- run examples/data/bytes_api_roundtrip.liy
 ```
 
 Expected output: `42`.

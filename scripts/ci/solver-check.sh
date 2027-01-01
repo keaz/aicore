@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs the tests of `aic check --solver` that need the program `z3`.
+# Runs the tests of `liyana check --solver` that need the program `z3`.
 #
 # Without the tested version of `z3` they do not run, and the last line of the
-# output says so. AIC_REQUIRE_Z3=1 makes this an error, for the workflow.
+# output says so. LIYANA_REQUIRE_Z3=1 makes this an error, for the workflow.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -15,7 +15,7 @@ fi
 found="$(z3 --version 2>/dev/null || true)"
 if [[ "$found" != "Z3 version $version "* ]]; then
   echo "NOT RUN: solver tests (z3 $version not found)"
-  if [[ "${AIC_REQUIRE_Z3:-}" == 1 ]]; then
+  if [[ "${LIYANA_REQUIRE_Z3:-}" == 1 ]]; then
     exit 1
   fi
   exit 0

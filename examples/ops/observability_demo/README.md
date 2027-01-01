@@ -5,17 +5,17 @@ This example demonstrates telemetry capture and trace correlation (`OPS-T3`).
 ## Run with telemetry enabled
 
 ```bash
-AIC_TRACE_ID=demo-trace-001 \
-AIC_TELEMETRY_PATH=target/ops/telemetry-demo.jsonl \
-aic run examples/ops/observability_demo/main.aic --sandbox none
+LIYANA_TRACE_ID=demo-trace-001 \
+LIYANA_TELEMETRY_PATH=target/ops/telemetry-demo.jsonl \
+liyana run examples/ops/observability_demo/main.liy --sandbox none
 ```
 
 ## Capture frontend telemetry on check
 
 ```bash
-AIC_TRACE_ID=demo-trace-002 \
-AIC_TELEMETRY_PATH=target/ops/telemetry-check.jsonl \
-aic check examples/ops/observability_demo/main.aic
+LIYANA_TRACE_ID=demo-trace-002 \
+LIYANA_TELEMETRY_PATH=target/ops/telemetry-check.jsonl \
+liyana check examples/ops/observability_demo/main.liy
 ```
 
 ## Inspect events

@@ -173,7 +173,7 @@ mod tests {
     /// The code and message of each error of `fn f() -> Int { <code> }`.
     fn errors(code: String) -> Vec<String> {
         let source = format!("fn f() -> Int {{ {code} }}");
-        let found = run_on_compiler_stack("deep", || parse(&source, "deep.aic").1);
+        let found = run_on_compiler_stack("deep", || parse(&source, "deep.liy").1);
         let found = found.expect("a thread").into_iter();
         found
             .map(|it| format!("{} {}", it.code, it.message))

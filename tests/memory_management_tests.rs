@@ -1,6 +1,6 @@
 //! Reference-counted heap memory (#470, ADR 0001).
 //!
-//! Every program runs under `aic run --check-leaks`. That build of the runtime
+//! Every program runs under `liyana run --check-leaks`. That build of the runtime
 //! reports blocks that are still live at exit, and stops at a double release,
 //! a use of a released block and a write to a released block. A test
 //! therefore fails on a leak as well as on a value that is freed too early.
@@ -19,27 +19,27 @@ mod support;
 /// A program with `import std.probe;` can make a handle out of a number.
 fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let dir = tempdir().expect("tempdir");
-    let probe = include_str!("support/probe.aic");
+    let probe = include_str!("support/probe.liy");
     std::fs::create_dir(dir.path().join("std")).expect("make std");
-    std::fs::write(dir.path().join("std/probe.aic"), probe).expect("write std.probe");
-    let file = dir.path().join("main.aic");
+    std::fs::write(dir.path().join("std/probe.liy"), probe).expect("write std.probe");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     run_file_with_leak_check(&file, args, env)
 }
 
 /// Runs `file`. The folder `std` next to it can add modules to the `std` of the compiler.
 fn run_file_with_leak_check(file: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let std = file.with_file_name("std");
     if std.is_dir() {
-        command.env("AIC_STD_ROOT", std);
+        command.env("LIYANA_STD_ROOT", std);
     }
     command.arg("run").arg(file).arg("--check-leaks");
     if !args.is_empty() {
         command.arg("--").args(args);
     }
     command
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .envs(env.iter().copied())
         .output()
         .expect("run aic")
@@ -82,7 +82,7 @@ fn assert_drop_order(body: &str, expected: &[&str]) {
 }
 
 fn memory_usage(source: &str, iterations: &str) -> (String, u64, u64) {
-    let output = run_with_leak_check(source, &[iterations], &[("AIC_LEAK_STATS", "1")]);
+    let output = run_with_leak_check(source, &[iterations], &[("LIYANA_LEAK_STATS", "1")]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
     let line = stderr
@@ -1749,16 +1749,16 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 #[test]
 fn an_unlock_costs_as_much_as_the_change() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, CHANGES_BEHIND_A_LOCK).expect("write source");
     let binary = dir.path().join("changes");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "--release"])
         .arg(&file)
         .arg("-o")
         .arg(&binary)
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     for kind in 1..=9 {
         // This needs less than a tenth of a second. With a walk through the whole value
@@ -2368,10 +2368,10 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 "#
     );
     let limits = [
-        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
-        ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
-        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
-        ("AIC_RT_LIMIT_CONC_ARCS", "4096"),
+        ("LIYANA_RT_LIMIT_CONC_TASKS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_CHANNELS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_MUTEXES", "1"),
+        ("LIYANA_RT_LIMIT_CONC_ARCS", "4096"),
     ];
     let output = run_with_leak_check(&source, &[], &limits);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -2640,8 +2640,8 @@ pub fn works(r: Real) -> Bool effects { concurrency } capabilities { concurrency
 fn writing_a_handle_field_makes_a_second_name() {
     let dir = tempdir().expect("tempdir");
     std::fs::create_dir(dir.path().join("std")).expect("make std");
-    std::fs::write(dir.path().join("std/real.aic"), REAL_HANDLES).expect("write module");
-    let file = dir.path().join("main.aic");
+    std::fs::write(dir.path().join("std/real.liy"), REAL_HANDLES).expect("write module");
+    let file = dir.path().join("main.liy");
     std::fs::write(
         &file,
         r#"
@@ -2731,7 +2731,7 @@ fn probe() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 "#;
     let main = "import std.probe;\nfn main() -> Int effects { io, concurrency } capabilities { io, concurrency } { probe.probe() }\n";
-    std::fs::write(dir.path().join("std/probe.aic"), probe).expect("write probe");
+    std::fs::write(dir.path().join("std/probe.liy"), probe).expect("write probe");
     std::fs::write(&file, main).expect("write program");
     let output = run_file_with_leak_check(&file, &[], &[]);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2773,8 +2773,8 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 "#,
         &[],
         &[
-            ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
-            ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+            ("LIYANA_RT_LIMIT_CONC_CHANNELS", "1"),
+            ("LIYANA_RT_LIMIT_CONC_MUTEXES", "1"),
         ],
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2937,10 +2937,10 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let output = |option: Option<&str>| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("run")
             .arg(&file)
             .arg("--check-leaks")
@@ -4187,7 +4187,7 @@ LL
       ;;
   esac
 done
-exec "${AIC_REAL_CLANG:-clang}" "$@"
+exec "${LIYANA_REAL_CLANG:-clang}" "$@"
 "##;
 
 /// Runs `source` with [`DROPS_AT_EACH_STOP`]. Returns what each round printed.
@@ -4200,7 +4200,7 @@ fn rounds_with_a_drop_at_each_stop(source: &str) -> Vec<String> {
     std::fs::write(&clang, DROPS_AT_EACH_STOP).expect("write script");
     std::fs::set_permissions(&clang, PermissionsExt::from_mode(0o755)).expect("chmod script");
     let clang = clang.to_str().expect("path");
-    let output = run_with_leak_check(source, &[], &[("AIC_CLANG", clang)]);
+    let output = run_with_leak_check(source, &[], &[("LIYANA_CLANG", clang)]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
@@ -5070,9 +5070,9 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
@@ -5515,13 +5515,13 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 "#;
 
 fn build_program(dir: &Path, name: &str, source: &str, env: &[(&str, &str)]) -> PathBuf {
-    let file = dir.join(format!("{name}.aic"));
+    let file = dir.join(format!("{name}.liy"));
     std::fs::write(&file, source).expect("write source");
     let program = dir.join(name);
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.arg("build").arg(&file).arg("-o").arg(&program);
     let output = command.envs(env.iter().copied()).output();
-    let output = output.expect("run aic build");
+    let output = output.expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     program
 }
@@ -5531,7 +5531,12 @@ fn a_growing_vector_leaves_its_old_buffer_to_others() {
     // The leak check makes each growth without a second owner a `realloc` that moves. A
     // normal program uses `realloc` from 16 KB.
     let dir = tempdir().expect("tempdir");
-    let checked = build_program(dir.path(), "checked", GROWTH, &[("AIC_CHECK_LEAKS", "1")]);
+    let checked = build_program(
+        dir.path(),
+        "checked",
+        GROWTH,
+        &[("LIYANA_CHECK_LEAKS", "1")],
+    );
     let normal = build_program(dir.path(), "normal", GROWTH, &[]);
     let small = [
         "8:28 9:29 8:28 8:28 9:30 9:31 16:56",
@@ -5633,8 +5638,8 @@ fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concu
 "#;
     let dir = tempdir().expect("tempdir");
     for (name, variable, lengths) in [
-        ("checked", "AIC_CHECK_LEAKS", &["8", "2048"][..]),
-        ("threads", "AIC_TSAN", &["2048"][..]),
+        ("checked", "LIYANA_CHECK_LEAKS", &["8", "2048"][..]),
+        ("threads", "LIYANA_TSAN", &["2048"][..]),
     ] {
         let program = build_program(dir.path(), name, source, &[(variable, "1")]);
         for length in lengths {
@@ -5667,7 +5672,7 @@ fn main() -> Int {
 }
 "#;
     // ThreadSanitizer needs memory of its own.
-    let program = build_program(dir.path(), "large", source, &[("AIC_TSAN", "0")]);
+    let program = build_program(dir.path(), "large", source, &[("LIYANA_TSAN", "0")]);
     let peak = memory::peak_memory(&program);
     assert!(peak > 32 << 20, "{peak} bytes, but the elements need 32 MB");
     assert!(peak < 48 << 20, "{peak} bytes");
@@ -8036,17 +8041,17 @@ STEPS    }
 }
 "#
     .replace("STEPS", &steps);
-    let file = dir.join("main.aic");
+    let file = dir.join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let binary = dir.join("growing");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("build")
         .arg(&file)
         .arg("-o")
         .arg(&binary)
-        .env("AIC_CHECK_LEAKS", "1")
+        .env("LIYANA_CHECK_LEAKS", "1")
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     binary
 }
@@ -8055,7 +8060,7 @@ STEPS    }
 fn growing_text_usage(binary: &Path, step: usize, turns: u64) -> (u64, u64, u64) {
     let output = Command::new(binary)
         .args([step.to_string(), turns.to_string()])
-        .env("AIC_LEAK_STATS", "1")
+        .env("LIYANA_LEAK_STATS", "1")
         .output()
         .expect("run the program");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -9017,10 +9022,10 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 /// its lines. The other builds have to write the same, and `--check-leaks` stops at a wrong mark.
 fn assert_same_as_one_that_always_asks(source: &str, lines: &[&str]) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     let run = |options: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.arg("run").args(options).arg(&file);
         let output = command.output().expect("run aic");
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -170,7 +170,7 @@ advance ([#566]).
 
 ### 7. The costs of a function are those of everything that it can run
 
-`aicore::cost::analyze` is the one analysis for the checker, the builds and the reports ([#577]). It reads the code that
+`liyana::cost::analyze` is the one analysis for the checker, the builds and the reports ([#577]). It reads the code that
 the compiler gives to LLVM, so it has the drops, the glue and the frames that no source line shows, and it needs no
 second list of operations. It gives an answer for each function of the package, also for one that nothing calls.
 

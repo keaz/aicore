@@ -1,12 +1,12 @@
 # FFI And Supply-Chain Safety
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Native C ABI package pattern
 
-AICore supports explicit C ABI declarations and explicit unsafe boundaries.
+Liyana supports explicit C ABI declarations and explicit unsafe boundaries.
 
-```aic
+```liyana
 extern "C" fn ffi_add42(x: Int) -> Int effects { };
 
 fn wrapped(x: Int) -> Int {
@@ -21,7 +21,7 @@ Safety rules:
 - extern declarations can have `requires` and `ensures` clauses, which the program checks [at each call](../reference/contracts.md#contracts-of-c-functions)
 - extern declarations must otherwise remain plain (`E2121`)
 - extern calls require explicit `unsafe` boundary (`E2122`)
-- `aic run` with a sandbox policy that denies something refuses programs with extern functions or `[native]` entries (`E5041`)
+- `liyana run` with a sandbox policy that denies something refuses programs with extern functions or `[native]` entries (`E5041`)
 - unsupported ABI types are rejected (`E2123`)
 - raw value coverage includes the existing fixed-width scalars for params/returns, plus `String` parameters as the current target's `ptr-len-cap` view
 
@@ -34,19 +34,19 @@ search_paths = ["native"]
 objects = ["native/add.o"]
 ```
 
-Reference sources: `examples/pkg/ffi_zlib.aic`, `examples/io/ffi_string_view_demo/`.
+Reference sources: `examples/pkg/ffi_zlib.liy`, `examples/io/ffi_string_view_demo/`.
 
 ## Provenance and trust policy
 
 Publish with signature metadata:
 
 ```bash
-AIC_PKG_SIGNING_KEY=secret \
-AIC_PKG_SIGNING_KEY_ID=corp \
-  aic pkg publish /tmp/pkg --registry /tmp/registry
+LIYANA_PKG_SIGNING_KEY=secret \
+LIYANA_PKG_SIGNING_KEY_ID=corp \
+  liyana pkg publish /tmp/pkg --registry /tmp/registry
 ```
 
-Install with trusted key verification using `aic.registry.json` trust policy:
+Install with trusted key verification using `liyana.registry.json` trust policy:
 
 - `require_signed`
 - `require_signed_for`
@@ -62,7 +62,7 @@ Trust diagnostics:
 
 ## WebAssembly host interop (`--target wasm32`)
 
-`aic build --target wasm32` compiles to `wasm32-unknown-unknown` and keeps runtime calls host-bound instead of linking native runtime C shims.
+`liyana build --target wasm32` compiles to `wasm32-unknown-unknown` and keeps runtime calls host-bound instead of linking native runtime C shims.
 
 Practical implications:
 
@@ -70,4 +70,4 @@ Practical implications:
 - IO/runtime paths (for example `print_str`) are imported as host symbols such as `aic_rt_print_str`
 - the wasm module exports `main` and `aic_main` for host invocation
 
-Reference example: `examples/interop/wasm_hello_world.aic`.
+Reference example: `examples/interop/wasm_hello_world.liy`.

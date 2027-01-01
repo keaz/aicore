@@ -16,6 +16,7 @@ use crate::parameter_modes::{changes_without_lending, ModeIndex};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
 use crate::resolver::effective_visibility;
+use crate::source_files::names_of;
 
 mod conditions;
 mod members;
@@ -188,25 +189,12 @@ fn resolve_import_path(base_dir: &Path, import_path: &[String]) -> Option<PathBu
         return None;
     }
 
-    let nested = import_path.iter().fold(PathBuf::new(), |mut acc, segment| {
-        acc.push(segment);
-        acc
-    });
-
-    let mut cursor = Some(base_dir);
-    while let Some(dir) = cursor {
-        let candidate = dir.join(&nested).with_extension("aic");
-        if candidate.exists() {
-            return Some(candidate);
-        }
-        let sibling = dir.join(format!("{}.aic", import_path.last()?));
-        if sibling.exists() {
-            return Some(sibling);
-        }
-        cursor = dir.parent();
-    }
-
-    None
+    let nested = names_of(&import_path.join("/"));
+    let sibling = names_of(import_path.last()?);
+    base_dir.ancestors().find_map(|dir| {
+        let mut files = nested.iter().chain(&sibling).map(|name| dir.join(name));
+        files.find(|file| file.exists())
+    })
 }
 
 impl Declarations {
@@ -1077,8 +1065,8 @@ mod tests {
     #[test]
     fn diff_reports_signature_effect_and_contract_changes_deterministically() {
         let dir = tempdir().expect("tempdir");
-        let old_path = dir.path().join("v1.aic");
-        let new_path = dir.path().join("v2.aic");
+        let old_path = dir.path().join("v1.liy");
+        let new_path = dir.path().join("v2.liy");
 
         fs::write(
             &old_path,
@@ -1135,11 +1123,11 @@ fn added() -> Int { 0 }
             path
         };
         let old = write(
-            "v1.aic",
+            "v1.liy",
             "pub effect db;\npub effect mail;\npub effect log;\neffect cache;\n",
         );
         let new = write(
-            "v2.aic",
+            "v2.liy",
             "pub effect db;\neffect mail;\npub(crate) effect log;\npub effect pay;\n",
         );
         let report = diff_files(&old, &new).expect("diff");
@@ -1167,25 +1155,25 @@ fn added() -> Int { 0 }
         fs::create_dir_all(new_root.join("demo")).expect("mkdir new demo");
 
         fs::write(
-            old_root.join("main.aic"),
+            old_root.join("main.liy"),
             "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n",
         )
         .expect("write old main");
         fs::write(
-            new_root.join("main.aic"),
+            new_root.join("main.liy"),
             "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n",
         )
         .expect("write new main");
 
         fs::write(
-            old_root.join("demo/util.aic"),
+            old_root.join("demo/util.liy"),
             r#"module demo.util;
 fn helper(x: Int) -> Int effects { io } requires x > 0 ensures result > 0 { x }
 "#,
         )
         .expect("write old util");
         fs::write(
-            new_root.join("demo/util.aic"),
+            new_root.join("demo/util.liy"),
             r#"module demo.util;
 fn helper(x: Int) -> Int effects { io, fs } requires x >= 0 ensures result > 0 { x }
 "#,
@@ -1193,7 +1181,7 @@ fn helper(x: Int) -> Int effects { io, fs } requires x >= 0 ensures result > 0 {
         .expect("write new util");
 
         let report =
-            diff_files(&old_root.join("main.aic"), &new_root.join("main.aic")).expect("report");
+            diff_files(&old_root.join("main.liy"), &new_root.join("main.liy")).expect("report");
 
         assert!(report.changes.iter().any(|change| {
             change.module == "demo.util"

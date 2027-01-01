@@ -1,7 +1,7 @@
-//! Canonical AICore source printer.
+//! Canonical Liyana source printer.
 //!
 //! [`format_program`] prints an IR program with no access to the original
-//! text (used for generated code). [`format_source`] is what `aic fmt` uses:
+//! text (used for generated code). [`format_source`] is what `liyana fmt` uses:
 //! it formats source text, re-emits `//` comments, keeps literal spellings,
 //! and verifies the result before handing it back.
 
@@ -106,7 +106,7 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
-/// Formats AICore source text, keeping every `//` comment.
+/// Formats Liyana source text, keeping every `//` comment.
 ///
 /// Comments are re-emitted on their own lines before the item, statement,
 /// field, variant, method, or match arm that follows them, or at the end of
@@ -120,7 +120,7 @@ impl std::error::Error for FormatError {}
 pub fn format_source(source: &str, file: &str) -> Result<String, FormatError> {
     let (program, diagnostics) = parser::parse_as_written(source, file);
     if diagnostics.iter().any(Diagnostic::is_error) {
-        // The errors are the ones of `aic check`.
+        // The errors are the ones of `liyana check`.
         let (_, diagnostics) = parser::parse(source, file);
         return Err(FormatError::Diagnostics(diagnostics));
     }
@@ -3968,8 +3968,8 @@ mod tests {
 
     /// Formats `src`, checks the result is a fixed point, and returns it.
     fn fmt(src: &str) -> String {
-        let once = format_source(src, "test.aic").unwrap_or_else(|err| panic!("{err}"));
-        let twice = format_source(&once, "test.aic").unwrap_or_else(|err| panic!("{err}"));
+        let once = format_source(src, "test.liy").unwrap_or_else(|err| panic!("{err}"));
+        let twice = format_source(&once, "test.liy").unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(once, twice, "formatting is not idempotent");
         once
     }
@@ -3997,7 +3997,7 @@ mod tests {
         let src = "fn f(n: Int) -> String {\n    let a = f\"[{pad(\"-\", n)}] {pad(\\\"}\\\", 3)} {'\"'}\";\n    $\"{f\"{a}\"} {f\\\"{a}\\\"}\" + f\"{\"x\"}\"\n}\n";
         assert_eq!(fmt(src), src);
         // Without the text of the source, each string has plain quotes.
-        let (program, diagnostics) = parse(src, "main.aic");
+        let (program, diagnostics) = parse(src, "main.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let written = format_program(&build(&program.expect("program")));
         assert_eq!(written, src.replace("\\\"", "\"").replace('$', "f"));
@@ -4080,7 +4080,7 @@ mod tests {
         let formatted = fmt(src);
         assert_eq!(formatted, src);
         // Without source text the receiver form still survives.
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let from_ir = format_program(&build(&program.expect("program")));
         assert!(
@@ -4092,14 +4092,14 @@ mod tests {
     }
 
     fn comment_texts(src: &str) -> Vec<String> {
-        let (_, comments, _) = lex_with_comments(src, "test.aic");
+        let (_, comments, _) = lex_with_comments(src, "test.liy");
         comments.into_iter().map(|comment| comment.text).collect()
     }
 
     #[test]
     fn return_expressions_round_trip() {
         let src = "fn f(x: Option[Int]) -> Int {\n    let a = match x { Some(v) => v, None => return 0 };\n    if a > 1 { a } else { return }\n}\n";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let formatted = format_program(&build(&program.expect("program")));
         assert!(formatted.contains("None => return 0"), "{formatted}");
@@ -4107,7 +4107,7 @@ mod tests {
             formatted.contains("return\n") || formatted.contains("return }"),
             "{formatted}"
         );
-        let (reparsed, diagnostics) = parse(&formatted, "test.aic");
+        let (reparsed, diagnostics) = parse(&formatted, "test.liy");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}\n{formatted}");
         assert_eq!(
             format_program(&build(&reparsed.expect("program"))),
@@ -4118,7 +4118,7 @@ mod tests {
     #[test]
     fn deterministic_formatting() {
         let src = "import std.io;\nfn main()->Int effects{io}{print_int(1);0}";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let ir = build(&program.expect("program"));
         let a = format_program(&ir);
@@ -4138,7 +4138,7 @@ fn bump(index: USize, delta: UInt, signed: ISize) -> UInt {
     delta
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let formatted = format_program(&ir);
@@ -4157,7 +4157,7 @@ fn choose(a: Float32, b: Float64, c: Float) -> Float {
     b
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let formatted = format_program(&ir);
@@ -4177,7 +4177,7 @@ fn main() -> Float {
     a + b
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let formatted_once = format_program(&ir);
@@ -4194,7 +4194,7 @@ fn main() -> Float {
             "formatted={formatted_once}"
         );
 
-        let (reparsed, reparsed_diags) = parse(&formatted_once, "formatted.aic");
+        let (reparsed, reparsed_diags) = parse(&formatted_once, "formatted.liy");
         assert!(
             reparsed_diags.is_empty(),
             "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted_once}"
@@ -4221,7 +4221,7 @@ fn show_user(#[from("id")] id: String) -> Int {
 "#;
         // Nothing reads `note` and `from`, but the formatter keeps them.
         let parsed = |source: &str| {
-            let (program, diagnostics) = parse(source, "test.aic");
+            let (program, diagnostics) = parse(source, "test.liy");
             let codes = diagnostics.iter().map(|diag| diag.code.as_str());
             assert_eq!(codes.collect::<Vec<_>>(), ["E1376"; 2], "{diagnostics:#?}");
             format_program(&build(&program.expect("program")))
@@ -4284,7 +4284,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
 
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         assert_eq!(format_program(&ir), expected);
@@ -4305,7 +4305,7 @@ fn main() -> Int {
     classify(value)
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let formatted = format_program(&ir);
@@ -4315,7 +4315,7 @@ fn main() -> Int {
             "formatted={formatted}"
         );
 
-        let (reparsed, reparsed_diags) = parse(&formatted, "formatted.aic");
+        let (reparsed, reparsed_diags) = parse(&formatted, "formatted.liy");
         assert!(
             reparsed_diags.is_empty(),
             "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted}"
@@ -4332,7 +4332,7 @@ fn main(name: String) -> String {
     f"hi {name} {literal} é🙂\n\t"
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let formatted = format_program(&ir);
@@ -4344,7 +4344,7 @@ fn main(name: String) -> String {
         );
         assert!(formatted.contains("\\n\\t"), "formatted={formatted}");
 
-        let (reparsed, reparsed_diags) = parse(&formatted, "formatted.aic");
+        let (reparsed, reparsed_diags) = parse(&formatted, "formatted.liy");
         assert!(
             reparsed_diags.is_empty(),
             "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted}"
@@ -4360,7 +4360,7 @@ fn main(name: String) -> String {
     f"left \{literal\} {name} right"
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let formatted = format_program(&ir);
@@ -4370,7 +4370,7 @@ fn main(name: String) -> String {
             "formatted={formatted}"
         );
 
-        let (reparsed, reparsed_diags) = parse(&formatted, "formatted.aic");
+        let (reparsed, reparsed_diags) = parse(&formatted, "formatted.liy");
         assert!(
             reparsed_diags.is_empty(),
             "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted}"
@@ -4392,7 +4392,7 @@ fn main(name: String) -> String {
         let expected = "struct Box {\n    v: Vec[_],\n}\n\nfn plus_one(x: _) -> _ {\n    let y: _ = x + 1;\n    y\n}\n";
         assert_eq!(fmt(src), expected);
 
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let printed = format_program(&build(&program.expect("program")));
         assert!(!printed.contains("<?>"), "printed={printed}");
@@ -4676,7 +4676,7 @@ impl Config {
     #[test]
     fn format_program_without_source_prints_lowered_syntax() {
         let src = "pub struct P {\n    pub x: Int = 1,\n}\n\nfn f(t: (Int, Int)) -> Int {\n    let (_, a) = t;\n    for v in range(0, 2) {\n        a = a + v;\n    };\n    if a == 1 {\n        1\n    } else if a == 2 {\n        2\n    } else {\n        3\n    }\n}\n";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let printed = format_program(&build(&program.expect("program")));
         assert_eq!(printed, src);
@@ -4685,7 +4685,7 @@ impl Config {
     #[test]
     fn total_modifier_round_trips() {
         let src = "total fn clamp(x: Int) -> Int {\n    x\n}\n\nimpl Point {\n    total fn norm(self: Point) -> Int {\n        self.x\n    }\n}\n\nstruct Point {\n    x: Int,\n}\n";
-        let printed = format_source(src, "test.aic").expect("format");
+        let printed = format_source(src, "test.liy").expect("format");
         assert!(
             printed.contains("total fn clamp(x: Int) -> Int {"),
             "{printed}"
@@ -4695,14 +4695,14 @@ impl Config {
             "{printed}"
         );
         assert_eq!(
-            format_source(&printed, "test.aic").expect("format"),
+            format_source(&printed, "test.liy").expect("format"),
             printed
         );
     }
 
     #[test]
     fn format_source_reports_parse_errors() {
-        match format_source("fn main( -> Int { 0 }", "test.aic") {
+        match format_source("fn main( -> Int { 0 }", "test.liy") {
             Err(FormatError::Diagnostics(diagnostics)) => assert!(!diagnostics.is_empty()),
             other => panic!("expected diagnostics, got {other:?}"),
         }
@@ -4711,19 +4711,19 @@ impl Config {
     #[test]
     fn verification_rejects_lost_comments_changed_programs_and_bad_syntax() {
         let src = "// note\nfn main() -> Int {\n    1\n}\n";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let program = program.expect("program");
-        let (_, comments, _) = lex_with_comments(src, "test.aic");
+        let (_, comments, _) = lex_with_comments(src, "test.liy");
 
-        assert!(verify_formatted(&program, src, &comments, src, "test.aic").is_ok());
+        assert!(verify_formatted(&program, src, &comments, src, "test.liy").is_ok());
         let reworded = "// note\nfn main() -> Int {\n    1\n}\n// extra\n";
         let without_comment = "fn main() -> Int {\n    1\n}\n";
         let changed = "// note\nfn main() -> Int {\n    2\n}\n";
         let made_public = "// note\npub fn main() -> Int {\n    1\n}\n";
         let broken = "// note\nfn main() -> Int {\n";
         for bad in [reworded, without_comment, changed, made_public, broken] {
-            match verify_formatted(&program, src, &comments, bad, "test.aic") {
+            match verify_formatted(&program, src, &comments, bad, "test.liy") {
                 Err(FormatError::Verification(_)) => {}
                 other => panic!("expected verification failure for {bad:?}, got {other:?}"),
             }
@@ -4733,10 +4733,10 @@ impl Config {
     #[test]
     fn verification_rejects_respelled_literals() {
         let src = "fn main() -> Int {\n    0x10\n}\n";
-        let (program, _) = parse(src, "test.aic");
+        let (program, _) = parse(src, "test.liy");
         let program = program.expect("program");
         let respelled = "fn main() -> Int {\n    16\n}\n";
-        match verify_formatted(&program, src, &[], respelled, "test.aic") {
+        match verify_formatted(&program, src, &[], respelled, "test.liy") {
             Err(FormatError::Verification(message)) => {
                 assert!(message.contains("0x10"), "{message}")
             }
@@ -4774,7 +4774,7 @@ impl Config {
     fn prefix_and_postfix_operands_keep_parentheses() {
         let src = "fn f(a: Int, b: Int) -> Int {\n    let n = -(a + b);\n    let r = &(a * b);\n    let v = (a * b).v;\n    (a + b).len()\n}\n";
         assert_eq!(fmt(src), src);
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         assert_eq!(format_program(&build(&program.expect("program"))), src);
     }
@@ -4845,7 +4845,7 @@ fn g[T: Source[Item = Float]](a: Float, f: Fn(Float) -> Float) -> Result[Float, 
     fn discards_round_trip() {
         let src = "fn f(n: Int, v: Vec[Int]) -> Int {\n    let _ = n;\n    let _: Int = n + 1;\n    for _ in 0..n {\n        tick();\n    };\n    for _ in 0..=n {\n        tick();\n    };\n    for _ in v {\n        tick();\n    };\n    'outer: for _ in v.iter() {\n        let _ = tick();\n    };\n    n\n}\n";
         assert_eq!(fmt(src), src);
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         assert_eq!(format_program(&build(&program.expect("program"))), src);
     }
@@ -4855,7 +4855,7 @@ fn g[T: Source[Item = Float]](a: Float, f: Fn(Float) -> Float) -> Result[Float, 
     fn assert_formats_to(src: &str, expected: &str) {
         assert_eq!(fmt(src), expected);
         assert_eq!(fmt(expected), expected);
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         assert_eq!(format_program(&build(&program.expect("program"))), expected);
     }

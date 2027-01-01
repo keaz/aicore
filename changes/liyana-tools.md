@@ -1,0 +1,1 @@
+- `liyana fmt`, `test`, `coverage`, `doc`, `migrate`, `testgen`, `synthesize` and the editor find sources that end in `.liy`, also next to old ones. A generated test has the ending of the file that it is for ([rules](../docs/compatibility-migration-policy.md#when-both-are-there)).

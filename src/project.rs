@@ -3,20 +3,22 @@ use std::path::Path;
 
 use crate::language;
 use crate::lexer::{self, TokenKind};
+use crate::project_files::ProjectFile;
+use crate::source_files::MAIN_FILES;
 
-const MANIFEST: &str = "aic.toml";
-const MAIN: &str = "src/main.aic";
+/// The main file of a new project.
+const MAIN: &str = MAIN_FILES[0];
 
-/// The files that `aic` writes into a project and can write again. The program goes
-/// to the current directory when `aic build` has no `-o`.
+/// The files that `liyana` writes into a project and can write again. The program goes
+/// to the current directory when `liyana build` has no `-o`.
 const INIT_GITIGNORE: &str = "\
-# Files that `aic` can make again
-.aic/
-.aic-cache/
-.aic-checkpoints/
-.aic-sessions/
+# Files that `liyana` can make again
+.liyana/
+.liyana-cache/
+.liyana-checkpoints/
+.liyana-sessions/
 
-# The program of `aic build` without `-o`
+# The program of `liyana build` without `-o`
 /main
 /main.wasm
 /main.o
@@ -59,8 +61,11 @@ pub enum InitResult {
 /// Creates a project in `path`. The package has the name of the directory.
 pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
     // A link to a file that does not exist counts too: a write would create that file.
-    let existing: Vec<&str> = [MANIFEST, MAIN]
+    let manifests = ProjectFile::Manifest.names();
+    let [manifest, _] = manifests;
+    let existing: Vec<&str> = manifests
         .into_iter()
+        .chain(MAIN_FILES)
         .filter(|file| fs::symlink_metadata(path.join(file)).is_ok())
         .collect();
     if !existing.is_empty() {
@@ -78,7 +83,7 @@ pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
         .into_owned();
     let package = package_name(&directory);
     fs::write(
-        path.join(MANIFEST),
+        path.join(manifest),
         language::new_manifest(&package, MAIN, language::AIC),
     )?;
     fs::write(

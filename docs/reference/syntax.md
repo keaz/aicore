@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Statements](./statements.md), [Modules](./modules.md), [Full grammar](../grammar.ebnf)
 
-This page describes the syntax that the `aic` CLI accepts. The CLI reads source with the Rust lexer and parser in `src/lexer.rs` and `src/parser.rs`. They are the source of truth.
+This page describes the syntax that the `liyana` CLI accepts. The CLI reads source with the Rust lexer and parser in `src/lexer.rs` and `src/parser.rs`. They are the source of truth.
 
 The complete grammar is [`docs/grammar.ebnf`](../grammar.ebnf), version `mvp-grammar-v8`. `tests/grammar_conformance_tests.rs` checks it against the parser in both directions: programs generated from the grammar must parse, and every example, golden and standard library program that the parser accepts must match the grammar. The header of the grammar file lists the few parser rules that EBNF cannot state.
 
@@ -42,7 +42,7 @@ label   = "'" ( ascii_letter | "_" ) ident_char* ;   (* 'outer *)
 
 A name cannot start with two underscores (`E0011`), because the compiler makes such names itself. The rule is for each name: of a variable, a function, a parameter, a field, a type, a variant, a constant, a module, an attribute and an effect. Each such name has one error in a file. It has no fix, because a new name must stand at each place.
 
-```aic error=E0011
+```liyana error=E0011
 fn main() -> Int {
     let __a = 1;
     __a
@@ -167,7 +167,7 @@ highest
 - `#[must_end(commit, rollback)]` before a struct or enum names the methods that end a value of it. A program that loses such a value is an error (`E2025`, see [Values that must be ended](./memory.md#values-that-must-be-ended)). A wrong list or place is `E2027`.
 - `#[derive(Ord, Debug)]` before a struct or enum gives it [core traits](./core-traits.md#derive) by its parts. A wrong name or place is `E1358`.
 - `#[name("userId")]` before a field of a struct, or of a variant with `{ .. }`, gives the field [another name in written data](./json.md#names-of-fields). Another argument is `E1396`, and two fields with one name are `E1395`.
-- The other attributes are `#[test]`, `#[should_panic]` and `#[property]` for [`aic test`](../examples/test-framework-workflow.md). A package cannot define an attribute. An attribute that would do nothing is `E1376`: another name (`#[tset]`), or an attribute of a test on something that `aic test` cannot run, for example a method, or a `#[test]` function with parameters. A function with `#[test]` or `#[property]` needs no result type: `#[test] fn adds() { .. }`.
+- The other attributes are `#[test]`, `#[should_panic]` and `#[property]` for [`liyana test`](../examples/test-framework-workflow.md). A package cannot define an attribute. An attribute that would do nothing is `E1376`: another name (`#[tset]`), or an attribute of a test on something that `liyana test` cannot run, for example a method, or a `#[test]` function with parameters. A function with `#[test]` or `#[property]` needs no result type: `#[test] fn adds() { .. }`.
 - `#[allocation_limit(80)]` next to `#[test]` is the largest number of bytes that the test may request (`E1388`, see [Memory](./memory.md#allocation_limit)). On anything else, with another argument or twice it is `E1387`.
 - `#[may_panic(overflow, reason = "..")]` before a function or method with a body accepts its places of one kind that can stop the program, in a package with [`panic = "deny"`](./contracts.md#a-package-that-cannot-stop-by-mistake). Another form or place is `E4022`.
 - `#[unstable]` marks a part of `std` that can change in each version (see [the compatibility policy](../compatibility-migration-policy.md#unstable-parts-of-std)). Only `std` can have it. In a program it is `E1376`.
@@ -185,7 +185,7 @@ highest
 - An associated type is `type Item;` or `type Item: Display + Eq;` in a trait, and `type Item = Int;` in an `impl` of the trait. `T::Item` names it, and `T: Source[Item = Int]` is a bound that says what it is. A default type (`type Item = Int;` in a trait), type parameters (`type Item[U];`), `pub`, bounds in an `impl` and a type in an `impl` without a trait are `E1084`. The parser skips such a member and keeps parsing the file.
 - The names in one parameter list or one list of generic parameters are different: `fn f(a: Int, a: Int)`, `fn f[T, T](..)` and `|a, a| ..` are `E1111`.
 - Generic parameters and arguments use square brackets: `fn pick[T: Ord](a: T) -> T`, `Vec[Int]`. Angle brackets (`Vec<Int>`) are an error with a fix (`E1323`). A predicate in a `where` clause is for a generic parameter of the same declaration (`E1259`), `T: Ord`, or for an associated type of one, `T::Item: Ord`. The clause can stand at functions, methods, `impl` blocks, structs, enums and traits.
-- AICore has no macros. `name!(..)` is an error (`E1322`); the fix writes the function call or the f-string that does the same.
+- Liyana has no macros. `name!(..)` is an error (`E1322`); the fix writes the function call or the f-string that does the same.
 
 ### Statements and blocks
 
@@ -205,7 +205,7 @@ highest
 - A loop label is written `'name:` before `while`, `loop` or `for` (`E1306` elsewhere). `break 'name` and `continue 'name` refer to it.
 - `forall x in values { condition }` and `exists x in values { condition }` give a `Bool` ([Quantifiers](./contracts.md#quantifiers)). A `while` loop can have `invariant` and `decreases` clauses between its condition and its block ([Loops](./contracts.md#loops)).
 - A block follows the *head* of an `if`, `while`, `for`, `match`, `if let` or `while let`, and a contract. The `{` after a name in a head starts that block: `if ready {}` tests `ready` and has an empty block, and `for i in items {}` has an empty body. Elsewhere, `ready {}` is an empty struct literal. An `if`, a `match`, a loop or an `unsafe` block can stand in a head, because a keyword starts it: `requires match x { None => true, Some(n) => n > 0 }`.
-- A struct literal in a head must be in parentheses: `if p == (Point { x: 1, y: 2 }) { .. }`, `match (Flags {}) { .. }`. Inside other brackets, as in `if check(Flags {}) { .. }`, it needs none. `for tag in User { tags: [1] }.tags { .. }` is `E1377`, with a fix that adds the parentheses. The compiler still accepts `p == Point { x: 1, y: 2 }` in an `if` or `while` condition, a `match` scrutinee and a contract, and `aic fmt` adds the parentheses.
+- A struct literal in a head must be in parentheses: `if p == (Point { x: 1, y: 2 }) { .. }`, `match (Flags {}) { .. }`. Inside other brackets, as in `if check(Flags {}) { .. }`, it needs none. `for tag in User { tags: [1] }.tags { .. }` is `E1377`, with a fix that adds the parentheses. The compiler still accepts `p == Point { x: 1, y: 2 }` in an `if` or `while` condition, a `match` scrutinee and a contract, and `liyana fmt` adds the parentheses.
 - Before [#520](https://github.com/keaz/aicore/issues/520), `Flags {}` without parentheses was a struct literal in an `if` or `while` condition, a `match` scrutinee and a contract. Code such as `if Flags {}.on { .. }` is now a parse error: write `if (Flags {}).on { .. }`.
 - `as` casts bind tighter than binary operators and looser than prefix operators: `-x as Int64` is `(-x) as Int64`. The name of a cast type cannot be followed by `<`, because `<` would start type arguments: write `(a as Int) < b`.
 - A range is `a..b` or `a..=b`. Open ranges (`a..`, `..b`, `..=b`, `..`) are only valid as a slice index, as in `v[2..]` (`E1311`).
@@ -219,17 +219,17 @@ highest
 
 ### Literals and comments
 
-- String literals: `"..."` with escapes (`\n`, `\r`, `\t`, `\"`, `\'`, `\\`, `\0`, `\u{..}`); raw strings `r"C:\dir"` and `r#"say "hi""#` (any number of `#`, matched by the closing quote) have no escapes; multiline strings `"""..."""` may span lines and contain `"`, keep escapes, drop a line break right after the opening quotes, and when the closing quotes start their own line, remove that line's indentation from every line. An unterminated literal of any kind is `E0006`. `aic fmt` writes literals back as written.
+- String literals: `"..."` with escapes (`\n`, `\r`, `\t`, `\"`, `\'`, `\\`, `\0`, `\u{..}`); raw strings `r"C:\dir"` and `r#"say "hi""#` (any number of `#`, matched by the closing quote) have no escapes; multiline strings `"""..."""` may span lines and contain `"`, keep escapes, drop a line break right after the opening quotes, and when the closing quotes start their own line, remove that line's indentation from every line. An unterminated literal of any kind is `E0006`. `liyana fmt` writes literals back as written.
 - Template strings `f"x = {x}"` and `$"x = {x}"` interpolate expressions. `{{`, `}}`, `\{` and `\}` are literal braces.
   - The code between `{` and `}` is an expression like any other. It can have strings, chars, block comments, braces and other f-strings (up to 50 inside of each other), and their quotes and braces end nothing: `f"[{string.repeat("-", 3)}]"`, `f"{if ok { "}" } else { f"<{x}>" }}"`.
   - Between the braces, a string or an f-string can also start and end with `\"`: `f"[{string.repeat(\"-\", 3)}]"` is the same program. Then `"` and `\\` cannot stand in it. Outside of the braces, `\"` is a quote of the text.
   - These forms are errors (`E1001`), and the help says what to write: a line break or a `//` comment between the braces, a raw or multiline string that starts with `\"`, `\\` in a string that starts with `\"`, and a `{` without its `}`. Bind the value with `let` first, and write its name between the braces.
-- Line comments use `//` and run to end-of-line. Block comments are written `/* ... */`, may span lines and nest (`/* a /* b */ c */` is one comment); an unclosed block comment is `E0002`. `aic fmt` keeps every comment: a block comment between statements or items stays where it is, and one inside an expression moves to its own line before that statement.
-- Integer literals are decimal, hexadecimal (`0xFF`), binary (`0b1010`) or octal (`0o755`); `_` separates digits anywhere after the first digit or the prefix (`1_000_000`, `0b1010_0101`, `1_000_i64`, `1_000.5`). A digit that the base does not allow (`0b102`) or a prefix without digits (`0x_`) is `E0003`. A literal can be any value of its type (suffix, else expected type, else `Int`): `18446744073709551615` for `UInt64`/`USize`, `-9223372036854775808` for `Int`/`Int64`; a value outside it is `E1204`, and one above `UInt128`'s maximum is `E0004` (see [Integer Arithmetic](./integer-arithmetic.md#literal-ranges)). `aic fmt` writes literals back as written.
+- Line comments use `//` and run to end-of-line. Block comments are written `/* ... */`, may span lines and nest (`/* a /* b */ c */` is one comment); an unclosed block comment is `E0002`. `liyana fmt` keeps every comment: a block comment between statements or items stays where it is, and one inside an expression moves to its own line before that statement.
+- Integer literals are decimal, hexadecimal (`0xFF`), binary (`0b1010`) or octal (`0o755`); `_` separates digits anywhere after the first digit or the prefix (`1_000_000`, `0b1010_0101`, `1_000_i64`, `1_000.5`). A digit that the base does not allow (`0b102`) or a prefix without digits (`0x_`) is `E0003`. A literal can be any value of its type (suffix, else expected type, else `Int`): `18446744073709551615` for `UInt64`/`USize`, `-9223372036854775808` for `Int`/`Int64`; a value outside it is `E1204`, and one above `UInt128`'s maximum is `E0004` (see [Integer Arithmetic](./integer-arithmetic.md#literal-ranges)). `liyana fmt` writes literals back as written.
 
 ### Syntax from other languages
 
-The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar languages. The error names the form of AICore. Where one text fits all programs, `aic diag apply-fixes` writes it:
+The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar languages. The error names the form of Liyana. Where one text fits all programs, `liyana diag apply-fixes` writes it:
 
 | You write | Code | Write instead |
 |---|---|---|
@@ -240,7 +240,7 @@ The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar l
 | `var x = 1;`, `elif`, `x++;`, and the forms of the next table | `E1325` | `let mut x = 1;`, `else if`, `x += 1;` |
 | `for (x in items) { .. }` | `E1326` | `for x in items { .. }` |
 
-The other forms are `E1325` too. After the first error the parser goes on as if the form of AICore were there, so one run shows the other errors of the file too.
+The other forms are `E1325` too. After the first error the parser goes on as if the form of Liyana were there, so one run shows the other errors of the file too.
 
 | You write | Write instead |
 |---|---|
@@ -281,7 +281,7 @@ The other forms are `E1325` too. After the first error the parser goes on as if 
 | `x: A \| B` | an `enum` with a variant for each type |
 | `i32`, `str`, `HashMap[K, V]` | `Int32`, `String`, `Map[K, V]` |
 
-```aic error=E1325
+```liyana error=E1325
 fn count() -> Int {
     var x = 1;
     x

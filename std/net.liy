@@ -1,0 +1,3099 @@
+/// TCP and UDP sockets, and the addresses of names.
+///
+/// An address is a host and a port in one text: `example.com:80`, `127.0.0.1:8080` or `[::1]:80`.
+/// Port 0 lets the system choose a free one, which `tcp_local_addr` then tells. A server that
+/// listens at `127.0.0.1` gets connections only from its own computer, and one at `0.0.0.0` from
+/// everywhere.
+///
+/// A socket closes when its value goes out of scope. The times are milliseconds, and a call with a
+/// time of 0 does not wait. TCP is a stream of bytes and has no messages: what one `tcp_send` sends
+/// can come in several parts. Read a known number of bytes with `tcp_stream_recv_exact`.
+///
+/// The functions with `async_` in the name start their work and return at once. So one thread can
+/// wait for many connections. For a few connections, a task for each one with the simple functions
+/// is easier.
+///
+/// In `liyana test`, and in a sandbox that denies the net, the functions return `PermissionDenied`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_stream_recv_exact(server, 5, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(data), "hello");
+/// ```
+module std.net;
+
+import std.bytes;
+import std.result;
+import std.secret;
+import std.string;
+import std.time;
+
+/// A number of bytes, for the functions that end with `_u32`.
+type ByteCountU32 = UInt32;
+/// A number of operations, for `AsyncRuntimePressureU32`.
+type QueueDepthU32 = UInt32;
+/// A limit of the runtime, for `AsyncRuntimePressureU32`.
+type RuntimeLimitU32 = UInt32;
+/// A port, from 0 to 65535.
+type NetPortU16 = UInt16;
+
+/// Why a function of this module failed.
+#[derive(Debug)]
+enum NetError {
+    /// No address has this name, or the operation does not exist any more.
+    NotFound,
+    /// The system, the sandbox or `liyana test` does not allow it.
+    PermissionDenied,
+    /// The other computer answers, but no program listens at the port.
+    Refused,
+    /// The time was over. The bytes that came before that stay in the stream.
+    Timeout,
+    /// Another program listens at this address.
+    AddressInUse,
+    /// An argument is wrong, for example a negative number of bytes or an address without a port.
+    InvalidInput,
+    /// Another error of the system, or a limit of the runtime.
+    Io,
+    /// The peer closed the connection, or the program closed this handle.
+    ConnectionClosed,
+    /// The program cancelled the operation.
+    Cancelled,
+}
+
+/// One packet and the address that it came from. `udp_send_to` with `from` sends an answer.
+struct UdpPacket {
+    from: String,
+    payload: Bytes,
+}
+
+/// A socket that waits for connections. It has one owner, and it closes when the owner goes away.
+/// Several tasks can share one: put it into an `Arc`, give each task a `try_arc_clone` of it, and
+/// call `arc_get` in the task.
+struct TcpListener {
+    pub(crate) handle: Int,
+}
+
+/// One connection. It has one owner, and it closes when the owner goes away. When one task reads
+/// and another one writes, put it into an `Arc`, give each task a `try_arc_clone` of it, and call
+/// `arc_get` in the task.
+struct TcpStream {
+    pub(crate) handle: Int,
+}
+
+/// A socket for single packets. It has one owner, and it closes when the owner goes away. When
+/// several tasks use it, put it into an `Arc`, as a `TcpStream`.
+struct UdpSocket {
+    pub(crate) handle: Int,
+}
+
+/// Who can connect to the listener of `unix_listen`. These are the rights of the file.
+#[derive(Debug)]
+enum UnixAccess {
+    /// The programs of this user: `0600`. The administrator can always connect.
+    OnlyUser,
+    /// Also the programs of the group that the file belongs to: `0660`.
+    UserAndGroup,
+    /// Every program on this computer: `0666`.
+    Everyone,
+}
+
+/// Who runs the program at the other end of a Unix domain socket, as the numbers of the system.
+struct UnixPeer {
+    user: Int,
+    group: Int,
+}
+
+/// What `TcpListener` and `TcpStream` have in common, for functions that take both, such as
+/// `tcp_close`.
+trait TcpSocket[T] {
+    /// Closes the socket. `tcp_close` calls it.
+    ///
+    /// ## Example
+    /// ```liyana
+    /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+    /// assert(listener.close_socket().is_ok());
+    /// ```
+    fn close_socket(self: T) -> Result[Bool, NetError] effects { net };
+    /// The address of this end of the socket. `tcp_local_addr` calls it.
+    ///
+    /// ## Example
+    /// ```liyana
+    /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+    /// assert(listener.socket_addr().is_ok());
+    /// ```
+    fn socket_addr(self: T) -> Result[String, NetError] effects { net };
+}
+
+impl TcpSocket[TcpListener] {
+    /// Closes the socket. `tcp_close` calls it.
+    fn close_socket(self: TcpListener) -> Result[Bool, NetError] effects { net } {
+        aic_net_tcp_close_intrinsic(self.handle)
+    }
+
+    /// The address of this end of the socket. `tcp_local_addr` calls it.
+    fn socket_addr(self: TcpListener) -> Result[String, NetError] effects { net } {
+        aic_net_tcp_local_addr_intrinsic(self.handle)
+    }
+}
+
+impl TcpSocket[TcpStream] {
+    /// Closes the socket. `tcp_close` calls it.
+    fn close_socket(self: TcpStream) -> Result[Bool, NetError] effects { net } {
+        aic_net_tcp_close_intrinsic(self.handle)
+    }
+
+    /// The address of this end of the socket. `tcp_local_addr` calls it.
+    fn socket_addr(self: TcpStream) -> Result[String, NetError] effects { net } {
+        aic_net_tcp_local_addr_intrinsic(self.handle)
+    }
+}
+
+/// An accept that `async_accept_submit` started. Its result is a `TcpStream`. Copies stand for one
+/// accept, and with the last one it ends.
+struct AsyncAcceptOp {
+    pub(crate) handle: Int,
+}
+
+/// A send that `async_tcp_send_submit` started. Its result is the number of bytes. Copies stand for
+/// one send. It goes on when the last one goes away.
+struct AsyncIntOp {
+    pub(crate) handle: Int,
+}
+
+/// A receive that `async_tcp_recv_submit` started. Its result is `Bytes`. Copies stand for one
+/// receive, and with the last one it ends. Data that it got goes back into the stream.
+struct AsyncStringOp {
+    pub(crate) handle: Int,
+}
+
+/// Async operations, and which of them are over. `async_ready_set` makes one. It has one owner, and
+/// it ends with it. An operation stays in the set until `async_ready_next` returns its tag, or until
+/// the set ends.
+struct AsyncReadySet {
+    pub(crate) handle: Int,
+}
+
+/// The connection that `async_wait_many_accept` got, and the index of its accept.
+struct AsyncAcceptSelection {
+    index: Int,
+    stream: TcpStream,
+}
+
+/// The result that `async_wait_many_int` got, and the index of its operation.
+struct AsyncIntSelection {
+    index: Int,
+    value: Int,
+}
+
+/// The data that `async_wait_many_string` got, and the index of its operation.
+struct AsyncStringSelection {
+    index: Int,
+    payload: Bytes,
+}
+
+/// The same as `AsyncIntSelection`, with the index as a `UInt32`.
+struct AsyncIntSelectionU32 {
+    index: UInt32,
+    value: Int,
+}
+
+/// The same as `AsyncStringSelection`, with the index as a `UInt32`.
+struct AsyncStringSelectionU32 {
+    index: UInt32,
+    payload: Bytes,
+}
+
+/// How much the async operations have to do. `active_ops` counts those that are not over. At
+/// `op_limit` a new operation returns `Io`. The variable `LIYANA_RT_LIMIT_NET_ASYNC_OPS` sets this
+/// limit, and without it only the memory and the open files limit a program.
+///
+/// Each operation of this module starts at once, so `queue_depth` is 0 and `queue_limit` limits
+/// nothing. `tls_async_runtime_pressure` tells what the numbers mean for `std.tls`.
+struct AsyncRuntimePressure {
+    active_ops: Int,
+    queue_depth: Int,
+    op_limit: Int,
+    queue_limit: Int,
+}
+
+/// The same as `AsyncRuntimePressure`, with `UInt32` numbers.
+struct AsyncRuntimePressureU32 {
+    active_ops: QueueDepthU32,
+    queue_depth: QueueDepthU32,
+    op_limit: RuntimeLimitU32,
+    queue_limit: RuntimeLimitU32,
+}
+
+/// The runtime part of `tcp_listen`.
+intrinsic fn aic_net_tcp_listen_intrinsic(addr: String) -> Result[Int, NetError] effects { net };
+/// The runtime part of `socket_addr`.
+intrinsic fn aic_net_tcp_local_addr_intrinsic(handle: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `tcp_accept`.
+intrinsic fn aic_net_tcp_accept_intrinsic(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_connect`.
+intrinsic fn aic_net_tcp_connect_intrinsic(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_send`.
+intrinsic fn aic_net_tcp_send_intrinsic(handle: Int, payload: String) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_send_timeout`.
+intrinsic fn aic_net_tcp_send_timeout_intrinsic(handle: Int, payload: String, timeout_ms: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_recv`.
+intrinsic fn aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `tcp_stream_recv_exact_deadline`.
+intrinsic fn aic_net_tcp_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `close_socket`.
+intrinsic fn aic_net_tcp_close_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_set_nodelay`.
+intrinsic fn aic_net_tcp_set_nodelay_intrinsic(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_nodelay`.
+intrinsic fn aic_net_tcp_get_nodelay_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_set_keepalive`.
+intrinsic fn aic_net_tcp_set_keepalive_intrinsic(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_keepalive`.
+intrinsic fn aic_net_tcp_get_keepalive_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_set_keepalive_idle_secs`.
+intrinsic fn aic_net_tcp_set_keepalive_idle_secs_intrinsic(handle: Int, idle_secs: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_keepalive_idle_secs`.
+intrinsic fn aic_net_tcp_get_keepalive_idle_secs_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_set_keepalive_interval_secs`.
+intrinsic fn aic_net_tcp_set_keepalive_interval_secs_intrinsic(handle: Int, interval_secs: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_keepalive_interval_secs`.
+intrinsic fn aic_net_tcp_get_keepalive_interval_secs_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_set_keepalive_count`.
+intrinsic fn aic_net_tcp_set_keepalive_count_intrinsic(handle: Int, probe_count: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_keepalive_count`.
+intrinsic fn aic_net_tcp_get_keepalive_count_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_peer_addr`.
+intrinsic fn aic_net_tcp_peer_addr_intrinsic(handle: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `tcp_shutdown`.
+intrinsic fn aic_net_tcp_shutdown_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_shutdown_read`.
+intrinsic fn aic_net_tcp_shutdown_read_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_shutdown_write`.
+intrinsic fn aic_net_tcp_shutdown_write_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_set_send_buffer_size` and `tcp_set_send_buffer_size_u32`.
+intrinsic fn aic_net_tcp_set_send_buffer_size_intrinsic(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_send_buffer_size`.
+intrinsic fn aic_net_tcp_get_send_buffer_size_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `tcp_set_recv_buffer_size` and `tcp_set_recv_buffer_size_u32`.
+intrinsic fn aic_net_tcp_set_recv_buffer_size_intrinsic(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `tcp_get_recv_buffer_size`.
+intrinsic fn aic_net_tcp_get_recv_buffer_size_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `udp_bind`.
+intrinsic fn aic_net_udp_bind_intrinsic(addr: String) -> Result[Int, NetError] effects { net };
+/// The runtime part of `udp_local_addr`.
+intrinsic fn aic_net_udp_local_addr_intrinsic(handle: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `udp_send_to`.
+intrinsic fn aic_net_udp_send_to_intrinsic(handle: Int, addr: String, payload: String) -> Result[Int, NetError] effects { net };
+/// The runtime part of `udp_recv_from` and `udp_recv_from_u32`.
+intrinsic fn aic_net_udp_recv_from_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net };
+/// The runtime part of `udp_close`.
+intrinsic fn aic_net_udp_close_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
+/// The runtime part of `dns_lookup`.
+intrinsic fn aic_net_dns_lookup_intrinsic(host: String) -> Result[String, NetError] effects { net };
+/// The runtime part of `dns_lookup_all`.
+intrinsic fn aic_net_dns_lookup_all_intrinsic(host: String) -> Result[Vec[String], NetError] effects { net };
+/// The runtime part of `dns_reverse`.
+intrinsic fn aic_net_dns_reverse_intrinsic(addr: String) -> Result[String, NetError] effects { net };
+/// The runtime part of `async_accept_submit`.
+intrinsic fn aic_net_async_accept_submit_intrinsic(listener: Int, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency };
+/// The runtime part of `async_tcp_send_submit`.
+intrinsic fn aic_net_async_send_submit_intrinsic(handle: Int, payload: String) -> Result[AsyncIntOp, NetError] effects { net, concurrency };
+/// The runtime part of `async_tcp_recv_submit` and `async_tcp_recv_submit_u32`.
+intrinsic fn aic_net_async_recv_submit_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency };
+/// The runtime part of `async_wait_int` and `async_wait_accept`.
+intrinsic fn aic_net_async_wait_int_intrinsic(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
+/// The runtime part of `async_wait_string`.
+intrinsic fn aic_net_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: Int) -> Result[String, NetError] effects { net, concurrency };
+/// The runtime part of `async_cancel_accept` and `async_cancel_int`.
+intrinsic fn aic_net_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `async_cancel_string`.
+intrinsic fn aic_net_async_cancel_string_intrinsic(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `unix_listen`.
+intrinsic fn aic_net_unix_listen_intrinsic(path: String, mode: Int) -> Result[Int, NetError] effects { net, fs };
+/// The runtime part of `unix_connect`.
+intrinsic fn aic_net_unix_connect_intrinsic(path: String, timeout_ms: Int) -> Result[Int, NetError] effects { net, fs };
+/// The runtime part of `unix_peer`: the user for the part 0, and the group for 1.
+intrinsic fn aic_net_unix_peer_intrinsic(handle: Int, part: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `async_ready_set`.
+intrinsic fn aic_net_async_set_new_intrinsic() -> Result[Int, NetError] effects { net, concurrency };
+/// The runtime part of `async_ready_add_accept`, `async_ready_add_int` and `async_ready_add_string`.
+intrinsic fn aic_net_async_set_add_intrinsic(set: Int, op: Int, tag: Int) -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `async_ready_next`.
+intrinsic fn aic_net_async_set_next_intrinsic(set: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
+/// The runtime part of `async_shutdown`.
+intrinsic fn aic_net_async_shutdown_intrinsic() -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `async_runtime_pressure`.
+intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency };
+/// The runtime part of `tcp_listen`, `tcp_accept`, `tcp_connect`, `unix_listen`, `unix_connect`,
+/// `udp_bind`, `async_wait_accept` and `async_ready_set`.
+intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
+/// The runtime part of `tcp_recv_secret`.
+intrinsic fn aic_net_recv_secret_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, time };
+
+/// Waits for connections at `addr`. An empty host, as in `:8080`, takes connections from
+/// everywhere. The system keeps new connections until `tcp_accept` takes them, as many as its own
+/// limit allows: `net.core.somaxconn` on Linux and `kern.ipc.somaxconn` on macOS.
+///
+/// `AddressInUse` when another program has the port, `PermissionDenied` for a port that needs more
+/// rights, `NotFound` for an unknown name, and `InvalidInput` for an address without a port.
+///
+/// ## Example
+/// ```liyana
+/// import std.string;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// assert(string.starts_with(address, "127.0.0.1:"));
+/// ```
+fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net } {
+    match aic_net_tcp_listen_intrinsic(addr) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `tcp_listen`, with the host and the port as two values. An IPv6 address needs no
+/// brackets here.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen_host_port("127.0.0.1", 0u16) else { panic("no listener") };
+/// assert(net.tcp_close(listener).is_ok());
+/// ```
+fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } capabilities { net } {
+    let endpoint = net_format_host_port(host, port);
+    tcp_listen(endpoint)
+}
+
+/// The address of this end of the socket. For a listener with port 0, it has the port that the
+/// system chose.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok((host, port)) = net.net_parse_host_port(address) else { panic("no port") };
+/// assert_eq(host, "127.0.0.1");
+/// assert(port > 0u16);
+/// ```
+fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net } {
+    socket.socket_addr()
+}
+
+/// The same as `tcp_local_addr`, with the host and the port as two values. An IPv6 address has no
+/// brackets.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok((host, _port)) = net.tcp_local_endpoint(listener) else { panic("no address") };
+/// assert_eq(host, "127.0.0.1");
+/// ```
+fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), NetError] effects { net } {
+    match socket.socket_addr() {
+        Err(err) => Err(err),
+        Ok(endpoint) => net_parse_host_port(endpoint),
+    }
+}
+
+/// Takes the next connection, and waits for one at most `timeout_ms` milliseconds. A server gives
+/// the stream to a task and then calls it again.
+///
+/// `Timeout` when none came in time, also for a negative time. `ConnectionClosed` when the listener
+/// is closed.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_peer_addr(server).is_ok());
+/// ```
+fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } {
+    match aic_net_tcp_accept_intrinsic(listener.handle, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Connects to `addr`, for example `example.com:80` or `[::1]:80`, in at most `timeout_ms`
+/// milliseconds. The time to look up the name does not count.
+///
+/// A name can have several addresses. The next one gets its try as soon as one fails, or after 250
+/// ms without an answer. The first connection wins, and the others close. So an address that does
+/// not answer costs little time.
+///
+/// `Timeout` when no address answers in time, `Refused` when nothing listens at the port,
+/// `NotFound` for an unknown name, and `InvalidInput` for an address without a port or a negative
+/// time.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_peer_addr(client).is_ok());
+/// ```
+fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
+    match aic_net_tcp_connect_intrinsic(addr, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `tcp_connect`, with the host and the port as two values. An IPv6 address needs no
+/// brackets here.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok((host, port)) = net.tcp_local_endpoint(listener) else { panic("no address") };
+/// assert(net.tcp_connect_host_port(host, port, 1000).is_ok());
+/// ```
+fn tcp_connect_host_port(
+    host: String,
+    port: NetPortU16,
+    timeout_ms: Int,
+) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
+    let endpoint = net_format_host_port(host, port);
+    tcp_connect(endpoint, timeout_ms)
+}
+
+/// Waits for connections of programs on this computer, at the file `path`. No port is open, and
+/// `access` says who can connect. The listener and its streams work as those of TCP: `tcp_accept`,
+/// `tcp_recv`, `tcp_send`, `tcp_close`, the async functions, and TLS. Only the options of TCP, such
+/// as `tcp_set_nodelay`, give an error. `tcp_local_addr` returns the absolute path of the listener.
+///
+/// Nobody can connect before the file has its rights. A directory that only the user can open
+/// protects the file as well, because some old systems do not look at the rights of a socket.
+///
+/// While the listener is open, it holds a lock on a second, empty file, `<path>.lock`. Its end
+/// removes both files. A program that was killed leaves them there, and the next `unix_listen`
+/// with this path replaces them.
+///
+/// `AddressInUse` when another program listens there, or when `path` or `<path>.lock` is something
+/// else, which stays as it is. `InvalidInput` for a path that is empty or too long: the system
+/// takes 103 bytes on macOS and 107 bytes on Linux. A short relative path helps then. `Io` on a
+/// system without these sockets, such as Windows.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.unix_listen("control.sock", OnlyUser()) else { panic("no listener") };
+/// let Ok(client) = net.unix_connect("control.sock", 1000) else { panic("no server") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no client") };
+/// assert(net.tcp_send(client, bytes.from_string("stop")).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000) == Ok(bytes.from_string("stop")));
+/// ```
+fn unix_listen(path: String, access: UnixAccess) -> Result[TcpListener, NetError] effects { net, fs } capabilities { net, fs } {
+    let mode = match access {
+        OnlyUser => 0o600,
+        UserAndGroup => 0o660,
+        Everyone => 0o666,
+    };
+    match aic_net_unix_listen_intrinsic(path, mode) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Connects to the listener at the file `path`, and waits at most `timeout_ms` milliseconds when
+/// it has too many new connections. The stream works as one of TCP.
+///
+/// `NotFound` when there is no file, `Refused` when no program listens there any more,
+/// `PermissionDenied` when the rights of the file do not allow it, and `InvalidInput` as for
+/// `unix_listen` or for a negative time.
+///
+/// ## Example
+/// ```liyana
+/// assert(net.unix_connect("nobody.sock", 1000).is_err());
+/// ```
+fn unix_connect(path: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, fs } capabilities { net, fs } {
+    match aic_net_unix_connect_intrinsic(path, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// The user and the group of the program at the other end. The system knows them, so the other
+/// program cannot say something else, and a local tool needs no password. They are those from the
+/// moment when it connected or, for a client, when the server began to listen.
+///
+/// `InvalidInput` for a stream of TCP.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.unix_listen("users.sock", Everyone()) else { panic("no listener") };
+/// let Ok(client) = net.unix_connect("users.sock", 1000) else { panic("no server") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no client") };
+/// let Ok(client_side) = net.unix_peer(server) else { panic("no peer") };
+/// let Ok(server_side) = net.unix_peer(client) else { panic("no peer") };
+/// assert_eq(client_side.user, server_side.user);
+/// ```
+fn unix_peer(stream: TcpStream) -> Result[UnixPeer, NetError] effects { net } {
+    let user = aic_net_unix_peer_intrinsic(stream.handle, 0)?;
+    let group = aic_net_unix_peer_intrinsic(stream.handle, 1)?;
+    Ok(UnixPeer { user: user, group: group })
+}
+
+/// The same as `tcp_send`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_stream_send(client, bytes.from_string("hello")).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } {
+    tcp_send(stream, payload)
+}
+
+/// The same as `tcp_send_timeout`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_stream_send_timeout(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
+    tcp_send_timeout(stream, payload, timeout_ms)
+}
+
+/// The same as `tcp_recv`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_stream_recv(server, 100, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
+    tcp_recv(stream, max_bytes, timeout_ms)
+}
+
+/// The same as `tcp_recv_u32`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_stream_recv_u32(server, 100u32, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn tcp_stream_recv_u32(
+    stream: TcpStream,
+    max_bytes: ByteCountU32,
+    timeout_ms: Int,
+) -> Result[Bytes, NetError] effects { net } {
+    match net_u32_to_int(max_bytes) {
+        Ok(max_bytes_int) => tcp_recv(stream, max_bytes_int, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// 0 as a `UInt8`. Write the number instead.
+///
+/// ## Example
+/// ```liyana
+/// let expected: UInt8 = 0;
+/// assert(net.net_zero_u8() == expected);
+/// ```
+fn net_zero_u8() -> UInt8 {
+    0
+}
+
+/// 1 as a `UInt8`. Write the number instead.
+///
+/// ## Example
+/// ```liyana
+/// let expected: UInt8 = 1;
+/// assert(net.net_one_u8() == expected);
+/// ```
+fn net_one_u8() -> UInt8 {
+    1
+}
+
+/// 0 as a `UInt16`. Write the number instead.
+///
+/// ## Example
+/// ```liyana
+/// let expected: UInt16 = 0;
+/// assert(net.net_zero_u16() == expected);
+/// ```
+fn net_zero_u16() -> UInt16 {
+    0u16
+}
+
+/// 1 as a `UInt16`. Write the number instead.
+///
+/// ## Example
+/// ```liyana
+/// let expected: UInt16 = 1;
+/// assert(net.net_one_u16() == expected);
+/// ```
+fn net_one_u16() -> UInt16 {
+    1u16
+}
+
+/// 0 as a `UInt32`. Write the number instead.
+///
+/// ## Example
+/// ```liyana
+/// let expected: UInt32 = 0;
+/// assert(net.net_zero_u32() == expected);
+/// ```
+fn net_zero_u32() -> UInt32 {
+    0u32
+}
+
+/// 1 as a `UInt32`. Write the number instead.
+///
+/// ## Example
+/// ```liyana
+/// let expected: UInt32 = 1;
+/// assert(net.net_one_u32() == expected);
+/// ```
+fn net_one_u32() -> UInt32 {
+    1u32
+}
+
+/// The number as a port, or `InvalidInput` when it is not from 0 to 65535.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.net_int_to_u16(8080).unwrap_or(0u16), 8080u16);
+/// assert(net.net_int_to_u16(65_536).is_err());
+/// ```
+fn net_int_to_u16(value: Int) -> Result[NetPortU16, NetError] {
+    match value.checked_to_u16() {
+        Some(out) => Ok(out),
+        None => Err(InvalidInput()),
+    }
+}
+
+/// The port as an `Int`. Write `port as Int` instead.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.net_u16_to_int(8080u16), 8080);
+/// ```
+fn net_u16_to_int(value: NetPortU16) -> Int {
+    value as Int
+}
+
+/// The host and the port as one text. An IPv6 address gets brackets, as in `[::1]:80`.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.net_format_host_port("localhost", 80u16), "localhost:80");
+/// assert_eq(net.net_format_host_port("::1", 80u16), "[::1]:80");
+/// ```
+fn net_format_host_port(host: String, port: NetPortU16) -> String {
+    if string.contains(host, ":") && !string.starts_with(host, "[") {
+        f"[{host}]:{net_u16_to_int(port)}"
+    } else {
+        f"{host}:{net_u16_to_int(port)}"
+    }
+}
+
+/// The host and the port of a text such as `localhost:80` or `[::1]:80`. The host has no brackets,
+/// and `net_format_host_port` adds them again.
+///
+/// `InvalidInput` without a host or a port, for a port above 65535, and for an IPv6 address without
+/// brackets, because the end of the address is not clear then.
+///
+/// ## Example
+/// ```liyana
+/// let Ok((host, port)) = net.net_parse_host_port("[::1]:80") else { panic("no address") };
+/// assert_eq(host, "::1");
+/// assert_eq(port, 80u16);
+/// assert(net.net_parse_host_port("localhost").is_err());
+/// ```
+fn net_parse_host_port(endpoint: String) -> Result[(String, NetPortU16), NetError] {
+    let Some(colon) = string.last_index_of(endpoint, ":") else { return Err(InvalidInput()) };
+    let size = string.byte_count(endpoint);
+    let before = bytes.byte_substring(endpoint, 0, colon);
+    let in_brackets = string.starts_with(before, "[") && string.ends_with(before, "]");
+    let host = if in_brackets { bytes.byte_substring(endpoint, 1, colon - 1) } else { before };
+    let port_text = bytes.byte_substring(endpoint, colon + 1, size);
+    if string.is_empty(host) || (!in_brackets && string.contains(host, ":")) {
+        return Err(InvalidInput());
+    };
+    match string.parse_int(port_text) {
+        Ok(value) => Ok((host, net_int_to_u16(value)?)),
+        Err(_) => Err(InvalidInput()),
+    }
+}
+
+/// The number as a `UInt32`, or `InvalidInput` when it is negative or too large.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.net_int_to_u32(7).unwrap_or(0u32), 7u32);
+/// assert(net.net_int_to_u32(-1).is_err());
+/// ```
+fn net_int_to_u32(value: Int) -> Result[UInt32, NetError] {
+    match value.checked_to_u32() {
+        Some(out) => Ok(out),
+        None => Err(InvalidInput()),
+    }
+}
+
+/// The largest number that `net_u32_to_int` takes: 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.net_u32_int_max(), 2_147_483_647u32);
+/// ```
+fn net_u32_int_max() -> UInt32 {
+    2147483647u32
+}
+
+/// The number as an `Int`, or `InvalidInput` when it is more than `net_u32_int_max()`. For all
+/// numbers, write `value as Int` instead.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.net_u32_to_int(7u32).unwrap_or(0), 7);
+/// assert(net.net_u32_to_int(3_000_000_000u32).is_err());
+/// ```
+fn net_u32_to_int(value: UInt32) -> Result[Int, NetError] {
+    if value > net_u32_int_max() {
+        Err(InvalidInput())
+    } else {
+        Ok(value as Int)
+    }
+}
+
+/// The error `Io`.
+///
+/// ## Example
+/// ```liyana
+/// match net.net_io_error() {
+///     Io => println_str("an error of the system"),
+///     _ => panic("another error"),
+/// }
+/// ```
+fn net_io_error() -> NetError {
+    Io()
+}
+
+/// The error `Timeout`.
+///
+/// ## Example
+/// ```liyana
+/// match net.net_timeout_error() {
+///     Timeout => println_str("too late"),
+///     _ => panic("another error"),
+/// }
+/// ```
+fn net_timeout_error() -> NetError {
+    let out: NetError = Timeout();
+    out
+}
+
+/// The same as `tcp_stream_recv_exact`, with a point in time in place of a duration.
+/// `time.deadline_after_ms` gives one, and several reads can share it. After that time, the call
+/// still takes what is there already, but it does not wait.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let deadline = time.deadline_after_ms(1000);
+/// let Ok(word) = net.tcp_stream_recv_exact_deadline(server, 5, deadline) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
+fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
+    match aic_net_tcp_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms)) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `tcp_stream_recv_exact_deadline`, with the number as a `UInt32`. `InvalidInput`
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let deadline = time.deadline_after_ms(1000);
+/// let Ok(word) = net.tcp_stream_recv_exact_deadline_u32(server, 5u32, deadline) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
+fn tcp_stream_recv_exact_deadline_u32(
+    stream: TcpStream,
+    expected_bytes: ByteCountU32,
+    deadline_ms: Int,
+) -> Result[Bytes, NetError] effects { net, time } {
+    match net_u32_to_int(expected_bytes) {
+        Ok(expected_bytes_int) => tcp_stream_recv_exact_deadline(stream, expected_bytes_int, deadline_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` milliseconds for all of
+/// them.
+///
+/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`, the
+/// same call can come again and gets the complete data, and `tcp_recv` gets the part that came.
+///
+/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before all bytes
+/// came or the program closed the stream, and `InvalidInput` for a negative number.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("gre")).is_ok());
+/// assert(net.tcp_stream_recv_exact(server, 5, 20).is_err());
+/// assert(net.tcp_send(client, bytes.from_string("en")).is_ok());
+/// let Ok(word) = net.tcp_stream_recv_exact(server, 5, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "green");
+/// ```
+fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
+    let deadline_ms = own_deadline(timeout_ms);
+    tcp_stream_recv_exact_deadline(stream, expected_bytes, deadline_ms)
+}
+
+/// The same as `tcp_stream_recv_exact`, for bytes that the program erases, such as a message with a
+/// password. The program erases each buffer that the bytes went through. After an error, the bytes
+/// that came stay in the stream, and the next read or the end of the stream erases them there.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.secret;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("tea")).is_ok());
+/// let Ok(password) = net.tcp_recv_secret(server, 3, 1000) else { panic("no password") };
+/// assert_eq(secret.len(password), 3);
+/// ```
+fn tcp_recv_secret(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, NetError] effects { net, time } {
+    match aic_net_recv_secret_intrinsic(stream.handle, expected_bytes, timeout_ms) {
+        Ok(handle) => Ok(own_secret(handle)),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `tcp_stream_recv_exact`, with the number as a `UInt32`. `InvalidInput` above
+/// 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(word) = net.tcp_stream_recv_exact_u32(server, 5u32, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
+fn tcp_stream_recv_exact_u32(
+    stream: TcpStream,
+    expected_bytes: ByteCountU32,
+    timeout_ms: Int,
+) -> Result[Bytes, NetError] effects { net, time } {
+    let deadline_ms = own_deadline(timeout_ms);
+    tcp_stream_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
+}
+
+/// The same as `tcp_close`. It takes only a stream.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_close(client).is_ok());
+/// ```
+fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    tcp_close(stream)
+}
+
+/// The same as `tcp_set_nodelay`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_get_nodelay(client).unwrap_or(false));
+/// ```
+fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
+    tcp_set_nodelay(stream, enabled)
+}
+
+/// The same as `tcp_get_nodelay`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_stream_get_nodelay(client).unwrap_or(false));
+/// ```
+fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    tcp_get_nodelay(stream)
+}
+
+/// The same as `tcp_set_keepalive`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_get_keepalive(client).unwrap_or(false));
+/// ```
+fn tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive(stream, enabled)
+}
+
+/// The same as `tcp_get_keepalive`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_stream_get_keepalive(client).unwrap_or(false));
+/// ```
+fn tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    tcp_get_keepalive(stream)
+}
+
+/// The same as `tcp_set_keepalive_idle_secs`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
+fn tcp_stream_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive_idle_secs(stream, idle_secs)
+}
+
+/// The same as `tcp_set_keepalive_idle_secs`, with the number as a `UInt32`. `InvalidInput` for 0
+/// and above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_idle_secs_u32(client, 30u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
+fn tcp_stream_set_keepalive_idle_secs_u32(
+    stream: TcpStream,
+    idle_secs: UInt32,
+) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive_idle_secs_u32(stream, idle_secs)
+}
+
+/// The same as `tcp_get_keepalive_idle_secs`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
+fn tcp_stream_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    tcp_get_keepalive_idle_secs(stream)
+}
+
+/// The same as `tcp_get_keepalive_idle_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
+fn tcp_stream_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    tcp_get_keepalive_idle_secs_u32(stream)
+}
+
+/// The same as `tcp_set_keepalive_interval_secs`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
+fn tcp_stream_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive_interval_secs(stream, interval_secs)
+}
+
+/// The same as `tcp_set_keepalive_interval_secs`, with the number as a `UInt32`. `InvalidInput` for
+/// 0 and above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_interval_secs_u32(client, 10u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
+fn tcp_stream_set_keepalive_interval_secs_u32(
+    stream: TcpStream,
+    interval_secs: UInt32,
+) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive_interval_secs_u32(stream, interval_secs)
+}
+
+/// The same as `tcp_get_keepalive_interval_secs`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
+fn tcp_stream_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    tcp_get_keepalive_interval_secs(stream)
+}
+
+/// The same as `tcp_get_keepalive_interval_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
+fn tcp_stream_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    tcp_get_keepalive_interval_secs_u32(stream)
+}
+
+/// The same as `tcp_set_keepalive_count`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
+fn tcp_stream_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive_count(stream, probe_count)
+}
+
+/// The same as `tcp_set_keepalive_count`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_count_u32(client, 3u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
+fn tcp_stream_set_keepalive_count_u32(
+    stream: TcpStream,
+    probe_count: UInt32,
+) -> Result[Bool, NetError] effects { net } {
+    tcp_set_keepalive_count_u32(stream, probe_count)
+}
+
+/// The same as `tcp_get_keepalive_count`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
+fn tcp_stream_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    tcp_get_keepalive_count(stream)
+}
+
+/// The same as `tcp_get_keepalive_count`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
+fn tcp_stream_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    tcp_get_keepalive_count_u32(stream)
+}
+
+/// The same as `tcp_peer_addr`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_stream_peer_addr(client) else { panic("no peer") };
+/// assert_eq(peer, address);
+/// ```
+fn tcp_stream_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net } {
+    tcp_peer_addr(stream)
+}
+
+/// The same as `tcp_shutdown`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_shutdown(client).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// ```
+fn tcp_stream_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    tcp_shutdown(stream)
+}
+
+/// The same as `tcp_shutdown_read`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_shutdown_read(client).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_err());
+/// ```
+fn tcp_stream_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    tcp_shutdown_read(stream)
+}
+
+/// The same as `tcp_shutdown_write`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("question")).is_ok());
+/// assert(net.tcp_stream_shutdown_write(client).is_ok());
+/// assert(net.tcp_stream_recv_exact(server, 8, 1000).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// assert(net.tcp_send(server, bytes.from_string("answer")).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_ok());
+/// ```
+fn tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    tcp_shutdown_write(stream)
+}
+
+/// The same as `tcp_set_send_buffer_size`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
+    tcp_set_send_buffer_size(stream, size_bytes)
+}
+
+/// The same as `tcp_set_send_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_send_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_stream_set_send_buffer_size_u32(
+    stream: TcpStream,
+    size_bytes: ByteCountU32,
+) -> Result[Bool, NetError] effects { net } {
+    tcp_set_send_buffer_size_u32(stream, size_bytes)
+}
+
+/// The same as `tcp_get_send_buffer_size`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_send_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    tcp_get_send_buffer_size(stream)
+}
+
+/// The same as `tcp_get_send_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
+    tcp_get_send_buffer_size_u32(stream)
+}
+
+/// The same as `tcp_set_recv_buffer_size`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
+    tcp_set_recv_buffer_size(stream, size_bytes)
+}
+
+/// The same as `tcp_set_recv_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_recv_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_stream_set_recv_buffer_size_u32(
+    stream: TcpStream,
+    size_bytes: ByteCountU32,
+) -> Result[Bool, NetError] effects { net } {
+    tcp_set_recv_buffer_size_u32(stream, size_bytes)
+}
+
+/// The same as `tcp_get_recv_buffer_size`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_recv_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    tcp_get_recv_buffer_size(stream)
+}
+
+/// The same as `tcp_get_recv_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
+    tcp_get_recv_buffer_size_u32(stream)
+}
+
+/// Sends all bytes of `payload` and returns their number. It waits without a limit while the peer
+/// does not read: `tcp_send_timeout` has one.
+///
+/// The bytes are on their way then, and nobody knows yet whether the peer got them.
+/// `ConnectionClosed` when the connection is over.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_send(client, bytes.from_string("hello")).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_send_intrinsic(stream.handle, payload.data)
+}
+
+/// Sends all bytes of `payload` and returns their number, in at most `timeout_ms` milliseconds,
+/// also when the peer does not read.
+///
+/// `Timeout` when the time is over. Then the peer can have a part of the bytes, and nobody knows
+/// how many, so close the stream. `InvalidInput` for a negative time.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_send_timeout(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_send_timeout_intrinsic(stream.handle, payload.data, timeout_ms)
+}
+
+/// The bytes that are there, at most `max_bytes`. It waits up to `timeout_ms` milliseconds for the
+/// first one, and not for more of them. So call it again until the message is complete, or call
+/// `tcp_stream_recv_exact`.
+///
+/// `ConnectionClosed` when the peer sends nothing more: that is the normal end of a stream.
+/// `Timeout` when nothing came in time, and `InvalidInput` for a negative number. With `max_bytes`
+/// 0 the result is empty.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// assert(net.tcp_close(client).is_ok());
+/// let mut received = 0;
+/// while let Ok(data) = net.tcp_recv(server, 1024, 1000) {
+///     received += bytes.byte_len(data);
+/// }
+/// assert_eq(received, 5);
+/// ```
+fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
+    let raw = aic_net_tcp_recv_intrinsic(stream.handle, max_bytes, timeout_ms);
+    match raw {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `tcp_recv`, with the number as a `UInt32`. `InvalidInput` above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_recv_u32(server, 100u32, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn tcp_recv_u32(
+    stream: TcpStream,
+    max_bytes: ByteCountU32,
+    timeout_ms: Int,
+) -> Result[Bytes, NetError] effects { net } {
+    match net_u32_to_int(max_bytes) {
+        Ok(max_bytes_int) => tcp_recv(stream, max_bytes_int, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// Closes a listener or a stream now. Another thread that waits for it gets `ConnectionClosed`. A
+/// socket that goes out of scope closes by itself.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// assert(net.tcp_close(listener).is_ok());
+/// assert(net.tcp_connect(address, 1000).is_err());
+/// ```
+fn tcp_close[S: TcpSocket](socket: S) -> Result[Bool, NetError] effects { net } {
+    socket.close_socket()
+}
+
+/// Whether the system sends small parts at once (`true`), or waits a moment for more bytes. Without
+/// a call it can wait. Turn it on for short messages that need a fast answer.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_get_nodelay(client).unwrap_or(false));
+/// ```
+fn tcp_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_nodelay_intrinsic(stream.handle, enabled)
+}
+
+/// Whether the system sends small parts at once. See `tcp_set_nodelay`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_get_nodelay(client).unwrap_or(false));
+/// ```
+fn tcp_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_get_nodelay_intrinsic(stream.handle)
+}
+
+/// Whether the system asks the peer from time to time if it is still there, while no data comes.
+/// Without it, a stream does not see that the other computer is gone. Without a call it is off.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_get_keepalive(client).unwrap_or(false));
+/// ```
+fn tcp_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_intrinsic(stream.handle, enabled)
+}
+
+/// Whether the system asks the peer if it is still there. See `tcp_set_keepalive`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_get_keepalive(client).unwrap_or(false));
+/// ```
+fn tcp_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_intrinsic(stream.handle)
+}
+
+/// How many seconds nothing has to come before the system asks the peer for the first time. It
+/// counts only with `tcp_set_keepalive`. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
+fn tcp_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_idle_secs_intrinsic(stream.handle, idle_secs)
+}
+
+/// The same as `tcp_set_keepalive_idle_secs`, with the number as a `UInt32`. `InvalidInput` for 0
+/// and above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs_u32(client, 30u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
+fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net } {
+    match net_u32_to_int(idle_secs) {
+        Ok(idle_secs_int) => tcp_set_keepalive_idle_secs(stream, idle_secs_int),
+        Err(err) => Err(err),
+    }
+}
+
+/// How many seconds nothing has to come before the system asks the peer for the first time.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
+fn tcp_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_idle_secs_intrinsic(stream.handle)
+}
+
+/// The same as `tcp_get_keepalive_idle_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
+fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    match tcp_get_keepalive_idle_secs(stream) {
+        Ok(idle_secs) => net_int_to_u32(idle_secs),
+        Err(err) => Err(err),
+    }
+}
+
+/// How many seconds the system waits for an answer of the peer before it asks again. It counts only
+/// with `tcp_set_keepalive`. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
+fn tcp_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_interval_secs_intrinsic(stream.handle, interval_secs)
+}
+
+/// The same as `tcp_set_keepalive_interval_secs`, with the number as a `UInt32`. `InvalidInput` for
+/// 0 and above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs_u32(client, 10u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
+fn tcp_set_keepalive_interval_secs_u32(
+    stream: TcpStream,
+    interval_secs: UInt32,
+) -> Result[Bool, NetError] effects { net } {
+    match net_u32_to_int(interval_secs) {
+        Ok(interval_secs_int) => tcp_set_keepalive_interval_secs(stream, interval_secs_int),
+        Err(err) => Err(err),
+    }
+}
+
+/// How many seconds the system waits for an answer of the peer before it asks again.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
+fn tcp_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_interval_secs_intrinsic(stream.handle)
+}
+
+/// The same as `tcp_get_keepalive_interval_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
+fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    match tcp_get_keepalive_interval_secs(stream) {
+        Ok(interval_secs) => net_int_to_u32(interval_secs),
+        Err(err) => Err(err),
+    }
+}
+
+/// How often the system asks without an answer before it ends the connection. It counts only with
+/// `tcp_set_keepalive`. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
+fn tcp_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_count_intrinsic(stream.handle, probe_count)
+}
+
+/// The same as `tcp_set_keepalive_count`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count_u32(client, 3u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
+fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net } {
+    match net_u32_to_int(probe_count) {
+        Ok(probe_count_int) => tcp_set_keepalive_count(stream, probe_count_int),
+        Err(err) => Err(err),
+    }
+}
+
+/// How often the system asks without an answer before it ends the connection.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
+fn tcp_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_count_intrinsic(stream.handle)
+}
+
+/// The same as `tcp_get_keepalive_count`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
+fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    match tcp_get_keepalive_count(stream) {
+        Ok(probe_count) => net_int_to_u32(probe_count),
+        Err(err) => Err(err),
+    }
+}
+
+/// The address of the other end of the stream. `ConnectionClosed` or `InvalidInput` when there is
+/// no peer any more: that depends on the system.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_peer_addr(client) else { panic("no peer") };
+/// assert_eq(peer, address);
+/// ```
+fn tcp_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net } {
+    aic_net_tcp_peer_addr_intrinsic(stream.handle)
+}
+
+/// Ends the sending and the receiving of this end. The peer gets all bytes and then
+/// `ConnectionClosed`. The handle stays open until `tcp_close` or the end of its value.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_shutdown(client).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// ```
+fn tcp_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_shutdown_intrinsic(stream.handle)
+}
+
+/// Ends the receiving of this end: a thread that waits for data gets `ConnectionClosed`. It can
+/// still send. The peer does not learn of it.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_shutdown_read(client).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_err());
+/// ```
+fn tcp_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_shutdown_read_intrinsic(stream.handle)
+}
+
+/// Tells the peer that this end sends nothing more. The peer gets all bytes and then
+/// `ConnectionClosed`. This end can still receive, so it can get an answer.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("question")).is_ok());
+/// assert(net.tcp_shutdown_write(client).is_ok());
+/// assert(net.tcp_stream_recv_exact(server, 8, 1000).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// assert(net.tcp_send(server, bytes.from_string("answer")).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_ok());
+/// ```
+fn tcp_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_shutdown_write_intrinsic(stream.handle)
+}
+
+/// How many bytes that the peer did not take yet the system may keep for this stream. It is a wish:
+/// the system can take another number, and Linux doubles it. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_send_buffer_size_intrinsic(stream.handle, size_bytes)
+}
+
+/// The same as `tcp_set_send_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_set_send_buffer_size_u32(
+    stream: TcpStream,
+    size_bytes: ByteCountU32,
+) -> Result[Bool, NetError] effects { net } {
+    match net_u32_to_int(size_bytes) {
+        Ok(size_bytes_int) => aic_net_tcp_set_send_buffer_size_intrinsic(stream.handle, size_bytes_int),
+        Err(err) => Err(err),
+    }
+}
+
+/// How many bytes that the peer did not take yet the system keeps for this stream at most. It can
+/// be another number than the one of `tcp_set_send_buffer_size`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_send_buffer_size_intrinsic(stream.handle)
+}
+
+/// The same as `tcp_get_send_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
+    match tcp_get_send_buffer_size(stream) {
+        Ok(size_bytes) => net_int_to_u32(size_bytes),
+        Err(err) => Err(err),
+    }
+}
+
+/// How many bytes that the program did not read yet the system may keep for this stream. It is a
+/// wish: the system can take another number, and Linux doubles it. `InvalidInput` for a number
+/// below 1.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_recv_buffer_size_intrinsic(stream.handle, size_bytes)
+}
+
+/// The same as `tcp_set_recv_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_set_recv_buffer_size_u32(
+    stream: TcpStream,
+    size_bytes: ByteCountU32,
+) -> Result[Bool, NetError] effects { net } {
+    match net_u32_to_int(size_bytes) {
+        Ok(size_bytes_int) => aic_net_tcp_set_recv_buffer_size_intrinsic(stream.handle, size_bytes_int),
+        Err(err) => Err(err),
+    }
+}
+
+/// How many bytes that the program did not read yet the system keeps for this stream at most. It
+/// can be another number than the one of `tcp_set_recv_buffer_size`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size(client).unwrap_or(0) > 0);
+/// ```
+fn tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_recv_buffer_size_intrinsic(stream.handle)
+}
+
+/// The same as `tcp_get_recv_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
+fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
+    match tcp_get_recv_buffer_size(stream) {
+        Ok(size_bytes) => net_int_to_u32(size_bytes),
+        Err(err) => Err(err),
+    }
+}
+
+/// A socket for packets at `addr`. Each program needs one, also to send only: port 0 lets the
+/// system choose a port for it.
+///
+/// A packet can get lost, come twice, or come after a later one, and nobody gets an error. A packet
+/// from `udp_send_to` comes whole or not at all. The errors are those of `tcp_listen`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert(net.udp_send_to(left, address, bytes.from_string("hello")).is_ok());
+/// let Ok(packet) = net.udp_recv_from(right, 1024, 1000) else { panic("no packet") };
+/// assert_eq(bytes.to_string_lossy(packet.payload), "hello");
+/// ```
+fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabilities { net } {
+    match aic_net_udp_bind_intrinsic(addr) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(UdpSocket { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `udp_bind`, with the host and the port as two values. An IPv6 address needs no
+/// brackets here.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(socket) = net.udp_bind_host_port("127.0.0.1", 0u16) else { panic("no socket") };
+/// assert(net.udp_local_addr(socket).is_ok());
+/// ```
+fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } capabilities { net } {
+    let endpoint = net_format_host_port(host, port);
+    udp_bind(endpoint)
+}
+
+/// The address of the socket. For port 0, it has the port that the system chose.
+///
+/// ## Example
+/// ```liyana
+/// import std.string;
+/// let Ok(socket) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// assert(string.starts_with(net.udp_local_addr(socket).unwrap_or(""), "127.0.0.1:"));
+/// ```
+fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net } {
+    aic_net_udp_local_addr_intrinsic(socket.handle)
+}
+
+/// Sends one packet to `addr` and returns the number of its bytes. Nobody knows whether it arrives.
+///
+/// `InvalidInput` for an address without a host or a port, and `NotFound` for an unknown name. A
+/// packet that is too large is an error: 65,507 bytes are the limit for IPv4, and a system can have
+/// a smaller one.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert_eq(net.udp_send_to(left, address, bytes.from_string("hello")).unwrap_or(0), 5);
+/// ```
+fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
+    aic_net_udp_send_to_intrinsic(socket.handle, addr, payload.data)
+}
+
+/// The next packet and the address that it came from. It waits at most `timeout_ms` milliseconds.
+/// When the packet has more than `max_bytes` bytes, the rest of it is lost without an error.
+///
+/// `Timeout` when no packet came in time, and `InvalidInput` for a negative number.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert(net.udp_send_to(left, address, bytes.from_string("hello")).is_ok());
+/// let Ok(packet) = net.udp_recv_from(right, 1024, 1000) else { panic("no packet") };
+/// assert_eq(packet.from, net.udp_local_addr(left).unwrap_or(""));
+/// ```
+fn udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net } {
+    aic_net_udp_recv_from_intrinsic(socket.handle, max_bytes, timeout_ms)
+}
+
+/// The same as `udp_recv_from`, with the number as a `UInt32`. `InvalidInput` above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert(net.udp_send_to(left, address, bytes.from_string("hello")).is_ok());
+/// assert(net.udp_recv_from_u32(right, 1024u32, 1000).is_ok());
+/// ```
+fn udp_recv_from_u32(
+    socket: UdpSocket,
+    max_bytes: ByteCountU32,
+    timeout_ms: Int,
+) -> Result[UdpPacket, NetError] effects { net } {
+    match net_u32_to_int(max_bytes) {
+        Ok(max_bytes_int) => aic_net_udp_recv_from_intrinsic(socket.handle, max_bytes_int, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// Closes the socket now. Another thread that waits for it gets `ConnectionClosed`. A socket that
+/// goes out of scope closes by itself.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(socket) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// assert(net.udp_close(socket).is_ok());
+/// ```
+fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net } {
+    aic_net_udp_close_intrinsic(socket.handle)
+}
+
+/// One address of a computer, without a port. An address as `host` comes back as it is.
+/// `tcp_connect` looks up names itself, and tries all addresses.
+///
+/// `NotFound` when no address has the name, `Timeout` when the name server does not answer, and
+/// `InvalidInput` for an empty text. The time limit is that of the system, and can be many seconds.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(net.dns_lookup("127.0.0.1").unwrap_or(""), "127.0.0.1");
+/// ```
+fn dns_lookup(host: String) -> Result[String, NetError] effects { net } capabilities { net } {
+    aic_net_dns_lookup_intrinsic(host)
+}
+
+/// All addresses of a computer, without a port, in the order in which the system would use them.
+/// Each one is there once. The errors are those of `dns_lookup`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(addresses) = net.dns_lookup_all("localhost") else { panic("no address") };
+/// for address in addresses {
+///     println_str(address);
+/// }
+/// assert(addresses.len > 0);
+/// ```
+fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } capabilities { net } {
+    aic_net_dns_lookup_all_intrinsic(host)
+}
+
+/// The name of an address, such as `dns.google` for `8.8.8.8`. The owner of the address chooses the
+/// name, so it proves nothing.
+///
+/// `NotFound` when it has none, and for a text that is a name and no address. `InvalidInput` for an
+/// empty text.
+///
+/// ## Example
+/// ```liyana
+/// match net.dns_reverse("127.0.0.1") {
+///     Ok(name) => println_str(name),
+///     Err(_) => println_str("no name"),
+/// }
+/// ```
+fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabilities { net } {
+    aic_net_dns_reverse_intrinsic(addr)
+}
+
+/// Starts to wait for a connection and returns at once. The accept ends with `Timeout` after
+/// `timeout_ms` milliseconds. `async_wait_accept` waits for its connection, or `await` in an `async
+/// fn`.
+///
+/// `InvalidInput` for a negative time, `Io` when there are more operations than the limit of
+/// `AsyncRuntimePressure` allows, and `Timeout` while `async_shutdown` runs.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_wait_accept(op, 1000).is_ok());
+/// ```
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency } {
+    aic_net_async_accept_submit_intrinsic(listener.handle, timeout_ms)
+}
+
+/// Starts to send all bytes of `payload` and returns at once. `async_wait_int` waits for the end,
+/// or `await` in an `async fn`. Two sends at the same time can mix their bytes, so wait for the
+/// first one. The errors of the start are those of `async_accept_submit`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert_eq(net.async_wait_int(op, 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
+    aic_net_async_send_submit_intrinsic(stream.handle, payload.data)
+}
+
+/// Starts to wait for bytes, at most `max_bytes`, and returns at once. The receive ends with
+/// `Timeout` after `timeout_ms` milliseconds. `async_wait_string` waits for its result, or `await`
+/// in an `async fn`. The result is that of `tcp_recv`, and the errors of the start are those of
+/// `async_accept_submit`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_wait_string(op, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency } {
+    aic_net_async_recv_submit_intrinsic(stream.handle, max_bytes, timeout_ms)
+}
+
+/// The same as `async_tcp_recv_submit`, with the number as a `UInt32`. `InvalidInput` above
+/// 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit_u32(server, 100u32, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_wait_string(op, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn async_tcp_recv_submit_u32(
+    stream: TcpStream,
+    max_bytes: ByteCountU32,
+    timeout_ms: Int,
+) -> Result[AsyncStringOp, NetError] effects { net, concurrency } {
+    match net_u32_to_int(max_bytes) {
+        Ok(max_bytes_int) => aic_net_async_recv_submit_intrinsic(stream.handle, max_bytes_int, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// Waits for the end of a send, at most `timeout_ms` milliseconds, and returns the number of bytes.
+///
+/// `Timeout` when it is not over: the send goes on, and another call can wait for it. `Cancelled`
+/// after `async_cancel_int`, `NotFound` when another call took the result, and `InvalidInput` for a
+/// negative time.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert_eq(net.async_wait_int(op, 1000).unwrap_or(0), 5);
+/// assert(net.async_wait_int(op, 1000).is_err());
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    aic_net_async_wait_int_intrinsic(op, timeout_ms)
+}
+
+/// Waits for the bytes of a receive, at most `timeout_ms` milliseconds.
+///
+/// `Timeout` when none came: the receive goes on, and another call can wait for it. The other
+/// errors are those of `async_wait_int` and `tcp_recv`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_wait_string(op, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
+    let raw = aic_net_async_wait_string_intrinsic(op, timeout_ms);
+    match raw {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
+}
+
+/// Waits for the connection of an accept, at most `timeout_ms` milliseconds.
+///
+/// `Timeout` when none came: the accept goes on, and another call can wait for it. `Cancelled`
+/// after `async_cancel_accept`, and `NotFound` when another call took the connection.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// assert(net.async_wait_accept(op, 1).is_err());
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_wait_accept(op, 1000).is_ok());
+/// ```
+fn async_wait_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    match aic_net_async_wait_int_intrinsic(AsyncIntOp { handle: op.handle }, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Ends an accept. The result is `Ok(true)` when it waited, and `Ok(false)` when it was over
+/// already. A wait for it then returns `Cancelled`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// assert(net.async_cancel_accept(op).unwrap_or(false));
+/// match net.async_wait_accept(op, 1000) {
+///     Err(Cancelled) => println_str("cancelled"),
+///     _ => panic("another result"),
+/// }
+/// ```
+fn async_cancel_accept(op: AsyncAcceptOp) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_cancel_int_intrinsic(AsyncIntOp { handle: op.handle })
+}
+
+/// The connection of an accept, or `Ok(None)` while there is none. It does not wait. The errors are
+/// those of `async_wait_accept`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(connection) = net.async_poll_accept(op) else { panic("the accept failed") };
+/// assert(connection.is_none());
+/// ```
+fn async_poll_accept(op: AsyncAcceptOp) -> Result[Option[TcpStream], NetError] effects { net, concurrency } {
+    match async_wait_accept(op, 0) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(err) => match err {
+            Timeout => Ok(None()),
+            _ => Err(err),
+        },
+    }
+}
+
+/// Waits for the first connection of several accepts, at most `timeout_ms` milliseconds. The others
+/// go on.
+///
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when no connection came in time,
+/// and the error of an accept that failed. After a call took the connection of an accept, leave the
+/// accept out of the next call: it would return `NotFound`.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(other) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(first) = net.async_accept_submit(other, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(selection) = net.async_wait_many_accept([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
+/// ```
+fn async_wait_many_accept(
+    ops: Vec[AsyncAcceptOp],
+    timeout_ms: Int,
+) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time } {
+    if timeout_ms < 0 || ops.len == 0 {
+        return Err(InvalidInput());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
+        };
+    };
+    let index = own_first_over(handles, timeout_ms)?;
+    match aic_vec_get_intrinsic(ops, index) {
+        Some(op) => match async_wait_accept(op, 0) {
+            Ok(stream) => Ok(AsyncAcceptSelection { index: index, stream: stream }),
+            Err(err) => Err(err),
+        },
+        None => Err(NotFound()),
+    }
+}
+
+/// The same as `async_wait_many_accept`, for two accepts. The index is 0 for `op1` and 1 for `op2`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(other) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(first) = net.async_accept_submit(other, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(selection) = net.async_wait_any_accept(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
+/// ```
+fn async_wait_any_accept(
+    op1: AsyncAcceptOp,
+    op2: AsyncAcceptOp,
+    timeout_ms: Int,
+) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time } {
+    let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);
+    async_wait_many_accept(ops, timeout_ms)
+}
+
+/// Ends a send. The result is `Ok(true)` when it was not over. The peer can have a part of the
+/// bytes then, and nobody knows how many, so close the stream. A wait for it returns `Cancelled`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert(net.async_wait_int(op, 1000).is_ok());
+/// assert(net.async_cancel_int(op).is_err());
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_cancel_int(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_cancel_int_intrinsic(op)
+}
+
+/// Ends a receive. The result is `Ok(true)` when it waited, and `Ok(false)` when it was over
+/// already. It takes nothing from the stream. A wait for it returns `Cancelled`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.async_cancel_string(op).unwrap_or(false));
+/// assert(net.async_wait_string(op, 1000).is_err());
+/// ```
+fn async_cancel_string(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_cancel_string_intrinsic(op)
+}
+
+/// The number of bytes of a send, or `Ok(None)` while it goes on. It does not wait. The errors are
+/// those of `async_wait_int`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let mut sent = 0;
+/// while sent == 0 {
+///     match net.async_poll_int(op) {
+///         Ok(Some(count)) => { sent = count; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("the send failed"),
+///     };
+/// }
+/// assert_eq(sent, 5);
+/// ```
+fn async_poll_int(op: AsyncIntOp) -> Result[Option[Int], NetError] effects { net, concurrency } {
+    let waited = async_wait_int(AsyncIntOp { handle: op.handle }, 0);
+    match waited {
+        Ok(value) => Ok(Some(value)),
+        Err(err) => match err {
+            Timeout => Ok(None()),
+            _ => Err(err),
+        },
+    }
+}
+
+/// The bytes of a receive, or `Ok(None)` while there are none. It does not wait. The errors are
+/// those of `async_wait_string`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// let Ok(data) = net.async_poll_string(op) else { panic("the receive failed") };
+/// assert(data.is_none());
+/// ```
+fn async_poll_string(op: AsyncStringOp) -> Result[Option[Bytes], NetError] effects { net, concurrency } {
+    let waited = async_wait_string(AsyncStringOp { handle: op.handle }, 0);
+    match waited {
+        Ok(payload) => Ok(Some(payload)),
+        Err(err) => match err {
+            Timeout => Ok(None()),
+            _ => Err(err),
+        },
+    }
+}
+
+/// Waits for the end of the first of several sends, at most `timeout_ms` milliseconds. The others
+/// go on.
+///
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when none was over in time, and
+/// the error of a send that failed. After a call took the result of a send, leave the send out of
+/// the next call: it would return `NotFound`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_many_int([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
+/// ```
+fn async_wait_many_int(
+    ops: Vec[AsyncIntOp],
+    timeout_ms: Int,
+) -> Result[AsyncIntSelection, NetError] effects { net, concurrency, time } {
+    if timeout_ms < 0 || ops.len == 0 {
+        return Err(InvalidInput());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
+        };
+    };
+    let index = own_first_over(handles, timeout_ms)?;
+    match aic_vec_get_intrinsic(ops, index) {
+        Some(op) => match async_wait_int(op, 0) {
+            Ok(value) => Ok(AsyncIntSelection { index: index, value: value }),
+            Err(err) => Err(err),
+        },
+        None => Err(NotFound()),
+    }
+}
+
+/// The same as `async_wait_many_int`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_many_int_u32([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
+/// ```
+fn async_wait_many_int_u32(
+    ops: Vec[AsyncIntOp],
+    timeout_ms: Int,
+) -> Result[AsyncIntSelectionU32, NetError] effects { net, concurrency, time } {
+    match async_wait_many_int(ops, timeout_ms) {
+        Err(err) => Err(err),
+        Ok(selection) => match net_int_to_u32(selection.index) {
+            Err(err) => Err(err),
+            Ok(index) => Ok(AsyncIntSelectionU32 {
+                index: index,
+                value: selection.value,
+            }),
+        },
+    }
+}
+
+/// Waits for the first data of several receives, at most `timeout_ms` milliseconds. The others go
+/// on.
+///
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when no data came in time, and
+/// the error of a receive that failed. After a call took the data of a receive, leave the receive
+/// out of the next call: it would return `NotFound`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_many_string([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
+/// ```
+fn async_wait_many_string(
+    ops: Vec[AsyncStringOp],
+    timeout_ms: Int,
+) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time } {
+    if timeout_ms < 0 || ops.len == 0 {
+        return Err(InvalidInput());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
+        };
+    };
+    let index = own_first_over(handles, timeout_ms)?;
+    match aic_vec_get_intrinsic(ops, index) {
+        Some(op) => match async_wait_string(op, 0) {
+            Ok(payload) => Ok(AsyncStringSelection { index: index, payload: payload }),
+            Err(err) => Err(err),
+        },
+        None => Err(NotFound()),
+    }
+}
+
+/// The same as `async_wait_many_string`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_many_string_u32([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1u32);
+/// ```
+fn async_wait_many_string_u32(
+    ops: Vec[AsyncStringOp],
+    timeout_ms: Int,
+) -> Result[AsyncStringSelectionU32, NetError] effects { net, concurrency, time } {
+    match async_wait_many_string(ops, timeout_ms) {
+        Err(err) => Err(err),
+        Ok(selection) => match net_int_to_u32(selection.index) {
+            Err(err) => Err(err),
+            Ok(index) => Ok(AsyncStringSelectionU32 {
+                index: index,
+                payload: selection.payload,
+            }),
+        },
+    }
+}
+
+/// The same as `async_wait_many_int`, for two sends. The index is 0 for `op1` and 1 for `op2`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_any_int(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
+/// ```
+fn async_wait_any_int(
+    op1: AsyncIntOp,
+    op2: AsyncIntOp,
+    timeout_ms: Int,
+) -> Result[AsyncIntSelection, NetError] effects { net, concurrency, time } {
+    let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);
+    async_wait_many_int(ops, timeout_ms)
+}
+
+/// The same as `async_wait_any_int`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_any_int_u32(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
+/// ```
+fn async_wait_any_int_u32(
+    op1: AsyncIntOp,
+    op2: AsyncIntOp,
+    timeout_ms: Int,
+) -> Result[AsyncIntSelectionU32, NetError] effects { net, concurrency, time } {
+    let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);
+    async_wait_many_int_u32(ops, timeout_ms)
+}
+
+/// The same as `async_wait_many_string`, for two receives. The index is 0 for `op1` and 1 for
+/// `op2`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_any_string(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
+/// ```
+fn async_wait_any_string(
+    op1: AsyncStringOp,
+    op2: AsyncStringOp,
+    timeout_ms: Int,
+) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time } {
+    let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);
+    async_wait_many_string(ops, timeout_ms)
+}
+
+/// The same as `async_wait_any_string`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_any_string_u32(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1u32);
+/// ```
+fn async_wait_any_string_u32(
+    op1: AsyncStringOp,
+    op2: AsyncStringOp,
+    timeout_ms: Int,
+) -> Result[AsyncStringSelectionU32, NetError] effects { net, concurrency, time } {
+    let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);
+    async_wait_many_string_u32(ops, timeout_ms)
+}
+
+/// The index of the first of these operations that is over, for the functions that wait for many.
+/// `NotFound` when one of them has no result any more, and none of those before it is over.
+pub(crate) fn own_first_over(ops: Vec[Int], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    let set = async_ready_set()?;
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => match aic_net_async_set_add_intrinsic(set.handle, op, i) {
+                Ok(_) => (),
+                Err(gone) => {
+                    return match async_ready_next(set, 0) {
+                        Ok(index) => Ok(index),
+                        Err(_) => Err(gone),
+                    };
+                },
+            },
+            None => (),
+        };
+    };
+    async_ready_next(set, timeout_ms)
+}
+
+/// A set for many async operations. One thread adds thousands of them once, and then
+/// `async_ready_next` tells for each one when it is over. The time for a result does not depend on
+/// the number of operations that still wait. The operations of `std.tls` go into the same set.
+///
+/// `async_wait_many_string` and the similar functions are easier for a few operations: they look at
+/// each operation in each call.
+///
+/// `Io` when the system has no memory for it.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 60000) else { panic("not started") };
+/// assert(net.async_ready_add_string(set, op, 7).is_ok());
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(tag) = net.async_ready_next(set, 1000) else { panic("no result") };
+/// assert_eq(tag, 7);
+/// let Ok(data) = net.async_wait_string(op, 0) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(data), "hello");
+/// ```
+fn async_ready_set() -> Result[AsyncReadySet, NetError] effects { net, concurrency } {
+    match aic_net_async_set_new_intrinsic() {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(AsyncReadySet { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Adds an accept to a set. `async_ready_next` returns `tag` once, when the accept is over. The tag
+/// is any number: the place of the accept in a list, for example. Several operations can have the
+/// same tag.
+///
+/// The set is one more owner, so the accept goes on when the program has no copy of it. `NotFound`
+/// when a call took the result already.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_accept_submit(listener, 60000) else { panic("not started") };
+/// assert(net.async_ready_add_accept(set, op, 0).is_ok());
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_ready_next(set, 1000).is_ok());
+/// assert(net.async_wait_accept(op, 0).is_ok());
+/// ```
+fn async_ready_add_accept(set: AsyncReadySet, op: AsyncAcceptOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_set_add_intrinsic(set.handle, op.handle, tag)
+}
+
+/// The same as `async_ready_add_accept`, for a send of `async_tcp_send_submit` or
+/// `tls.tls_async_send_submit`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert(net.async_ready_add_int(set, op, 0).is_ok());
+/// assert(net.async_ready_next(set, 1000).is_ok());
+/// assert_eq(net.async_wait_int(op, 0).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_ready_add_int(set: AsyncReadySet, op: AsyncIntOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_set_add_intrinsic(set.handle, op.handle, tag)
+}
+
+/// The same as `async_ready_add_accept`, for a receive of `async_tcp_recv_submit` or
+/// `tls.tls_async_recv_submit`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// for number in 1..4 {
+///     let Ok(op) = net.async_tcp_recv_submit(server, 100, 60000) else { panic("not started") };
+///     assert(net.async_ready_add_string(set, op, number).is_ok());
+///     assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+///     assert_eq(net.async_ready_next(set, 1000).unwrap_or(0), number);
+///     assert(net.async_wait_string(op, 0).is_ok());
+/// }
+/// ```
+fn async_ready_add_string(set: AsyncReadySet, op: AsyncStringOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_set_add_intrinsic(set.handle, op.handle, tag)
+}
+
+/// Waits until an operation of the set is over, at most `timeout_ms` milliseconds, and returns its
+/// tag. The operation leaves the set with it. An operation that failed, or that a call cancelled,
+/// is over too, so take the result with `async_wait_string` and a time of 0. The operations come in
+/// the order in which they ended.
+///
+/// `NotFound` when the set is empty, `Timeout` when none was over in time, and `InvalidInput` for a
+/// negative time. Several tasks can wait for one set, and each tag goes to one of them.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 60000) else { panic("not started") };
+/// assert(net.async_ready_add_string(set, op, 0).is_ok());
+/// match net.async_ready_next(set, 0) {
+///     Err(NetError::Timeout) => (),
+///     _ => panic("another result"),
+/// }
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// assert(net.async_ready_next(set, 1000).is_ok());
+/// match net.async_ready_next(set, 1000) {
+///     Err(NetError::NotFound) => (),
+///     _ => panic("another result"),
+/// }
+/// ```
+fn async_ready_next(set: AsyncReadySet, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    aic_net_async_set_next_intrinsic(set.handle, timeout_ms)
+}
+
+/// Waits for the end of all async operations of this module, and ends the thread that did the
+/// work. Meanwhile a new operation returns `Timeout`. After it, a new operation starts the thread
+/// again. A program does not have to call this.
+///
+/// ## Example
+/// ```liyana
+/// assert(net.async_shutdown().is_ok());
+/// ```
+fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net } {
+    aic_net_async_shutdown_intrinsic()
+}
+
+/// How much the async operations have to do, and their limits.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(pressure) = net.async_runtime_pressure() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
+/// ```
+fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net } {
+    aic_net_async_pressure_intrinsic()
+}
+
+/// The same as `async_runtime_pressure`, with `UInt32` numbers.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(pressure) = net.async_runtime_pressure_u32() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
+/// ```
+fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net } {
+    match async_runtime_pressure() {
+        Err(err) => Err(err),
+        Ok(pressure) => match net_int_to_u32(pressure.active_ops) {
+            Err(err) => Err(err),
+            Ok(active_ops) => match net_int_to_u32(pressure.queue_depth) {
+                Err(err) => Err(err),
+                Ok(queue_depth) => match net_int_to_u32(pressure.op_limit) {
+                    Err(err) => Err(err),
+                    Ok(op_limit) => match net_int_to_u32(pressure.queue_limit) {
+                        Err(err) => Err(err),
+                        Ok(queue_limit) => Ok(AsyncRuntimePressureU32 {
+                            active_ops: active_ops,
+                            queue_depth: queue_depth,
+                            op_limit: op_limit,
+                            queue_limit: queue_limit,
+                        }),
+                    },
+                },
+            },
+        },
+    }
+}
+
+/// Waits for a connection in the threads of the async operations, at most `timeout_ms`
+/// milliseconds. When the time is over, it cancels the accept. The errors are those of
+/// `async_accept_submit` and `async_wait_accept`.
+///
+/// This function holds its thread, as `tcp_accept` does. In an `async fn`, use
+/// `async_accept_submit` and `await`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_accept(listener, 1000).is_ok());
+/// ```
+fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    let submitted = async_accept_submit(listener, timeout_ms);
+    match submitted {
+        Ok(op) => async_finish_accept(op, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// Waits for an accept, at most `timeout_ms` milliseconds, and cancels it when the time is over. A
+/// connection that came at the last moment still counts. `Timeout` when none came, and the error of
+/// an accept that failed.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// assert(net.async_finish_accept(op, 1000).is_ok());
+/// ```
+fn async_finish_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    match async_wait_accept(op, timeout_ms) {
+        Ok(stream) => Ok(stream),
+        Err(err) => match err {
+            Timeout => match async_cancel_accept(op) {
+                Ok(_) => match async_wait_accept(op, 1000) {
+                    Ok(stream) => Ok(stream),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
+    }
+}
+
+/// Waits for a send, at most `timeout_ms` milliseconds, and cancels it when the time is over. A
+/// result that came at the last moment still counts. `Timeout` when it was not over: the peer can
+/// have a part of the bytes then, so close the stream.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert_eq(net.async_finish_int(op, 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    match async_wait_int(op, timeout_ms) {
+        Ok(value) => Ok(value),
+        Err(err) => match err {
+            Timeout => match async_cancel_int(op) {
+                Ok(_) => match async_wait_int(op, 1000) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
+    }
+}
+
+/// Waits for a receive, at most `timeout_ms` milliseconds, and cancels it when the time is over.
+/// Data that came at the last moment still counts. `Timeout` when none came, and the error of a
+/// receive that failed.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.async_finish_string(op, 10).is_err());
+/// ```
+fn async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
+    match async_wait_string(op, timeout_ms) {
+        Ok(value) => Ok(value),
+        Err(err) => match err {
+            Timeout => match async_cancel_string(op) {
+                Ok(_) => match async_wait_string(op, 1000) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
+    }
+}
+
+/// Sends all bytes of `payload` in the threads of the async operations, and waits at most
+/// `timeout_ms` milliseconds for the end. When the time is over, it cancels the send: the peer can
+/// have a part of the bytes then, so close the stream. `InvalidInput` for a negative time.
+///
+/// This function holds its thread, as `tcp_send_timeout` does. In an `async fn`, use
+/// `async_tcp_send_submit` and `await`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.async_tcp_send(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    if timeout_ms < 0 {
+        // The wait would refuse it, when the data is on its way already.
+        return Err(InvalidInput());
+    };
+    let submitted = async_tcp_send_submit(stream, payload);
+    match submitted {
+        Ok(op) => async_finish_int(op, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// The bytes that are there, at most `max_bytes`, as `tcp_recv` gives them. It waits at most
+/// `timeout_ms` milliseconds in the threads of the async operations.
+///
+/// This function holds its thread, as `tcp_recv` does. In an `async fn`, use
+/// `async_tcp_recv_submit` and `await`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_tcp_recv(server, 100, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
+    let submitted = async_tcp_recv_submit(stream, max_bytes, timeout_ms);
+    match submitted {
+        Ok(op) => async_finish_string(op, timeout_ms),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `async_tcp_recv`, with the number as a `UInt32`. `InvalidInput` above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_tcp_recv_u32(server, 100u32, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
+fn async_tcp_recv_u32(
+    stream: TcpStream,
+    max_bytes: ByteCountU32,
+    timeout_ms: Int,
+) -> Result[Bytes, NetError] effects { net, concurrency } {
+    let submitted = async_tcp_recv_submit_u32(stream, max_bytes, timeout_ms);
+    match submitted {
+        Ok(op) => async_finish_string(op, timeout_ms),
+        Err(err) => Err(err),
+    }
+}

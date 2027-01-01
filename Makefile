@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 
 CARGO ?= cargo
-AIC ?= cargo run --quiet --bin aic --
+LIYANA ?= cargo run --quiet --bin liyana --
 # Empty runs execution tests with the libtest default (one thread per CPU).
 EXEC_TEST_THREADS ?=
 # The programs of `make memory-fuzz-nightly`.
@@ -15,11 +15,11 @@ AGENT_PAIR ?= edit-by-another
 # The requests of `make memory-soak-nightly`.
 MEMORY_SOAK_REQUESTS ?= 1000000
 
-# Puts a copy of the compiler at `$$aic`. With `make -j`, a `cargo` command of
-# another job can replace `target/debug/aic` while a target starts it.
+# Puts a copy of the compiler at `$$liyana`. With `make -j`, a `cargo` command of
+# another job can replace `target/debug/liyana` while a target starts it.
 # A copy counts as an installed compiler, so it gets the path of our `std`.
-COPY_AIC = export AIC_STD_ROOT="$(CURDIR)/std"; \
-	aic="$$(python3 scripts/ci/example_programs.py target/tmp/$@/aic)"
+COPY_LIYANA = export LIYANA_STD_ROOT="$(CURDIR)/std"; \
+	liyana="$$(python3 scripts/ci/example_programs.py target/tmp/$@/liyana)"
 
 # Names of the tests in `execution_tests` whose programs start threads.
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
@@ -32,7 +32,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 .PHONY: $(shell sed -n 's/^\([a-z][a-z0-9-]*\):.*/\1/p' Makefile)
 
 help:
-	@echo "AICore developer commands"
+	@echo "Liyana developer commands"
 	@echo "  make init          Install git hooks (pre-commit + pre-push)"
 	@echo "  make ci            Full local CI (matches Linux CI job)"
 	@echo "  make ci-fast       Fast local CI for quick iteration"
@@ -53,7 +53,7 @@ help:
 	@echo "  make test-e9       Run E9 release/security operations tests"
 	@echo "  make port-corpus   Write the corpus of the port again: all inputs of the tests (TEST=<file in tests/>, lib or none for a part)"
 	@echo "  make port-corpus-check Check that the corpus has each source that the last tests compiled"
-	@echo "  make port-build    Build the new compiler with the Rust compiler, to target/port/aicc"
+	@echo "  make port-build    Build the new compiler with the Rust compiler, to target/port/liyanac"
 	@echo "  make port-test     Run the unit tests of its packages"
 	@echo "  make port-rules-check Check that its source is formatted, uses all that it has, and has no long function"
 	@echo "  make port-names-check Check that no text in it names a part of this repository"
@@ -62,7 +62,7 @@ help:
 	@echo "  make port-gate     Measure both for the record of a gate (REFERENCE, CANDIDATE, OPTIONS)"
 	@echo "  make port-status   Print the lines of Rust in each state of the port, and the share of equal pairs"
 	@echo "  make port-ledger-check Check that each file in src/ has an entry in the ledger of the port"
-	@echo "  make port-tables   Write the tables and the nodes of the Rust compiler as AICore source for the new compiler"
+	@echo "  make port-tables   Write the tables and the nodes of the Rust compiler as Liyana source for the new compiler"
 	@echo "  make port-tables-check Check that this source is what the Rust compiler has"
 	@echo "  make intrinsic-placeholder-guard Enforce AGX1 intrinsic declaration policy"
 	@echo "  make test-command-style-guard Enforce canonical cargo test snippet style"
@@ -91,7 +91,7 @@ help:
 	@echo "  make cost-summary  One table with the last results of the four gates about cost"
 	@echo "  make program-speed Compare the speed of whole programs with the baseline and with Rust (nightly)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
-	@echo "  make agent-pairs-check  Test a pair of projects in AICore and Rust (AGENT_PAIR), without an agent"
+	@echo "  make agent-pairs-check  Test a pair of projects in Liyana and Rust (AGENT_PAIR), without an agent"
 	@echo "  make agent-pairs-check-nightly The same with all pairs and with recorded runs"
 	@echo "  make packages-check  Build the packages of scripts/ci/packages.txt with this compiler (network)"
 	@echo "  make last-release-check Check and build the examples of the last release with this compiler"
@@ -99,9 +99,9 @@ help:
 	@echo "  make test-tsan     Run the thread tests with ThreadSanitizer (nightly)"
 	@echo "  make integration-harness-offline Run offline external protocol harness gate"
 	@echo "  make integration-harness-live Run live external protocol harness gate (opt-in)"
-	@echo "  make no-null-lint  Ensure .aic sources do not use null semantics"
+	@echo "  make no-null-lint  Ensure the sources do not use null semantics"
 	@echo "  make cli-smoke     End-to-end CLI smoke test"
-	@echo "  make docs-check    Validate docs, schema artifacts, every aic code block, links and the grammar"
+	@echo "  make docs-check    Validate docs, schema artifacts, every code block, links and the grammar"
 	@echo "  make repro-check   Verify deterministic reproducibility manifest pipeline"
 	@echo "  make security-audit Run release security audit checks"
 	@echo "  make release-preflight Run all release readiness checks"
@@ -155,7 +155,7 @@ EXEC_TEST_LEVELS ?= 0 1
 test-exec-levels:
 	for level in $(EXEC_TEST_LEVELS); do \
 		echo "programs at -O$$level"; \
-		AIC_EXEC_TEST_OPT_LEVEL=$$level $(CARGO) test --locked --test execution_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",) || exit 1; \
+		LIYANA_EXEC_TEST_OPT_LEVEL=$$level $(CARGO) test --locked --test execution_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",) || exit 1; \
 	done
 
 test-golden:
@@ -207,7 +207,7 @@ test-e8-concurrency-stress:
 
 # The tests write down what they compile, for `port-corpus-check`.
 CORPUS_TESTS = test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 solver-check debugger-check docs-check
-$(CORPUS_TESTS): export AIC_RECORD_CORPUS ?= $(CURDIR)/target/port-corpus
+$(CORPUS_TESTS): export LIYANA_RECORD_CORPUS ?= $(CURDIR)/target/port-corpus
 
 port-corpus-check-after-tests: $(CORPUS_TESTS)
 	$(MAKE) port-corpus-check
@@ -216,19 +216,19 @@ port-corpus-check:
 	python3 scripts/port/corpus_tests.py
 	python3 scripts/port/corpus.py check
 
-# The candidate: the compiler in compiler/aicc/, built with the reference.
-PORT_CANDIDATE := target/port/aicc
+# The candidate: the compiler in compiler/liyanac/, built with the reference.
+PORT_CANDIDATE := target/port/liyanac
 
 port-build:
 	@mkdir -p $(dir $(PORT_CANDIDATE))
-	$(COPY_AIC) && "$$aic" build compiler/aicc/tools/aicc --release -o $(PORT_CANDIDATE)
+	$(COPY_LIYANA) && "$$liyana" build compiler/liyanac/tools/liyanac --release -o $(PORT_CANDIDATE)
 
 port-test:
-	$(COPY_AIC) && "$$aic" test compiler/aicc
+	$(COPY_LIYANA) && "$$liyana" test compiler/liyanac
 
 port-rules-check:
-	$(COPY_AIC) && AIC="$$aic" python3 scripts/port/candidate_tests.py \
-		&& python3 scripts/port/candidate.py rules --aic "$$aic"
+	$(COPY_LIYANA) && LIYANA="$$liyana" python3 scripts/port/candidate_tests.py \
+		&& python3 scripts/port/candidate.py rules --liyana "$$liyana"
 
 port-names-check:
 	python3 scripts/port/candidate.py names
@@ -244,22 +244,22 @@ PORT_LIMITS := --time-limit 3 --memory-limit 3
 port-equal:
 	python3 scripts/port/equal_tests.py
 	python3 scripts/port/gate_tests.py
-	$(COPY_AIC) && python3 scripts/port/equal.py list --reference "$(or $(REFERENCE),$$aic)" \
+	$(COPY_LIYANA) && python3 scripts/port/equal.py list --reference "$(or $(REFERENCE),$$liyana)" \
 		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(PORT_LIMITS) $(OPTIONS)
 
 # The numbers for the record of a gate, for example docs/selfhost/s1-result.md. Both compilers
 # have to be release builds, and nothing else may run on the machine.
 port-gate: $(if $(CANDIDATE),,port-build)
-	@test -n "$(REFERENCE)" || { echo "port-gate: needs REFERENCE=<release build of aic>" >&2; exit 2; }
-	$(COPY_AIC) && python3 scripts/port/gate.py --reference "$(REFERENCE)" \
+	@test -n "$(REFERENCE)" || { echo "port-gate: needs REFERENCE=<release build of liyana>" >&2; exit 2; }
+	$(COPY_LIYANA) && python3 scripts/port/gate.py --reference "$(REFERENCE)" \
 		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(OPTIONS)
 
 port-equal-all:
-	$(COPY_AIC) && python3 scripts/port/equal.py all --reference "$(or $(REFERENCE),$$aic)" \
+	$(COPY_LIYANA) && python3 scripts/port/equal.py all --reference "$(or $(REFERENCE),$$liyana)" \
 		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(OPTIONS)
 
 # TEST=ownership_tests: only the tests of tests/ownership_tests.rs. TEST=lib: only those of src/.
-# TEST=none: no test, for a new or removed .aic file.
+# TEST=none: no test, for a new or removed source file.
 port-corpus:
 	CARGO="$(CARGO)" python3 scripts/port/corpus.py update$(if $(TEST), --test "$(TEST)",)
 
@@ -271,13 +271,13 @@ port-ledger-check:
 port-status:
 	@python3 scripts/port/ledger.py status
 
-# The tables and the nodes that both compilers share, as AICore source in compiler/aicc/libs/.
+# The tables and the nodes that both compilers share, as Liyana source in compiler/liyanac/libs/.
 port-tables:
-	$(COPY_AIC) && python3 scripts/port/tables.py write --aic "$$aic"
+	$(COPY_LIYANA) && python3 scripts/port/tables.py write --liyana "$$liyana"
 
 port-tables-check:
-	$(COPY_AIC) && AIC="$$aic" python3 scripts/port/tables_tests.py \
-		&& python3 scripts/port/tables.py check --aic "$$aic"
+	$(COPY_LIYANA) && LIYANA="$$liyana" python3 scripts/port/tables_tests.py \
+		&& python3 scripts/port/tables.py check --liyana "$$liyana"
 
 solver-check:
 	CARGO="$(CARGO)" ./scripts/ci/solver-check.sh
@@ -288,7 +288,7 @@ debugger-check:
 test-e8-nightly-fuzz:
 	$(CARGO) test --locked --test e8_fuzz_tests -- --ignored
 
-test-tsan: export AIC_TSAN := 1
+test-tsan: export LIYANA_TSAN := 1
 test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66
 test-tsan:
 	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
@@ -302,13 +302,14 @@ intrinsic-placeholder-guard:
 
 test-command-style-guard:
 	python3 scripts/ci/test_command_style_guard.py
+	python3 scripts/ci/liyana_names_tests.py
 
 verify-intrinsics:
 	@set -e; \
-	tmp_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/aic-verify-intrinsics.XXXXXX")"; \
+	tmp_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/liyana-verify-intrinsics.XXXXXX")"; \
 	trap 'rm -rf "$$tmp_dir"' EXIT; \
-	$(COPY_AIC); \
-	"$$aic" verify-intrinsics std --json >"$$tmp_dir/report.json"; \
+	$(COPY_LIYANA); \
+	"$$liyana" verify-intrinsics std --json >"$$tmp_dir/report.json"; \
 	python3 -m json.tool "$$tmp_dir/report.json" >/dev/null
 
 std-doc-check:
@@ -337,14 +338,14 @@ memory-fuzz:
 
 # The front end takes most of the time, so this uses a release build.
 memory-fuzz-nightly:
-	$(CARGO) build --locked --release --bin aic
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 \
+	$(CARGO) build --locked --release --bin liyana
+	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 100 --normal-every 5 --parts-every 5 \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$(MEMORY_FUZZ_COUNT)" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 --panics calls \
+	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 100 --normal-every 5 --parts-every 5 --panics calls \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 --panics drops \
+	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 100 --normal-every 5 --parts-every 5 --panics drops \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
 
@@ -403,19 +404,19 @@ ownership-check:
 ownership-update:
 	python3 scripts/ci/ownership-gate.py --update
 
-# With AIC_CHECK_PROOFS=1, a program keeps the checks that the compiler proves, and says that
+# With LIYANA_CHECK_PROOFS=1, a program keeps the checks that the compiler proves, and says that
 # the proof is wrong when one of them fails.
 proofs-check:
 	python3 scripts/ci/proofs-gate.py
 	python3 scripts/ci/proof-fuzz.py
 
 proofs-check-nightly:
-	$(CARGO) build --locked --release --bin aic
-	python3 scripts/ci/proofs-gate.py --aic target/release/aic --compare
-	python3 scripts/ci/proof-fuzz.py --aic target/release/aic --compare \
+	$(CARGO) build --locked --release --bin liyana
+	python3 scripts/ci/proofs-gate.py --liyana target/release/liyana --compare
+	python3 scripts/ci/proof-fuzz.py --liyana target/release/liyana --compare \
 		--output target/e8/proof-fuzz \
 		--first-seed "$(PROOF_FUZZ_FIRST_SEED)" --count "$(PROOF_FUZZ_COUNT)"
-	AIC_CHECK_PROOFS=1 $(MAKE) test-exec
+	LIYANA_CHECK_PROOFS=1 $(MAKE) test-exec
 
 checks-gate:
 	python3 scripts/ci/checks_gate_tests.py
@@ -553,40 +554,41 @@ docs-check:
 	@grep -Fq "fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }" docs/io-runtime/net-time-rand.md
 	@grep -Fq "async_wait_string(op, timeout_ms) -> Result[Bytes, NetError]" docs/async-event-loop.md
 	@grep -Fq "Timeout => Bytes { data: \"\" }" docs/io-runtime/lifecycle-playbook.md
-	@if [ "$${AIC_REQUIRE_PROTOCOL_EXAMPLES:-0}" = "1" ]; then \
+	@if [ "$${LIYANA_REQUIRE_PROTOCOL_EXAMPLES:-0}" = "1" ]; then \
 		test -f docs/agent-recipes/secure-postgres-tls-scram-loop.md; \
 		test -f docs/security-ops/postgres-tls-scram-replay.v1.json; \
 		python3 -m json.tool docs/security-ops/postgres-tls-scram-replay.v1.json >/dev/null; \
 	fi
-	@grep -q "aic init" README.md
-	@grep -q "aic check" README.md
-	@grep -q "aic fmt" README.md
-	@grep -q "aic ir" README.md
-	@grep -q "aic ir-migrate" README.md
-	@grep -q "aic migrate" README.md
-	@grep -q "aic build" README.md
-	@grep -q "aic lock" README.md
-	@grep -q "aic doc" README.md
-	@grep -q "aic explain" README.md
-	@grep -q "aic lsp" README.md
-	@grep -q "aic daemon" README.md
-	@grep -q "aic test" README.md
-	@grep -q "aic run" README.md
-	@grep -q "aic contract" README.md
+	@grep -q "liyana init" README.md
+	@grep -q "liyana check" README.md
+	@grep -q "liyana fmt" README.md
+	@grep -q "liyana ir" README.md
+	@grep -q "liyana ir-migrate" README.md
+	@grep -q "liyana migrate" README.md
+	@grep -q "liyana build" README.md
+	@grep -q "liyana lock" README.md
+	@grep -q "liyana doc" README.md
+	@grep -q "liyana explain" README.md
+	@grep -q "liyana lsp" README.md
+	@grep -q "liyana daemon" README.md
+	@grep -q "liyana test" README.md
+	@grep -q "liyana run" README.md
+	@grep -q "liyana contract" README.md
 	@grep -q "docs/agent-recipes/rest-services.md" README.md
 	@$(CARGO) test --locked --test agent_recipe_tests tutorial_chapters_and_agent_steps_contract_is_deterministic -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_explain_human_and_machine_readable_outputs -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs -- --exact
-	@set -e; $(COPY_AIC); \
-	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null
+	@set -e; $(COPY_LIYANA); \
+	"$$liyana" std-compat --check --baseline docs/std-api-baseline.json >/dev/null
 	python3 scripts/release/release_ops.py policy
 	python3 scripts/release/last_release_tests.py
+	python3 scripts/release/rename_baseline_tests.py
 	python3 scripts/release/last_release.py removals
 
 # The language has no `null`. A comment may name it, for example the one of JSON.
 no-null-lint:
-	@if matches="$$(rg -n --glob '*.aic' --glob '!examples/ops/migration_v1_to_v2/**' '\bnull\b' examples std tests/golden | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//')"; then \
-		echo "forbidden 'null' token found in AIC source files:" >&2; \
+	@if matches="$$(rg -n --glob '*.{liy,aic}' --glob '!examples/ops/migration_v1_to_v2/**' '\bnull\b' examples std tests/golden | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//')"; then \
+		echo "forbidden 'null' token found in Liyana source files:" >&2; \
 		printf '%s\n' "$$matches" >&2; \
 		exit 1; \
 	fi

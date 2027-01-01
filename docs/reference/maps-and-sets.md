@@ -4,7 +4,7 @@ See also: [Core Traits](./core-traits.md), [Memory](./memory.md), [Objects and T
 
 `std.map` has `Map[K, V]`, a hash map, and `std.set` has `Set[T]`, a set of values without duplicates. A `Set[T]` is a `Map[T, Int]` inside, so everything on this page about keys is true for its members too.
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.traits;
@@ -71,7 +71,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 
 A map owns its values. For a value with one owner, `m[k]` and `map.get(m, k)` give a name for the value in the map, as `v[0]` does for a `Vec`:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -92,7 +92,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - `insert` moves the value into the map. The value ends when its entry goes: with `insert` for the same key, `remove`, `clear`, or the end of the map. A `drop` method runs then, and the function that makes the change needs its effects.
 - A name ends with each change of the map that owns the value, also when the change is for another key and nobody uses its result. A later use is `E1277`:
 
-  ```aic,ignore
+  ```liyana,ignore
   let inner = calls["main"];
   map.remove(calls, "check");
   map.size(inner); // E1277
@@ -146,7 +146,7 @@ A single `iterator.map_next(m)` or `iterator.set_next(s)` takes the first item a
 
 When each turn processes one item and removes only that item, take the list once. Remove each item before processing it to leave the same remaining collection at that point. For example, this loop visits the two keys in order and leaves the map empty.
 
-```aic
+```liyana
 import std.iterator;
 import std.map;
 
@@ -163,7 +163,7 @@ fn total() -> Int {
 }
 ```
 
-For a set, use `for item in set.to_vec(items)` with `items = set.discard(items, item);`. [The iterator example](../../examples/core/iterator_trait_pipeline.aic) shows both. To keep the collection intact, use ordinary iteration or `.iter()`.
+For a set, use `for item in set.to_vec(items)` with `items = set.discard(items, item);`. [The iterator example](../../examples/core/iterator_trait_pipeline.liy) shows both. To keep the collection intact, use ordinary iteration or `.iter()`.
 
 A snapshot will miss entries added later. Keep individual steps when each turn must see those changes, or when retaining values until the snapshot ends would change when a resource closes. The [ownership report](../agent-tooling/ownership-report.md#loops-that-empty-a-map-or-set) suggests a change for simple loops over integers.
 
@@ -171,7 +171,7 @@ A snapshot will miss entries added later. Keep individual steps when each turn m
 
 `map.update` gives the value to a function and puts the result into the same entry. For a key that is not in the map, the function gets `first`:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;
@@ -218,7 +218,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `m[key]` and `map.get(m, key)` read the value in the place where the map keeps it. Nothing is copied or counted, for a short and for a long value:
 
-```aic
+```liyana
 import std.map;
 import std.vec;
 
@@ -249,7 +249,7 @@ So a value from a map is always the value at the time of the read. No program ca
 
 A map owns its keys and values.
 
-- `insert` keeps the key and the value that it gets. If you need one of them later, the value gets a second owner, and `aic check --report-shares` shows the place. When the map has the key already, the new key is released.
+- `insert` keeps the key and the value that it gets. If you need one of them later, the value gets a second owner, and `liyana check --report-shares` shows the place. When the map has the key already, the new key is released.
 - `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`, or use `update`, which makes no copy: `map.update(m, k, [], |list| { let mut changed = list; changed[i] = x; changed })`.
 - A replaced, removed or cleared entry is released at once. The rest goes with the map, at the end of its owner or with `close_map`.
 - When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), the storage of its keys and values is marked as shared between threads, see [Values that cross threads](./memory.md#values-that-cross-threads). Nothing is copied. This also happens after the program reads the field `handle` of a map.
@@ -257,11 +257,11 @@ A map owns its keys and values.
 
 ## Examples
 
-- [`examples/core/changed_maps.aic`](../../examples/core/changed_maps.aic): functions that change a map or set of their caller, and [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic): `E1378`
-- [`examples/data/map_update.aic`](../../examples/data/map_update.aic): lists, texts and structs in a map that change in their place
-- [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
-- [`examples/data/read_values_in_a_map.aic`](../../examples/data/read_values_in_a_map.aic): reads that make no owner, and those that need one
-- [`examples/data/maps_in_maps.aic`](../../examples/data/maps_in_maps.aic): maps, sets and values with a `drop` method in a map, and [`maps_in_maps_invalid.aic`](../../examples/data/maps_in_maps_invalid.aic): names that are used too late
-- [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
-- [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values
-- [`examples/core/map_string_workload.aic`](../../examples/core/map_string_workload.aic): a loop that replaces a value, to measure
+- [`examples/core/changed_maps.liy`](../../examples/core/changed_maps.liy): functions that change a map or set of their caller, and [`changed_maps_invalid.liy`](../../examples/core/changed_maps_invalid.liy): `E1378`
+- [`examples/data/map_update.liy`](../../examples/data/map_update.liy): lists, texts and structs in a map that change in their place
+- [`examples/data/generic_map_keys.liy`](../../examples/data/generic_map_keys.liy): struct and enum keys, `Vec`, closure and `dyn` values, and the order
+- [`examples/data/read_values_in_a_map.liy`](../../examples/data/read_values_in_a_map.liy): reads that make no owner, and those that need one
+- [`examples/data/maps_in_maps.liy`](../../examples/data/maps_in_maps.liy): maps, sets and values with a `drop` method in a map, and [`maps_in_maps_invalid.liy`](../../examples/data/maps_in_maps_invalid.liy): names that are used too late
+- [`examples/data/generic_map_keys_invalid.liy`](../../examples/data/generic_map_keys_invalid.liy): the errors `E1361` and `E1362`
+- [`examples/io/maps_between_threads.liy`](../../examples/io/maps_between_threads.liy): maps that go to another thread alone and inside of other values
+- [`examples/core/map_string_workload.liy`](../../examples/core/map_string_workload.liy): a loop that replaces a value, to measure

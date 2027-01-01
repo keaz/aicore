@@ -1,4 +1,4 @@
-//! `aic test` for functions with `#[property]`.
+//! `liyana test` for functions with `#[property]`.
 //!
 //! The program makes the values of its parameters: `Arbitrary` of `std.testing` turns
 //! choices, which are numbers, into a value of any type. This file only chooses a seed for
@@ -16,8 +16,10 @@ use std::process::Output;
 use crate::diagnostics::Severity;
 use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
+use crate::settings;
+use crate::source_files::with_former_ending;
 use crate::test_functions::{TestFile, TestFunction, TestKind};
-use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_sources, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings};
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
@@ -32,7 +34,7 @@ const MAX_SHOWN_CHARS: usize = 2000;
 const REPORT_MARKER: &str = "aic-property\n";
 
 fn env_truthy(name: &str, default: bool) -> bool {
-    let Some(raw) = std::env::var_os(name) else {
+    let Some(raw) = settings::var_os(name) else {
         return default;
     };
     let text = raw.to_string_lossy();
@@ -118,7 +120,7 @@ pub fn run_property_tests_with_settings(
     settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
-    collect_aic_files(root, &mut files)?;
+    collect_sources(root, &mut files)?;
     files.sort();
 
     let mut discovered = Vec::new();
@@ -299,7 +301,7 @@ fn build_programs(
     let options = SuiteOptions {
         file,
         imports: &["std.io", "std.env", "std.testing"],
-        folder: "aicore-property-test",
+        folder: "liyana-property-test",
         keeps_folder: false,
         settings,
     };
@@ -400,28 +402,28 @@ impl PropertyRun<'_> {
     /// The bytes on the standard output of a run without a failure.
     fn output(&self, source: &str, only_values: bool) -> Result<Vec<u8>, PropertyRunFailure> {
         let mut command = self.program.command();
-        command.env("AIC_PROP_SOURCE", source);
+        command.env("LIYANA_PROP_SOURCE", source);
         if only_values {
-            command.env("AIC_PROP_VALUES", "1");
+            command.env("LIYANA_PROP_VALUES", "1");
         }
-        command.env("AIC_TEST_MODE", "1");
-        command.env("AIC_TEST_SEED", self.seed.to_string());
-        if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-            command.env("AIC_TEST_TIME_MS", "1767225600000");
+        settings::give(&mut command, "LIYANA_TEST_MODE", "1");
+        settings::give(&mut command, "LIYANA_TEST_SEED", self.seed.to_string());
+        if settings::var_os("LIYANA_TEST_TIME_MS").is_none() {
+            settings::give(&mut command, "LIYANA_TEST_TIME_MS", "1767225600000");
         }
-        let no_real_io_enabled = env_truthy("AIC_TEST_NO_REAL_IO", true);
-        if std::env::var_os("AIC_TEST_NO_REAL_IO").is_none() {
-            command.env("AIC_TEST_NO_REAL_IO", "1");
+        let no_real_io_enabled = env_truthy("LIYANA_TEST_NO_REAL_IO", true);
+        if settings::var_os("LIYANA_TEST_NO_REAL_IO").is_none() {
+            settings::give(&mut command, "LIYANA_TEST_NO_REAL_IO", "1");
         }
-        if std::env::var_os("AIC_TEST_IO_CAPTURE").is_none() {
-            command.env("AIC_TEST_IO_CAPTURE", "1");
+        if settings::var_os("LIYANA_TEST_IO_CAPTURE").is_none() {
+            settings::give(&mut command, "LIYANA_TEST_IO_CAPTURE", "1");
         }
         if no_real_io_enabled {
-            if std::env::var_os("AIC_SANDBOX_DIAGNOSTIC_JSON").is_none() {
-                command.env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
+            if settings::var_os("LIYANA_SANDBOX_DIAGNOSTIC_JSON").is_none() {
+                settings::give(&mut command, "LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1");
             }
-            if std::env::var_os("AIC_SANDBOX_PROFILE").is_none() {
-                command.env("AIC_SANDBOX_PROFILE", "mock-isolation");
+            if settings::var_os("LIYANA_SANDBOX_PROFILE").is_none() {
+                settings::give(&mut command, "LIYANA_SANDBOX_PROFILE", "mock-isolation");
             }
         }
 
@@ -497,7 +499,7 @@ fn format_failure(failure: &PropertyRunFailure) -> String {
 }
 
 /// `stderr` without the lines that `aic_rt_print_backtrace` writes after the message of a
-/// panic: they hold addresses of the program that `aic test` made, and no place in the file.
+/// panic: they hold addresses of the program that `liyana test` made, and no place in the file.
 fn without_backtrace(stderr: &str) -> String {
     let mut is_frame = false;
     let kept = stderr.split_inclusive('\n').filter(|line| {
@@ -776,11 +778,11 @@ fn call_of_property(case: &PropertyCase) -> String {
         .collect();
     let args = args.join(", ");
     format!(
-        r#"        let property_source = match env.get("AIC_PROP_SOURCE") {{
+        r#"        let property_source = match env.get("LIYANA_PROP_SOURCE") {{
             Ok(text) => text,
             Err(_) => "",
         }};
-        let property_is_shown = match env.get("AIC_PROP_VALUES") {{
+        let property_is_shown = match env.get("LIYANA_PROP_VALUES") {{
             Ok(_) => true,
             Err(_) => false,
         }};
@@ -800,9 +802,11 @@ fn call_of_property(case: &PropertyCase) -> String {
 fn compute_case_seed(seed: u64, file: &Path, name: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     seed.hash(&mut hasher);
-    path_in_project(file)
-        .unwrap_or_else(|_| file.to_string_lossy().into_owned())
-        .hash(&mut hasher);
+    // With `file` as it is, a test would get other values when its file gets the ending `.liy`.
+    let place = path_in_project(file);
+    let place = place.unwrap_or_else(|_| file.to_string_lossy().into_owned());
+    let place = with_former_ending(Path::new(&place));
+    place.to_string_lossy().hash(&mut hasher);
     name.hash(&mut hasher);
     hasher.finish()
 }
@@ -830,7 +834,7 @@ mod tests {
 
     fn run_file(source: &str) -> HarnessReport {
         let dir = tempdir().expect("tempdir");
-        fs::write(dir.path().join("properties.aic"), source).expect("write property tests");
+        fs::write(dir.path().join("properties.liy"), source).expect("write property tests");
         run_property_tests(dir.path(), None, 7).expect("run property tests")
     }
 
@@ -1064,7 +1068,7 @@ fn prop_sum(a: Int, b: Int) -> () {
         // The report says which values make which operation of the file fail.
         let details = failure(&report, "prop_sum");
         assert!(
-            details.contains("panic at properties.aic:10:15: "),
+            details.contains("panic at properties.liy:10:15: "),
             "{details}"
         );
         assert!(details.contains("Int addition overflows"), "{details}");
@@ -1129,7 +1133,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         );
         assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
         let details = failure(&report, "prop_next");
-        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="AICore panic at properties.aic:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
+        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="Liyana panic at properties.liy:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
         assert!(details.ends_with(end), "{details}");
         let details = failure(&report, "prop_long");
         assert!(details.contains(&"ab".repeat(401)), "{details}");
@@ -1156,7 +1160,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         let report = run_file(source);
         let details = failure(&report, "prop_one_line");
         assert!(
-            details.contains("panic at properties.aic:2:63: assert failed"),
+            details.contains("panic at properties.liy:2:63: assert failed"),
             "{details}"
         );
     }
@@ -1181,9 +1185,9 @@ fn main() -> Int { twice(21) }
 
     #[test]
     fn only_the_backtrace_of_a_panic_is_left_out() {
-        let stderr = "AICore panic at a.aic:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
+        let stderr = "Liyana panic at a.liy:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
         let kept =
-            "AICore panic at a.aic:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
+            "Liyana panic at a.liy:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
         assert_eq!(without_backtrace(stderr), kept);
         assert_eq!(without_backtrace("stack backtrace: unavailable\nx"), "x");
     }
@@ -1211,7 +1215,7 @@ fn prop_default(x: Int) -> () {
     assert(flag || !flag);
 }
 "#;
-        let discovered = discover_property_tests(source, std::path::Path::new("tests.aic"));
+        let discovered = discover_property_tests(source, std::path::Path::new("tests.liy"));
         assert_eq!(discovered.len(), 2);
         assert_eq!(discovered[0].test.name, "prop_default");
         assert_eq!(discovered[0].iterations, 100);
@@ -1222,7 +1226,7 @@ fn prop_default(x: Int) -> () {
     #[test]
     fn runs_property_tests_and_reports_seed_and_counterexample() {
         let dir = tempdir().expect("tempdir");
-        let test_file = dir.path().join("properties.aic");
+        let test_file = dir.path().join("properties.liy");
         fs::write(
             &test_file,
             r#"
@@ -1268,19 +1272,19 @@ fn prop_fails(x: Int) -> () {
     fn runs_property_tests_with_package_local_imports() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"sample\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"sample\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
         fs::create_dir_all(dir.path().join("src/pg")).expect("mkdir src");
         fs::create_dir_all(dir.path().join("tests")).expect("mkdir tests");
         fs::write(
-            dir.path().join("src/pg/math.aic"),
+            dir.path().join("src/pg/math.liy"),
             "module pg.math;\npub fn add_one(x: Int) -> Int { x + 1 }\n",
         )
         .expect("write module");
         fs::write(
-            dir.path().join("tests/property_tests.aic"),
+            dir.path().join("tests/property_tests.liy"),
             r#"
 import pg.math;
 

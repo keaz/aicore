@@ -1,0 +1,12 @@
+[package]
+name = "parser"
+version = "0.1.0"
+main = "src/parser.liy"
+
+[dependencies]
+ast = { path = "../ast" }
+diagnostics = { path = "../diagnostics" }
+json_text = { path = "../json_text" }
+lexer = { path = "../lexer" }
+source = { path = "../source" }
+tables = { path = "../tables" }

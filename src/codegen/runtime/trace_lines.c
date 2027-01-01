@@ -28,7 +28,7 @@
 #define AIC_RT_TRACE_MAX_BYTES ((size_t)128 * 1024 * 1024)
 #define AIC_RT_TRACE_MAX_TABLE ((size_t)4 * 1024 * 1024)
 
-/* `aic build` makes this table: the hash of each whole path, and the path to show. The
+/* `liyana build` makes this table: the hash of each whole path, and the path to show. The
  * last entry has no path. */
 typedef struct {
     uint64_t hash;
@@ -452,7 +452,7 @@ static void aic_rt_trace_find_lines(
             return;
         }
         bytes.end = all.at;
-        /* `aic build` writes DWARF 5. A unit of C code can have an older version. */
+        /* `liyana build` writes DWARF 5. A unit of C code can have an older version. */
         if (aic_rt_trace_number(&bytes, 2) != 5) {
             continue;
         }

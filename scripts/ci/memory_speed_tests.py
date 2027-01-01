@@ -41,7 +41,7 @@ def script(file: str):
 REAL_GATE = script("memory-speed.py").GATE
 
 COMPILER = """#!/bin/sh
-# aic build SOURCE --release -o PROGRAM
+# liyana build SOURCE --release -o PROGRAM
 cp "$2" "$5" && chmod +x "$5"
 """
 # Prints what the program says after `# count`, in the form of Cachegrind.
@@ -59,7 +59,7 @@ class Fixture(unittest.TestCase):
     """Two programs, and a baseline that they meet."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="aic-speed-tests.")
+        folder = tempfile.TemporaryDirectory(prefix="liyana-speed-tests.")
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.programs = self.root / "programs"
@@ -108,11 +108,11 @@ class Fixture(unittest.TestCase):
         return str(file)
 
     def write(self, name: str, text: str):
-        (self.programs / f"{name}.aic").write_text(text, encoding="utf-8")
+        (self.programs / f"{name}.liy").write_text(text, encoding="utf-8")
 
     def call(self, *arguments: str, env: dict[str, str] | None = None) -> tuple[int, str]:
         output = io.StringIO()
-        variables = {"AIC_REQUIRE_SPEED_VERDICT": "0", "GITHUB_ACTIONS": "", **(env or {})}
+        variables = {"LIYANA_REQUIRE_SPEED_VERDICT": "0", "GITHUB_ACTIONS": "", **(env or {})}
         with (
             mock.patch.dict(os.environ, variables),
             mock.patch("sys.argv", ["test-speed.py", *arguments]),
@@ -151,7 +151,7 @@ class Fixture(unittest.TestCase):
         self.assertEqual((report["status"], report["required"]), (status, False), report)
         self.assertIn(reason, report["reason"])
         self.assertEqual(code, int(status == "failed"))
-        code, again = self.gate(AIC_REQUIRE_SPEED_VERDICT="1")
+        code, again = self.gate(LIYANA_REQUIRE_SPEED_VERDICT="1")
         self.assertEqual((again["status"], again["required"]), (status, True), again)
         self.assertEqual(code, int(status != "passed"))
         return report
@@ -191,7 +191,7 @@ class Gate(Fixture):
 
     def test_a_program_that_does_not_compile_fails(self):
         self.aic = self.tool("aic", "#!/bin/sh\necho 'error[E1234]' >&2\nexit 1\n")
-        self.assert_ends("failed", "one.aic does not compile:\nerror[E1234]")
+        self.assert_ends("failed", "one.liy does not compile:\nerror[E1234]")
 
     def test_a_broken_report_of_the_counter_fails(self):
         for line in ("==7== I   refs:      1,0x0", "==7== I   refs:", "==7== I   refs:  0", "none"):
@@ -324,7 +324,7 @@ class Gate(Fixture):
 
 class Inputs(unittest.TestCase):
     def test_the_inputs_of_a_commit_are_the_ones_that_git_has(self):
-        with tempfile.TemporaryDirectory(prefix="aic-speed-inputs.") as folder:
+        with tempfile.TemporaryDirectory(prefix="liyana-speed-inputs.") as folder:
             root = Path(folder).resolve()
             env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
 
@@ -346,7 +346,7 @@ class Inputs(unittest.TestCase):
             second = commit("src/a.rs", "3")
             with mock.patch.object(examples, "ROOT", root), mock.patch.dict(os.environ, env, clear=True):
                 inputs = dataclasses.replace(REAL_GATE, programs=root / "programs").inputs_of
-                programs = commit("programs/one.aic", "4")
+                programs = commit("programs/one.liy", "4")
                 self.assertIn("src", inputs(first))
                 self.assertEqual(inputs(first), inputs(text))
                 self.assertNotEqual(inputs(first), inputs(second))
@@ -361,8 +361,8 @@ class Files(unittest.TestCase):
 
     def test_linux_on_github_needs_a_result(self):
         workflows = examples.ROOT / ".github/workflows"
-        required = 'AIC_REQUIRE_SPEED_VERDICT: "1"'
-        nightly = "AIC_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}"
+        required = 'LIYANA_REQUIRE_SPEED_VERDICT: "1"'
+        nightly = "LIYANA_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}"
         for name, step, wanted in (
             ("ci.yml", "- name: Memory speed\n", required),
             ("nightly-fuzz.yml", "- name: Speed of the memory programs\n", nightly),

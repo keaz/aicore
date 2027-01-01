@@ -72,7 +72,7 @@
     },
     {
       "kind": "replace_function_body",
-      "target_file": "tests/parity_test.aic",
+      "target_file": "tests/parity_test.liy",
       "target_function": "three_is_odd",
       "new_body": "assert_eq(odd(3, 0), true);"
     },

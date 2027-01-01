@@ -11,10 +11,10 @@ use tempfile::tempdir;
 mod support;
 
 fn aic(folder: &Path, source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
-    std::fs::write(folder.join("main.aic"), source).expect("write the program");
-    Command::new(support::aic())
+    std::fs::write(folder.join("main.liy"), source).expect("write the program");
+    Command::new(support::liyana())
         .args(args)
-        .arg("main.aic")
+        .arg("main.liy")
         .current_dir(folder)
         .envs(env.iter().copied())
         .output()
@@ -118,7 +118,7 @@ GET,HEAD 10 true 0
     for (args, env) in [
         (&["run", "--check-leaks"][..], &[][..]),
         (&["run", "--release"], &[]),
-        (&["run"], &[("AIC_ASAN", "1")]),
+        (&["run"], &[("LIYANA_ASAN", "1")]),
     ] {
         let folder = tempdir().expect("make a folder");
         let output = aic(folder.path(), ALL_KINDS, args, env);

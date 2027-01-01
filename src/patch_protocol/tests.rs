@@ -12,7 +12,7 @@ mod layout;
 
 struct Project(TempDir);
 
-const MAIN: &str = "src/main.aic";
+const MAIN: &str = "src/main.liy";
 
 impl Project {
     fn new(files: &[(&str, &str)]) -> Self {
@@ -225,12 +225,12 @@ fn main() -> Int {
         json!([
             {
                 "kind": "create_file",
-                "target_file": "src/demo/keys.aic",
+                "target_file": "src/demo/keys.liy",
                 "content": "module demo.keys;\n"
             },
             {
                 "kind": "add_function",
-                "target_file": "src/demo/keys.aic",
+                "target_file": "src/demo/keys.liy",
                 "function": {
                     "name": "divide",
                     "visibility": "pub",
@@ -259,7 +259,7 @@ fn main() -> Int {
     assert!(response.ok, "conflicts: {:#?}", response.conflicts);
     assert_eq!(response.files_changed.len(), 2);
     assert_eq!(
-        project.text("src/demo/keys.aic"),
+        project.text("src/demo/keys.liy"),
         "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    100 / k\n}\n"
     );
     let expected = main
@@ -612,21 +612,21 @@ fn patch_semantic_validation_rejects_invalid_function_body() {
 fn a_file_that_the_program_does_not_use_is_checked_too() {
     let main = "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n";
     let manifest = |name: &str, rest: &str| {
-        format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\n{rest}")
+        format!("[package]\nname = \"{name}\"\nmain = \"src/main.liy\"\n{rest}")
     };
     let project = Project::new(&[
         (
-            "app/aic.toml",
+            "app/liyana.toml",
             &manifest("app", "\n[dependencies]\nutil = { path = \"../util\" }\n"),
         ),
-        ("app/src/main.aic", main),
+        ("app/src/main.liy", main),
         (
-            "app/src/lib.aic",
+            "app/src/lib.liy",
             "module app.lib;\nfn one() -> Int {\n    1\n}\n",
         ),
-        ("util/aic.toml", &manifest("util", "")),
+        ("util/liyana.toml", &manifest("util", "")),
         (
-            "util/src/main.aic",
+            "util/src/main.liy",
             "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n",
         ),
     ]);
@@ -643,7 +643,7 @@ fn a_file_that_the_program_does_not_use_is_checked_too() {
     };
     let response = patch("missing()");
     assert_eq!(response.conflicts[0].kind, "validate_semantics");
-    assert!(response.conflicts[0].message.contains("lib.aic"));
+    assert!(response.conflicts[0].message.contains("lib.liy"));
     // The dependency is outside of the project.
     let response = patch("2");
     assert!(response.ok, "conflicts: {:#?}", response.conflicts);
@@ -670,18 +670,18 @@ fn a_new_file_must_be_free_and_in_the_project() {
     let create = |file: &str| json!({ "kind": "create_file", "target_file": file, "content": "" });
     for (file, part) in [
         (MAIN, "exists already"),
-        ("src/notes.txt", "ends in `.aic`"),
-        ("../other.aic", "not in the project"),
-        ("src/new/../../../other.aic", "not in the project"),
-        ("src/main.aic/x.aic", "is a file"),
+        ("src/notes.txt", "ends in `.liy`, or in `.aic`"),
+        ("../other.liy", "not in the project"),
+        ("src/new/../../../other.liy", "not in the project"),
+        ("src/main.liy/x.liy", "is a file"),
     ] {
         let conflict = project.conflict(json!([create(file)]));
         assert_eq!(conflict.kind, "resolve_target");
         assert!(conflict.message.contains(part), "{}", conflict.message);
     }
-    let conflict = project.conflict(json!([create("src/a.aic"), create("src/a.aic")]));
+    let conflict = project.conflict(json!([create("src/a.liy"), create("src/a.liy")]));
     assert_eq!(conflict.operation_index, 1);
-    let bad = json!([{ "kind": "create_file", "target_file": "src/a.aic", "content": "fn" }]);
+    let bad = json!([{ "kind": "create_file", "target_file": "src/a.liy", "content": "fn" }]);
     assert_eq!(project.conflict(bad).kind, "validate");
 }
 
@@ -690,18 +690,18 @@ fn write_operations() -> Value {
     json!([
         {
             "kind": "create_file",
-            "target_file": "new/folder/file.aic",
+            "target_file": "new/folder/file.liy",
             "content": "fn three() -> Int {\n    3\n}\n"
         },
         {
             "kind": "replace_function_body",
-            "target_file": "a/one.aic",
+            "target_file": "a/one.liy",
             "target_function": "one",
             "new_body": "11"
         },
         {
             "kind": "replace_function_body",
-            "target_file": "z/two.aic",
+            "target_file": "z/two.liy",
             "target_function": "two",
             "new_body": "22"
         }
@@ -710,8 +710,8 @@ fn write_operations() -> Value {
 
 fn write_project() -> Project {
     Project::new(&[
-        ("a/one.aic", "fn one() -> Int {\n    1\n}\n"),
-        ("z/two.aic", "fn two() -> Int {\n    2\n}\n"),
+        ("a/one.liy", "fn one() -> Int {\n    1\n}\n"),
+        ("z/two.liy", "fn two() -> Int {\n    2\n}\n"),
     ])
 }
 
@@ -719,7 +719,7 @@ fn write_project() -> Project {
 fn a_failed_write_leaves_every_file_as_it_was() {
     let project = write_project();
     let before = project.state();
-    let last = project.path("z/two.aic");
+    let last = project.path("z/two.liy");
     for (fault, kind) in [
         (Fault::Stage(last), "write_prepare"),
         (Fault::Replace(0), "commit"),
@@ -736,14 +736,14 @@ fn a_failed_write_leaves_every_file_as_it_was() {
     }
     let response = project.patch(PatchMode::Apply, write_operations());
     assert!(response.ok, "conflicts: {:#?}", response.conflicts);
-    assert!(project.text("z/two.aic").contains("22"));
+    assert!(project.text("z/two.liy").contains("22"));
     // Three files and four folders, and no temporary file.
     assert_eq!(project.state().len(), 7);
 }
 
 #[test]
 fn a_file_that_changes_in_the_meantime_stops_the_patch() {
-    for file in ["a/one.aic", "new/folder/file.aic"] {
+    for file in ["a/one.liy", "new/folder/file.liy"] {
         let project = write_project();
         let path = project.path(file);
         let other = "fn other() -> Int {\n    0\n}\n";
@@ -754,7 +754,7 @@ fn a_file_that_changes_in_the_meantime_stops_the_patch() {
         assert!(!response.ok);
         assert_eq!(response.conflicts[0].kind, "precondition");
         assert_eq!(project.text(file), other);
-        assert!(!project.text("z/two.aic").contains("22"));
+        assert!(!project.text("z/two.liy").contains("22"));
     }
 }
 
@@ -783,11 +783,11 @@ fn app() -> Project {
     Project::new(&[
         (MAIN, APP),
         (
-            "src/app/lib.aic",
+            "src/app/lib.liy",
             "module app.lib;\npub fn one() -> Int {\n    1\n}\n",
         ),
         (
-            "notes/other.aic",
+            "notes/other.liy",
             "module app.other;\nfn other() -> Int {\n    0\n}\n",
         ),
     ])
@@ -804,7 +804,7 @@ fn app_operations() -> Value {
         },
         {
             "kind": "create_file",
-            "target_file": "src/app/new.aic",
+            "target_file": "src/app/new.liy",
             "content": "module app.new;\nfn new() -> Int {\n    0\n}\n"
         }
     ])
@@ -816,17 +816,18 @@ fn a_fresh_receipt_allows_the_apply() {
     let document = project.previewed(app_operations());
     let receipt = document.receipt.as_ref().expect("a receipt");
     let file = |name: &str| display_path(&project.path(name));
-    for name in [MAIN, "src/app/lib.aic"] {
+    for name in [MAIN, "src/app/lib.liy"] {
         assert!(receipt.files[&file(name)].is_some(), "{name}");
     }
-    for name in ["src/app/new.aic", "aic.toml", "aic.lock"] {
+    let packages = ["liyana.toml", "liyana.lock", "aic.toml", "aic.lock"];
+    for name in packages.into_iter().chain(["src/app/new.liy"]) {
         assert_eq!(receipt.files[&file(name)], None, "{name}");
     }
-    assert!(!receipt.files.contains_key(&file("notes/other.aic")));
+    assert!(!receipt.files.contains_key(&file("notes/other.liy")));
 
     // Files that the patch does not depend on.
-    fs::write(project.path("notes/other.aic"), "fn").expect("write");
-    fs::write(project.path("notes/more.aic"), "module app.more;\n").expect("write");
+    fs::write(project.path("notes/other.liy"), "fn").expect("write");
+    fs::write(project.path("notes/more.liy"), "module app.more;\n").expect("write");
     fs::write(project.path("README.md"), "text").expect("write");
     let response = project.guarded(&document);
     assert!(response.ok, "conflicts: {:#?}", response.conflicts);
@@ -853,21 +854,21 @@ fn a_changed_project_refuses_the_receipt() {
         ),
         (
             |it| {
-                let text = it.text("src/app/lib.aic").replace('1', "2");
-                fs::write(it.path("src/app/lib.aic"), text).expect("write");
+                let text = it.text("src/app/lib.liy").replace('1', "2");
+                fs::write(it.path("src/app/lib.liy"), text).expect("write");
             },
             StaleReason::FilesChanged,
-            "src/app/lib.aic",
+            "src/app/lib.liy",
         ),
         (
-            |it| fs::write(it.path("src/app/new.aic"), "module app.new;\n").expect("write"),
+            |it| fs::write(it.path("src/app/new.liy"), "module app.new;\n").expect("write"),
             StaleReason::FilesAdded,
-            "src/app/new.aic",
+            "src/app/new.liy",
         ),
         (
-            |it| fs::remove_file(it.path("src/app/lib.aic")).expect("remove"),
+            |it| fs::remove_file(it.path("src/app/lib.liy")).expect("remove"),
             StaleReason::FilesRemoved,
-            "src/app/lib.aic",
+            "src/app/lib.liy",
         ),
         (
             |it| fs::remove_file(it.path(MAIN)).expect("remove"),
@@ -876,11 +877,11 @@ fn a_changed_project_refuses_the_receipt() {
         ),
         (
             |it| {
-                let manifest = "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n";
-                fs::write(it.path("aic.toml"), manifest).expect("write");
+                let manifest = "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n";
+                fs::write(it.path("liyana.toml"), manifest).expect("write");
             },
             StaleReason::FilesAdded,
-            "aic.toml",
+            "liyana.toml",
         ),
     ];
     for (change, reason, path) in cases {
@@ -900,24 +901,24 @@ fn an_operation_that_searches_its_symbol_depends_on_all_sources() {
 
     let project = app();
     let previewed = document(&project);
-    fs::write(project.path("notes/other.aic"), "fn").expect("write");
+    fs::write(project.path("notes/other.liy"), "fn").expect("write");
     let stale = project.stale(&previewed);
     assert_eq!(stale.reason, StaleReason::FilesChanged);
     assert_eq!(
         stale.paths,
-        [display_path(&project.path("notes/other.aic"))]
+        [display_path(&project.path("notes/other.liy"))]
     );
 
     // A second function with the name would make the operation ambiguous.
     let project = app();
     let previewed = document(&project);
     let second = "module app.second;\nfn one() -> Int {\n    0\n}\n";
-    fs::write(project.path("notes/second.aic"), second).expect("write");
+    fs::write(project.path("notes/second.liy"), second).expect("write");
     let stale = project.stale(&previewed);
     assert_eq!(stale.reason, StaleReason::FilesAdded);
     assert_eq!(
         stale.paths,
-        [display_path(&project.path("notes/second.aic"))]
+        [display_path(&project.path("notes/second.liy"))]
     );
 }
 
@@ -957,7 +958,7 @@ fn a_receipt_belongs_to_its_operations_project_and_compiler() {
         ),
         // The file of the type check is not in the receipt.
         (
-            receipt(|it| it.files.retain(|path, _| !path.ends_with("lib.aic"))),
+            receipt(|it| it.files.retain(|path, _| !path.ends_with("lib.liy"))),
             StaleReason::FilesAdded,
         ),
     ] {
@@ -1011,7 +1012,7 @@ fn a_receipt_is_checked_without_the_version_too() {
 fn a_dependency_that_changes_during_the_apply_stops_it() {
     let project = app();
     let document = project.previewed(app_operations());
-    let path = project.path("src/app/lib.aic");
+    let path = project.path("src/app/lib.liy");
     let newer = "module app.lib;\npub fn one() -> Int {\n    3\n}\n";
     let write = move || fs::write(&path, newer).expect("write in the meantime");
     let response = with_fault(Fault::Meanwhile(Box::new(write)), || {
@@ -1019,7 +1020,7 @@ fn a_dependency_that_changes_during_the_apply_stops_it() {
     });
     let stale = response.conflicts[0].stale.as_ref().expect("a reason");
     assert_eq!(stale.reason, StaleReason::FilesChanged);
-    assert_eq!(project.text("src/app/lib.aic"), newer);
+    assert_eq!(project.text("src/app/lib.liy"), newer);
     assert_eq!(project.text(MAIN), APP);
     // The three sources in four folders, without a new or a temporary file.
     assert_eq!(project.state().len(), 6);
@@ -1028,7 +1029,7 @@ fn a_dependency_that_changes_during_the_apply_stops_it() {
 #[test]
 fn a_file_that_changes_at_the_last_moment_keeps_its_new_text() {
     let project = write_project();
-    let path = project.path("z/two.aic");
+    let path = project.path("z/two.liy");
     let newer = "fn two() -> Int {\n    222\n}\n";
     let write = move || fs::write(&path, newer).expect("write in the meantime");
     // The two files before this one have their new text already.
@@ -1039,7 +1040,7 @@ fn a_file_that_changes_at_the_last_moment_keeps_its_new_text() {
     assert!(response.conflicts[0]
         .message
         .contains("changed a moment ago"));
-    assert_eq!(project.text("z/two.aic"), newer);
-    assert!(!project.text("a/one.aic").contains("11"));
+    assert_eq!(project.text("z/two.liy"), newer);
+    assert!(!project.text("a/one.liy").contains("11"));
     assert_eq!(project.state().len(), 4);
 }

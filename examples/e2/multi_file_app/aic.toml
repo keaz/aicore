@@ -1,3 +1,0 @@
-[package]
-name = "multi_file_app"
-main = "src/main.aic"

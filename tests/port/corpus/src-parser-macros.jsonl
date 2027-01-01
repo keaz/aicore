@@ -1,18 +1,18 @@
-{"files": {"main.aic": "fn f(n: Int) -> Int { n } fn main() -> Int { f!(1) }"}, "id": "099957d2e69169e05cd8"}
-{"files": {"main.aic": "fn main() -> Int { vec![0; 3]; 0 }"}, "id": "1bdcb13cf0102ebc3ad9"}
-{"files": {"main.aic": "fn main() -> Int { println!(\"{} {}\", a); 0 }"}, "id": "1dc3e83c0e0493473652"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    println!();\n    0\n}\n"}, "id": "2747f0c26e570d2757b4"}
-{"files": {"main.aic": "fn main() -> Int { println!(\"a\"); 0 }\n"}, "id": "3b67251b272a5e73e404"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    println!(\"a\");\n    0\n}\n"}, "id": "653e8ab472366099a34e"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    eprintln!(\"no\");\n    0\n}\n"}, "id": "74bc6bd28035538d319c"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    panic!(\"bad: {}\", a);\n    0\n}\n"}, "id": "7873e8e0abcb8dee9750"}
-{"files": {"main.aic": "fn main() -> Int { json!({ }); 0 }"}, "id": "834e3900d56f671c54ec"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    vec![];\n    0\n}\n"}, "id": "839e156dd99d58bc6e9e"}
-{"files": {"main.aic": "fn main() -> Int { println!(\"{0}\", a); 0 }"}, "id": "a131da3c2ce4a2055c75"}
-{"files": {"main.aic": "#[test]\nfn t() { assert!(true); }\n"}, "id": "a64b4afe600d90580169"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    format!(\"{}\", f(1, \"x\"));\n    0\n}\n"}, "id": "a93445c5b696fb172b36"}
-{"files": {"main.aic": "fn main() -> Int { assert!(a, \"text\"); 0 }"}, "id": "ac88cdd6bbf0bfa4a1d1"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    vec![1, 2];\n    0\n}\n"}, "id": "d1fbde4b5f3fdf173184"}
-{"files": {"main.aic": "fn main() -> Int { println!(\"{:>5}\", a); 0 }"}, "id": "e27c40de35156d461640"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    print!(\"{} {}\\n\", a, b.len());\n    0\n}\n"}, "id": "e3c987482b77da9d8a0a"}
-{"files": {"main.aic": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    println!(\"{a:?} is {{}}\", );\n    0\n}\n"}, "id": "ff196286f159bf9fedc5"}
+{"files": {"main.liy": "fn main() -> Int { println!(\"{:>5}\", a); 0 }"}, "id": "1fb7ffcb5b9db9e316e1"}
+{"files": {"main.liy": "fn main() -> Int { println!(\"{} {}\", a); 0 }"}, "id": "5190333722f2ac076f1d"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    println!(\"{a:?} is {{}}\", );\n    0\n}\n"}, "id": "53a32470e2c66619591f"}
+{"files": {"main.liy": "fn main() -> Int { println!(\"{0}\", a); 0 }"}, "id": "59c1be7539f31a259ecd"}
+{"files": {"main.liy": "fn main() -> Int { assert!(a, \"text\"); 0 }"}, "id": "60b118710db083cb375e"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    format!(\"{}\", f(1, \"x\"));\n    0\n}\n"}, "id": "64f4eeef2342100b0f18"}
+{"files": {"main.liy": "fn main() -> Int { json!({ }); 0 }"}, "id": "6631dba48a95a2ef13df"}
+{"files": {"main.liy": "fn main() -> Int { println!(\"a\"); 0 }\n"}, "id": "7620165f8bf5912c860b"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    panic!(\"bad: {}\", a);\n    0\n}\n"}, "id": "9fe30e063d250e33f757"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    vec![];\n    0\n}\n"}, "id": "ad35503d97157069e0d1"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    print!(\"{} {}\\n\", a, b.len());\n    0\n}\n"}, "id": "c761a1e774de076e9b65"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    eprintln!(\"no\");\n    0\n}\n"}, "id": "c96adf997732dea0930c"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    println!(\"a\");\n    0\n}\n"}, "id": "cb55f33d49b1358f466b"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    vec![1, 2];\n    0\n}\n"}, "id": "d5e6fb384643ed0dd5b5"}
+{"files": {"main.liy": "#[test]\nfn t() { assert!(true); }\n"}, "id": "d97652a05c08df4ca78b"}
+{"files": {"main.liy": "import std.io;\nimport std.vec;\nfn main() -> Int {\n    println!();\n    0\n}\n"}, "id": "de2b650258972d6161a1"}
+{"files": {"main.liy": "fn main() -> Int { vec![0; 3]; 0 }"}, "id": "eacadae3f0197c7ba0a7"}
+{"files": {"main.liy": "fn f(n: Int) -> Int { n } fn main() -> Int { f!(1) }"}, "id": "f3469356bcb24376f8a0"}

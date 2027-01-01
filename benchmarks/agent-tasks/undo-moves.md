@@ -18,7 +18,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -53,7 +53,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -84,7 +84,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -115,7 +115,7 @@ fn undo(game: Game) -> Game {
 
 ## Mistake
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 import std.traits;
 import std.vec;

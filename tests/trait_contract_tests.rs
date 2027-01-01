@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::diagnostics::{Diagnostic, Severity};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -14,13 +14,13 @@ use support::library::driver::run_frontend;
 /// are added.
 fn package(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"contracts\"\nmain = \"main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"contracts\"\nmain = \"main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     for (module, source) in files {
-        let file = dir.path().join(format!("{module}.aic"));
+        let file = dir.path().join(format!("{module}.liy"));
         std::fs::write(file, format!("module {module};\n{source}")).expect("write source");
     }
-    let entry = dir.path().join("main.aic");
+    let entry = dir.path().join("main.liy");
     (dir, entry)
 }
 
@@ -50,7 +50,7 @@ fn messages(source: &str, code: &str) -> Vec<String> {
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(path)
         .output()
@@ -289,7 +289,7 @@ fn check_and_build_give_the_same_answer() {
         "requires by > 0 ensures result > 0",
         "requires by > 5 { 0 }",
     );
-    // Without `invariant`, `aic check` finds a `Dial` that breaks the clause (`E4027`).
+    // Without `invariant`, `liyana check` finds a `Dial` that breaks the clause (`E4027`).
     let right = step("requires by > 0 ensures result > 0", "{ self.at + by }");
     let right = right.replace("on: Bool }\n", "on: Bool } invariant at >= 0\n");
     for (source, is_right) in [(broken, false), (right, true)] {
@@ -414,7 +414,7 @@ fn main() -> Int { 0 }
         .filter(|it| it.severity == Severity::Error)
         .map(|it| {
             let places = it.spans.iter().map(|span| {
-                let (name, text) = match span.file.ends_with("limits.aic") {
+                let (name, text) = match span.file.ends_with("limits.liy") {
                     true => ("limits", format!("module limits;\n{limits}")),
                     false => ("main", format!("module main;\n{main}")),
                 };
@@ -695,7 +695,7 @@ fn main() -> Int {{ Free {{}}.take({call}) }}
         let (_dir, entry) = package(&[("main", &main(n)), ("limits", limits)]);
         let output = aic(&["run"], &entry);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let panic = format!("AICore panic at main.aic:{place}: contract_violation");
+        let panic = format!("Liyana panic at main.liy:{place}: contract_violation");
         assert!(stderr.contains(&panic), "{n}: stderr={stderr}");
     }
 }

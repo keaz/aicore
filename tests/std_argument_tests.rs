@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::ast::Item;
+use liyana::ast::Item;
 use tempfile::tempdir;
 
 mod support;
@@ -16,7 +16,7 @@ use support::library::driver::run_frontend;
 const MOST: &str = "9223372036854775807";
 const LEAST: &str = "-9223372036854775808";
 
-/// The function, a call that breaks its clause, and what `aic check` says after
+/// The function, a call that breaks its clause, and what `liyana check` says after
 /// "'<function>' requires". `$MOST` and `$LEAST` are the limits of `Int`. The compiler
 /// does not know what `hidden(n)` is, so such a call fails when the program runs.
 const WRONG_CALLS: &[(&str, &str, &str)] = &[
@@ -132,12 +132,12 @@ fn with_limits(text: &str) -> String {
 /// Runs a program and returns its output.
 fn run(source: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -180,7 +180,7 @@ fn check_finds_a_call_that_a_function_of_std_cannot_do() {
     let calls: Vec<_> = WRONG_CALLS.iter().map(|it| plain(it.1)).collect();
     let source = program(&calls, "$MOST", "");
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, &source).expect("write program");
     let front = run_frontend(&file).expect("frontend");
     let found = front.diagnostics.iter().filter(|it| it.is_error());
@@ -218,7 +218,7 @@ fn each_function_of_std_with_a_clause_has_a_wrong_call() {
     let mut with_clause = BTreeSet::new();
     for entry in fs::read_dir(std).expect("read std") {
         let path = entry.expect("entry").path();
-        if path.extension().is_none_or(|it| it != "aic") {
+        if !support::corpus::is_source(&path) {
             continue;
         }
         let source = fs::read_to_string(&path).expect("read module");

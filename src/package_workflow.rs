@@ -13,7 +13,9 @@ use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::metrics::MetricsThresholds;
 use crate::package_git::{Failure, GitSource, LockedGit, Request};
 use crate::panic_setting::PanicSetting;
+use crate::project_files::{is_of_tool, lock_file, ProjectFile, BUILD_FOLDER, CACHE_FOLDER};
 use crate::project_root::{find_project_root, project_dir};
+use crate::source_files::{self, is_source};
 use crate::span::Span;
 
 pub(crate) mod manifest;
@@ -21,11 +23,8 @@ mod walk;
 
 use walk::{Commits, Purpose, Walk};
 
-const LOCKFILE_NAME: &str = "aic.lock";
-const WORKSPACE_MANIFEST_NAME: &str = "aic.workspace.toml";
-const CACHE_DIR_NAME: &str = ".aic-cache";
 const LOCKFILE_SCHEMA_VERSION: u32 = 2;
-/// Only a lockfile with a package from git has this version, so that an earlier `aic` can read
+/// Only a lockfile with a package from git has this version, so that an earlier `liyana` can read
 /// the others.
 const LOCKFILE_SCHEMA_VERSION_WITH_GIT: u32 = 3;
 
@@ -48,7 +47,8 @@ pub struct DependencyContext {
 pub struct Manifest {
     pub package_name: String,
     pub version: Option<String>,
-    pub main: String,
+    /// `main = "src/start.liy"`. [`Manifest::main_file`] also has the file without this line.
+    pub main: Option<String>,
     pub dependencies: Vec<ManifestDependency>,
     pub native: NativeLinkConfig,
     pub metrics: MetricsThresholds,
@@ -59,8 +59,16 @@ pub struct Manifest {
     pub unstable: Vec<(String, Span)>,
     /// `panic = "deny"` in `[checks]`, with the place of the value.
     pub panic: Option<(PanicSetting, Span)>,
-    /// The keys and sections that `aic` does not know, and a missing `language`.
+    /// The keys and sections that `liyana` does not know, and a missing `language`.
     pub warnings: Vec<Diagnostic>,
+}
+
+impl Manifest {
+    /// The file of the program, relative to the folder `root` of the package.
+    pub fn main_file(&self, root: &Path, exists: impl Fn(&Path) -> bool) -> &str {
+        let written = self.main.as_deref();
+        written.unwrap_or_else(|| source_files::main_file(root, exists))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +134,7 @@ pub struct LockedDependency {
     pub source_provenance: Option<String>,
 }
 
-/// `"path": "deps/util"` or `"git": { ... }` in `aic.lock`.
+/// `"path": "deps/util"` or `"git": { ... }` in `liyana.lock`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum LockedPlace {
@@ -170,7 +178,7 @@ struct WorkspaceGraphNode {
 }
 
 pub fn workspace_manifest_path(root: &Path) -> PathBuf {
-    root.join(WORKSPACE_MANIFEST_NAME)
+    ProjectFile::Workspace.path_in(root)
 }
 
 pub fn read_workspace_manifest(workspace_root: &Path) -> anyhow::Result<Option<WorkspaceManifest>> {
@@ -179,6 +187,9 @@ pub fn read_workspace_manifest(workspace_root: &Path) -> anyhow::Result<Option<W
     if !path.exists() {
         return Ok(None);
     }
+    let as_text = |path: &Path| path.to_string_lossy().into_owned();
+    let names = ProjectFile::Workspace.check_names(&workspace_root, as_text);
+    names.map_err(DiagnosticError::from)?;
     let text = fs::read_to_string(&path)?;
     let shown = path.to_string_lossy();
     let manifest =
@@ -198,7 +209,10 @@ pub fn workspace_build_plan(
                 &workspace_manifest_path(&workspace_root).to_string_lossy(),
                 Span::new(0, 0),
             )
-            .with_help("fix aic.workspace.toml and retry")
+            .with_help(format!(
+                "fix `{}` and run the command again",
+                ProjectFile::Workspace.name_in(&workspace_root)
+            ))
         })
     })?
     else {
@@ -250,20 +264,22 @@ fn build_workspace_plan(
                     &workspace_manifest_path(workspace_root).to_string_lossy(),
                     Span::new(0, 0),
                 )
-                .with_help("each workspace member must contain a valid aic.toml")
+                .with_help("each member of a workspace needs a valid `liyana.toml`")
             })
         })?
         else {
             return Err(Diagnostic::error(
                 "E2125",
                 format!(
-                    "workspace member '{}' is missing aic.toml",
+                    "workspace member '{}' is missing liyana.toml",
                     member_root.display()
                 ),
                 &workspace_manifest_path(workspace_root).to_string_lossy(),
                 Span::new(0, 0),
             )
-            .with_help("create aic.toml for the member or remove it from workspace.members"));
+            .with_help(
+                "create `liyana.toml` for the member, or remove it from `[workspace].members`",
+            ));
         };
 
         if let Some(existing) = name_to_root.get(&member_manifest.package_name) {
@@ -391,7 +407,10 @@ fn build_workspace_plan(
             members.push(WorkspaceBuildMember {
                 name: node.name.clone(),
                 root: node.root.clone(),
-                main: node.manifest.main.clone(),
+                main: node
+                    .manifest
+                    .main_file(&node.root, Path::exists)
+                    .to_string(),
                 workspace_dependencies: node.workspace_dependencies.clone(),
             });
         }
@@ -593,11 +612,15 @@ pub(crate) fn resolve_with_checksums(
                 diagnostics.push(
                     Diagnostic::error(
                         "E2106",
-                        "lockfile drift detected between aic.toml and aic.lock",
+                        format!(
+                            "lockfile drift detected between {} and {}",
+                            ProjectFile::Manifest.name_in(&project_root),
+                            ProjectFile::Lock.name_in(&lock_root)
+                        ),
                         &shown(&lock_path),
                         Span::new(0, 0),
                     )
-                    .with_help("run `aic lock` to regenerate aic.lock from the manifest"),
+                    .with_help("run `liyana lock` to write the lockfile again from the manifest"),
                 );
             }
         }
@@ -611,7 +634,7 @@ pub(crate) fn resolve_with_checksums(
                     &shown(&lock_path),
                     Span::new(0, 0),
                 )
-                .with_help("run `aic lock` from the workspace root to regenerate lock metadata"),
+                .with_help("run `liyana lock` from the workspace root to regenerate lock metadata"),
             );
         }
 
@@ -645,8 +668,16 @@ pub(crate) fn resolve_with_checksums(
             }
 
             source_roots.insert(source_root.clone());
-            let cache_root = cache_path_for_dep(&lock_root, dep);
+            let mut cache_root = cache_path_for_dep(&lock_root, dep);
             if options.offline {
+                if !cache_root.exists() {
+                    // `--offline` cannot fill the cache, so it also reads the one of before.
+                    let name = cache_root.file_name().unwrap_or_default();
+                    let earlier = lock_root.join(".aic-cache").join(name);
+                    if earlier.exists() {
+                        cache_root = earlier;
+                    }
+                }
                 if !cache_root.exists() {
                     diagnostics.push(
                         Diagnostic::error(
@@ -655,7 +686,7 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&lock_path),
                             Span::new(0, 0),
                         )
-                        .with_help("run `aic lock` online to populate the dependency cache"),
+                        .with_help("run `liyana lock` online to populate the dependency cache"),
                     );
                     continue;
                 }
@@ -671,11 +702,11 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&cache_root),
                             Span::new(0, 0),
                         )
-                        .with_help("run `aic lock` online to refresh the corrupted cache entry"),
+                        .with_help("run `liyana lock` online to refresh the corrupted cache entry"),
                     );
                     continue;
                 }
-                // `aic lock` read this manifest with the `aic` of that day.
+                // `liyana lock` read this manifest with the `liyana` of that day.
                 if let Err(err) = read_manifest(&cache_root) {
                     diagnostics.push(diagnostic_of(err, |err| {
                         Diagnostic::error(
@@ -704,7 +735,7 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&lock_path),
                             Span::new(0, 0),
                         )
-                        .with_help("ensure dependency paths in aic.lock still exist or regenerate lockfile"),
+                        .with_help("ensure dependency paths in the lockfile still exist, or run `liyana lock` to write it again"),
                     );
                     continue;
                 }
@@ -720,7 +751,7 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&source_root),
                             Span::new(0, 0),
                         )
-                        .with_help("run `aic lock` if this change is intentional"),
+                        .with_help("run `liyana lock` if this change is intentional"),
                     );
                     continue;
                 }
@@ -733,17 +764,20 @@ pub(crate) fn resolve_with_checksums(
             diagnostics.push(
                 Diagnostic::error(
                     "E2108",
-                    "offline mode requires an existing aic.lock lockfile",
+                    format!(
+                        "offline mode requires an existing {} lockfile",
+                        name_of(&lock_path)
+                    ),
                     &shown(&lock_root),
                     Span::new(0, 0),
                 )
-                .with_help("run `aic lock` online first"),
+                .with_help("run `liyana lock` online first"),
             );
         }
         if let Some(LockedPackages { lock, .. }) = &expected {
             let allowed = workspace_dependencies_of_member(lock, workspace_member_name.as_deref());
             for dep in lock.dependencies.iter().filter(|dep| allowed.has(dep)) {
-                // Without `aic.lock` there is no package from git.
+                // Without a lockfile there is no package from git.
                 let LockedPlace::Path(path) = &dep.place else {
                     continue;
                 };
@@ -766,7 +800,7 @@ pub(crate) fn resolve_with_checksums(
     })
 }
 
-/// The package `dep` of `aic.lock`, without the network.
+/// The package `dep` of the lockfile, without the network.
 fn root_in_cache(dep: &LockedDependency, git: &LockedGit) -> Result<PathBuf, Failure> {
     let source = git.source();
     let request = Request {
@@ -862,8 +896,11 @@ pub fn generate_and_write_lockfile_with(
     options: PackageOptions,
 ) -> anyhow::Result<PathBuf> {
     let project_root = canonical_or_self(project_root.to_path_buf());
-    let lock = generate_lockfile_with(&project_root, options)?;
     let lock_path = lockfile_path(&project_root);
+    let folder = lock_path.parent().unwrap_or(Path::new(""));
+    let names = ProjectFile::Lock.check_names(folder, |path| path.to_string_lossy().into_owned());
+    names.map_err(DiagnosticError::from)?;
+    let lock = generate_lockfile_with(&project_root, options)?;
     let json = serde_json::to_string_pretty(&lock)?;
     fs::write(&lock_path, format!("{json}\n"))?;
     let lock_root = lock_path
@@ -883,6 +920,11 @@ pub fn generate_and_write_lockfile_with(
     }
 
     Ok(lock_path)
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 /// The diagnostic in `err`, or the one that `otherwise` makes for another error.
@@ -926,10 +968,10 @@ fn generate_lockfile_with(
 
     let manifest = read_manifest(&project_root)?.ok_or_else(|| {
         let shown = project_root.to_string_lossy();
-        let message = format!("there is no `aic.toml` in `{shown}`");
+        let message = format!("there is no `liyana.toml` in `{shown}`");
         DiagnosticError::from(
             Diagnostic::error("E2131", message, &shown, Span::new(0, 0))
-                .with_help("only a package has a lockfile; `aic init` starts one"),
+                .with_help("only a package has a lockfile; `liyana init` starts one"),
         )
     })?;
     let locked =
@@ -962,12 +1004,14 @@ impl LockedPackages {
 pub fn read_manifest(project_root: &Path) -> anyhow::Result<Option<Manifest>> {
     let written_root = project_root;
     let project_root = canonical_or_self(written_root.to_path_buf());
-    let path = project_root.join("aic.toml");
-    if !path.exists() {
+    let Some(path) = ProjectFile::Manifest.find(&project_root) else {
         return Ok(None);
-    }
+    };
+    let shown = |path: &Path| message_path(written_root, &project_root, path);
+    let names = ProjectFile::Manifest.check_names(&project_root, shown);
+    names.map_err(DiagnosticError::from)?;
     let text = fs::read_to_string(&path)?;
-    let shown = message_path(written_root, &project_root, &path);
+    let shown = shown(&path);
     let manifest = manifest::parse_manifest(&text, &path, &shown).map_err(DiagnosticError::from)?;
     Ok(Some(manifest))
 }
@@ -988,14 +1032,21 @@ pub fn native_link_config(project_root: &Path) -> anyhow::Result<NativeLinkConfi
 
 /// The files that say which packages the program of a project has. They can be missing.
 pub fn package_files(project_root: &Path) -> Vec<PathBuf> {
-    let mut files = vec![project_root.join("aic.toml"), lockfile_path(project_root)];
+    // With each name, because a new file with the other one also changes the packages.
+    let both = |kind: ProjectFile, folder: &Path| kind.names().map(|name| folder.join(name));
+    let mut files = Vec::from(both(ProjectFile::Manifest, project_root));
+    files.extend(both(ProjectFile::Lock, &effective_lock_root(project_root)));
     let workspace = find_workspace_root(project_root);
-    files.extend(workspace.map(|root| workspace_manifest_path(&root)));
+    files.extend(
+        workspace
+            .into_iter()
+            .flat_map(|root| both(ProjectFile::Workspace, &root)),
+    );
     files
 }
 
 pub fn lockfile_path(project_root: &Path) -> PathBuf {
-    effective_lock_root(project_root).join(LOCKFILE_NAME)
+    lock_file(&effective_lock_root(project_root))
 }
 
 fn effective_lock_root(project_root: &Path) -> PathBuf {
@@ -1031,10 +1082,13 @@ fn read_lockfile(
     if !path.exists() {
         return Ok(None);
     }
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let names = ProjectFile::Lock.check_names(folder, &shown);
+    names.map_err(DiagnosticError::from)?;
     let text = fs::read_to_string(&path)?;
     let unusable = |message: String| {
         let diagnostic = Diagnostic::error("E2106", message, &shown(&path), Span::new(0, 0));
-        DiagnosticError::from(diagnostic.with_help("run `aic lock` to write the file again"))
+        DiagnosticError::from(diagnostic.with_help("run `liyana lock` to write the file again"))
     };
     let mut lock = serde_json::from_str::<Lockfile>(&text)
         .map_err(|err| unusable(format!("the lockfile cannot be read: {err}")))?;
@@ -1046,7 +1100,7 @@ fn read_lockfile(
         LOCKFILE_SCHEMA_VERSION | LOCKFILE_SCHEMA_VERSION_WITH_GIT => {}
         _ => {
             return Err(unusable(format!(
-                "the lockfile has the schema version {}, and this `aic` reads up to {LOCKFILE_SCHEMA_VERSION_WITH_GIT}",
+                "the lockfile has the schema version {}, and this `liyana` reads up to {LOCKFILE_SCHEMA_VERSION_WITH_GIT}",
                 lock.schema_version
             ))
             .into());
@@ -1085,20 +1139,22 @@ fn generate_workspace_lockfile_from_plan(
                     &workspace_manifest_path(&plan.root).to_string_lossy(),
                     Span::new(0, 0),
                 )
-                .with_help("workspace members must have valid aic.toml manifests")
+                .with_help("each member of a workspace needs a valid `liyana.toml`")
             })
         })?
         else {
             return Err(Diagnostic::error(
                 "E2125",
                 format!(
-                    "workspace member '{}' is missing aic.toml",
+                    "workspace member '{}' is missing liyana.toml",
                     member.root.display()
                 ),
                 &workspace_manifest_path(&plan.root).to_string_lossy(),
                 Span::new(0, 0),
             )
-            .with_help("add aic.toml to the package directory or remove it from workspace"));
+            .with_help(
+                "create `liyana.toml` for the member, or remove it from `[workspace].members`",
+            ));
         };
 
         let member_packages =
@@ -1216,9 +1272,38 @@ pub(crate) struct PackageRevision {
 }
 
 pub(crate) fn package_revision(root: &Path) -> anyhow::Result<PackageRevision> {
-    checksum_of(root, |name| {
-        name == "aic.toml" || Path::new(name).extension() == Some(OsStr::new("aic"))
-    })
+    checksum_of(root, is_in_checksum)
+}
+
+fn is_in_checksum(name: &str) -> bool {
+    ProjectFile::Manifest.has_name(name) || is_source(Path::new(name))
+}
+
+/// The checksum that the package in `root` gets when some of its files change. `change` gives
+/// the new path and the new text of a file, if it has them.
+pub(crate) fn checksum_after_changes(
+    root: &Path,
+    change: impl Fn(&Path) -> (Option<PathBuf>, Option<String>),
+) -> anyhow::Result<String> {
+    let mut names = Vec::new();
+    collect_checksum_files(root, root, &is_in_checksum, &mut names)?;
+    let files = names.into_iter().map(|name| {
+        let path = root.join(&name);
+        let (new, text) = change(&path);
+        let content = match text {
+            Some(text) => text.into_bytes(),
+            None => fs::read(&path)?,
+        };
+        let new = new.as_deref().and_then(Path::file_name);
+        let name = new.map_or(name.clone(), |new| {
+            let name = Path::new(&name).with_file_name(new);
+            name.to_string_lossy().replace('\\', "/")
+        });
+        Ok((name, content))
+    });
+    let mut files = files.collect::<anyhow::Result<Vec<_>>>()?;
+    files.sort();
+    checksum_of_files(files.into_iter().map(Ok))
 }
 
 /// A package from git is always the same, so its checksum is over each file, for example over
@@ -1232,12 +1317,25 @@ fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<Pa
     let mut files = Vec::new();
     let reusable = collect_checksum_files(root, root, &is_part, &mut files)?;
     files.sort();
+    let files = files.into_iter().map(|name| {
+        let content = fs::read(root.join(&name))?;
+        Ok((name, content))
+    });
+    Ok(PackageRevision {
+        checksum: checksum_of_files(files)?,
+        reusable,
+    })
+}
 
+/// The names have `/` between their parts and are in order.
+fn checksum_of_files(
+    files: impl Iterator<Item = anyhow::Result<(String, Vec<u8>)>>,
+) -> anyhow::Result<String> {
     let mut hasher = Sha256::new();
-    for rel in files {
-        hasher.update(rel.as_bytes());
+    for file in files {
+        let (name, content) = file?;
+        hasher.update(name.as_bytes());
         hasher.update([0]);
-        let content = fs::read(root.join(&rel))?;
         hasher.update(content);
         hasher.update([0]);
     }
@@ -1248,10 +1346,7 @@ fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<Pa
         let _ = write!(hex, "{:02x}", byte);
     }
 
-    Ok(PackageRevision {
-        checksum: format!("sha256:{hex}"),
-        reusable,
-    })
+    Ok(format!("sha256:{hex}"))
 }
 
 pub fn compute_package_checksum_for_path(root: &Path) -> anyhow::Result<String> {
@@ -1325,11 +1420,11 @@ fn cache_path_for_dep(project_root: &Path, dep: &LockedDependency) -> PathBuf {
         .take(16)
         .collect::<String>();
     project_root
-        .join(CACHE_DIR_NAME)
+        .join(CACHE_FOLDER)
         .join(format!("{}-{}", dep.name, short))
 }
 
-/// Makes `dst` a copy of `src`. Another `aic` can use the cache of the same project
+/// Makes `dst` a copy of `src`. Another `liyana` can use the cache of the same project
 /// at this moment, so the entry changes only when it has to, and in one step.
 fn sync_cache_entry(src: &Path, dst: &Path) -> anyhow::Result<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1372,7 +1467,7 @@ pub(crate) fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 /// Whether a file or folder in the folder of a package belongs to the package. The others
-/// are of git, or `aic` writes them. The checksum, a published package, an installed one
+/// are of git, or `liyana` writes them. The checksum, a published package, an installed one
 /// and the cache have to agree on this, so all of them ask here.
 pub fn is_part_of_package(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str);
@@ -1380,7 +1475,7 @@ pub fn is_part_of_package(path: &Path) -> bool {
 }
 
 /// Whether the name begins with a point. A search for sources skips such files and folders,
-/// because a tool or the system wrote them: macOS writes `._main.aic` next to `main.aic` on a
+/// because a tool or the system wrote them: macOS writes `._main.liy` next to `main.liy` on a
 /// drive with exFAT and into a tar archive, and it has no text. A file that the user names is
 /// used all the same, so only a search asks here.
 pub fn is_hidden(path: &Path) -> bool {
@@ -1391,22 +1486,13 @@ pub fn is_hidden(path: &Path) -> bool {
 /// The same as [`is_part_of_package`] for the name of a file or folder that is not on the disk.
 pub(crate) fn is_name_in_package(name: &str) -> bool {
     // See `is_hidden`. No package needs them, and they change without a change of the package.
-    let is_hidden_source = name.starts_with('.') && name.ends_with(".aic");
+    let is_hidden_source = name.starts_with('.') && is_source(Path::new(name));
     let is_of_macos = name.starts_with("._");
-    let is_of_tool = matches!(
-        name,
-        ".git"
-            | "target"
-            | ".aic"
-            | CACHE_DIR_NAME
-            | ".aic-checkpoints"
-            | ".aic-replay"
-            | ".aic-sessions"
-    );
+    let is_of_tool = matches!(name, ".git" | "target") || is_of_tool(name);
     !is_of_tool && !is_hidden_source && !is_of_macos
 }
 
-/// Adds the `.aic` files of the project in the folder `root`, without those that do not belong
+/// Adds the sources of the project in the folder `root`, without those that do not belong
 /// to the package. A folder that does not exist has no files.
 pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if !root.exists() {
@@ -1421,8 +1507,7 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     for entry in entries {
         let path = entry.path();
         let is_dir = path.is_dir();
-        let is_source = is_dir || path.extension() == Some(OsStr::new("aic"));
-        if !is_source || is_hidden(&path) || !is_part_of_package(&path) {
+        if !(is_dir || is_source(&path)) || is_hidden(&path) || !is_part_of_package(&path) {
             continue;
         }
         if is_dir {
@@ -1434,14 +1519,21 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     Ok(())
 }
 
-/// Whether `aic build` wrote the file: it keeps a copy in the folder `.aic` next to it.
+/// Whether `liyana build` wrote the file: it keeps a copy in the folder `.liyana` next to it,
+/// or in `.aic` before it had this name.
 fn is_build_output(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return false;
     };
-    let Ok(kinds) = fs::read_dir(dir.join(".aic").join("artifacts")) else {
+    let folders = [BUILD_FOLDER, ".aic"].map(|folder| dir.join(folder).join("artifacts"));
+    let mut kinds = folders
+        .iter()
+        .filter_map(|it| fs::read_dir(it).ok())
+        .flatten()
+        .peekable();
+    if kinds.peek().is_none() {
         return false;
-    };
+    }
     let Ok(content) = fs::read(path) else {
         return false;
     };
@@ -1506,8 +1598,8 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
 ///
 /// Messages print real paths, with one exception: when `written_root` is empty,
 /// the working directory is the project root and the entry path was written from
-/// it (`aic check src/main.aic`), so files of the project are printed relative
-/// to it as well (`aic.lock`).
+/// it (`liyana check src/main.liy`), so files of the project are printed relative
+/// to it as well (`liyana.lock`).
 fn message_path(written_root: &Path, project_root: &Path, path: &Path) -> String {
     let relative = if written_root.as_os_str().is_empty() {
         path.strip_prefix(project_root).ok()
@@ -1545,46 +1637,46 @@ mod tests {
         fs::create_dir_all(root.join("packages/tool/src")).expect("mkdir tool");
 
         fs::write(
-            root.join("aic.workspace.toml"),
+            root.join("liyana.workspace.toml"),
             "[workspace]\nmembers = [\"packages/app\", \"packages/tool\", \"packages/util\"]\n",
         )
         .expect("write workspace manifest");
 
         fs::write(
-            root.join("packages/util/aic.toml"),
-            "[package]\nname = \"util_pkg\"\nmain = \"src/main.aic\"\n",
+            root.join("packages/util/liyana.toml"),
+            "[package]\nname = \"util_pkg\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write util manifest");
         fs::write(
-            root.join("packages/util/src/main.aic"),
+            root.join("packages/util/src/main.liy"),
             "module util_pkg.main;\nfn value() -> Int { 41 }\n",
         )
         .expect("write util source");
 
         fs::write(
-            root.join("packages/tool/aic.toml"),
-            "[package]\nname = \"tool_pkg\"\nmain = \"src/main.aic\"\n",
+            root.join("packages/tool/liyana.toml"),
+            "[package]\nname = \"tool_pkg\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write tool manifest");
         fs::write(
-            root.join("packages/tool/src/main.aic"),
+            root.join("packages/tool/src/main.liy"),
             "module tool_pkg.main;\nfn ping() -> Int { 1 }\n",
         )
         .expect("write tool source");
 
         fs::write(
-            root.join("packages/app/aic.toml"),
+            root.join("packages/app/liyana.toml"),
             concat!(
                 "[package]\n",
                 "name = \"app_pkg\"\n",
-                "main = \"src/main.aic\"\n\n",
+                "main = \"src/main.liy\"\n\n",
                 "[dependencies]\n",
                 "util_pkg = { path = \"../util\" }\n",
             ),
         )
         .expect("write app manifest");
         fs::write(
-            root.join("packages/app/src/main.aic"),
+            root.join("packages/app/src/main.liy"),
             "module app_pkg.main;\nimport util_pkg.main;\nfn main() -> Int { value() }\n",
         )
         .expect("write app source");
@@ -1594,10 +1686,10 @@ mod tests {
     fn parses_manifest_dependencies() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [dependencies]
 util = { path = "deps/util" }
@@ -1611,7 +1703,7 @@ http = { path = "deps/http", resolved_version = "1.2.3", source_provenance = "re
             .expect("manifest")
             .expect("manifest present");
         assert_eq!(manifest.package_name, "app");
-        assert_eq!(manifest.main, "src/main.aic");
+        assert_eq!(manifest.main.as_deref(), Some("src/main.liy"));
         assert_eq!(manifest.dependencies.len(), 3);
         let http_dep = manifest
             .dependencies
@@ -1633,10 +1725,10 @@ http = { path = "deps/http", resolved_version = "1.2.3", source_provenance = "re
     fn parses_native_link_configuration() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "ffi_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [native]
 libs = ["m", "z"]
@@ -1655,10 +1747,10 @@ objects = ["native/libextra.a"]
     fn parses_metrics_threshold_configuration() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "metrics_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [metrics]
 max_cyclomatic = 9
@@ -1684,10 +1776,10 @@ max_nesting_depth = 2
         let dir = tempdir().expect("tempdir");
         fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
         fs::write(
-            dir.path().join("aic.toml"),
+            dir.path().join("liyana.toml"),
             r#"[package]
 name = "metrics_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [metrics]
 max_cyclomatic = 11
@@ -1695,12 +1787,12 @@ max_cyclomatic = 11
         )
         .expect("write manifest");
         fs::write(
-            dir.path().join("src/main.aic"),
+            dir.path().join("src/main.liy"),
             "fn main() -> Int { if true { 1 } else { 0 } }\n",
         )
         .expect("write source");
 
-        let thresholds = metrics_thresholds_for_input(&dir.path().join("src/main.aic"))
+        let thresholds = metrics_thresholds_for_input(&dir.path().join("src/main.liy"))
             .expect("metrics thresholds");
         assert_eq!(thresholds.max_cyclomatic, Some(11));
     }
@@ -1709,7 +1801,7 @@ max_cyclomatic = 11
     fn parses_workspace_manifest_members() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.workspace.toml"),
+            dir.path().join("liyana.workspace.toml"),
             "[workspace]\nmembers = [\"packages/app\", \"packages/util\"]\n",
         )
         .expect("write workspace manifest");
@@ -1755,35 +1847,35 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("packages/a/src")).expect("mkdir a");
         fs::create_dir_all(dir.path().join("packages/b/src")).expect("mkdir b");
         fs::write(
-            dir.path().join("aic.workspace.toml"),
+            dir.path().join("liyana.workspace.toml"),
             "[workspace]\nmembers = [\"packages/a\", \"packages/b\"]\n",
         )
         .expect("write workspace manifest");
 
         fs::write(
-            dir.path().join("packages/a/aic.toml"),
+            dir.path().join("packages/a/liyana.toml"),
             concat!(
-                "[package]\nname = \"a_pkg\"\nmain = \"src/main.aic\"\n\n",
+                "[package]\nname = \"a_pkg\"\nmain = \"src/main.liy\"\n\n",
                 "[dependencies]\nb_pkg = { path = \"../b\" }\n",
             ),
         )
         .expect("write a manifest");
         fs::write(
-            dir.path().join("packages/a/src/main.aic"),
+            dir.path().join("packages/a/src/main.liy"),
             "module a_pkg.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("write a source");
 
         fs::write(
-            dir.path().join("packages/b/aic.toml"),
+            dir.path().join("packages/b/liyana.toml"),
             concat!(
-                "[package]\nname = \"b_pkg\"\nmain = \"src/main.aic\"\n\n",
+                "[package]\nname = \"b_pkg\"\nmain = \"src/main.liy\"\n\n",
                 "[dependencies]\na_pkg = { path = \"../a\" }\n",
             ),
         )
         .expect("write b manifest");
         fs::write(
-            dir.path().join("packages/b/src/main.aic"),
+            dir.path().join("packages/b/src/main.liy"),
             "module b_pkg.main;\nfn main() -> Int { 0 }\n",
         )
         .expect("write b source");
@@ -1807,9 +1899,9 @@ max_cyclomatic = 11
             .expect("write workspace lock");
         let lock_path_canonical = fs::canonicalize(&lock_path).expect("canonical lock path");
         let expected_canonical =
-            fs::canonicalize(dir.path().join("aic.lock")).expect("canonical expected lock path");
+            fs::canonicalize(dir.path().join("liyana.lock")).expect("canonical expected lock path");
         assert_eq!(lock_path_canonical, expected_canonical);
-        assert!(!dir.path().join("packages/app/aic.lock").exists());
+        assert!(!dir.path().join("packages/app/liyana.lock").exists());
     }
 
     #[test]
@@ -1839,7 +1931,8 @@ max_cyclomatic = 11
         assert!(canonical_sources.contains(&util_canonical));
         assert!(!canonical_sources.contains(&tool_canonical));
         let lock_canonical = fs::canonicalize(lockfile_path(&app_root)).expect("canonical lock");
-        let expected_lock = fs::canonicalize(dir.path().join("aic.lock")).expect("expected lock");
+        let expected_lock =
+            fs::canonicalize(dir.path().join("liyana.lock")).expect("expected lock");
         assert_eq!(lock_canonical, expected_lock);
     }
 
@@ -1850,19 +1943,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\", resolved_version = \"1.0.0\", source_provenance = \"registry_root=/tmp/registry;index=/tmp/registry/index/util.json\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\", resolved_version = \"1.0.0\", source_provenance = \"registry_root=/tmp/registry;index=/tmp/registry/index/util.json\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -1887,7 +1980,7 @@ max_cyclomatic = 11
     fn read_lockfile_migrates_schema_version_one() {
         let dir = tempdir().expect("tempdir");
         fs::write(
-            dir.path().join("aic.lock"),
+            dir.path().join("liyana.lock"),
             r#"{
   "schema_version": 1,
   "package": "app",
@@ -1919,19 +2012,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -1939,7 +2032,7 @@ max_cyclomatic = 11
         generate_and_write_lockfile(dir.path()).expect("write lockfile");
 
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 7 }\n",
         )
         .expect("tamper dep source");
@@ -1956,19 +2049,19 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
@@ -1993,7 +2086,7 @@ max_cyclomatic = 11
         let sources = ["a", "b"].map(|name| {
             let source = dir.path().join(name);
             fs::create_dir_all(source.join("src")).expect("mkdir source");
-            for file in ["aic.toml", "src/main.aic", "src/more.aic"] {
+            for file in ["liyana.toml", "src/main.liy", "src/more.liy"] {
                 fs::write(source.join(file), format!("{name} {file}")).expect("write source");
             }
             source
@@ -2023,26 +2116,26 @@ max_cyclomatic = 11
         fs::create_dir_all(dir.path().join("deps/util/src")).expect("mkdir dep");
 
         fs::write(
-            dir.path().join("aic.toml"),
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+            dir.path().join("liyana.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
         )
         .expect("write app manifest");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write app");
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n").expect("write app");
 
         fs::write(
-            dir.path().join("deps/util/aic.toml"),
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            dir.path().join("deps/util/liyana.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write dep manifest");
         fs::write(
-            dir.path().join("deps/util/src/main.aic"),
+            dir.path().join("deps/util/src/main.liy"),
             "module util.main;\nfn answer() -> Int { 42 }\n",
         )
         .expect("write dep source");
 
         generate_and_write_lockfile(dir.path()).expect("write lockfile");
 
-        let cache_root = dir.path().join(".aic-cache");
+        let cache_root = dir.path().join(crate::project_files::CACHE_FOLDER);
         let mut entries = fs::read_dir(&cache_root)
             .expect("read cache")
             .collect::<Result<Vec<_>, _>>()
@@ -2050,7 +2143,7 @@ max_cyclomatic = 11
         entries.sort_by_key(|e| e.path());
         let first_cache = entries.first().expect("cache entry").path();
         fs::write(
-            first_cache.join("src/main.aic"),
+            first_cache.join("src/main.liy"),
             "module util.main;\nfn answer() -> Int { 0 }\n",
         )
         .expect("corrupt cache source");
@@ -2084,10 +2177,10 @@ max_cyclomatic = 11
     fn checksum_changes_when_source_changes() {
         let dir = tempdir().expect("tempdir");
         fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n")
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 0 }\n")
             .expect("write source");
         let a = compute_package_checksum(dir.path()).expect("checksum a");
-        fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 1 }\n")
+        fs::write(dir.path().join("src/main.liy"), "fn main() -> Int { 1 }\n")
             .expect("write source");
         let b = compute_package_checksum(dir.path()).expect("checksum b");
         assert_ne!(a, b);
@@ -2097,7 +2190,7 @@ max_cyclomatic = 11
     fn files_of_macos_and_hidden_sources_belong_to_no_package() {
         let dir = tempdir().expect("tempdir");
         let write = |name: &str| fs::write(dir.path().join(name), name).expect("write file");
-        write("main.aic");
+        write("main.liy");
         write("README.md");
         let checksums = || {
             let sources = compute_package_checksum(dir.path()).expect("checksum");
@@ -2107,7 +2200,7 @@ max_cyclomatic = 11
             )
         };
         let before = checksums();
-        for name in ["._main.aic", "._README.md", "._aic.toml", ".draft.aic"] {
+        for name in ["._main.liy", "._README.md", "._aic.toml", ".draft.liy"] {
             write(name);
             assert!(!is_part_of_package(&dir.path().join(name)), "{name}");
         }

@@ -628,7 +628,7 @@ static _Noreturn AIC_RT_COLD void aic_rt_out_of_memory(
         (void)snprintf(
             message,
             sizeof(message),
-            "AICore runtime: out of memory: cannot allocate %zu times %zu bytes\n",
+            "Liyana runtime: out of memory: cannot allocate %zu times %zu bytes\n",
             count,
             size
         );
@@ -636,22 +636,42 @@ static _Noreturn AIC_RT_COLD void aic_rt_out_of_memory(
         (void)snprintf(
             message,
             sizeof(message),
-            "AICore runtime: out of memory: cannot allocate %zu bytes\n",
+            "Liyana runtime: out of memory: cannot allocate %zu bytes\n",
             count * size
         );
     }
     aic_rt_stop(message, AIC_RT_EXIT_OUT_OF_MEMORY);
 }
 
+/* The text of a setting, or NULL. `LIYANA_X` can also have its name from before the language
+ * was called Liyana, `AIC_X`, until version 1.0. The present name counts when both are set. */
+static const char* aic_rt_setting(const char* name) {
+    static const char present[] = "LIYANA_";
+    const char* value = getenv(name);
+    if (value != NULL || strncmp(name, present, sizeof(present) - 1) != 0) {
+        return value;
+    }
+    /* Not `snprintf`: it can allocate, and a panic reads settings too. */
+    char earlier[64] = "AIC_";
+    const char* rest = name + sizeof(present) - 1;
+    size_t start = strlen(earlier);
+    size_t len = strlen(rest);
+    if (len >= sizeof(earlier) - start) {
+        return NULL;
+    }
+    memcpy(earlier + start, rest, len + 1);
+    return getenv(earlier);
+}
+
 #ifdef AIC_RT_CHECK_LEAKS
-/* For tests: AIC_TEST_FAIL_ALLOCATION=n makes the n-th allocation fail. */
+/* For tests: LIYANA_TEST_FAIL_ALLOCATION=n makes the n-th allocation fail. */
 static int aic_rt_allocation_must_fail(void) {
     static _Atomic int64_t failing = -1; /* its number, or 0 */
     static _Atomic int64_t last = 0;
     int64_t number = atomic_load_explicit(&failing, memory_order_relaxed);
     if (number < 0) {
         /* The first allocation comes before the second thread. */
-        const char* text = getenv("AIC_TEST_FAIL_ALLOCATION");
+        const char* text = aic_rt_setting("LIYANA_TEST_FAIL_ALLOCATION");
         number = text == NULL ? 0 : strtoll(text, NULL, 10);
         number = number < 0 ? 0 : number;
         atomic_store_explicit(&failing, number, memory_order_relaxed);
@@ -660,7 +680,7 @@ static int aic_rt_allocation_must_fail(void) {
         atomic_fetch_add_explicit(&last, 1, memory_order_relaxed) + 1 != number) {
         return 0;
     }
-    (void)fprintf(stderr, "AICore runtime: allocation %" PRId64 " fails for a test\n", number);
+    (void)fprintf(stderr, "Liyana runtime: allocation %" PRId64 " fails for a test\n", number);
     return 1;
 }
 #else
@@ -668,7 +688,7 @@ static int aic_rt_allocation_must_fail(void) {
 #endif
 
 /*
- * The counts of `aic run --count-memory` and `aic build --count-memory`, see
+ * The counts of `liyana run --count-memory` and `liyana build --count-memory`, see
  * docs/reference/memory-counts.md. In every other build the calls below are empty
  * macros, so a program has no trace of them.
  *
@@ -1065,7 +1085,7 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
     }
     fputs("\n}\n", out);
     if (fflush(out) != 0 || status != 0) {
-        fprintf(stderr, "AICore runtime: cannot write the memory counts: %s\n", strerror(errno));
+        fprintf(stderr, "Liyana runtime: cannot write the memory counts: %s\n", strerror(errno));
     }
 }
 
@@ -1082,7 +1102,7 @@ static int aic_rt_count_threads_run(void) {
     return 1;
 }
 
-/* Writes the counts, at the end of the program. `aic test` calls it at the end of a
+/* Writes the counts, at the end of the program. `liyana test` calls it at the end of a
  * test, so that its own work after the test does not count. */
 void aic_rt_count_end(void) {
     static atomic_flag has_ended = ATOMIC_FLAG_INIT;
@@ -1094,20 +1114,21 @@ void aic_rt_count_end(void) {
 /* Runs before `main`. The programs that this one starts must not write to its
  * report, so they do not get the variable. */
 __attribute__((constructor)) static void aic_rt_count_start(void) {
-    const char* path = getenv("AIC_COUNT_MEMORY_OUTPUT");
+    const char* path = aic_rt_setting("LIYANA_COUNT_MEMORY_OUTPUT");
     if (path == NULL || path[0] == '\0') {
         path = aic_count_output;
     }
     aic_rt_count_file = path[0] == '\0' ? NULL : fopen(path, "we");
     if (aic_rt_count_file == NULL) {
         if (path[0] != '\0') {
-            fprintf(stderr, "AICore runtime: cannot write `%s`: %s\n", path, strerror(errno));
+            fprintf(stderr, "Liyana runtime: cannot write `%s`: %s\n", path, strerror(errno));
         }
         return;
     }
+    (void)unsetenv("LIYANA_COUNT_MEMORY_OUTPUT");
     (void)unsetenv("AIC_COUNT_MEMORY_OUTPUT");
     /* For tests: every count starts near the largest one. */
-    if (getenv("AIC_TEST_COUNT_OVERFLOW") != NULL) {
+    if (aic_rt_setting("LIYANA_TEST_COUNT_OVERFLOW") != NULL) {
         for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
             atomic_store(
                 &aic_rt_counts_elsewhere[AIC_RT_COUNTS][i], (uint64_t)INT64_MAX - 1
@@ -1198,7 +1219,7 @@ static void aic_rt_sys_free(void* ptr) {
  * program. In builds with a sanitizer, the sanitizer reports the overflow.
  */
 static const char aic_rt_stack_overflow_message[] =
-    "AICore runtime: stack overflow: the program has too many nested calls\n";
+    "Liyana runtime: stack overflow: the program has too many nested calls\n";
 
 /* The stack of a task, and the room below it that a large frame cannot skip. A size that the
  * program gives goes up to the next step, so it is the same on each system. */
@@ -1549,7 +1570,7 @@ static void aic_rt_unwind(void) {
         return;
     }
     if (boundary->is_unwinding) {
-        fprintf(stderr, "AICore panic: a `drop` method panicked during another panic\n");
+        fprintf(stderr, "Liyana panic: a `drop` method panicked during another panic\n");
         fflush(stderr);
         return;
     }
@@ -2243,12 +2264,12 @@ static int aic_rt_signal_registered = 0;
  */
 static pthread_mutex_t aic_rt_env_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* Copies the start of the variable to `out` and returns its full length. A
- * variable that is not set has the length 0, like an empty one. */
+/* Copies the start of the setting to `out` and returns its full length. A
+ * setting that is not there has the length 0, like an empty one. */
 static size_t aic_rt_env_read(const char* name, char* out, size_t size) {
     size_t len = 0;
     (void)pthread_mutex_lock(&aic_rt_env_lock);
-    const char* value = getenv(name);
+    const char* value = aic_rt_setting(name);
     if (value != NULL) {
         len = strlen(value);
         size_t copied = len < size ? len : size - 1;
@@ -2262,11 +2283,10 @@ static size_t aic_rt_env_read(const char* name, char* out, size_t size) {
     return len;
 }
 
-/* A copy of the variable for `aic_rt_sys_free`, or NULL when it is not set. */
-static char* aic_rt_env_copy(const char* name) {
+static char* aic_rt_env_copy_from(const char* name, int is_setting) {
     char* copy = NULL;
     (void)pthread_mutex_lock(&aic_rt_env_lock);
-    const char* value = getenv(name);
+    const char* value = is_setting ? aic_rt_setting(name) : getenv(name);
     if (value != NULL) {
         size_t bytes = strlen(value) + 1;
         copy = (char*)aic_rt_sys_malloc(bytes);
@@ -2276,10 +2296,16 @@ static char* aic_rt_env_copy(const char* name) {
     return copy;
 }
 
-/* The same as `aic_rt_env_copy`, with `fallback` for a variable that is not
- * set or is empty. */
+/* A copy of the variable for `aic_rt_sys_free`, or NULL when it is not set. The program can ask
+ * for each name, so this one reads no other name in its place. */
+static char* aic_rt_env_copy(const char* name) {
+    return aic_rt_env_copy_from(name, 0);
+}
+
+/* A copy of the setting or of the variable of the system, with `fallback` for
+ * one that is not set or is empty. */
 static char* aic_rt_env_copy_or(const char* name, const char* fallback) {
-    char* copy = aic_rt_env_copy(name);
+    char* copy = aic_rt_env_copy_from(name, 1);
     if (copy != NULL && copy[0] != '\0') {
         return copy;
     }
@@ -2658,7 +2684,7 @@ static int aic_rt_leak_env_flag(const char* name) {
     return aic_rt_env_read(name, value, sizeof(value)) != 0 && strcmp(value, "0") != 0;
 }
 
-/* AIC_LEAK_TRACE=1 lists every live block: where it was allocated, its size
+/* LIYANA_LEAK_TRACE=1 lists every live block: where it was allocated, its size
  * and reference count, and the start of its contents. */
 static void aic_rt_leak_trace(const AicRtTrack* track) {
     const unsigned char* payload = (const unsigned char*)track + AIC_RT_TRACK_PREFIX;
@@ -2691,8 +2717,8 @@ static void aic_rt_leak_report_if_needed(void) {
     const char* first_site = "unknown";
     int64_t first_line = 0;
     uint64_t first_sequence = UINT64_MAX;
-    int trace = aic_rt_leak_env_flag("AIC_LEAK_TRACE");
-    int stats = aic_rt_leak_env_flag("AIC_LEAK_STATS");
+    int trace = aic_rt_leak_env_flag("LIYANA_LEAK_TRACE");
+    int stats = aic_rt_leak_env_flag("LIYANA_LEAK_STATS");
 
     aic_rt_leak_lock_acquire();
     for (AicRtTrack* track = aic_rt_leak_head; track != NULL; track = track->next) {
@@ -2707,7 +2733,7 @@ static void aic_rt_leak_report_if_needed(void) {
             aic_rt_leak_trace(track);
         }
     }
-    /* AIC_LEAK_STATS=1 reports how much memory the program used: a workload in
+    /* LIYANA_LEAK_STATS=1 reports how much memory the program used: a workload in
      * constant memory has the same peak for any number of iterations. */
     if (stats) {
         fprintf(
@@ -3953,7 +3979,7 @@ static int aic_rt_sandbox_flag_enabled(const char* name, int default_value) {
     return 1;
 }
 
-/* What `aic run` or `aic test` allows this program. */
+/* What `liyana run` or `liyana test` allows this program. */
 typedef struct {
     int allow_fs;
     int allow_net;
@@ -3971,13 +3997,13 @@ static int aic_rt_mock_truthy(const char* name);
 
 static void aic_rt_sandbox_read(void) {
     AicRtSandbox* out = &aic_rt_sandbox_settings;
-    out->allow_fs = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_FS", 1);
-    out->allow_net = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_NET", 1);
-    out->allow_proc = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_PROC", 1);
-    out->allow_time = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_TIME", 1);
-    out->no_real_io = aic_rt_mock_truthy("AIC_TEST_NO_REAL_IO");
-    out->shows_json = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_DIAGNOSTIC_JSON", 0);
-    out->profile = aic_rt_env_copy_or("AIC_SANDBOX_PROFILE", "unknown");
+    out->allow_fs = aic_rt_sandbox_flag_enabled("LIYANA_SANDBOX_ALLOW_FS", 1);
+    out->allow_net = aic_rt_sandbox_flag_enabled("LIYANA_SANDBOX_ALLOW_NET", 1);
+    out->allow_proc = aic_rt_sandbox_flag_enabled("LIYANA_SANDBOX_ALLOW_PROC", 1);
+    out->allow_time = aic_rt_sandbox_flag_enabled("LIYANA_SANDBOX_ALLOW_TIME", 1);
+    out->no_real_io = aic_rt_mock_truthy("LIYANA_TEST_NO_REAL_IO");
+    out->shows_json = aic_rt_sandbox_flag_enabled("LIYANA_SANDBOX_DIAGNOSTIC_JSON", 0);
+    out->profile = aic_rt_env_copy_or("LIYANA_SANDBOX_PROFILE", "unknown");
 }
 
 /* The first call reads the variables. `aic_rt_env_set_args` makes it before the program
@@ -3990,17 +4016,30 @@ static const AicRtSandbox* aic_rt_sandbox(void) {
 /* Whether the variable belongs to a limit of this program. It then stays as it is, because
  * the programs that this one starts get their limits from it. */
 static int aic_rt_sandbox_keeps(const char* name, size_t len) {
-    static const char prefix[] = "AIC_SANDBOX_";
-    static const char no_real_io[] = "AIC_TEST_NO_REAL_IO";
+    /* Each program reads both names, see `aic_rt_setting`. */
+    static const char* const starts[] = {"LIYANA_", "AIC_"};
+    static const char limit[] = "SANDBOX_";
+    static const char no_real_io[] = "TEST_NO_REAL_IO";
     const AicRtSandbox* limits = aic_rt_sandbox();
-    if (limits->no_real_io && len == sizeof(no_real_io) - 1 &&
-        memcmp(name, no_real_io, len) == 0) {
-        return 1;
-    }
     int allows_all =
         limits->allow_fs && limits->allow_net && limits->allow_proc && limits->allow_time;
-    return !allows_all && len >= sizeof(prefix) - 1 &&
-        memcmp(name, prefix, sizeof(prefix) - 1) == 0;
+    for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); ++i) {
+        size_t start = strlen(starts[i]);
+        if (len < start || memcmp(name, starts[i], start) != 0) {
+            continue;
+        }
+        const char* rest = name + start;
+        size_t rest_len = len - start;
+        if (limits->no_real_io && rest_len == sizeof(no_real_io) - 1 &&
+            memcmp(rest, no_real_io, rest_len) == 0) {
+            return 1;
+        }
+        if (!allows_all && rest_len >= sizeof(limit) - 1 &&
+            memcmp(rest, limit, sizeof(limit) - 1) == 0) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int aic_rt_sandbox_allow_fs(void) {
@@ -4061,7 +4100,7 @@ static void aic_rt_write_json_escaped(FILE* out, const char* ptr, size_t len) {
 static int64_t aic_rt_sandbox_violation(const char* domain, const char* operation, int64_t error_code) {
     if (aic_rt_sandbox()->shows_json) {
         const char* profile = aic_rt_sandbox()->profile;
-        char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
+        char* trace_id = aic_rt_env_copy_or("LIYANA_TRACE_ID", "unknown");
         /* The two names come from the environment, so they can contain any character. */
         fputs("{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"", stderr);
         aic_rt_write_json_escaped(stderr, trace_id, strlen(trace_id));
@@ -4171,7 +4210,7 @@ static int aic_rt_mock_truthy(const char* name) {
 }
 
 static int aic_rt_mock_capture_enabled(void) {
-    return aic_rt_mock_truthy("AIC_TEST_IO_CAPTURE");
+    return aic_rt_mock_truthy("LIYANA_TEST_IO_CAPTURE");
 }
 
 static int aic_rt_mock_no_real_io(void) {
@@ -4198,7 +4237,7 @@ static _Noreturn AIC_RT_COLD void aic_rt_mock_stop_over_limit(void) {
     aic_rt_mock_show_start(&aic_rt_mock_stdout, stdout);
     aic_rt_mock_show_start(&aic_rt_mock_stderr, stderr);
     aic_rt_stop(
-        "\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\n",
+        "\nLiyana runtime: more than 64 MiB of captured output (LIYANA_TEST_IO_CAPTURE)\n",
         AIC_RT_EXIT_CAPTURE_LIMIT
     );
 }
@@ -4326,7 +4365,7 @@ static void aic_rt_mock_load_stdin_from_env_locked(void) {
     }
     aic_rt_mock_stdin_loaded_from_env = 1;
 
-    char* raw = aic_rt_env_copy("AIC_TEST_IO_STDIN");
+    char* raw = aic_rt_env_copy_from("LIYANA_TEST_IO_STDIN", 1);
     if (raw == NULL) {
         return;
     }
@@ -5045,7 +5084,7 @@ void aic_rt_println_str(const char* ptr, int64_t len, int64_t cap) {
     }
 }
 
-/* The values of a property for `aic test`, which reads them from the real standard output.
+/* The values of a property for `liyana test`, which reads them from the real standard output.
    So this is the only output that the test isolation lets through. */
 void aic_rt_test_report(const char* ptr, int64_t len, int64_t cap) {
     (void)cap;
@@ -6824,10 +6863,10 @@ int64_t aic_rt_time_now_ms(void) {
         return 0;
     }
     int64_t test_time_ms = 0;
-    if (aic_rt_env_parse_long("AIC_TEST_TIME_MS", &test_time_ms)) {
+    if (aic_rt_env_parse_long("LIYANA_TEST_TIME_MS", &test_time_ms)) {
         return test_time_ms;
     }
-    if (aic_rt_env_truthy("AIC_TEST_MODE")) {
+    if (aic_rt_env_truthy("LIYANA_TEST_MODE")) {
         return (int64_t)1767225600000LL;
     }
 #ifdef _WIN32
@@ -9634,9 +9673,9 @@ static _Atomic uint64_t aic_rt_rand_state = 0;
 static uint64_t aic_rt_rand_first_seed(void) {
     int64_t forced_seed = 0;
     uint64_t seed = 0;
-    if (aic_rt_env_parse_long("AIC_TEST_SEED", &forced_seed)) {
+    if (aic_rt_env_parse_long("LIYANA_TEST_SEED", &forced_seed)) {
         seed = (uint64_t)forced_seed;
-    } else if (!aic_rt_env_truthy("AIC_TEST_MODE")) {
+    } else if (!aic_rt_env_truthy("LIYANA_TEST_MODE")) {
         seed = (uint64_t)aic_rt_time_now_ms();
         seed ^= (uint64_t)aic_rt_time_monotonic_ms() << 1;
         seed ^= UINT64_C(0xa1c0de5eed);
@@ -9699,7 +9738,7 @@ int64_t aic_rt_rand_range(int64_t min_inclusive, int64_t max_exclusive) {
 // /dev/urandom when the kernel has no getrandom), getentropy on macOS,
 // FreeBSD and OpenBSD, and /dev/urandom elsewhere. Returns 1 on success and 0
 // when the source is unavailable or fails. It never falls back to the seeded
-// PRNG, and AIC_TEST_SEED / AIC_TEST_MODE do not affect it.
+// PRNG, and LIYANA_TEST_SEED / LIYANA_TEST_MODE do not affect it.
 static int aic_rt_os_random_fill(unsigned char* out, size_t len) {
     if (len == 0) {
         return 1;
@@ -11243,7 +11282,7 @@ static pthread_once_t aic_rt_fs_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_fs_limits_init(void) {
     aic_rt_fs_file_table_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_FS_FILES",
+        "LIYANA_RT_LIMIT_FS_FILES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX

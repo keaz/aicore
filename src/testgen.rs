@@ -1,4 +1,4 @@
-//! Tests for a function, a struct or an enum (`aic testgen`).
+//! Tests for a function, a struct or an enum (`liyana testgen`).
 //!
 //! The tests call the real program. [`search`] finds the arguments: those at the edges
 //! of the comparisons in the target, or those for each way of its `match` expressions.
@@ -22,6 +22,7 @@ use crate::driver::{run_frontend_on_text, FrontendOptions, Tests};
 use crate::formatter::format_source;
 use crate::ir;
 use crate::machine_paths::normalize_separators_path;
+use crate::source_files::{with_ending_of, with_other_ending};
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 
 mod property;
@@ -232,6 +233,11 @@ struct Generator<'t> {
 type Generated = (Vec<TestgenArtifact>, Vec<String>);
 
 impl Generator<'_> {
+    /// The path of a new file, with the ending of the file that it tests.
+    fn path(&self, name: &str) -> String {
+        with_ending_of(&self.target.file, &format!("tests/generated/{name}"))
+    }
+
     /// A file with test functions. When its own module cannot use the target, the
     /// functions are for the file of the target.
     fn tests(&self, suite: Suite) -> anyhow::Result<Generated> {
@@ -239,7 +245,7 @@ impl Generator<'_> {
         let word = self.strategy.test_word();
         let label = &target.label;
         let mut notes = suite.notes.clone();
-        let path = format!("tests/generated/{}_{label}.aic", self.strategy.file_word());
+        let path = self.path(&format!("{}_{label}", self.strategy.file_word()));
         let error = match &target.module {
             None => format!("{} has no `module` line", target.file.display()),
             Some(_) => {
@@ -289,7 +295,7 @@ impl Generator<'_> {
         self.check_arbitrary(&errors)?;
         if !errors.is_empty() {
             bail!(
-                "`aic testgen` cannot write tests for `{name}`: in a module of their own: {error}; \
+                "`liyana testgen` cannot write tests for `{name}`: in a module of their own: {error}; \
                  in {file}: {}",
                 error_text(&errors)
             );
@@ -297,7 +303,7 @@ impl Generator<'_> {
         let has_testing = target.imports.iter().any(|it| it == "import std.testing;");
         if content.contains("assert(") && !has_testing {
             notes.push(format!(
-                "add `import std.testing;` to {file}, so that `aic check` knows `assert`"
+                "add `import std.testing;` to {file}, so that `liyana check` knows `assert`"
             ));
         }
         let hint = normalize_separators_path(&target.file);
@@ -306,14 +312,14 @@ impl Generator<'_> {
         Ok((vec![artifact], notes))
     }
 
-    /// An error when `aic test` cannot make a parameter of the property.
+    /// An error when `liyana test` cannot make a parameter of the property.
     fn check_arbitrary(&self, errors: &[Diagnostic]) -> anyhow::Result<()> {
         let Some(error) = errors.iter().find(|it| it.code == NO_ARBITRARY_CODE) else {
             return Ok(());
         };
         let help = error.help.iter().map(|help| format!(". {help}"));
         bail!(
-            "`aic testgen` writes no property for `{}`: {}{}",
+            "`liyana testgen` writes no property for `{}`: {}{}",
             self.name,
             error.message,
             help.collect::<String>()
@@ -337,7 +343,7 @@ impl Generator<'_> {
         let values = Arguments::Values(&args);
         let lines = target.call(func, &values, Home::OwnModule, true);
         let effects = target.effect_clauses(&lines, &["io"]);
-        let path = format!("tests/generated/run-pass/effect_{label}_declared.aic");
+        let path = self.path(&format!("run-pass/effect_{label}_declared"));
         let module = format!("{word}.{label}_declared");
         let (content, errors) = self.file(&path, |has_file_imports| {
             let header = target.header(&module, &[&lines], &args, &[], has_file_imports);
@@ -367,7 +373,7 @@ impl Generator<'_> {
         }
 
         let lines = target.call(func, &values, Home::OwnModule, false);
-        let path = format!("tests/generated/compile-fail/effect_{label}_missing_effect.aic");
+        let path = self.path(&format!("compile-fail/effect_{label}_missing_effect"));
         let module = format!("{word}.{label}_missing_effect");
         let (content, errors) = self.file(&path, |_| {
             let header = target.header(&module, &[&lines], &args, &[], false);
@@ -398,7 +404,7 @@ impl Generator<'_> {
         source: impl Fn(bool) -> String,
     ) -> anyhow::Result<(String, Vec<Diagnostic>)> {
         // The folder of the file does not have to exist.
-        let file = self.project_root.join("testgen.aic");
+        let file = self.project_root.join("testgen.liy");
         let content = formatted(&source(false), path)?;
         let errors = self.errors(&file, &content)?;
         if errors.is_empty() {
@@ -439,7 +445,7 @@ impl Generator<'_> {
     }
 }
 
-/// `source` in the form of `aic fmt`.
+/// `source` in the form of `liyana fmt`.
 fn formatted(source: &str, file: &str) -> anyhow::Result<String> {
     format_source(source, file)
         .map_err(|error| anyhow!("cannot format the generated tests: {error}"))
@@ -608,7 +614,7 @@ fn materialize_artifacts(
     Ok(())
 }
 
-/// Where `--emit-dir` puts the file `path_hint`. `tests/generated/a.aic` with the folder
+/// Where `--emit-dir` puts the file `path_hint`. `tests/generated/a.liy` with the folder
 /// `tests` stays that path.
 pub(crate) fn emitted_path(project_root: &Path, emit_dir: &Path, path_hint: &str) -> PathBuf {
     let emit_dir_rel = emit_dir
@@ -623,7 +629,8 @@ pub(crate) fn emitted_path(project_root: &Path, emit_dir: &Path, path_hint: &str
     emit_dir.join(tail)
 }
 
-/// Writes a generated file, and gives its path below the project.
+/// Writes a generated file, and gives its path below the project. The file of an earlier run
+/// gets the new text. When it has the other ending, there would be two files with one module.
 pub(crate) fn emit(
     project_root: &Path,
     emit_dir: &Path,
@@ -631,6 +638,14 @@ pub(crate) fn emit(
     content: &str,
 ) -> anyhow::Result<String> {
     let destination = emitted_path(project_root, emit_dir, path_hint);
+    let other = with_other_ending(&destination).filter(|other| other.exists());
+    if let Some(other) = other {
+        bail!(
+            "cannot write `{path_hint}`: `{}` is there, and both would have the same tests. \
+             Delete it, or give it the new ending",
+            other.display()
+        );
+    }
     let parent = destination
         .parent()
         .ok_or_else(|| anyhow!("cannot write `{path_hint}` without a parent directory"))?;

@@ -78,7 +78,7 @@ pub(super) fn variable_markdown(text: &str, file: &Path, at: Span) -> Option<Str
         false => format!(" of {}", params.join(" and ")),
     };
     Some(format!(
-        "```aic\neffect {name}\n```\n\nThe effects{of} in a call of `{}`. Each call has its own.",
+        "```liyana\neffect {name}\n```\n\nThe effects{of} in a call of `{}`. Each call has its own.",
         func.name
     ))
 }
@@ -182,13 +182,13 @@ mod tests {
     fn an_effect_variable_says_which_parameters_have_it() {
         let text = "fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E } { f(x) }";
         let start = text.find("E]").expect("the variable");
-        let about = variable_markdown(text, Path::new("a.aic"), Span::new(start, start + 1));
+        let about = variable_markdown(text, Path::new("a.liy"), Span::new(start, start + 1));
         assert_eq!(
             about.as_deref(),
-            Some("```aic\neffect E\n```\n\nThe effects of `f` in a call of `apply`. Each call has its own.")
+            Some("```liyana\neffect E\n```\n\nThe effects of `f` in a call of `apply`. Each call has its own.")
         );
         assert_eq!(
-            variable_markdown(text, Path::new("a.aic"), Span::new(0, 1)),
+            variable_markdown(text, Path::new("a.liy"), Span::new(0, 1)),
             None
         );
     }

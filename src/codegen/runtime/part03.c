@@ -3478,7 +3478,7 @@ static pthread_once_t aic_rt_proc_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_proc_limits_init(void) {
     aic_rt_proc_table_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_PROC_HANDLES",
+        "LIYANA_RT_LIMIT_PROC_HANDLES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
@@ -4201,7 +4201,7 @@ int64_t aic_rt_proc_run_programs(
 #error "AIC runtime Windows support requires AIC_RT_WINDOWS_SHARED_RUNTIME before part03 concurrency runtime"
 #else
 /* How many operations of `async_read_text_submit` and its family run at the same
- * time, unless AIC_RT_LIMIT_FS_ASYNC_OPS says something else. Each one has a
+ * time, unless LIYANA_RT_LIMIT_FS_ASYNC_OPS says something else. Each one has a
  * thread. */
 #define AIC_RT_FS_ASYNC_OPS 128
 
@@ -4440,31 +4440,31 @@ static pthread_once_t aic_rt_conc_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_conc_limits_init(void) {
     aic_rt_conc_task_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_TASKS",
+        "LIYANA_RT_LIMIT_CONC_TASKS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_conc_channel_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_CHANNELS",
+        "LIYANA_RT_LIMIT_CONC_CHANNELS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_conc_mutex_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_MUTEXES",
+        "LIYANA_RT_LIMIT_CONC_MUTEXES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_conc_arc_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_CONC_ARCS",
+        "LIYANA_RT_LIMIT_CONC_ARCS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_fs_async_op_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_FS_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_FS_ASYNC_OPS",
         aic_rt_conc_task_limit < AIC_RT_FS_ASYNC_OPS ? aic_rt_conc_task_limit : AIC_RT_FS_ASYNC_OPS,
         1,
         aic_rt_conc_task_limit
@@ -4795,7 +4795,7 @@ static void aic_rt_conc_tl_leave(AicConcThreadLocalSlot** slot) {
     AicConcThreadLocalSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_tl_leave) = \
         (AicConcThreadLocalSlot*)aic_rt_slot_enter(&aic_rt_conc_tls, handle)
 
-/* Every thread that runs AICore code calls this at its end. */
+/* Every thread that runs Liyana code calls this at its end. */
 static void aic_rt_conc_slots_thread_ends(void) {
     aic_rt_slots_thread_ends();
     aic_rt_slot_give_back(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);

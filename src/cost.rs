@@ -38,7 +38,7 @@ use summary::Summaries;
 /// The build that an answer is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Profile {
-    /// An executable, and `aic check`.
+    /// An executable, and `liyana check`.
     Program,
     /// An object file or a library for C code.
     Library,
@@ -71,7 +71,7 @@ pub struct Settings<'a> {
 }
 
 impl<'a> Settings<'a> {
-    /// An executable for this computer, which `aic check` judges.
+    /// An executable for this computer, which `liyana check` judges.
     pub fn of_program(link: &'a LinkOptions) -> Self {
         Self {
             artifact: ArtifactKind::Exe,
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn the_costs_of_the_check_are_those_of_a_new_analysis() {
         let folder = tempfile::tempdir().expect("a folder");
-        let path = folder.path().join("main.aic");
+        let path = folder.path().join("main.liy");
         std::fs::write(&path, PROMISES).expect("write the program");
         // Sources uses canonical paths, even when the temporary folder is a symlink.
         let path = path.canonicalize().expect("the path of the program");

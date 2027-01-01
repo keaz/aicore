@@ -1,0 +1,6 @@
+import app.math;
+
+#[test]
+fn adds_two_numbers() -> () {
+    assert_eq(math.add(30, 9), 39);
+}

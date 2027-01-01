@@ -1,4 +1,4 @@
-//! The report of what the functions of a package cost: `aic check --report-ownership`.
+//! The report of what the functions of a package cost: `liyana check --report-ownership`.
 //!
 //! The short form has the answers of the cost model (`docs/adr/0004-cost-model.md`) for
 //! each function. The full form also has the places in each function, the calls that lead
@@ -68,8 +68,8 @@ pub struct Request<'a> {
     pub form: Form,
     /// Only the functions with this key or name.
     pub function: Option<&'a str>,
-    /// Only the functions that are declared at these places, for `aic context`,
-    /// `aic query` and an editor.
+    /// Only the functions that are declared at these places, for `liyana context`,
+    /// `liyana query` and an editor.
     pub declared_at: Option<&'a BTreeSet<Declaration>>,
     pub profile: Profile,
     /// The files have names from this folder.
@@ -126,7 +126,7 @@ pub struct FunctionCosts {
     pub key: String,
     pub file: String,
     pub line: usize,
-    /// In the form of `aic symbols --json`.
+    /// In the form of `liyana symbols --json`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<ParameterMode>,
     /// The operations that a call can do. Each other one is absent when `unknown` is
@@ -240,7 +240,7 @@ pub struct SiteEntry {
     pub unknown: Vec<&'static str>,
 }
 
-/// A value that gets a second owner, in the words of `aic check --report-shares`.
+/// A value that gets a second owner, in the words of `liyana check --report-shares`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ShareSite {
     pub value: String,

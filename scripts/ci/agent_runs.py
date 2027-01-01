@@ -20,7 +20,7 @@ import example_programs as examples
 AGENT_SECONDS = 900
 
 # The variable of an agent with the file for the numbers that only its runner knows.
-USAGE_FILE = "AIC_TRIAL_USAGE"
+USAGE_FILE = "LIYANA_TRIAL_USAGE"
 
 
 def refuse(message: str) -> NoReturn:
@@ -74,7 +74,7 @@ def new_folder(options: argparse.Namespace) -> Path:
 
 
 def version_of(aic: str) -> str:
-    with tempfile.TemporaryDirectory(prefix="aic-agent-task.") as scratch:
+    with tempfile.TemporaryDirectory(prefix="liyana-agent-task.") as scratch:
         printed = examples.run_aic(aic, "--version", scratch=Path(scratch)).stdout
     version = printed.decode("utf-8", "replace").strip()
     return version if record.VERSION.fullmatch(version) else record.UNKNOWN

@@ -94,13 +94,13 @@ fn packages() -> TempDir {
     let dir = tempdir().expect("tempdir");
     for (path, text) in [
         (
-            "app/aic.toml",
+            "app/liyana.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\nutil = { path = \"../util\" }\n",
         ),
-        ("app/src/main.aic", MAIN),
-        ("app/src/shop/stock.aic", STOCK),
-        ("util/aic.toml", "[package]\nname = \"util\"\n"),
-        ("util/src/half.aic", HALF),
+        ("app/src/main.liy", MAIN),
+        ("app/src/shop/stock.liy", STOCK),
+        ("util/liyana.toml", "[package]\nname = \"util\"\n"),
+        ("util/src/half.liy", HALF),
     ] {
         let path = dir.path().join(path);
         fs::create_dir_all(path.parent().expect("parent")).expect("create folder");
@@ -110,7 +110,7 @@ fn packages() -> TempDir {
 }
 
 fn aic(args: &[&str], folder: &Path) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command.output().expect("run aic")
 }
@@ -122,8 +122,8 @@ fn text(bytes: &[u8]) -> String {
 /// `file:line:column` of the text `at` in the line of `file` that has `line`.
 fn place(file: &str, line: &str, at: &str) -> String {
     let source = match file {
-        "src/main.aic" => MAIN,
-        "src/shop/stock.aic" => STOCK,
+        "src/main.liy" => MAIN,
+        "src/shop/stock.liy" => STOCK,
         _ => HALF,
     };
     let mut lines = source.lines().zip(1..).filter(|(it, _)| it.contains(line));
@@ -139,8 +139,8 @@ fn place(file: &str, line: &str, at: &str) -> String {
 
 #[test]
 fn a_panic_names_the_file_of_the_code() {
-    let main = |line, at| Some(place("src/main.aic", line, at));
-    let stock = |line, at| Some(place("src/shop/stock.aic", line, at));
+    let main = |line, at| Some(place("src/main.liy", line, at));
+    let stock = |line, at| Some(place("src/shop/stock.liy", line, at));
     let even = || stock("pub struct Even", "n % 2");
     let share = || stock("100 / self", "100");
     let expected = [
@@ -158,7 +158,7 @@ fn a_panic_names_the_file_of_the_code() {
         share(),
         stock("7 / n", "7 / n"),
         stock("fn say", "\"no"),
-        Some(place("util/src/half.aic", "n / by", "n / by")),
+        Some(place("util/src/half.liy", "n / by", "n / by")),
         // The assertions of `std` name the place of their call.
         main("assert_eq", "assert_eq"),
         main("fn check", "assert"),
@@ -184,8 +184,8 @@ fn a_panic_names_the_file_of_the_code() {
                 .output();
             let message = text(&output.expect("run the program").stderr);
             let start = match expected {
-                Some(place) => format!("AICore panic at {place}: "),
-                None => "AICore panic: ".to_string(),
+                Some(place) => format!("Liyana panic at {place}: "),
+                None => "Liyana panic: ".to_string(),
             };
             assert!(message.starts_with(&start), "{which}: {start}\n{message}");
         }
@@ -214,19 +214,19 @@ fn failed() -> () { let text = "é"; fail(text); }
 #[property(iterations = 3)]
 fn law(n: Int) -> () { assert_eq(n, n + 1); }
 "#;
-    fs::write(app.join("tests/stock_test.aic"), source).expect("write tests");
+    fs::write(app.join("tests/stock_test.liy"), source).expect("write tests");
     let without_import = "#[test]\nfn plain() -> () { assert(1 > 2); }\n";
-    fs::write(app.join("tests/plain_test.aic"), without_import).expect("write tests");
+    fs::write(app.join("tests/plain_test.liy"), without_import).expect("write tests");
     let output = aic(&["test", "."], &app);
     let report = text(&output.stdout) + &text(&output.stderr);
     for place in [
-        "tests/stock_test.aic:6:20: assertion failed: assert_eq".to_string(),
-        place("src/shop/stock.aic", "pub fn pick", "xs[i]") + ": index_out_of_bounds",
-        "tests/stock_test.aic:10:37: assertion failed: fail".to_string(),
-        "tests/stock_test.aic:12:24: assertion failed: assert_eq".to_string(),
-        "tests/plain_test.aic:2:20: assert failed".to_string(),
+        "tests/stock_test.liy:6:20: assertion failed: assert_eq".to_string(),
+        place("src/shop/stock.liy", "pub fn pick", "xs[i]") + ": index_out_of_bounds",
+        "tests/stock_test.liy:10:37: assertion failed: fail".to_string(),
+        "tests/stock_test.liy:12:24: assertion failed: assert_eq".to_string(),
+        "tests/plain_test.liy:2:20: assert failed".to_string(),
     ] {
-        let message = format!("AICore panic at {place}");
+        let message = format!("Liyana panic at {place}");
         assert!(report.contains(&message), "{message}\n{report}");
     }
 }
@@ -255,16 +255,16 @@ fn main() -> Int effects { io } capabilities { io } {
     0
 }
 "#;
-    fs::write(app.join("src/main.aic"), main).expect("write main");
+    fs::write(app.join("src/main.liy"), main).expect("write main");
     let built = aic(&["build", ".", "-o", "app"], &app);
     assert!(built.status.success(), "{}", text(&built.stderr));
     let output = Command::new(app.join("app"))
         .output()
         .expect("run the program");
-    let stock = place("src/shop/stock.aic", "ensures", "result").replacen(':', "] ", 1);
+    let stock = place("src/shop/stock.liy", "ensures", "result").replacen(':', "] ", 1);
     assert_eq!(
         text(&output.stdout),
-        format!("[{stock}\n[src/main.aic] 15:34\n[] 0:0\n4\n"),
+        format!("[{stock}\n[src/main.liy] 15:34\n[] 0:0\n4\n"),
         "{}",
         text(&output.stderr)
     );
@@ -322,14 +322,14 @@ fn main() -> Int effects { io } capabilities { io } {
     expected += "5:61 integer_overflow{op:add,type:Int}: Int addition overflows\n";
     expected += "8:21 integer_overflow{op:sub,type:Int}: Int subtraction overflows\n";
     let dir = tempdir().expect("tempdir");
-    fs::write(dir.path().join("main.aic"), source).expect("write the source");
+    fs::write(dir.path().join("main.liy"), source).expect("write the source");
     for options in [
         &[][..],
         &["--release"],
         &["--debug-info"],
         &["--count-memory"],
     ] {
-        let build = [&["build", "main.aic", "-o", "app"][..], options].concat();
+        let build = [&["build", "main.liy", "-o", "app"][..], options].concat();
         let built = aic(&build, dir.path());
         assert!(built.status.success(), "{}", text(&built.stderr));
         let mut program = Command::new(dir.path().join("app"));

@@ -1,7 +1,7 @@
 //! Writes each source that a test compiles into a folder, for the corpus of the port
 //! (`docs/selfhost/port-plan.md`).
 //!
-//! It does nothing without the variable `AIC_RECORD_CORPUS`, which names the folder.
+//! It does nothing without the variable `LIYANA_RECORD_CORPUS`, which names the folder.
 //! Three programs contain this file: the test files, the unit tests of the library, and
 //! `tests/port/recorder.rs`, which stands in front of the compiler. So it uses only `std`.
 //! `scripts/port/corpus.py` reads the records.
@@ -18,11 +18,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-pub const VARIABLE: &str = "AIC_RECORD_CORPUS";
+pub const VARIABLE: &str = "LIYANA_RECORD_CORPUS";
 
-const MANIFEST: &str = "aic.toml";
-const WORKSPACE: &str = "aic.workspace.toml";
-const LOCKFILE: &str = "aic.lock";
+/// The present name of each file and the one from before.
+const MANIFEST: [&str; 2] = ["liyana.toml", "aic.toml"];
+const WORKSPACE: [&str; 2] = ["liyana.workspace.toml", "aic.workspace.toml"];
+const LOCKFILE: [&str; 2] = ["liyana.lock", "aic.lock"];
 
 /// The parts of a record: a name and bytes. A name can come more than once.
 pub type Fields = Vec<(String, Vec<u8>)>;
@@ -166,7 +167,7 @@ impl Caller {
                 .map(|(_, value)| current.join(value))
                 .filter(|path| is_input(path)),
         );
-        // `aic check` alone checks the package of the folder.
+        // `liyana check` alone checks the package of the folder.
         if inputs.is_empty() && root_with_manifest(&canonical(current)).is_some() {
             inputs.push(current.to_path_buf());
         }
@@ -244,7 +245,7 @@ impl Caller {
                 .filter(|it| **it == input || (is_whole && it.starts_with(&tree.root)));
             tree.files.extend(new.cloned());
             // Files of one folder that a test made are one entry, such as the two programs
-            // of `aic diff`.
+            // of `liyana diff`.
             while let Some(at) = trees
                 .iter()
                 .position(|it| self.is_temporary(&common_folder(&it.root, &tree.root)))
@@ -280,7 +281,7 @@ impl Caller {
     }
 }
 
-/// The messages of a test for one process of `aic lsp` or `aic daemon`.
+/// The messages of a test for one process of `liyana lsp` or `liyana daemon`.
 ///
 /// A read of the input can end in the middle of a message, or have several of them. So the
 /// records come from whole messages only, one after the other.
@@ -335,7 +336,7 @@ impl Conversation {
     /// The bytes behind the last whole message, at the end of the input.
     pub fn rest(&mut self) -> Vec<u8> {
         let bytes = std::mem::take(&mut self.waiting);
-        // `aic daemon` takes a last line without its end.
+        // `liyana daemon` takes a last line without its end.
         if !self.is_lsp {
             self.message(&bytes);
         }
@@ -394,7 +395,7 @@ impl Conversation {
         self.caller.inputs_with(&inputs, &self.texts, command);
     }
 
-    /// The file of a URI, or of a path as `aic daemon` gets it.
+    /// The file of a URI, or of a path as `liyana daemon` gets it.
     fn path_of(&self, value: &str) -> PathBuf {
         let Some(path) = value.strip_prefix("file://") else {
             return self.folder.join(value);
@@ -430,7 +431,7 @@ fn lsp_message(bytes: &[u8]) -> Option<(usize, usize)> {
             length = value.trim().parse::<usize>().ok();
         }
     }
-    // Without a length `aic lsp` ends with an error, so it gets the lines at once.
+    // Without a length `liyana lsp` ends with an error, so it gets the lines at once.
     let end = at + length.unwrap_or(0);
     (bytes.len() >= end).then_some((at, end))
 }
@@ -444,11 +445,14 @@ fn common_folder(a: &Path, b: &Path) -> PathBuf {
     pairs.take_while(|(a, b)| a == b).map(|(a, _)| a).collect()
 }
 
-fn is_source(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "aic")
+/// Whether the file is a source. The second ending is the one from before the language was
+/// called Liyana.
+pub fn is_source(path: &Path) -> bool {
+    let ending = path.extension();
+    ending.is_some_and(|ending| ending == "liy" || ending == "aic")
 }
 
-/// A program or an object file that a build wrote, for tests with a name such as `tool.aic`.
+/// A program or an object file that a build wrote, for tests with a name such as `tool.liy`.
 /// The compiler leaves it out too, and each system writes other bytes.
 fn is_program(bytes: &[u8]) -> bool {
     let first = [&b"\x7fELF"[..], b"\xcf\xfa\xed\xfe", b"!<arch>\n", b"\0asm"];
@@ -460,16 +464,24 @@ fn is_input(path: &Path) -> bool {
     if path.is_dir() {
         return root_with_manifest(&canonical(path)).is_some() || !files_below(path).is_empty();
     }
+    path.is_file() && (is_source(path) || is_one_of(path, MANIFEST) || is_one_of(path, WORKSPACE))
+}
+
+fn is_one_of(path: &Path, names: [&str; 2]) -> bool {
     let name = path.file_name().unwrap_or_default();
-    path.is_file() && (is_source(path) || name == MANIFEST || name == WORKSPACE)
+    names.iter().any(|known| name == *known)
+}
+
+fn has_one_of(folder: &Path, names: [&str; 2]) -> bool {
+    names.iter().any(|name| folder.join(name).is_file())
 }
 
 /// The folder of the package, or of the workspace around it.
 fn root_with_manifest(folder: &Path) -> Option<PathBuf> {
     let package = folder
         .ancestors()
-        .find(|it| it.join(MANIFEST).is_file() || it.join(WORKSPACE).is_file())?;
-    let workspace = package.ancestors().find(|it| it.join(WORKSPACE).is_file());
+        .find(|it| has_one_of(it, MANIFEST) || has_one_of(it, WORKSPACE))?;
+    let workspace = package.ancestors().find(|it| has_one_of(it, WORKSPACE));
     Some(workspace.unwrap_or(package).to_path_buf())
 }
 
@@ -491,7 +503,11 @@ fn files_below(folder: &Path) -> BTreeSet<PathBuf> {
             }
             if path.is_dir() {
                 folders.push(path);
-            } else if is_source(&path) || [MANIFEST, WORKSPACE, LOCKFILE].contains(&name.as_str()) {
+            } else if is_source(&path)
+                || [MANIFEST, WORKSPACE, LOCKFILE]
+                    .into_iter()
+                    .any(|names| is_one_of(&path, names))
+            {
                 files.insert(path);
             }
         }
@@ -619,7 +635,7 @@ impl Tree {
         }
         let mut seen = BTreeSet::new();
         loop {
-            let manifests = tree.files.iter().filter(|file| file.ends_with(MANIFEST));
+            let manifests = tree.files.iter().filter(|file| is_one_of(file, MANIFEST));
             let folders = manifests.flat_map(|file| dependencies(file));
             let folders = folders.map(|folder| canonical(&folder));
             let new = folders

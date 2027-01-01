@@ -10,7 +10,7 @@ with the guide for agents and the compiler as its only help?
 
 `benchmarks/agent-tasks/` has the tasks, and its README says how to run the test.
 
-Every folder has a compiler `./aic` of its own, which keeps a copy of the answer
+Every folder has a compiler `./liyana` of its own, which keeps a copy of the answer
 for each command. So the script knows afterwards how many versions of the answer
 did not compile, and with which errors.
 
@@ -63,13 +63,13 @@ ERROR_CODE = re.compile(r"error\[(E\d{4})\]")
 IMPORT = re.compile(r"^import [\w.]+;$", re.MULTILINE)
 
 PROMPT = """\
-You write a small program in AICore, a language that you do not know yet.
+You write a small program in Liyana, a language that you do not know yet.
 
 - `guide.md` explains its memory rules. Read it first.
-- `./aic` is the compiler: `./aic check task.aic` looks for errors, and
-  `./aic run task.aic` runs the program. `./aic explain E1277` explains an error,
-  and `./aic context --for function map.insert` shows a function of the library.
-- Change only `task.aic`. Use no other files and no other help.
+- `./liyana` is the compiler: `./liyana check task.liy` looks for errors, and
+  `./liyana run task.liy` runs the program. `./liyana explain E1277` explains an error,
+  and `./liyana context --for function map.insert` shows a function of the library.
+- Change only `task.liy`. Use no other files and no other help.
 - Keep the line "{end}" and the
   names and types that are there. A check puts other code below this line and
   calls your functions, so `main` only shows one example.
@@ -93,7 +93,7 @@ while True:
         break
     except FileExistsError:
         number += 1
-answer = pathlib.Path(__file__).with_name("task.aic")
+answer = pathlib.Path(__file__).with_name("task.liy")
 text = answer.read_text(errors="replace") if answer.is_file() else ""
 environment = dict(os.environ, **{environment!r})
 command = subprocess.Popen([{aic!r}, *sys.argv[1:]], env=environment, start_new_session=True)
@@ -103,7 +103,7 @@ try:
     code = command.wait(timeout={seconds})
 except subprocess.TimeoutExpired:
     os.killpg(command.pid, signal.SIGKILL)
-    print("aic: stopped after {seconds} seconds", file=sys.stderr)
+    print("liyana: stopped after {seconds} seconds", file=sys.stderr)
     code = 124
 running.unlink()
 # In one step, because the agent can be stopped at any time.
@@ -233,7 +233,7 @@ def compile_errors(
 ) -> list[str]:
     """Builds a program. The codes of its errors, and nothing when it compiles. Raises
     `BrokenCompiler` when the compiler does not end by itself."""
-    source = program.with_suffix(".aic")
+    source = program.with_suffix(".liy")
     source.write_text(text, encoding="utf-8")
     arguments = ("build", str(source), "-o", str(program))
     try:
@@ -252,7 +252,7 @@ def compile_errors(
 def run_problem(aic: str, text: str, expected: str, scratch: Path) -> Problem | None:
     """Why a program is wrong: it does not compile, does not end, prints something
     else, or leaves something open."""
-    program, leaks = scratch / "checked", {"AIC_CHECK_LEAKS": "1"}
+    program, leaks = scratch / "checked", {"LIYANA_CHECK_LEAKS": "1"}
     if codes := compile_errors(aic, text, program, leaks):
         return Problem("does-not-compile", f"does not compile: {', '.join(codes)}", codes)
     try:
@@ -284,7 +284,7 @@ def right_answer(task: Task) -> str:
 def self_test_task(aic: str, task: Task) -> list[str]:
     """The answer is right, the start file is not, and each mistake is found."""
     problems = []
-    with tempfile.TemporaryDirectory(prefix="aic-agent-task.") as name:
+    with tempfile.TemporaryDirectory(prefix="liyana-agent-task.") as name:
         scratch = Path(name)
         whole = right_answer(task)
         if problem := answer_problem(aic, task, whole, scratch):
@@ -331,7 +331,7 @@ def manifest_of(options: argparse.Namespace, tools: Path, chosen: list[Task]) ->
         "schema_version": record.SCHEMA_VERSION,
         "id": record.new_run_id(),
         "prepared": record.now(),
-        "compiler": runs.compiler_of(options, tools / "aic"),
+        "compiler": runs.compiler_of(options, tools / "liyana"),
         "std": {**record.revision(root, "std"), "sha256": runs.hash_of_std(tools / "std")},
         "guide": {
             **record.revision(root, str(GUIDE.relative_to(root))),
@@ -356,11 +356,11 @@ def prepare_run(options: argparse.Namespace) -> dict[str, Any]:
         runs.refuse(f"no task {', '.join(sorted(unknown))}")
     tools = folder / "compiler"
     tools.mkdir(parents=True)
-    aic = shutil.copy2(examples.compiler(options), tools / "aic")
+    aic = shutil.copy2(examples.compiler(options), tools / "liyana")
     shutil.copytree(examples.ROOT / "std", tools / "std")
     environment = {
-        "AIC_STD_ROOT": str(tools / "std"),
-        "AIC_BUILD_CACHE": str(tools / "build-cache"),
+        "LIYANA_STD_ROOT": str(tools / "std"),
+        "LIYANA_BUILD_CACHE": str(tools / "build-cache"),
         "TMPDIR": tempfile.gettempdir(),
     }
     for task in chosen:
@@ -369,9 +369,9 @@ def prepare_run(options: argparse.Namespace) -> dict[str, Any]:
         log.mkdir(parents=True)
         prompt = PROMPT.format(end=END_OF_ANSWER, title=task.title, text=task.text)
         (work / "TASK.md").write_text(prompt, encoding="utf-8")
-        (work / "task.aic").write_text(task.start, encoding="utf-8")
+        (work / "task.liy").write_text(task.start, encoding="utf-8")
         shutil.copy2(GUIDE, work / "guide.md")
-        wrapper = work / "aic"
+        wrapper = work / "liyana"
         wrapper.write_text(
             WRAPPER.format(
                 python=sys.executable,
@@ -412,7 +412,7 @@ def run(options: argparse.Namespace) -> int:
 
 
 def read_log(log: Path) -> tuple[list[str], int]:
-    """The answer at each command of `./aic`, and how many commands did not end."""
+    """The answer at each command of `./liyana`, and how many commands did not end."""
     answers, interrupted = [], 0
     if not log.is_dir():
         raise record.BrokenRecord("the folder with the commands is gone")
@@ -451,9 +451,9 @@ def score_task(aic: str, folder: Path, task: Task, result: Result) -> None:
     result.agent, warning = record.read_agent(folder / "trials" / f"{task.name}.json", usage)
     if warning:
         print(f"agent-tasks: {task.name}: {warning}", file=sys.stderr)
-    path = folder / "tasks" / task.name / "task.aic"
+    path = folder / "tasks" / task.name / "task.liy"
     text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
-    with tempfile.TemporaryDirectory(prefix="aic-agent-task.") as name:
+    with tempfile.TemporaryDirectory(prefix="liyana-agent-task.") as name:
         scratch = Path(name)
         judge_answer(aic, task, text, scratch, result)
         answers, result.interrupted = read_log(folder / "log" / task.name)
@@ -509,7 +509,7 @@ def score(options: argparse.Namespace) -> int:
 
 def score_run(options: argparse.Namespace, manifest: dict[str, Any]) -> int:
     folder = options.folder.resolve()
-    aic, std = folder / "compiler/aic", folder / "compiler/std"
+    aic, std = folder / "compiler/liyana", folder / "compiler/std"
     is_same = (
         aic.is_file()
         and record.hash_of(aic.read_bytes()) == manifest["compiler"]["sha256"]
@@ -518,7 +518,7 @@ def score_run(options: argparse.Namespace, manifest: dict[str, Any]) -> int:
     if not is_same:
         print("agent-tasks: the compiler is another one than in `prepare`", file=sys.stderr)
         return finish(options, manifest, [], "changed-compiler")
-    os.environ["AIC_STD_ROOT"] = str(std)
+    os.environ["LIYANA_STD_ROOT"] = str(std)
     tasks = {task.name: task for task in read_tasks()}
     results = list(
         examples.map_parallel(

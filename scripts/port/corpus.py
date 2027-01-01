@@ -10,7 +10,7 @@
 that are not files of this repository, also one line for each entry. So git merges two
 branches that both add entries. `docs/selfhost/port-plan.md` describes the form.
 
-The tests write what they compile with `tests/support/corpus.rs`, when `AIC_RECORD_CORPUS`
+The tests write what they compile with `tests/support/corpus.rs`, when `LIYANA_RECORD_CORPUS`
 names a folder.
 """
 
@@ -32,17 +32,22 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+from liyana_names import ENDINGS, LOCKFILE, MANIFEST, WORKSPACE  # noqa: E402
+
 CORPUS = Path("tests/port")
 INDEX = "corpus.json"
 TEXTS = "corpus"
 RECORDS = Path("target/port-corpus")
-VARIABLE = "AIC_RECORD_CORPUS"
+VARIABLE = "LIYANA_RECORD_CORPUS"
 VERSION = 1
 # The value of `--test` when only files of the repository came or went.
 NO_TEST = "none"
-MANIFEST = "aic.toml"
-WORKSPACE = "aic.workspace.toml"
-SOURCES = ("*.aic", *(f":(glob)**/{name}" for name in (MANIFEST, WORKSPACE, "aic.lock")))
+SOURCES = (
+    *(f"*{ending}" for ending in ENDINGS),
+    *(f":(glob)**/{name}" for name in (*MANIFEST, *WORKSPACE, *LOCKFILE)),
+)
 # A shorter text can be equal to a file of the repository by chance.
 SHORTEST_COPY = 64
 # These run the tests that `cargo test` ignores, because they need another program.
@@ -109,7 +114,7 @@ class Repository:
     def same_as_head(self) -> tuple[set[str], float]:
         """The files with the text of `HEAD`, and the time when `HEAD` moved to it.
 
-        A command can write a file again with the same text, as `aic lock` does. That is no
+        A command can write a file again with the same text, as `liyana lock` does. That is no
         change, but the file gets a new time.
         """
         git = ["git", "-C", str(self.root)]
@@ -123,14 +128,15 @@ class Repository:
 
     def package_of(self, name: str) -> str | None:
         for folder in Path(name).parents:
-            if str(folder / MANIFEST) in self.files:
+            if any(str(folder / manifest) in self.files for manifest in MANIFEST):
                 return folder.as_posix()
         return None
 
     def kind_of(self, name: str) -> str:
         if name in self.files:
             return "file"
-        return "workspace" if str(Path(name) / WORKSPACE) in self.files else "package"
+        is_workspace = any(str(Path(name) / workspace) in self.files for workspace in WORKSPACE)
+        return "workspace" if is_workspace else "package"
 
     def same_as(self, name: str, text: bytes) -> str | None:
         """The file with this text. When there are more, the one with the most similar name."""
@@ -184,7 +190,7 @@ TEMPORARY_NAME = re.compile(rb"\.tmp[A-Za-z0-9]{6}(?![A-Za-z0-9])")
 COMMIT = re.compile(rb"\b[0-9a-f]{40}\b")
 CHECKSUM_OF_GIT = re.compile(rb'("git": \{[^}]*\},\s*"checksum": "sha256:)[0-9a-f]{64}')
 
-# An argument that a test takes from the answer before: a cursor of `aic context` or the
+# An argument that a test takes from the answer before: a cursor of `liyana context` or the
 # identifier of a replay. The compiler makes both from a path.
 COMMIT_OF_ANSWER = re.compile(r"\b[0-9a-f]{40}\b")
 FROM_AN_ANSWER = re.compile(r"\b[0-9a-f]{16}\b")
@@ -323,14 +329,14 @@ def source_of(record: Record, repository: Repository) -> tuple[str, Entry, Comma
         if same := repository.same_as(name, texts[0]) or repository.same_as(name, text):
             command.pop("of", None)
             return same, tracked(same, repository), command
-        files: Files = {"main.aic": text}
+        files: Files = {"main.liy": text}
         return identifier(files), Entry("file", files), command
     files = {}
     for name, text in sorted(zip(names, texts)):
         shown = places.without_run(name, text)
         same = repository.same_as(name, text) or repository.same_as(name, shown)
         files[name] = same or shown
-    kind = "workspace" if any(Path(name).name == WORKSPACE for name in files) else "package"
+    kind = "workspace" if any(Path(name).name in WORKSPACE for name in files) else "package"
     return identifier(files), Entry(kind, files), command_of(record, places, None)
 
 
@@ -470,7 +476,7 @@ def of_json(value: Any) -> bytes | str:
 def new_and_old_files(corpus: Corpus, repository: Repository) -> Iterator[str]:
     """The files of the repository that came or went. An update needs no test for them."""
     for name in sorted(repository.files):
-        if name.endswith(".aic") and name not in corpus.entries:
+        if name.endswith(ENDINGS) and name not in corpus.entries:
             yield f"{name}: this file has no entry"
     for name, entry in corpus.entries.items():
         is_there = name in repository.files or name in repository.folders
@@ -655,7 +661,7 @@ def update(old: Corpus, repository: Repository, folder: Path, ran: Ran) -> Corpu
     """The entries of the tests that ran are new, and all others stay."""
     new = Corpus(old.folder)
     for name in repository.files:
-        if name.endswith(".aic"):
+        if name.endswith(ENDINGS):
             new.entries[name] = tracked(name, repository)
     recorded: set[Origin] = set()
     unknown: set[str] = set()

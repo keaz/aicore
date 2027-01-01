@@ -1,9 +1,9 @@
-//! `[checks] panic = "deny"` in `aic.toml`: each place in the code of a package that can stop
+//! `[checks] panic = "deny"` in `liyana.toml`: each place in the code of a package that can stop
 //! the program is an error, as long as the compiler does not prove that it cannot. With
 //! `"warn"` it is a warning. `#[may_panic(overflow, reason = "..")]` before a function accepts
 //! its places of one kind.
 //!
-//! The places and the proofs are those of `aic check --show-checks` (`crate::checks`). A
+//! The places and the proofs are those of `liyana check --show-checks` (`crate::checks`). A
 //! package has the setting for its own code only: an error in the code of somebody else would
 //! help nobody.
 
@@ -17,10 +17,11 @@ use crate::diagnostics::{Diagnostic, Lines};
 use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::machine_paths::{canonical_machine_path, canonical_machine_path_buf};
-use crate::package_loader::{source_text, Sources};
+use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{read_manifest, Manifest};
 use crate::parser;
 use crate::program_tests::is_test;
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
 use crate::span::Span;
 use crate::type_names::written;
@@ -118,7 +119,7 @@ pub(crate) struct Judge {
     root: PathBuf,
     main: PathBuf,
     pub(crate) setting: PanicSetting,
-    /// The place of the setting in `aic.toml`.
+    /// The place of the setting in `liyana.toml`.
     key: Span,
     /// The package is a program, so no code that the compiler does not see gets its values,
     /// and a proof can count on the invariants of its structs.
@@ -134,7 +135,7 @@ impl Judge {
         let manifest = read_manifest(&root).ok().flatten()?;
         let (setting, key) = manifest.panic?;
         let root = canonical_machine_path_buf(&root);
-        let main = canonical_machine_path_buf(&root.join(&manifest.main));
+        let main = main_of(&root, &manifest, sources);
         let judge = Self {
             counts_on_invariants: product == Product::Program && has_main(&main, sources),
             root,
@@ -184,7 +185,7 @@ impl Judge {
     ) -> Vec<String> {
         let mut names = BTreeSet::new();
         for (root, manifest) in self.dependencies(front) {
-            let main = canonical_machine_path_buf(&root.join(&manifest.main));
+            let main = main_of(&root, &manifest, sources);
             if !is_strict(&manifest) || !has_main(&main, sources) {
                 continue;
             }
@@ -263,7 +264,7 @@ impl Judge {
         };
         let message =
             format!("`{entry}` and its modules have {places} that can stop the program: {kinds}");
-        let file = canonical_machine_path(&self.root.join("aic.toml"));
+        let file = canonical_machine_path(&ProjectFile::Manifest.path_in(&self.root));
         Diagnostic::warning(OPEN_PLACES, message, &file, self.key)
             .with_help("`panic = \"deny\"` makes each of them an error")
     }
@@ -307,6 +308,11 @@ fn is_strict(manifest: &Manifest) -> bool {
 }
 
 /// Whether the file at `path` has a `main` function.
+fn main_of(root: &Path, manifest: &Manifest, sources: &Sources) -> PathBuf {
+    let main = manifest.main_file(root, |file| is_there(file, sources));
+    canonical_machine_path_buf(&root.join(main))
+}
+
 fn has_main(path: &Path, sources: &Sources) -> bool {
     let shown = path.to_string_lossy();
     let Some(text) = source_text(sources, &shown) else {

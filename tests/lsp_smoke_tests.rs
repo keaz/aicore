@@ -48,7 +48,7 @@ fn read_message(reader: &mut dyn BufRead) -> Value {
 #[test]
 fn lsp_hover_definition_and_formatting_smoke() {
     let repo = repo_root();
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&repo)
         .stdin(Stdio::piped())
@@ -88,7 +88,7 @@ fn lsp_hover_definition_and_formatting_smoke() {
         true
     );
 
-    let file = repo.join("examples/e7/lsp_project/src/main.aic");
+    let file = repo.join("examples/e7/lsp_project/src/main.liy");
     let uri = file_uri(&file);
     let text = fs::read_to_string(&file).expect("read source");
 
@@ -147,7 +147,7 @@ fn lsp_hover_definition_and_formatting_smoke() {
     assert_eq!(definition["id"], 3);
     let def_uri = definition["result"]["uri"].as_str().unwrap_or_default();
     assert!(
-        def_uri.ends_with("examples/e7/lsp_project/src/math.aic"),
+        def_uri.ends_with("examples/e7/lsp_project/src/math.liy"),
         "definition={definition:#}"
     );
 
@@ -214,10 +214,10 @@ fn lsp_hover_definition_and_formatting_smoke() {
         .expect("rename changes");
     let has_main = changes
         .keys()
-        .any(|k| k.ends_with("examples/e7/lsp_project/src/main.aic"));
+        .any(|k| k.ends_with("examples/e7/lsp_project/src/main.liy"));
     let has_math = changes
         .keys()
-        .any(|k| k.ends_with("examples/e7/lsp_project/src/math.aic"));
+        .any(|k| k.ends_with("examples/e7/lsp_project/src/math.liy"));
     assert!(has_main && has_math, "rename={rename:#}");
     assert!(
         rename_start.elapsed() <= Duration::from_millis(750),
@@ -254,7 +254,7 @@ fn lsp_hover_definition_and_formatting_smoke() {
     );
 
     let fix_dir = tempdir().expect("tempdir");
-    let fix_file = fix_dir.path().join("fixable.aic");
+    let fix_file = fix_dir.path().join("fixable.liy");
     let fix_uri = file_uri(&fix_file);
     let fix_source = "module fix.main;\nfn main() -> Int {\n  let x = 1\n  x\n}\n";
     fs::write(&fix_file, fix_source).expect("write fix source");
@@ -323,12 +323,12 @@ fn lsp_hover_definition_and_formatting_smoke() {
 #[test]
 fn lsp_formatting_keeps_comments_and_typed_holes() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     let text = "// keep me\nfn plus_one(x: _) -> _ { x + 1 }\n\nfn main() -> Int {\n    plus_one(1) // call\n}\n";
     fs::write(&file, text).expect("write source");
     let uri = file_uri(&file);
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -398,7 +398,7 @@ fn lsp_formatting_keeps_comments_and_typed_holes() {
 fn lsp_diagnostics_codes_match_cli_check() {
     let repo = repo_root();
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&repo)
         .stdin(Stdio::piped())
@@ -427,7 +427,7 @@ fn lsp_diagnostics_codes_match_cli_check() {
         codes.map(ToString::to_string).collect::<BTreeSet<_>>()
     };
     // The second file has no errors, but a variable that nothing reads.
-    for (name, status) in [("diag_errors.aic", 1), ("unused_warnings.aic", 0)] {
+    for (name, status) in [("diag_errors.liy", 1), ("unused_warnings.liy", 0)] {
         let file = repo.join("examples/e7").join(name);
         let text = fs::read_to_string(&file).expect("read source");
         send_message(
@@ -448,7 +448,7 @@ fn lsp_diagnostics_codes_match_cli_check() {
         let publish = read_message(&mut stdout);
         let lsp_codes = codes(&publish["params"]["diagnostics"]);
 
-        let cli = Command::new(support::aic())
+        let cli = Command::new(support::liyana())
             .arg("check")
             .arg(&file)
             .arg("--json")
@@ -480,15 +480,15 @@ fn lsp_diagnostics_codes_match_cli_check() {
 #[test]
 fn lsp_hover_shows_which_parameters_a_function_takes() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     let text = "import std.map;\nfn finish(m: Map[String, Int]) -> Int { map.close_map(m); 0 }\nfn count(m: Map[String, Int]) -> Int { map.size(m) }\nfn main() -> Int { 0 }\n";
     fs::write(&file, text).expect("write source");
     let uri = file_uri(&file);
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
-        .env("AIC_STD_ROOT", repo_root().join("std"))
+        .env("LIYANA_STD_ROOT", repo_root().join("std"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -571,16 +571,16 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     let main = "module app.main;\nimport a.util;\nimport b.util;\nfn main() -> Int {\n    \
                 let x: a.util.Id = a.util.make(4);\n    let y: b.util.Id = b.util.make(6);\n    \
                 x.half() + y.half()\n}\n";
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
     fs::create_dir_all(source.join("a")).expect("folder");
     fs::create_dir_all(source.join("b")).expect("folder");
-    fs::write(project.join("aic.toml"), manifest).expect("manifest");
-    fs::write(source.join("a/util.aic"), util("a")).expect("a");
-    fs::write(source.join("b/util.aic"), util("b")).expect("b");
+    fs::write(project.join("liyana.toml"), manifest).expect("manifest");
+    fs::write(source.join("a/util.liy"), util("a")).expect("a");
+    fs::write(source.join("b/util.liy"), util("b")).expect("b");
     // The editor has the newer text of the main file.
-    fs::write(source.join("main.aic"), "module app.main;\n").expect("main");
+    fs::write(source.join("main.liy"), "module app.main;\n").expect("main");
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&project)
         .stdin(Stdio::piped())
@@ -595,7 +595,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     let start = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params});
     send_message(&mut stdin, &start);
     assert_eq!(read_message(&mut stdout)["id"], 0);
-    let uri = file_uri(&source.join("main.aic"));
+    let uri = file_uri(&source.join("main.liy"));
     let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": main});
     let params = json!({"textDocument": document});
     let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": params});
@@ -630,7 +630,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     ] {
         let definition = ask("textDocument/definition", at(line, text, part));
         let found = file_of(&definition["result"]["uri"]);
-        assert_eq!(found, "b/util.aic", "{text}: {definition:#}");
+        assert_eq!(found, "b/util.liy", "{text}: {definition:#}");
         let hover = ask("textDocument/hover", at(line, text, part));
         let hover = hover["result"]["contents"]["value"]
             .as_str()
@@ -643,7 +643,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
         let changes = rename["result"]["changes"].as_object().expect("changes");
         let mut files: Vec<String> = changes.keys().map(|uri| file_of(&json!(uri))).collect();
         files.sort();
-        assert_eq!(files, ["b/util.aic", "main.aic"], "{text}: {rename:#}");
+        assert_eq!(files, ["b/util.liy", "main.liy"], "{text}: {rename:#}");
         let edits = changes[&uri].as_array().expect("edits");
         assert_eq!(edits.len(), 1, "{text}: {edits:#?}");
         assert_eq!(edits[0]["range"]["start"], at(line, text, part)["position"]);
@@ -663,20 +663,20 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
 }
 
 /// The diagnostics and the quick fixes are for the text in the editor, and an error of
-/// `aic.toml` has a notification of its own until it is corrected.
+/// `liyana.toml` has a notification of its own until it is corrected.
 #[test]
 fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
     let folder = tempdir().expect("tempdir");
     let project = folder.path().canonicalize().expect("path").join("app");
-    let main = project.join("src/main.aic");
-    let manifest = project.join("aic.toml");
+    let main = project.join("src/main.liy");
+    let manifest = project.join("liyana.toml");
     fs::create_dir_all(project.join("src")).expect("folder");
     let good_manifest = "[package]\nname = \"app\"\n";
     fs::write(&manifest, good_manifest).expect("manifest");
     let saved = "fn main() -> Int {\n    0\n}\n";
     fs::write(&main, saved).expect("main");
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&project)
         .stdin(Stdio::piped())
@@ -723,7 +723,7 @@ fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
         "textDocument/didOpen",
         json!({"textDocument": document}),
     );
-    assert_eq!(shown(&answers(1)[0]), is("main.aic", &[]));
+    assert_eq!(shown(&answers(1)[0]), is("main.liy", &[]));
 
     // The text is not saved, and the `;` is missing in it.
     let text = "// A comment.\nfn main() -> Int {\n    let x = 1\n    x\n}\n";
@@ -732,7 +732,7 @@ fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
     let change = json!({"textDocument": document, "contentChanges": changes});
     send(None, "textDocument/didChange", change);
     let (file, found) = shown(&answers(1)[0]);
-    assert_eq!((file.as_str(), found.len()), ("main.aic", 1), "{found:?}");
+    assert_eq!((file.as_str(), found.len()), ("main.liy", 1), "{found:?}");
     let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
     let context = json!({"diagnostics": []});
     let request = json!({"textDocument": {"uri": uri}, "range": range, "context": context});
@@ -748,21 +748,24 @@ fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
     let changes = json!([{"text": saved}]);
     let change = json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": changes});
     send(None, "textDocument/didChange", change);
-    assert_eq!(shown(&answers(1)[0]), is("main.aic", &[]));
+    assert_eq!(shown(&answers(1)[0]), is("main.liy", &[]));
     fs::write(&manifest, "[package]\nname = app\n").expect("manifest");
     let save = json!({"textDocument": {"uri": uri}});
     send(None, "textDocument/didSave", save.clone());
     let found: Vec<_> = answers(2).iter().map(shown).collect();
-    assert_eq!(found, [is("main.aic", &[]), is("aic.toml", &["E2128 1:7"])]);
+    assert_eq!(
+        found,
+        [is("main.liy", &[]), is("liyana.toml", &["E2128 1:7"])]
+    );
     fs::write(&manifest, good_manifest).expect("manifest");
     send(None, "textDocument/didSave", save.clone());
     let found: Vec<_> = answers(2).iter().map(shown).collect();
-    assert_eq!(found, [is("main.aic", &[]), is("aic.toml", &[])]);
+    assert_eq!(found, [is("main.liy", &[]), is("liyana.toml", &[])]);
     send(None, "textDocument/didSave", save);
-    assert_eq!(shown(&answers(1)[0]), is("main.aic", &[]));
+    assert_eq!(shown(&answers(1)[0]), is("main.liy", &[]));
 
     // A new file that nobody saved yet.
-    let uri = file_uri(&project.join("src/new.aic"));
+    let uri = file_uri(&project.join("src/new.liy"));
     let text = "fn half(n: Int) -> Int { m / 2 }\n";
     let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": text});
     send(
@@ -770,7 +773,7 @@ fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
         "textDocument/didOpen",
         json!({"textDocument": document}),
     );
-    assert_eq!(shown(&answers(1)[0]), is("new.aic", &["E1208 0:25"]));
+    assert_eq!(shown(&answers(1)[0]), is("new.liy", &["E1208 0:25"]));
 
     send(Some(3), "shutdown", Value::Null);
     answers(1);
@@ -788,7 +791,7 @@ fn lsp_goes_to_the_file_of_a_module() {
     let folder = folder.path().canonicalize().expect("path");
     let manifest =
         |name: &str, main: &str| format!("[package]\nname = \"{name}\"\nmain = \"{main}\"\n");
-    let app = manifest("app", "src/main.aic") + "[dependencies]\nutil = { path = \"deps/util\" }\n";
+    let app = manifest("app", "src/main.liy") + "[dependencies]\nutil = { path = \"deps/util\" }\n";
     let main = "module app.main;\nimport std.io;\nimport shapes.main;\nimport util.math;\n\
                 import app.gone;\n#[area]\nfn main() -> Int effects { io } capabilities { io } {\n    \
                 let b: shapes.main.Area = shapes.main.Area { n: util.math.twice(2) };\n    \
@@ -798,22 +801,26 @@ fn lsp_goes_to_the_file_of_a_module() {
                   pub fn area(n: Int) -> Int { n * n }\n";
     let math = "/// Numbers.\n\nmodule util.math;\npub fn twice(n: Int) -> Int { n * 2 }\n";
     for (file, text) in [
-        ("app/aic.toml", app.as_str()),
-        ("app/src/main.aic", main),
-        ("app/src/shapes/main.aic", shapes),
-        ("app/deps/util/aic.toml", &manifest("util", "src/math.aic")),
-        ("app/deps/util/src/math.aic", math),
+        ("app/liyana.toml", app.as_str()),
+        ("app/src/main.liy", main),
+        ("app/src/shapes/main.liy", shapes),
+        (
+            "app/deps/util/liyana.toml",
+            &manifest("util", "src/math.liy"),
+        ),
+        ("app/deps/util/src/math.liy", math),
     ] {
         let file = folder.join(file);
         fs::create_dir_all(file.parent().expect("folder")).expect("make folder");
         fs::write(file, text).expect("write file");
     }
     let aic = folder.join("aic");
-    support::copy_compiler(support::aic().as_ref(), &aic);
+    support::copy_compiler(support::liyana().as_ref(), &aic);
     let mut child = Command::new(&aic)
         .arg("lsp")
         .current_dir(folder.join("app"))
-        .env("AIC_HOME", folder.join("home"))
+        .env("LIYANA_HOME", folder.join("home"))
+        .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -821,19 +828,19 @@ fn lsp_goes_to_the_file_of_a_module() {
         .expect("spawn lsp");
     let mut stdin = child.stdin.take().expect("stdin");
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
-    let uri = file_uri(&folder.join("app/src/main.aic"));
+    let uri = file_uri(&folder.join("app/src/main.liy"));
     let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": main});
     let params = json!({"textDocument": document});
     let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": params});
     send_message(&mut stdin, &open);
 
-    let std = format!("home/toolchains/{}/std/io.aic", env!("CARGO_PKG_VERSION"));
+    let std = format!("home/toolchains/{}/std/io.liy", env!("CARGO_PKG_VERSION"));
     let std = std.as_str();
-    let shapes = "app/src/shapes/main.aic";
-    let math = "app/deps/util/src/math.aic";
+    let shapes = "app/src/shapes/main.liy";
+    let math = "app/deps/util/src/math.liy";
     // The line, the text and the part of it with the cursor, and where it leads.
     let cases = [
-        (0, "app.main", "app", "app/src/main.aic"),
+        (0, "app.main", "app", "app/src/main.liy"),
         (1, "std.io", "std", std),
         (1, "std.io", "io", std),
         (2, "shapes.main", "shapes", shapes),
@@ -891,13 +898,13 @@ fn lsp_goes_to_the_file_of_a_module() {
 #[test]
 fn lsp_knows_the_type_parameters_of_an_impl() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let main = "module app.main;\ntrait Shape[T] { fn area(self: T) -> Int; }\nstruct Stack[T] { item: T }\n\
                 impl[Item: Shape] Stack[Item] {\n    fn total[U](self: Stack[Item], u: U) -> Int { self.item.area() }\n}\n\
                 impl[Any] Shape[Stack[Any]] { fn area(self: Stack[Any]) -> Int { 1 } }\n\
                 fn main() -> Int { Stack { item: Stack { item: 1 } }.total(2) }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -989,14 +996,14 @@ fn lsp_knows_the_type_parameters_of_an_impl() {
 #[test]
 fn lsp_finds_a_field_behind_a_converting_try() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let main = "module app.main;\nimport std.traits;\nstruct Low { size: Int }\n\
                 struct High { size: Int }\nstruct Item { size: Int }\n\
                 impl IntoError[Low, High] { fn into_error(self: Low) -> High { High { size: 1 } } }\n\
                 fn item() -> Result[Item, Low] { Ok(Item { size: 2 }) }\n\
                 fn size() -> Result[Int, High] { Ok(item()?.size) }\nfn main() -> Int { 0 }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1041,13 +1048,13 @@ fn lsp_knows_declared_effects() {
     let main = "module app.main;\nimport app.storage;\n\
                 fn total() -> Int effects { db } capabilities { db } { orders() }\n\
                 fn main() -> Int { 0 }\n";
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
     fs::create_dir_all(source.join("app")).expect("folder");
-    fs::write(dir.path().join("aic.toml"), manifest).expect("manifest");
-    fs::write(source.join("app/storage.aic"), storage).expect("storage");
-    fs::write(source.join("main.aic"), main).expect("main");
+    fs::write(dir.path().join("liyana.toml"), manifest).expect("manifest");
+    fs::write(source.join("app/storage.liy"), storage).expect("storage");
+    fs::write(source.join("main.liy"), main).expect("main");
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1057,7 +1064,7 @@ fn lsp_knows_declared_effects() {
         .expect("spawn lsp");
     let mut stdin = child.stdin.take().expect("stdin");
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
-    let uri = file_uri(&source.join("main.aic"));
+    let uri = file_uri(&source.join("main.liy"));
     let mut id = 0;
     let mut ask = |method: &str, params: Value| {
         id += 1;
@@ -1089,7 +1096,7 @@ fn lsp_knows_declared_effects() {
 
     let definition = ask("textDocument/definition", at(2, "capabilities { db"));
     let file = definition["uri"].as_str().unwrap_or_default();
-    assert!(file.ends_with("app/storage.aic"), "{definition:#}");
+    assert!(file.ends_with("app/storage.liy"), "{definition:#}");
     assert_eq!(definition["range"]["start"]["line"], 3, "{definition:#}");
 
     let completion = ask("textDocument/completion", at(2, "effects { db"));
@@ -1114,13 +1121,13 @@ fn lsp_knows_declared_effects() {
 #[test]
 fn lsp_knows_effect_variables() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let main = "module app.main;\n\
                 fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E } { f(x) }\n\
                 fn other[effect E](g: Fn() -> Int effects { E }) -> Int effects { E } { g() }\n\
                 fn main() -> Int { apply(|n: Int| -> Int { n }, 1) + other(|| -> Int { 2 }) }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1205,14 +1212,14 @@ fn lsp_knows_effect_variables() {
 #[test]
 fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let main = "module app.main;\n\
                 import std.string;\n\
                 #[no_alloc]\n\
                 fn size(name: String) -> Int { name.len() }\n\
                 fn main() -> Int { size(\"tea\") }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1242,7 +1249,7 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     };
     let place = json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 4}});
     let root = file_uri(dir.path());
-    let setting = |is_on: bool| json!({"aic": {"hover": {"ownership": is_on}}});
+    let setting = |name: &str, is_on: bool| json!({name: {"hover": {"ownership": is_on}}});
 
     let params = json!({"rootUri": root, "capabilities": {}});
     let init = send("initialize", params.clone());
@@ -1257,35 +1264,53 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     assert!(!text(&without).contains("Costs of a call"), "{without:#}");
 
     let mut asking = params;
-    asking["initializationOptions"] = setting(true);
+    asking["initializationOptions"] = setting("liyana", true);
     let init = send("initialize", asking);
     let experimental = &init["capabilities"]["experimental"];
-    assert_eq!(*experimental, setting(true));
+    // An editor from before the new name looks for its own one.
+    for name in ["liyana", "aic"] {
+        assert_eq!(experimental[name], setting(name, true)[name]);
+    }
     let hover = text(&send("textDocument/hover", place.clone()));
     for line in ["app.main::size: none\n", "#[no_alloc]: kept\n"] {
         assert!(hover.contains(line), "{hover}");
     }
-    assert!(hover.contains("aic check "), "{hover}");
+    assert!(hover.contains("liyana check "), "{hover}");
 
     // The text in the editor counts, not the one on the disk.
     let edited = main.replace("name.len()", "f\"{name}!\".len()");
-    let open = json!({"uri": uri, "languageId": "aic", "version": 1, "text": edited});
+    let open = json!({"uri": uri, "languageId": "liyana", "version": 1, "text": edited});
     send("textDocument/didOpen", json!({"textDocument": open}));
     let hover = text(&send("textDocument/hover", place.clone()));
     assert!(hover.contains("#[no_alloc]: broken\n"), "{hover}");
     assert!(hover.contains("\n  4:32 "), "{hover}");
 
-    let settings = json!({"settings": setting(false)});
-    send("workspace/didChangeConfiguration", settings);
-    let hover = send("textDocument/hover", place);
-    assert_eq!(hover, without);
+    // The former name of a setting works, and the present one counts when both are there.
+    let both =
+        json!({"liyana": setting("liyana", true)["liyana"], "aic": setting("aic", false)["aic"]});
+    for (settings, is_on) in [
+        (setting("aic", false), false),
+        (both, true),
+        (setting("liyana", false), false),
+        (setting("aic", true), true),
+        (json!({"liyana": {"trace": {"server": "off"}}}), true),
+        (
+            json!({"liyana": {}, "aic": {"hover": {"ownership": false}}}),
+            false,
+        ),
+    ] {
+        let change = json!({ "settings": settings });
+        send("workspace/didChangeConfiguration", change.clone());
+        let hover = send("textDocument/hover", place.clone());
+        assert_eq!(hover == without, !is_on, "{change}: {hover:#}");
+    }
 
     send("shutdown", Value::Null);
     drop(stdin);
     assert!(child.wait().expect("lsp exit").success());
 }
 
-/// A running `aic lsp` for a project in a folder of its own.
+/// A running `liyana lsp` for a project in a folder of its own.
 struct Editor {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -1299,13 +1324,13 @@ impl Editor {
     fn new(files: &[(&str, &str)], capabilities: Value) -> Self {
         let folder = tempdir().expect("tempdir");
         let project = folder.path().canonicalize().expect("path").join("app");
-        let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
-        for (name, text) in files.iter().chain([&("aic.toml", manifest)]) {
+        let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
+        for (name, text) in files.iter().chain([&("liyana.toml", manifest)]) {
             let path = project.join(name);
             fs::create_dir_all(path.parent().expect("parent")).expect("folder");
             fs::write(path, text).expect("file");
         }
-        let mut child = Command::new(support::aic())
+        let mut child = Command::new(support::liyana())
             .arg("lsp")
             .current_dir(&project)
             .stdin(Stdio::piped())
@@ -1446,10 +1471,10 @@ fn lsp_finds_all_references_in_the_files_of_a_project() {
                  assert_eq(shapes.area(2, 3), 6);\n    \
                  assert_eq(shapes.Square { side: 2 }.scaled(3, \"a\"), 6);\n}\n";
     let files = [
-        ("src/main.aic", main),
-        ("src/shapes.aic", SHAPES),
-        ("src/other.aic", other),
-        ("tests/check.aic", check),
+        ("src/main.liy", main),
+        ("src/shapes.liy", SHAPES),
+        ("src/other.liy", other),
+        ("tests/check.liy", check),
     ];
     let mut editor = Editor::new(&files, json!({}));
     let changed = "module app.main;\nimport app.shapes;\nimport app.other;\n\
@@ -1457,40 +1482,40 @@ fn lsp_finds_all_references_in_the_files_of_a_project() {
                    let text = f\"{shapes.area(1, 2)}\";\n    \
                    let s = shapes.Square { side: 4 };\n    \
                    other.area(3) + s.scaled(2, text) + s.side\n}\n";
-    editor.open("src/main.aic", changed);
+    editor.open("src/main.liy", changed);
     let new = "module app.new;\nimport app.shapes;\npub fn four() -> Int { shapes.area(2, 2) }\n";
-    editor.open("src/new.aic", new);
+    editor.open("src/new.liy", new);
 
     let uses = [
-        "src/main.aic:5",
-        "src/new.aic:3",
-        "src/shapes.aic:7",
-        "src/shapes.aic:8",
-        "tests/check.aic:5",
+        "src/main.liy:5",
+        "src/new.liy:3",
+        "src/shapes.liy:7",
+        "src/shapes.liy:8",
+        "tests/check.liy:5",
     ];
     // The answer is the same from the declaration and from a use.
     for (name, text, mark) in [
-        ("src/shapes.aic", SHAPES, "pub fn ^area"),
-        ("src/main.aic", changed, "{shapes.^area"),
-        ("tests/check.aic", check, "shapes.^area"),
+        ("src/shapes.liy", SHAPES, "pub fn ^area"),
+        ("src/main.liy", changed, "{shapes.^area"),
+        ("tests/check.liy", check, "shapes.^area"),
     ] {
         assert_eq!(editor.references(name, text, mark, true), uses, "{mark}");
     }
-    let without = editor.references("src/shapes.aic", SHAPES, "pub fn ^area", false);
-    let calls = uses.iter().filter(|it| **it != "src/shapes.aic:7");
+    let without = editor.references("src/shapes.liy", SHAPES, "pub fn ^area", false);
+    let calls = uses.iter().filter(|it| **it != "src/shapes.liy:7");
     assert_eq!(without, calls.copied().collect::<Vec<_>>());
 
-    let scaled = ["src/main.aic:7", "src/shapes.aic:4", "tests/check.aic:6"];
-    let found = editor.references("src/main.aic", changed, "s.^scaled", true);
+    let scaled = ["src/main.liy:7", "src/shapes.liy:4", "tests/check.liy:6"];
+    let found = editor.references("src/main.liy", changed, "s.^scaled", true);
     assert_eq!(found, scaled);
-    let found = editor.references("src/shapes.aic", SHAPES, "twice(^width", true);
-    assert_eq!(found, ["src/shapes.aic:8", "src/shapes.aic:8"]);
-    let found = editor.references("src/other.aic", other, "module app.^other", true);
+    let found = editor.references("src/shapes.liy", SHAPES, "twice(^width", true);
+    assert_eq!(found, ["src/shapes.liy:8", "src/shapes.liy:8"]);
+    let found = editor.references("src/other.liy", other, "module app.^other", true);
     assert_eq!(
         found,
-        ["src/main.aic:3", "src/main.aic:7", "src/other.aic:1"]
+        ["src/main.liy:3", "src/main.liy:7", "src/other.liy:1"]
     );
-    let found = editor.references("src/other.aic", other, "-> ^Int", true);
+    let found = editor.references("src/other.liy", other, "-> ^Int", true);
     assert_eq!(found, Vec::<String>::new());
     editor.close();
 }
@@ -1500,20 +1525,20 @@ fn lsp_finds_all_references_in_the_files_of_a_project() {
 fn lsp_finds_both_names_of_a_function_of_std() {
     let main = "module app.main;\nimport std.vec;\nfn main() -> Int {\n    \
                 let v = [1, 2];\n    v.len()\n        + vec.vec_len(v)\n}\n";
-    let mut editor = Editor::new(&[("src/main.aic", main)], json!({}));
-    let short = editor.references("src/main.aic", main, "v.^len", false);
-    let long = editor.references("src/main.aic", main, "vec.^vec_len", false);
+    let mut editor = Editor::new(&[("src/main.liy", main)], json!({}));
+    let short = editor.references("src/main.liy", main, "v.^len", false);
+    let long = editor.references("src/main.liy", main, "vec.^vec_len", false);
     assert_eq!(short, long);
     let of_main = short.iter().filter(|it| it.starts_with("src/"));
     let of_main: Vec<_> = of_main.map(String::as_str).collect();
-    assert_eq!(of_main, ["src/main.aic:5", "src/main.aic:6"]);
+    assert_eq!(of_main, ["src/main.liy:5", "src/main.liy:6"]);
     editor.close();
 }
 
 #[test]
 fn lsp_shows_the_arguments_of_functions_and_methods() {
     let main = "module app.main;\nfn main() -> Int { 0 }\n";
-    let files = [("src/main.aic", main), ("src/shapes.aic", SHAPES)];
+    let files = [("src/main.liy", main), ("src/shapes.liy", SHAPES)];
     let place = json!({"parameterInformation": {"labelOffsetSupport": true}});
     let places = json!({
         "textDocument": {"signatureHelp": {"signatureInformation": place}}
@@ -1566,12 +1591,12 @@ fn lsp_shows_the_arguments_of_functions_and_methods() {
                  fn work[T: shapes.Shape](shape: T, s: shapes.Square) -> Int {{\n{code}    0\n}}\n\
                  fn main() -> Int {{ 0 }}\n"
             );
-            let found = editor.arguments("src/main.aic", &text);
+            let found = editor.arguments("src/main.liy", &text);
             let expected = (signature.to_string(), current.to_string());
             assert_eq!(found, Some(expected), "{code}");
         }
         let text = "module app.main;\nfn main() -> Int {\n    unknown(^\n    0\n}\n";
-        assert_eq!(editor.arguments("src/main.aic", text), None);
+        assert_eq!(editor.arguments("src/main.liy", text), None);
         editor.close();
     }
 }

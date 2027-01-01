@@ -3,11 +3,11 @@
 Run:
 
 ```bash
-cargo run --quiet --bin aic -- metrics examples/metrics/src/main.aic
+cargo run --quiet --bin liyana -- metrics examples/metrics/src/main.liy
 ```
 
 Gate with configured thresholds:
 
 ```bash
-cargo run --quiet --bin aic -- metrics examples/metrics/src/main.aic --check
+cargo run --quiet --bin liyana -- metrics examples/metrics/src/main.liy --check
 ```

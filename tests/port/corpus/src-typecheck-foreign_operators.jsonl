@@ -1,8 +1,8 @@
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 <= a && a != b }\n"}, "id": "2ff2fb0ef202cbbe80c1"}
-{"files": {"main.aic": "fn f() -> Int { let n = 2 ** 3; n }\n"}, "id": "34231f898f973cb29f65"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 <= a != b }\n"}, "id": "3b08717b5cca7e610927"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { a > b && b >= 1 }\n"}, "id": "59ba4532d4342b1fabb5"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 < a < 3 }\n"}, "id": "6eb851c759824ad86b11"}
-{"files": {"main.aic": "fn f() -> Int { let p = Some((1, 2)); p?.0 }\n"}, "id": "c787ccde7fe782c89d10"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { a > b >= 1 }\n"}, "id": "d78ccbd8b3a608ac4a2a"}
-{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 < a && a < 3 }\n"}, "id": "fefabf0fed9872caf573"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Bool { 0 < a < 3 }\n"}, "id": "1886c187a9c1d9397fdd"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Bool { 0 < a && a < 3 }\n"}, "id": "3af009b613f466f2c238"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Bool { a > b && b >= 1 }\n"}, "id": "6bb11a36fbb857474bc1"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Bool { a > b >= 1 }\n"}, "id": "aabd91528947695495a3"}
+{"files": {"main.liy": "fn f() -> Int { let n = 2 ** 3; n }\n"}, "id": "b7335608ed7da46bc8b8"}
+{"files": {"main.liy": "fn f() -> Int { let p = Some((1, 2)); p?.0 }\n"}, "id": "b874e508fea2e28eee1f"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Bool { 0 <= a && a != b }\n"}, "id": "e386a96ca3531e1a0f53"}
+{"files": {"main.liy": "fn f(a: Int, b: Int) -> Bool { 0 <= a != b }\n"}, "id": "ef4a0c6b27926a123897"}

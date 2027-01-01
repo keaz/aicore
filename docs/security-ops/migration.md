@@ -1,21 +1,27 @@
-# Migration Tooling (`aic migrate`)
+# Migration Tooling (`liyana migrate`)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-`aic migrate` provides deterministic upgrade assistance across source and IR artifacts.
+`liyana migrate` provides deterministic upgrade assistance across source and IR artifacts. For the whole way from AICore to Liyana, with the installation, the editor and the packages, see [From AICore To Liyana](../upgrade-to-liyana.md).
 
 ## Command modes
 
 Dry-run JSON report:
 
 ```bash
-aic migrate <path> --dry-run --json
+liyana migrate <path> --dry-run --json
+```
+
+The same list for people, one line for each file that gets another name:
+
+```bash
+liyana migrate <path> --dry-run
 ```
 
 Apply changes and write an artifact report:
 
 ```bash
-aic migrate <path> --report target/ops/migration-report.json
+liyana migrate <path> --report target/ops/migration-report.json
 ```
 
 ## Current automated rules
@@ -24,6 +30,42 @@ aic migrate <path> --report target/ops/migration-report.json
 - `MIG002` (high risk): replace legacy `null` with `None`.
 - `MIG003` (medium risk): migrate legacy IR JSON to current `schema_version`.
 - `MIG004` (medium risk): show the change of a `Map` or `Set` of the caller in the signature.
+- `MIG005` (low risk): give the files of a project their present names.
+
+### The new names (`MIG005`)
+
+A project from before the rename has `aic.toml` and sources that end in `.aic`. Both still work ([how long](../compatibility-migration-policy.md#when-the-old-names-go-away)). This rule moves the project:
+
+| Before | After |
+|---|---|
+| `src/main.aic` | `src/main.liy` |
+| `tests/golden/list.aic.golden` | `tests/golden/list.liy.golden` |
+| `aic.toml`, `aic.workspace.toml`, `aic.lock`, `aic.registry.json` | `liyana.toml`, `liyana.workspace.toml`, `liyana.lock`, `liyana.registry.json` |
+| `.aic-checkpoints/`, `.aic-sessions/` | `.liyana-checkpoints/`, `.liyana-sessions/` |
+| `aic = ">=0.1.0"` in `[package]` | `liyana = ">=0.1.0"` |
+| `main = "src/main.aic"` in a manifest or a lock file | `main = "src/main.liy"` |
+| the checksum of a package in a folder, in the lock file | the checksum with the new names, if it was right before |
+| `.aic-cache/` in `.gitignore` | `.liyana-cache/` |
+
+Comments and the order of a manifest stay. For a path of one file or a folder in a project, only the files there move, and `main` in the manifest above follows.
+
+**Conflicts.** Nothing is written, and the exit code is 1, when
+
+- the present name is there already, such as `src/main.liy` next to `src/main.aic`
+- `[package]` has both keys, `aic` and `liyana`
+- a link points to a file that moves
+
+The report lists all of them, so that one look is enough.
+
+**To do by hand.** The rule does not change a text that `liyana` does not read: a script, a workflow in `.github/`, a `Makefile`, a document, a string in a program. The report lists each file with such an old name and the lines. It also lists an entry of the lock file that was out of date before.
+
+**Left alone.** The report also lists what has old names and belongs to somebody else: a package that `liyana pkg install` got from a registry, a repository inside of the project, such as a submodule, and a linked folder outside of the project. A program can use packages with old and new names together.
+
+**If something fails.** The list of all steps is in `.liyana-migration` in the project before the first one starts. When a step fails, the command takes back the ones before it. After a crash, the next `liyana migrate` takes back that run first. It does not touch a file that somebody changed since then, and says which one it is.
+
+**The way back.** `liyana checkpoint create` before the migration, and `liyana checkpoint restore <id>` after it, bring the sources and the project files back to their old names, but not `liyana.registry.json`, which is not in a checkpoint. A commit is a way back for all files.
+
+`--keep-names` leaves this rule out. Use it for a package that an older version of the tool still has to read.
 
 ### Hidden changes of a `Map` or `Set` (`MIG004`)
 
@@ -46,7 +88,7 @@ Closures that change what they captured are not a part of this rule. `E2016` nam
 
 ## Attributes of a web framework
 
-The compiler knew the attributes `get`, `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`, `path`, `query` and `validate` of a web framework, and wrote a function `build_annotated_app` from them. It does not know them now: each is `E1376`, an unknown attribute, and the command `aic web-gen`, which showed that function, is gone. No rule of `aic migrate` changes such a program, because the calls depend on the framework.
+The compiler knew the attributes `get`, `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`, `path`, `query` and `validate` of a web framework, and wrote a function `build_annotated_app` from them. It does not know them now: each is `E1376`, an unknown attribute, and the command `aic web-gen`, which showed that function, is gone. No rule of `liyana migrate` changes such a program, because the calls depend on the framework.
 
 Write what the function did, in the program:
 
@@ -56,7 +98,7 @@ Write what the function did, in the program:
 
 A route is then a value that holds the function:
 
-```aic
+```liyana
 import std.vec;
 
 struct Route {
@@ -85,7 +127,7 @@ and for the constructors that return a zero handle on failure (`channel`, `spawn
 use deterministic deprecation diagnostics as the migration driver:
 
 ```bash
-aic check <path> --json
+liyana check <path> --json
 ```
 
 Every deprecated call emits `E6001` with a machine-readable replacement hint, which can be scripted by agents to stage incremental rewrites to `Mutex[T]` and to the `try_` constructors.
@@ -108,6 +150,10 @@ Reports contain:
 - `files_scanned`, `files_changed`, `edits_planned`
 - `high_risk_edits` summary
 - per-file edits with rule id, risk level, line/column, and before/after snippets
+- `moves`: the old and the new path of each file and folder, `from` and `to`. The paths in `files` are the old ones.
+- `conflicts`, `manual_steps`, `left_alone`: a `path` and a `message` each
+
+All paths start at the folder of the migration; a manifest above it begins with `../`. A second run has no edits and no moves.
 
 `high_risk_edits > 0` means manual review is required before release.
 
@@ -122,7 +168,7 @@ Reports contain:
 ## Example workflow
 
 ```bash
-aic migrate examples/ops/migration_v1_to_v2 --dry-run --json
-aic migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
-aic check examples/ops/migration_v1_to_v2/src/main.aic
+liyana migrate examples/ops/migration_v1_to_v2 --dry-run --json
+liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
+liyana check examples/ops/migration_v1_to_v2/src/main.liy
 ```

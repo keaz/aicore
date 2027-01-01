@@ -9,20 +9,20 @@ use tempfile::tempdir;
 
 mod support;
 
-const WORKLOAD: &str = include_str!("../benchmarks/memory/streams/copy.aic");
+const WORKLOAD: &str = include_str!("../benchmarks/memory/streams/copy.liy");
 
 fn build(dir: &Path, name: &str, source: &str, counted: bool) -> PathBuf {
-    fs::write(dir.join("main.aic"), source).expect("source");
+    fs::write(dir.join("main.liy"), source).expect("source");
     let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .current_dir(dir)
-        .args(["build", "--release", "main.aic", "-o"])
+        .args(["build", "--release", "main.liy", "-o"])
         .arg(&binary);
     if counted {
         command.arg("--count-memory");
     } else {
-        command.env("AIC_CHECK_LEAKS", "1");
+        command.env("LIYANA_CHECK_LEAKS", "1");
     }
     let output = command.output().expect("compile");
     assert!(output.status.success(), "{output:?}");
@@ -41,7 +41,7 @@ fn short_lines_and_large_transfers_need_bounded_copy_storage() {
         let output = Command::new(&binary)
             .current_dir(dir)
             .arg(mode)
-            .env("AIC_COUNT_MEMORY_OUTPUT", &counts)
+            .env("LIYANA_COUNT_MEMORY_OUTPUT", &counts)
             .stdin(fs::File::open(&input).expect("redirected input"))
             .output()
             .expect("run");
@@ -162,8 +162,8 @@ fn a_copy_respects_mocks_first_line_cancellation_and_write_errors() {
     let mock = Command::new(&checks)
         .current_dir(dir)
         .arg("mock")
-        .env("AIC_TEST_NO_REAL_IO", "1")
-        .env("AIC_TEST_IO_CAPTURE", "1")
+        .env("LIYANA_TEST_NO_REAL_IO", "1")
+        .env("LIYANA_TEST_IO_CAPTURE", "1")
         .output()
         .expect("mock copy");
     assert!(mock.status.success(), "{mock:?}");

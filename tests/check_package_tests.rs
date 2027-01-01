@@ -1,4 +1,4 @@
-//! `aic check <folder>` checks each file under `src` of a package, also a file that the
+//! `liyana check <folder>` checks each file under `src` of a package, also a file that the
 //! main file does not import.
 
 use std::fs;
@@ -28,9 +28,9 @@ fn package(files: &[(&str, &str)]) -> TempDir {
     folder
 }
 
-/// The exit code of `aic <args>` in `folder`, and `code file:line` for each diagnostic.
+/// The exit code of `liyana <args>` in `folder`, and `code file:line` for each diagnostic.
 fn found(folder: &Path, args: &[&str]) -> (i32, Vec<String>) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .arg("--json")
         .current_dir(folder)
@@ -57,12 +57,12 @@ fn places(diagnostics: &Value) -> Vec<String> {
 #[test]
 fn a_folder_checks_the_files_that_main_does_not_import() {
     let folder = package(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", MAIN),
-        ("src/area.aic", AREA),
-        ("src/shapes/sides.aic", BROKEN),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", MAIN),
+        ("src/area.liy", AREA),
+        ("src/shapes/sides.liy", BROKEN),
     ]);
-    let error = (1, vec!["E1214 sides.aic:3".to_string()]);
+    let error = (1, vec!["E1214 sides.liy:3".to_string()]);
     let fine = (0, Vec::new());
     let folder = folder.path();
     let whole = folder.to_str().expect("path");
@@ -75,24 +75,24 @@ fn a_folder_checks_the_files_that_main_does_not_import() {
     ] {
         assert_eq!(found(folder, args), error, "{args:?}");
     }
-    // A file is the program that it is, as in `aic build`.
-    assert_eq!(found(folder, &["check", "src/main.aic"]), fine);
-    assert_eq!(found(folder, &["check", "src/shapes/sides.aic"]), error);
+    // A file is the program that it is, as in `liyana build`.
+    assert_eq!(found(folder, &["check", "src/main.liy"]), fine);
+    assert_eq!(found(folder, &["check", "src/shapes/sides.liy"]), error);
 }
 
 #[test]
 fn a_library_needs_no_main() {
     let folder = package(&[
-        ("aic.toml", MANIFEST),
-        ("src/area.aic", AREA),
+        ("liyana.toml", MANIFEST),
+        ("src/area.liy", AREA),
         (
-            "src/sides.aic",
+            "src/sides.liy",
             "module geo.sides;\nimport geo.area;\npub fn square(w: Int) -> Int { area.area(w, w) }\n",
         ),
     ]);
     assert_eq!(found(folder.path(), &["check", "."]), (0, Vec::new()));
-    fs::write(folder.path().join("src/sides.aic"), BROKEN).expect("write");
-    let error = (1, vec!["E1214 sides.aic:3".to_string()]);
+    fs::write(folder.path().join("src/sides.liy"), BROKEN).expect("write");
+    let error = (1, vec!["E1214 sides.liy:3".to_string()]);
     assert_eq!(found(folder.path(), &["check", "."]), error);
 }
 
@@ -100,16 +100,16 @@ fn a_library_needs_no_main() {
 #[test]
 fn each_error_is_there_once() {
     let folder = package(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", "fn main() -> Int { \"0\" }\n"),
-        ("src/a.aic", "module geo.a;\nimport geo.sides;\n"),
-        ("src/area.aic", AREA),
-        ("src/b.aic", "module geo.b;\nimport geo.sides;\n"),
-        ("src/broken.aic", "module geo.broken;\nfn ( {\n"),
-        ("src/sides.aic", BROKEN),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", "fn main() -> Int { \"0\" }\n"),
+        ("src/a.liy", "module geo.a;\nimport geo.sides;\n"),
+        ("src/area.liy", AREA),
+        ("src/b.liy", "module geo.b;\nimport geo.sides;\n"),
+        ("src/broken.liy", "module geo.broken;\nfn ( {\n"),
+        ("src/sides.liy", BROKEN),
         // Two files that import each other.
-        ("src/x.aic", "module geo.x;\nimport geo.y;\n"),
-        ("src/y.aic", "module geo.y;\nimport geo.x;\n"),
+        ("src/x.liy", "module geo.x;\nimport geo.y;\n"),
+        ("src/y.liy", "module geo.y;\nimport geo.x;\n"),
     ]);
     let (code, mut found) = found(folder.path(), &["check", "."]);
     assert_eq!(code, 1);
@@ -122,30 +122,33 @@ fn each_error_is_there_once() {
         codes.map(|(code, _)| code).collect::<Vec<_>>()
     };
     assert_eq!(found.len(), all, "{found:?}");
-    assert_eq!(of("sides.aic"), ["E1214"]);
-    assert_eq!(of("main.aic").len(), 1, "{found:?}");
-    assert!(!of("broken.aic").is_empty(), "{found:?}");
-    assert_eq!(of("x.aic"), ["E2103"]);
+    assert_eq!(of("sides.liy"), ["E1214"]);
+    assert_eq!(of("main.liy").len(), 1, "{found:?}");
+    assert!(!of("broken.liy").is_empty(), "{found:?}");
+    assert_eq!(of("x.liy"), ["E2103"]);
 }
 
 /// Another package in a folder of this one has its own check, and only `src` has the code of
-/// the package. Without `aic.toml` there is no package.
+/// the package. Without `liyana.toml` there is no package.
 #[test]
 fn a_folder_checks_only_its_own_package() {
     let broken = "fn main() -> Int { \"0\" }\n";
     let folder = package(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", MAIN),
-        ("src/area.aic", AREA),
-        ("src/vendor/other/aic.toml", "[package]\nname = \"other\"\n"),
-        ("src/vendor/other/src/main.aic", broken),
-        ("notes/idea.aic", broken),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", MAIN),
+        ("src/area.liy", AREA),
+        (
+            "src/vendor/other/liyana.toml",
+            "[package]\nname = \"other\"\n",
+        ),
+        ("src/vendor/other/src/main.liy", broken),
+        ("notes/idea.liy", broken),
     ]);
     assert_eq!(found(folder.path(), &["check", "."]), (0, Vec::new()));
 
     let folder = package(&[
-        ("src/main.aic", "fn main() -> Int { 0 }\n"),
-        ("src/shapes/sides.aic", BROKEN),
+        ("src/main.liy", "fn main() -> Int { 0 }\n"),
+        ("src/shapes/sides.liy", BROKEN),
     ]);
     assert_eq!(found(folder.path(), &["check", "."]), (0, Vec::new()));
 }
@@ -154,33 +157,33 @@ fn a_folder_checks_only_its_own_package() {
 fn a_workspace_checks_each_file_of_its_members() {
     let folder = package(&[
         (
-            "aic.workspace.toml",
+            "liyana.workspace.toml",
             "[workspace]\nmembers = [\"geo\", \"tool\"]\n",
         ),
-        ("geo/aic.toml", MANIFEST),
-        ("geo/src/area.aic", AREA),
-        ("geo/src/sides.aic", BROKEN),
-        ("tool/aic.toml", "[package]\nname = \"tool\"\n"),
-        ("tool/src/main.aic", "fn main() -> Int { 0 }\n"),
+        ("geo/liyana.toml", MANIFEST),
+        ("geo/src/area.liy", AREA),
+        ("geo/src/sides.liy", BROKEN),
+        ("tool/liyana.toml", "[package]\nname = \"tool\"\n"),
+        ("tool/src/main.liy", "fn main() -> Int { 0 }\n"),
     ]);
-    let error = (1, vec!["E1214 sides.aic:3".to_string()]);
+    let error = (1, vec!["E1214 sides.liy:3".to_string()]);
     assert_eq!(found(folder.path(), &["check", "."]), error);
 }
 
-/// A main file with a name in `aic.toml` must exist, and a package needs at least one file.
-/// The error is the one of `aic build`, and names the package.
+/// A main file with a name in `liyana.toml` must exist, and a package needs at least one file.
+/// The error is the one of `liyana build`, and names the package.
 #[test]
 fn a_package_without_its_program_is_an_error() {
     let folder = package(&[
         (
-            "aic.toml",
-            "[package]\nname = \"geo\"\nmain = \"src/app.aic\"\n",
+            "liyana.toml",
+            "[package]\nname = \"geo\"\nmain = \"src/app.liy\"\n",
         ),
-        ("src/area.aic", AREA),
+        ("src/area.liy", AREA),
     ]);
-    let error = (1, vec!["E2131 aic.toml:1".to_string()]);
+    let error = (1, vec!["E2131 liyana.toml:1".to_string()]);
     assert_eq!(found(folder.path(), &["check", "."]), error);
-    let folder = package(&[("aic.toml", MANIFEST), ("notes/idea.aic", AREA)]);
+    let folder = package(&[("liyana.toml", MANIFEST), ("notes/idea.liy", AREA)]);
     assert_eq!(found(folder.path(), &["check"]), error);
     let missing = found(folder.path(), &["check", "src"]);
     assert_eq!(missing, (1, vec!["E2131 src:null".to_string()]));
@@ -189,12 +192,12 @@ fn a_package_without_its_program_is_an_error() {
 #[test]
 fn the_daemon_checks_the_same_files() {
     let folder = package(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", MAIN),
-        ("src/area.aic", AREA),
-        ("src/sides.aic", BROKEN),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", MAIN),
+        ("src/area.liy", AREA),
+        ("src/sides.liy", BROKEN),
     ]);
-    let mut daemon = Command::new(support::aic())
+    let mut daemon = Command::new(support::liyana())
         .arg("daemon")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -217,7 +220,7 @@ fn the_daemon_checks_the_same_files() {
     let results = results.collect::<Vec<_>>();
     assert_eq!(results.len(), 2, "{text}");
     for (result, is_repeated) in results.iter().zip([false, true]) {
-        assert_eq!(places(&result["diagnostics"]), ["E1214 sides.aic:3"]);
+        assert_eq!(places(&result["diagnostics"]), ["E1214 sides.liy:3"]);
         assert_eq!(result["ok"], false);
         assert_eq!(result["cache_hit"], is_repeated);
     }

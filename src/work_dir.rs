@@ -16,9 +16,9 @@ pub struct WorkDir {
 }
 
 impl WorkDir {
-    /// Creates the folder `aicore-<tag>-...` in the system's temporary folder.
+    /// Creates the folder `liyana-<tag>-...` in the system's temporary folder.
     pub fn new(tag: &str) -> io::Result<Self> {
-        Self::create_in(&std::env::temp_dir(), &format!("aicore-{tag}"))
+        Self::create_in(&std::env::temp_dir(), &format!("liyana-{tag}"))
     }
 
     /// Creates the folder `<prefix>-...` in `parent`, and `parent` if needed.

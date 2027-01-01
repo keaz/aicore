@@ -12,6 +12,7 @@ use crate::codegen::{
 use crate::diagnostics::Severity;
 use crate::package_workflow::is_hidden;
 use crate::parser;
+use crate::source_files::is_source;
 use crate::span::Span;
 
 const VERIFY_INTRINSICS_SCHEMA_VERSION: &str = "1.0";
@@ -93,9 +94,9 @@ pub fn verify_intrinsics_with_tables(
     tables: &IntrinsicLoweringTables<'_>,
 ) -> anyhow::Result<VerifyIntrinsicsReport> {
     let mut files = Vec::new();
-    collect_aic_files(input, &mut files)?;
+    collect_sources(input, &mut files)?;
     if files.is_empty() {
-        anyhow::bail!("no .aic files found at {}", input.display());
+        anyhow::bail!("no source files found at {}", input.display());
     }
 
     let mut declarations = Vec::new();
@@ -333,9 +334,9 @@ fn render_type(ty: &ast::TypeExpr) -> String {
     }
 }
 
-fn collect_aic_files(path: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+fn collect_sources(path: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if path.is_file() {
-        if path.extension().and_then(|ext| ext.to_str()) == Some("aic") {
+        if is_source(path) {
             out.push(path.to_path_buf());
         }
         return Ok(());
@@ -358,8 +359,8 @@ fn collect_aic_files(path: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
             continue;
         }
         if entry_path.is_dir() {
-            collect_aic_files(&entry_path, out)?;
-        } else if entry_path.extension().and_then(|ext| ext.to_str()) == Some("aic") {
+            collect_sources(&entry_path, out)?;
+        } else if is_source(&entry_path) {
             out.push(entry_path);
         }
     }
@@ -421,7 +422,7 @@ mod tests {
         let issue = &report.issues[0];
         assert_eq!(issue.code, "VI1002");
         assert_eq!(issue.intrinsic.as_deref(), Some(removed));
-        assert!(issue.file.ends_with("vec.aic"), "{issue:#?}");
+        assert!(issue.file.ends_with("vec.liy"), "{issue:#?}");
     }
 
     #[test]
@@ -450,7 +451,7 @@ mod tests {
     #[test]
     fn unknown_intrinsic_declaration_is_reported() {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("bad.aic");
+        let file = dir.path().join("bad.liy");
         fs::write(
             &file,
             "intrinsic fn aic_made_up_intrinsic(x: Int) -> Int;\n",
@@ -465,7 +466,7 @@ mod tests {
     #[test]
     fn backend_lowered_std_functions_have_no_bodies() {
         let mut files = Vec::new();
-        super::collect_aic_files(&std_root(), &mut files).expect("collect std");
+        super::collect_sources(&std_root(), &mut files).expect("collect std");
         let mut offenders = Vec::new();
         for file in files {
             let source = fs::read_to_string(&file).expect("read std file");

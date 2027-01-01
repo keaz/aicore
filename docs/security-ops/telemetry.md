@@ -1,21 +1,21 @@
 # Telemetry Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 `OPS-T3` telemetry provides structured logs, metrics, and trace correlation IDs for compiler/runtime operations.
 
 ## Enable telemetry
 
-Set environment variables before invoking `aic`:
+Set environment variables before invoking `liyana`:
 
 ```bash
-AIC_TRACE_ID=my-trace-id \
-AIC_TELEMETRY_PATH=target/ops/telemetry.jsonl \
-aic check examples/ops/observability_demo/main.aic
+LIYANA_TRACE_ID=my-trace-id \
+LIYANA_TELEMETRY_PATH=target/ops/telemetry.jsonl \
+liyana check examples/ops/observability_demo/main.liy
 ```
 
-- `AIC_TRACE_ID`: optional explicit correlation identifier.
-- `AIC_TELEMETRY_PATH`: output path for newline-delimited JSON events.
+- `LIYANA_TRACE_ID`: optional explicit correlation identifier.
+- `LIYANA_TELEMETRY_PATH`: output path for newline-delimited JSON events.
 
 ## Event model
 
@@ -40,7 +40,7 @@ Core fields:
   - suitable for SLA dashboards and release quality gates
 - traces:
   - `trace_id` correlates compiler stages and runtime diagnostics
-  - set `AIC_TRACE_ID` explicitly during incident investigations
+  - set `LIYANA_TRACE_ID` explicitly during incident investigations
 
 Examples:
 
@@ -61,7 +61,7 @@ Example runtime diagnostic:
 
 Correlation practices:
 
-1. set a unique `AIC_TRACE_ID` per CI run or incident replay
+1. set a unique `LIYANA_TRACE_ID` per CI run or incident replay
 2. persist telemetry logs with artifacts (`target/ops/*.jsonl`)
 3. join stderr sandbox violations with telemetry by `trace_id`
 4. attach the joined timeline to incident reports

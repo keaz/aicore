@@ -70,7 +70,7 @@ fn file_name(text: &str) -> String {
     format!("{hash:x}")
 }
 
-/// Writes the answer in one step, because another `aic` can read the file now.
+/// Writes the answer in one step, because another `liyana` can read the file now.
 fn keep(file: &Path, output: &str) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;

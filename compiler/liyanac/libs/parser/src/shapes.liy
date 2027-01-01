@@ -1,0 +1,142 @@
+/// What the parser makes from a source, as short text for the tests.
+module parser.shapes;
+
+import ast.nodes;
+import ast.written;
+import diagnostics.diagnostics;
+import json_text;
+import parser.parser;
+import std.bytes;
+import std.io;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The codes of all errors of `source`.
+pub(crate) fn codes(source: String) -> String {
+    string.join(parse(source, "test.liy").diagnostics.map_vec(|it: Diagnostic| it.code), " ")
+}
+
+/// The items as their JSON without places and quotes, one in a line.
+pub(crate) fn tree(source: String) -> String {
+    match parse(source, "test.liy").program {
+        Some(program) => shown(program),
+        None => "nothing",
+    }
+}
+
+/// The items of a program in the same way.
+pub(crate) fn shown(program: Program) -> String {
+    let lines = program.items.map_vec(|item: Item| {
+        let mut json = JsonText::short();
+        write_item(&mut json, item);
+        let parts = string.split(json.text, ",\"span\":{");
+        let rest = parts.slice(1, parts.len()).map_vec(|part: String| -> String {
+            string.split_first(part, "}").map(|it| it[1]).unwrap_or(part)
+        });
+        string.replace(f"{parts[0]}{string.join(rest, "")}", "\"", "")
+    });
+    string.join(lines, "\n")
+}
+
+/// Fails when `source` has an error, or not all of these parts in this order in its tree.
+pub(crate) fn expect_tree(source: String, parts: Vec[String]) -> () effects { panic } {
+    let found = codes(source);
+    if !found.is_empty() {
+        panic(f"{source}\nhas the errors {found}");
+    };
+    expect_parts(source, parts);
+}
+
+/// The same for a source with errors.
+pub(crate) fn expect_parts(source: String, parts: Vec[String]) -> () effects { panic } {
+    let whole = tree(source);
+    let mut rest = whole;
+    for part in parts {
+        let Some(halves) = string.split_first(rest, part) else {
+            panic(f"{source}\nhas no {part} in\n{whole}");
+            return;
+        };
+        rest = halves[1];
+    }
+}
+
+/// Fails when `source` has not exactly the errors with these codes.
+pub(crate) fn expect_codes(source: String, expected: String) -> () effects { panic } {
+    let found = codes(source);
+    if found != expected {
+        panic(f"{source}\nhas the errors {found}, and not {expected}");
+    }
+}
+
+/// Fails when `source` has not one error, with this code and with all these parts in its message
+/// and its help.
+pub(crate) fn expect_error(source: String, code: String, parts: Vec[String]) -> ()
+    effects { panic }
+{
+    expect_codes(source, code);
+    let error = parse(source, "test.liy").diagnostics[0];
+    let text = f"{error.message}\n{string.join(error.help, "\n")}";
+    for part in parts {
+        if !string.contains(text, part) {
+            panic(f"{source}\nhas no {part} in\n{text}");
+        };
+    }
+}
+
+/// The source with the fixes of its first error.
+pub(crate) fn with_fixes(source: String) -> String {
+    let mut text = source;
+    for fix in vec.reverse(parse(source, "test.liy").diagnostics[0].suggested_fixes) {
+        text = applied(text, fix);
+    };
+    text
+}
+
+fn applied(text: String, fix: SuggestedFix) -> String {
+    let start = fix.start.unwrap_or(0);
+    let before = bytes.byte_substring(text, 0, start);
+    let behind = bytes.byte_substring(text, fix.end.unwrap_or(start), string.byte_count(text));
+    f"{before}{fix.replacement.unwrap_or("")}{behind}"
+}
+
+/// How sure the compiler is of the first fix of the first error.
+pub(crate) fn first_confidence(source: String) -> String {
+    match parse(source, "test.liy").diagnostics[0].suggested_fixes[0].confidence {
+        Certain => "certain",
+        Guess => "guess",
+    }
+}
+
+/// The help of the error at this place in the list.
+pub(crate) fn help_of(source: String, at: Int) -> Vec[String] {
+    parse(source, "test.liy").diagnostics[at].help
+}
+
+/// Fails when the certain fixes of all errors of `source` do not give `expected`, or when that has
+/// an error.
+pub(crate) fn expect_fixed(source: String, expected: String) -> () effects { panic } {
+    let mut fixes = [];
+    for error in parse(source, "test.liy").diagnostics {
+        fixes = fixes.append(error.suggested_fixes.filter_vec(|it: SuggestedFix| it.confidence
+            == Certain));
+    };
+    let start = |it: SuggestedFix| it.start.unwrap_or(0);
+    let mut text = source;
+    for fix in vec.sort(fixes, |a: SuggestedFix, b: SuggestedFix| start(b) < start(a)) {
+        text = applied(text, fix);
+    };
+    if text != expected {
+        panic(f"{source}\nbecomes\n{text}\nand not\n{expected}");
+    };
+    expect_codes(text, "");
+}
+
+/// Fails when an error of `source` has a certain fix.
+pub(crate) fn expect_unfixed(source: String) -> () effects { panic } {
+    let errors = parse(source, "test.liy").diagnostics;
+    let is_certain = |it: SuggestedFix| it.confidence == Certain;
+    if errors.any(|it: Diagnostic| it.suggested_fixes.any(is_certain)) {
+        panic(f"{source}\nhas a certain fix");
+    }
+}

@@ -1,4 +1,4 @@
-//! What the list of `aic check --show-checks` says about a struct with an `invariant` that a
+//! What the list of `liyana check --show-checks` says about a struct with an `invariant` that a
 //! function got from somewhere else.
 //!
 //! The list counts on the invariant and names the struct, so that nobody takes the answer for
@@ -195,16 +195,16 @@ fn the_text_and_the_numbers_keep_these_proofs_apart() {
     let folder = program(&[HEAD, DROP, PROVED].concat());
     let all = stdout(&aic(
         &folder,
-        &["check", "main.aic", "--show-checks=all"],
+        &["check", "main.liy", "--show-checks=all"],
         None,
     ));
     let line = "index (element) proved, with the invariant of `Cursor`: \
                 `self.items[self.at]` in Cursor::current\n";
     assert!(all.contains(line), "{all}");
-    let open = stdout(&aic(&folder, &["check", "main.aic", "--show-checks"], None));
+    let open = stdout(&aic(&folder, &["check", "main.liy", "--show-checks"], None));
     assert!(!open.contains("`self.items[self.at]`"), "{open}");
 
-    let args = ["check", "main.aic", "--show-checks", "--json"];
+    let args = ["check", "main.liy", "--show-checks", "--json"];
     let report: Value = serde_json::from_str(&stdout(&aic(&folder, &args, None))).expect("JSON");
     let index = &report["programs"][0]["counts"]["index"];
     let expected = json!({
@@ -220,7 +220,7 @@ fn the_text_and_the_numbers_keep_these_proofs_apart() {
 fn a_run_agrees_with_these_proofs() {
     let folder = program(&[HEAD, DROP, PROVED].concat());
     let outputs = [None, Some("1")].map(|mode| {
-        let out = aic(&folder, &["run", "main.aic"], mode);
+        let out = aic(&folder, &["run", "main.liy"], mode);
         let errors = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{mode:?}: {errors}");
         stdout(&out)
@@ -425,7 +425,7 @@ fn no_proof_counts_on_a_struct_that_a_panic_can_break() {
         assert!(open.iter().all(|(answer, _)| answer == "open"), "{name}");
         // The program shows that the exception is needed.
         for mode in [None, Some("1")] {
-            let out = aic(&folder, &["run", "main.aic"], mode);
+            let out = aic(&folder, &["run", "main.liy"], mode);
             let errors = String::from_utf8_lossy(&out.stderr).into_owned();
             assert!(out.status.success(), "{name}: {errors}");
             assert!(stdout(&out).contains("broken "), "{name}: {}", stdout(&out));
@@ -529,7 +529,7 @@ fn the_compiler_closes_the_other_ways_to_a_broken_struct() {
             "{HEAD}\n{items}\nfn main() -> Int effects {{ io, panic, concurrency }} \
              capabilities {{ io, concurrency }} {{\n    {body}\n    0\n}}\n"
         );
-        let out = aic(&program(&text), &["check", "main.aic", "--json"], None);
+        let out = aic(&program(&text), &["check", "main.liy", "--json"], None);
         assert!(
             stdout(&out).contains(code),
             "{code}: {items} {body}: {}",
@@ -595,7 +595,7 @@ fn main() -> Int effects { io, panic, concurrency } capabilities { io, concurren
             ("proved_with_invariant", json!(["Span"]))
         );
     }
-    let out = aic(&folder, &["run", "main.aic"], Some("1"));
+    let out = aic(&folder, &["run", "main.liy"], Some("1"));
     let errors = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{errors}");
     let expected = "stopped\n".repeat(7) + "right 0 1 2\nmarked\n";
@@ -618,13 +618,13 @@ fn a_struct_with_the_same_name_has_no_invariant() {
     let bounds = " invariant 0 <= low && low <= high && high <= 100";
     let files = [
         (
-            "aic.toml",
-            "[package]\nname = \"two\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n".to_string(),
+            "liyana.toml",
+            "[package]\nname = \"two\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n".to_string(),
         ),
-        ("src/a.aic", format!("module two.a;\n{}", span(bounds))),
-        ("src/b.aic", format!("module two.b;\n{}", span(""))),
+        ("src/a.liy", format!("module two.a;\n{}", span(bounds))),
+        ("src/b.liy", format!("module two.b;\n{}", span(""))),
         (
-            "src/main.aic",
+            "src/main.liy",
             "module two.main;\nimport two.a;\nimport two.b;\n\
              fn main() -> Int { a.part(a.make(0, 1)) + b.part(b.make(0, 9)) }\n"
                 .to_string(),

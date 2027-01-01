@@ -2,7 +2,7 @@
 
 *For contributors to the compiler.*
 
-This document defines the generic container-backed integration harness used to validate external protocol client libraries without embedding protocol-specific logic into AICore core modules.
+This document defines the generic container-backed integration harness used to validate external protocol client libraries without embedding protocol-specific logic into Liyana core modules.
 
 ## Goals
 
@@ -16,14 +16,14 @@ This document defines the generic container-backed integration harness used to v
   - `make integration-harness-offline`
   - Runs deterministic `offline_cases` from `tests/integration/protocol-harness.matrix.json`.
 - Live smoke gate:
-  - `AIC_INTEGRATION_LIVE=1 make integration-harness-live`
+  - `LIYANA_INTEGRATION_LIVE=1 make integration-harness-live`
   - Runs `live_cases` from the same matrix.
   - Requires Docker.
 
 Harness script:
 
 - `scripts/ci/integration-harness.py`
-- Defaults `AIC_STD_ROOT` to `<repo>/std` for case commands when unset to keep replay checks pinned to repository std APIs.
+- Defaults `LIYANA_STD_ROOT` to `<repo>/std` for case commands when unset to keep replay checks pinned to repository std APIs.
 
 Report artifact:
 
@@ -38,7 +38,7 @@ Report artifact:
 - `live`:
   - Starts service containers per matrix case.
   - Waits for health checks, runs smoke commands, and tears containers down.
-  - Opt-in by setting `AIC_INTEGRATION_LIVE=1`.
+  - Opt-in by setting `LIYANA_INTEGRATION_LIVE=1`.
 
 ## Matrix Contract
 
@@ -78,13 +78,13 @@ Expected pattern:
 2. Add a matrix case with healthcheck and smoke command.
 3. Point smoke command to the external client test entrypoint.
 
-No AICore runtime changes are required for service-specific protocol logic.
+No Liyana runtime changes are required for service-specific protocol logic.
 
 ## CI Wiring
 
 `tests-linux-full` in `.github/workflows/ci.yml` runs:
 
 - `make integration-harness-offline` (always)
-- `make integration-harness-live` (only when `AIC_ENABLE_INTEGRATION_LIVE=1`)
+- `make integration-harness-live` (only when `LIYANA_ENABLE_INTEGRATION_LIVE=1`)
 
 The harness report is uploaded as `integration-harness-linux`.

@@ -5,8 +5,8 @@ kind = "rename across modules"
 start = "broken-rule"
 # Without comments and texts, and with one space between two words.
 rules = [
-    { files = "src/stock.aic", forbidden = 'fn count \(' },
-    { files = "src/stock.aic", forbidden = '\bamount : Int , \}' },
+    { files = "src/stock.liy", forbidden = 'fn count \(' },
+    { files = "src/stock.liy", forbidden = '\bamount : Int , \}' },
 ]
 
 [rust]

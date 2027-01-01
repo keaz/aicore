@@ -224,7 +224,7 @@ pub fn scaffold_function_with_body(options: &FnScaffoldOptions, body: &str) -> S
     } else {
         format!("{signature} {{\n{body}\n}}")
     };
-    // The text can have a type or a value that is no AICore yet. Then it stays as it is.
+    // The text can have a type or a value that is no Liyana yet. Then it stays as it is.
     let content = match format_source(&content, "scaffold") {
         Ok(formatted) => formatted.trim_end().to_string(),
         Err(_) => content,

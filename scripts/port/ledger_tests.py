@@ -77,8 +77,8 @@ class Ledger(unittest.TestCase):
     def test_a_file_with_a_partner_keeps_its_entry(self) -> None:
         self.run_tool("set", "src/lexer.rs", "--state", "equal")
         self.assertEqual(self.rows()["src/lexer.rs"], {**LEXER, "state": "equal"})
-        self.assert_wrong("src/lexer.rs: `equal`, but compiler/aicc/libs/lexer is no package")
-        self.put("compiler/aicc/libs/lexer/aic.toml", "")
+        self.assert_wrong("src/lexer.rs: `equal`, but compiler/liyanac/libs/lexer is no package")
+        self.put("compiler/liyanac/libs/lexer/liyana.toml", "")
         self.assertEqual(self.run_tool("check")[0], 0)
         self.run_tool("set", "src/lexer.rs", "--state", "removed")
         self.assert_wrong("says `removed`, but the file is there")
@@ -118,9 +118,9 @@ class Ledger(unittest.TestCase):
 
     def test_the_report(self) -> None:
         port = corpora.CORPUS
-        entries = {"a.aic": {"kind": "file"}, "b.aic": {"kind": "file"}}
+        entries = {"a.liy": {"kind": "file"}, "b.liy": {"kind": "file"}}
         self.put(f"{port}/corpus.json", json.dumps({**entries, "version": 1}))
-        self.put(f"{port}/equal.json", json.dumps({"a.aic": ["ast --json"], "version": 1}))
+        self.put(f"{port}/equal.json", json.dumps({"a.liy": ["ast --json"], "version": 1}))
         code, out = self.run_tool("status")
         self.assertEqual(code, 0)
         rows = [line.split() for line in out.splitlines()]

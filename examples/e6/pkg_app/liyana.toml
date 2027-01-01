@@ -1,0 +1,6 @@
+[package]
+name = "pkg_app"
+main = "src/main.liy"
+
+[dependencies]
+util = { path = "deps/util" }

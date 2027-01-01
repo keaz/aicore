@@ -1,12 +1,12 @@
-# AICore Language Production-Readiness Roadmap
+# Liyana Language Production-Readiness Roadmap
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Tracking epic: [#420](https://github.com/keaz/aicore/issues/420). Label: `lang-prod-readiness`.
 
 Order of the remaining work, the starting state and the rules for picking up an issue: [execution-plan.md](execution-plan.md).
 
-This roadmap comes from an audit of commit `2a11587` (2026-10). The audit ran about 200 probe programs through a fresh `cargo build --release` of the Rust reference compiler (the default `aic` front end and backend). It focuses on language features, data types and constructs that help AI agents write correct code.
+This roadmap comes from an audit of commit `2a11587` (2026-10). The audit ran about 200 probe programs through a fresh `cargo build --release` of the Rust reference compiler (the default `liyana` front end and backend). It focuses on language features, data types and constructs that help AI agents write correct code.
 
 ## Current state summary
 
@@ -19,7 +19,7 @@ Strong today:
 Blocking production use:
 
 - Silent wrong results: Vec copies alias a shared buffer, contracts on impl methods are ignored, closure writes to captured `mut` locals are lost, integer division by zero is undefined behaviour, integer overflow wraps silently.
-- `aic check` passing does not imply `aic build` succeeds (E5016, E5017, E5006, E5011, E5019); exhaustiveness is incorrect for nested patterns.
+- `liyana check` passing does not imply `liyana build` succeeds (E5016, E5017, E5006, E5011, E5019); exhaustiveness is incorrect for nested patterns.
 - String, Vec and struct heap memory is never freed; there are no recursive data types; panics terminate the process.
 - Missing everyday constructs: field/index/compound assignment, block expressions, early `return` in nested blocks, multi-field enum variants, `if let`, casts, indexing, String concatenation.
 - Thin trait system: no default methods, associated types, supertraits, generic impls, core traits or derive.
@@ -57,12 +57,12 @@ Phases run in order. Items in the Continuous phase start at the position shown i
 |---|---|---|---|---|---|
 | 1 | [#429](https://github.com/keaz/aicore/issues/429) | `REL-T1` | Fix Windows runtime build (`pthread_once_t`) and restore green CI on main | S-M | - |
 | 2 | [#430](https://github.com/keaz/aicore/issues/430) | `CORR-T1` | Parser loops forever on trait `type`/`const` items and default method bodies | S | - |
-| 3 | [#431](https://github.com/keaz/aicore/issues/431) | `DIAG-T6` | `aic check` takes 40-140 s on a one-line file depending on path form and cwd | S | - |
+| 3 | [#431](https://github.com/keaz/aicore/issues/431) | `DIAG-T6` | `liyana check` takes 40-140 s on a one-line file depending on path form and cwd | S | - |
 | 4 | [#432](https://github.com/keaz/aicore/issues/432) | `DIAG-T3` | Line/column in JSON spans; diagnostics printed twice | S | - |
 | 5 | [#433](https://github.com/keaz/aicore/issues/433) | `CORR-T2` | Contracts on inherent `impl` methods are silently ignored | S | [#429](https://github.com/keaz/aicore/issues/429) |
 | 6 | [#434](https://github.com/keaz/aicore/issues/434) | `CORR-T5` | Integer division and modulo by zero are undefined behaviour | S | - |
 | 7 | [#435](https://github.com/keaz/aicore/issues/435) | `CORR-T6` | `return` inside if/while/loop/match is rejected; `return`/`break`/`continue` are not typed as diverging | M | [#429](https://github.com/keaz/aicore/issues/429) |
-| 8 | [#436](https://github.com/keaz/aicore/issues/436) | `CORR-T7` | Unknown type names pass `aic check` and only fail in codegen (E5019) | S | - |
+| 8 | [#436](https://github.com/keaz/aicore/issues/436) | `CORR-T7` | Unknown type names pass `liyana check` and only fail in codegen (E5019) | S | - |
 | 9 | [#437](https://github.com/keaz/aicore/issues/437) | `CORR-T3` | Closure writes to captured `mut` locals are silently lost | M | - |
 | 10 | [#438](https://github.com/keaz/aicore/issues/438) | `CORR-T4` | Vec copies alias a shared buffer; functional-style API mutates other values | M | - |
 | 11 | [#439](https://github.com/keaz/aicore/issues/439) | `CORR-T8` | 223 std `*_intrinsic` functions have dummy bodies that `verify-intrinsics` does not check | S | - |
@@ -93,7 +93,7 @@ Phases run in order. Items in the Continuous phase start at the position shown i
 | 36 | [#464](https://github.com/keaz/aicore/issues/464) | `DIAG-T1` | 'Did you mean' suggestions for symbols, fields, methods and std functions | S | - |
 | 37 | [#465](https://github.com/keaz/aicore/issues/465) | `DIAG-T2` | Machine-applicable fixes for missing imports and non-exhaustive matches; `unreachable(msg)` builtin | S | [#442](https://github.com/keaz/aicore/issues/442) |
 | 38 | [#466](https://github.com/keaz/aicore/issues/466) | `DIAG-T5` | Misleading parse errors for common mistakes | S | - |
-| 39 | [#467](https://github.com/keaz/aicore/issues/467) | `DIAG-T4` | Specific `aic explain` text for every diagnostic code | S | - |
+| 39 | [#467](https://github.com/keaz/aicore/issues/467) | `DIAG-T4` | Specific `liyana explain` text for every diagnostic code | S | - |
 | 40 | [#468](https://github.com/keaz/aicore/issues/468) | `REL-T3` | All examples must pass `check` and `build`; gate in CI | S | [#450](https://github.com/keaz/aicore/issues/450), [#443](https://github.com/keaz/aicore/issues/443) |
 | 41 | [#469](https://github.com/keaz/aicore/issues/469) | `MEM-T1` | Memory model design record: ownership-driven drop vs reference counting | M | - |
 | 42 | [#470](https://github.com/keaz/aicore/issues/470) | `MEM-T2` | Free String, Vec, struct and enum heap memory; add real leak gates | L | [#469](https://github.com/keaz/aicore/issues/469), [#438](https://github.com/keaz/aicore/issues/438) |
@@ -122,7 +122,7 @@ Phases run in order. Items in the Continuous phase start at the position shown i
 | 65 | [#493](https://github.com/keaz/aicore/issues/493) | `VERIFY-T8` | User-declared effects | M | - |
 | 66 | [#494](https://github.com/keaz/aicore/issues/494) | `VERIFY-T9` | Refinement types and opaque newtypes | M | [#462](https://github.com/keaz/aicore/issues/462), [#489](https://github.com/keaz/aicore/issues/489) |
 | 67 | [#495](https://github.com/keaz/aicore/issues/495) | `VERIFY-T10` | User-definable typestate / linear resource protocols; unforgeable handles | L | [#471](https://github.com/keaz/aicore/issues/471) |
-| 68 | [#496](https://github.com/keaz/aicore/issues/496) | `VERIFY-T12` | `aic testgen` emits placeholder `assert(true)` tests | S | [#489](https://github.com/keaz/aicore/issues/489) |
+| 68 | [#496](https://github.com/keaz/aicore/issues/496) | `VERIFY-T12` | `liyana testgen` emits placeholder `assert(true)` tests | S | [#489](https://github.com/keaz/aicore/issues/489) |
 | 69 | [#497](https://github.com/keaz/aicore/issues/497) | `VERIFY-T11` | Capabilities as values (object-capability model) | L | - |
 | 70 | [#498](https://github.com/keaz/aicore/issues/498) | `REL-T7` | Std essentials: CSPRNG, CLI argument parsing, test assertions | M | - |
 | 71 | [#499](https://github.com/keaz/aicore/issues/499) | `CORR-T11` | Generic instantiation mangling is not injective; valid programs are rejected with E1255 | S | - |
@@ -159,7 +159,7 @@ None open. Wave 0 of [execution-plan.md](execution-plan.md) resolved or reassign
 
 - Std types without their module (`E1313`) and the CORR-T9 commits are on `origin/main`.
 - The diagnostic code collisions were resolved during the merge. New codes come from the blocks in the execution plan.
-- Execution tests outside `make` are [#501](https://github.com/keaz/aicore/issues/501). Bare-name signature lookups in codegen are [#502](https://github.com/keaz/aicore/issues/502). `examples/core/std_name_shadowing.aic` failing `aic fmt --check` is part of [#468](https://github.com/keaz/aicore/issues/468).
+- Execution tests outside `make` are [#501](https://github.com/keaz/aicore/issues/501). Bare-name signature lookups in codegen are [#502](https://github.com/keaz/aicore/issues/502). `examples/core/std_name_shadowing.aic` failing `liyana fmt --check` is part of [#468](https://github.com/keaz/aicore/issues/468).
 - `scripts/ci/examples.sh` writes its scratch files under a per-run `$ARTIFACT_DIR`.
 - The REST runtime perf/soak gate times the test binaries and scales its regression limit by a host calibration (Wave 0, step 6).
 
@@ -169,7 +169,7 @@ Add new findings to the execution plan or a new issue.
 
 The language is considered production-ready when:
 
-- No known silent-wrong-result bugs remain, and `aic check` passing implies `aic build` succeeds.
+- No known silent-wrong-result bugs remain, and `liyana check` passing implies `liyana build` succeeds.
 - Heap memory is reclaimed and long-running services run in bounded memory.
 - The core constructs listed in the SYNTAX, MEM and TRAIT epics are available.
 - Contracts are checked at call sites, arithmetic is checked, and effects are polymorphic.
@@ -177,4 +177,4 @@ The language is considered production-ready when:
 
 ## Process
 
-Every child issue follows the workflow and Definition of Done in `AGENTS.md`. Work on the two compilers follows [the plan of the port](../selfhost/port-plan.md#a-change-that-touches-both-compilers): an issue changes the Rust compiler, and its partner in `compiler/aicc/` where the ledger says `equal` ([#563](https://github.com/keaz/aicore/issues/563), [decision](../selfhost/port-decision.md)).
+Every child issue follows the workflow and Definition of Done in `AGENTS.md`. Work on the two compilers follows [the plan of the port](../selfhost/port-plan.md#a-change-that-touches-both-compilers): an issue changes the Rust compiler, and its partner in `compiler/liyanac/` where the ledger says `equal` ([#563](https://github.com/keaz/aicore/issues/563), [decision](../selfhost/port-decision.md)).

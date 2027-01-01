@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Run `aic check` on every example file and compare with the expectations.
+"""Run `liyana check` on every example file and compare with the expectations.
 
-Every `*.aic` file under `examples/` must pass `aic check`, unless
+Every source file under `examples/` must pass `liyana check`, unless
 `scripts/ci/example-check-failures.txt` lists it. A listed file must fail
-`aic check` and report exactly the listed diagnostic codes. The gate also fails
+`liyana check` and report exactly the listed diagnostic codes. The gate also fails
 when the list names a file that no longer exists, names a file twice, or has
 no reason for an entry, so the list cannot go stale unnoticed.
 
 The gate works with a copy of the compiler: every `cargo` command that runs at
 the same time, as in `make -j ci`, puts a new file in the place of
-`target/debug/aic`, and a program that starts in that moment is not found.
+`target/debug/liyana`, and a program that starts in that moment is not found.
 
 The gate also compares its results with `scripts/ci/example-results.txt`. A project
 directory in that list is one more thing to check.
@@ -28,6 +28,8 @@ import sys
 import tempfile
 
 from example_results import PASSING, RESULTS, read_results
+
+import liyana_names
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EXPECTATIONS = ROOT / "scripts" / "ci" / "example-check-failures.txt"
@@ -76,7 +78,7 @@ def parse_arguments() -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("aic", help="path of the compiler")
-    jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 1)
+    jobs = liyana_names.setting("GATE_JOBS") or min(8, os.cpu_count() or 1)
     parser.add_argument("--jobs", type=int, default=jobs)
     return parser.parse_args()
 
@@ -86,23 +88,24 @@ def main() -> int:
     expected, errors = load_expectations()
     results_of_list, problems = read_results()
     errors += problems
-    # `.aic-cache/` holds generated test harness sources (gitignored); they
+    # These folders hold generated test harness sources (gitignored); they
     # are build output, not examples.
+    generated = {".liyana-cache", ".aic-cache"}
     files = sorted(
         str(path.relative_to(ROOT))
-        for path in (ROOT / "examples").rglob("*.aic")
-        if ".aic-cache" not in path.relative_to(ROOT).parts
+        for path in liyana_names.sources(ROOT / "examples")
+        if generated.isdisjoint(path.relative_to(ROOT).parts)
     )
     listed = [(it.path, True) for it in results_of_list if it.kind in PASSING]
     listed += [(it.path, False) for it in results_of_list if it.kind == "fails"]
     projects = sorted({path for path, _ in listed}.difference(files))
     with (
-        tempfile.TemporaryDirectory(prefix="aic-compiler.") as folder,
+        tempfile.TemporaryDirectory(prefix="liyana-compiler.") as folder,
         concurrent.futures.ThreadPoolExecutor(max_workers=max(1, options.jobs)) as pool,
     ):
         aic = shutil.copy2(options.aic, folder)
         # Not the `std` of an installed compiler, see example_programs.py.
-        os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+        liyana_names.set_default("STD_ROOT", str(ROOT / "std"))
         results = list(pool.map(lambda path: check(aic, path), files + projects))
 
     outcomes = {path: (passed, output) for path, passed, _, output in results}
@@ -110,7 +113,7 @@ def main() -> int:
         passed, output = outcomes[path]
         if (ROOT / path).exists() and passed != passes:
             errors.append(
-                f"{path}: aic check {'passed' if passed else 'failed'}, "
+                f"{path}: liyana check {'passed' if passed else 'failed'}, "
                 f"{RESULTS.name} expects the opposite\n{output.rstrip()}"
             )
 
@@ -121,17 +124,17 @@ def main() -> int:
         if want is None:
             if not passed:
                 errors.append(
-                    f"{path}: aic check failed ({', '.join(sorted(codes)) or 'no code'}); "
+                    f"{path}: liyana check failed ({', '.join(sorted(codes)) or 'no code'}); "
                     f"fix the example or list it in {EXPECTATIONS.name}\n{output.rstrip()}"
                 )
         elif passed:
             errors.append(
-                f"{path}: aic check passed, but {EXPECTATIONS.name} expects "
+                f"{path}: liyana check passed, but {EXPECTATIONS.name} expects "
                 f"{','.join(sorted(want))}; remove the entry"
             )
         elif codes != want:
             errors.append(
-                f"{path}: aic check reported {','.join(sorted(codes)) or 'no code'}, "
+                f"{path}: liyana check reported {','.join(sorted(codes)) or 'no code'}, "
                 f"{EXPECTATIONS.name} expects {','.join(sorted(want))}\n{output.rstrip()}"
             )
 

@@ -1,0 +1,242 @@
+/// Lists that grow and shrink at their ends: `Deque` at both, and `Queue` in one direction.
+///
+/// Both are values, as a `Vec` is: a function returns the new list, and a second name for the old
+/// one does not change. While a list has one owner, `queue = deque.enqueue(queue, item)` adds in
+/// place.
+///
+/// ## Example
+/// ```liyana
+/// let mut waiting: Queue[String] = deque.new_queue();
+/// waiting = deque.enqueue(waiting, "Ada");
+/// waiting = deque.enqueue(waiting, "Lin");
+/// let (next, rest) = deque.dequeue(waiting);
+/// assert(next == Some("Ada"));
+/// assert_eq(deque.queue_len(rest), 1);
+/// ```
+module std.deque;
+
+import std.option;
+import std.vec;
+
+/// A list with two ends. With one owner, adding or taking an item at either end costs constant
+/// time on average, even when each call takes from the other end.
+///
+/// `front` and `back` are the parts that the functions work with: do not change them.
+struct Deque[T] {
+    front: Vec[T],
+    back: Vec[T],
+}
+
+/// A list where the first item that came is the first that leaves. A call costs the same on
+/// average, whatever the length.
+struct Queue[T] {
+    inner: Deque[T],
+}
+
+/// An empty deque.
+///
+/// ## Example
+/// ```liyana
+/// let numbers: Deque[Int] = deque.new_deque();
+/// assert_eq(deque.deque_len(numbers), 0);
+/// ```
+fn new_deque[T]() -> Deque[T] {
+    let front: Vec[T] = vec.new_vec();
+    let back: Vec[T] = vec.new_vec();
+    Deque {
+        front: front,
+        back: back,
+    }
+}
+
+/// The number of items.
+///
+/// ## Example
+/// ```liyana
+/// let numbers = deque.push_back(deque.new_deque(), 7);
+/// assert_eq(deque.deque_len(numbers), 1);
+/// ```
+fn deque_len[T](d: Deque[T]) -> Int {
+    d.front.len + d.back.len
+}
+
+/// The deque with `value` before all others.
+///
+/// ## Example
+/// ```liyana
+/// let numbers = deque.push_front(deque.push_back(deque.new_deque(), 2), 1);
+/// let (first, _) = deque.pop_front(numbers);
+/// assert(first == Some(1));
+/// ```
+fn push_front[T](d: Deque[T], value: T) -> Deque[T] {
+    Deque {
+        front: aic_vec_push_intrinsic(d.front, value),
+        back: d.back,
+    }
+}
+
+/// The deque with `value` after all others.
+///
+/// ## Example
+/// ```liyana
+/// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
+/// let (last, _) = deque.pop_back(numbers);
+/// assert(last == Some(2));
+/// ```
+fn push_back[T](d: Deque[T], value: T) -> Deque[T] {
+    Deque {
+        front: d.front,
+        back: aic_vec_push_intrinsic(d.back, value),
+    }
+}
+
+/// Below twice the range of the 22-bit vector offset, at most two resets can occur on a drain.
+pub(crate) fn needs_deque_split(length: Int) -> Bool {
+    length >= 8388608
+}
+
+/// Split a very large side and return its first item, the requested side and the other side.
+pub(crate) fn split_deque_side[T](full: Vec[T], empty: Vec[T]) -> (Option[T], Vec[T], Vec[T]) {
+    // Either end now has about half the items, so at least that many pops pay for each split.
+    // Move from the end to avoid advancing the offset during the split itself.
+    let half = full.len / 2;
+    let mut near = full;
+    let mut far = aic_vec_reserve_intrinsic(empty, half);
+    for _i in 0..half {
+        let last = near.len - 1;
+        let (item, rest) = aic_vec_take_intrinsic(near, last);
+        near = rest;
+        far = match item {
+            Some(x) => aic_vec_push_intrinsic(far, x),
+            None => far,
+        };
+    };
+    let (first, left) = vec.take_at(near, 0);
+    (first, aic_vec_reverse_intrinsic(left), aic_vec_reverse_intrinsic(far))
+}
+
+/// The first item, and the deque without it. For an empty deque, `None` and the empty deque.
+///
+/// ## Example
+/// ```liyana
+/// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
+/// let (first, rest) = deque.pop_front(numbers);
+/// assert(first == Some(1));
+/// assert_eq(deque.deque_len(rest), 1);
+/// ```
+fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
+    if d.front.len > 0 {
+        let idx = d.front.len - 1;
+        let (value, next_front) = aic_vec_take_intrinsic(d.front, idx);
+        (
+            value,
+            Deque {
+                front: next_front,
+                back: d.back,
+            },
+        )
+    } else {
+        if needs_deque_split(d.back.len) {
+            let (item, near, far) = split_deque_side(d.back, d.front);
+            return (item, Deque {front: near, back: far});
+        };
+        // The first item of the other side is at this end.
+        let (item, rest) = vec.take_at(d.back, 0);
+        (item, Deque {front: d.front, back: rest})
+    }
+}
+
+/// The last item, and the deque without it. For an empty deque, `None` and the empty deque.
+///
+/// ## Example
+/// ```liyana
+/// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
+/// let (last, rest) = deque.pop_back(numbers);
+/// assert(last == Some(2));
+/// assert_eq(deque.deque_len(rest), 1);
+/// ```
+fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
+    if d.back.len > 0 {
+        let idx = d.back.len - 1;
+        let (value, next_back) = aic_vec_take_intrinsic(d.back, idx);
+        (
+            value,
+            Deque {
+                front: d.front,
+                back: next_back,
+            },
+        )
+    } else {
+        if needs_deque_split(d.front.len) {
+            let (item, near, far) = split_deque_side(d.front, d.back);
+            return (item, Deque {front: far, back: near});
+        };
+        // The first item of the other side is at this end.
+        let (item, rest) = vec.take_at(d.front, 0);
+        (item, Deque {back: d.back, front: rest})
+    }
+}
+
+/// An empty queue.
+///
+/// ## Example
+/// ```liyana
+/// let jobs: Queue[String] = deque.new_queue();
+/// assert_eq(deque.queue_len(jobs), 0);
+/// ```
+fn new_queue[T]() -> Queue[T] {
+    Queue {
+        inner: new_deque(),
+    }
+}
+
+/// The queue with `value` after all others.
+///
+/// ## Example
+/// ```liyana
+/// let jobs = deque.enqueue(deque.new_queue(), "print");
+/// assert_eq(deque.queue_len(jobs), 1);
+/// ```
+fn enqueue[T](q: Queue[T], value: T) -> Queue[T] {
+    Queue {
+        inner: push_back(q.inner, value),
+    }
+}
+
+/// The item that waits longest, and the queue without it. For an empty queue, `None` and the empty
+/// queue.
+///
+/// ## Example
+/// ```liyana
+/// let mut jobs = deque.enqueue(deque.enqueue(deque.new_queue(), "print"), "send");
+/// let mut done = "";
+/// loop {
+///     let (job, rest) = deque.dequeue(jobs);
+///     jobs = rest;
+///     match job {
+///         Some(name) => { done = f"{done}{name};"; },
+///         None => break,
+///     };
+/// };
+/// assert_eq(done, "print;send;");
+/// ```
+fn dequeue[T](q: Queue[T]) -> (Option[T], Queue[T]) {
+    let (value, next_inner) = pop_front(q.inner);
+    (
+        value,
+        Queue {
+            inner: next_inner,
+        },
+    )
+}
+
+/// The number of items that wait.
+///
+/// ## Example
+/// ```liyana
+/// let jobs = deque.enqueue(deque.new_queue(), "print");
+/// assert_eq(deque.queue_len(jobs), 1);
+/// ```
+fn queue_len[T](q: Queue[T]) -> Int {
+    deque_len(q.inner)
+}

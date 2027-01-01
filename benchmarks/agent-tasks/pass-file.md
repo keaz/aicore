@@ -23,7 +23,7 @@ end
 
 ## Start
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 import std.traits;
@@ -54,7 +54,7 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
 
 ## Check
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 import std.traits;
@@ -101,7 +101,7 @@ not found
 
 ## Answer
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 import std.traits;
@@ -124,7 +124,7 @@ fn write_report(path: String, lines: Vec[String]) -> Result[Int, FsError] effect
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.fs;
 import std.io;
 import std.traits;

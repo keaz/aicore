@@ -1,15 +1,15 @@
 # IO Cookbook
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This cookbook provides deterministic implementation patterns for the current IO runtime.
-Use these patterns when writing examples, agent workflows, or production-oriented AIC programs.
+Use these patterns when writing examples, agent workflows, or production-oriented Liyana programs.
 
 ## 1. Interactive Input With Typed Fallbacks
 
 Use `std.io` read APIs and branch on `IoError` instead of panicking.
 
-```aic
+```liyana
 import std.io;
 
 fn read_name() -> String effects { io } capabilities { io } {
@@ -22,13 +22,13 @@ fn read_name() -> String effects { io } capabilities { io } {
 }
 ```
 
-Reference: `examples/io/interactive_greeter.aic`.
+Reference: `examples/io/interactive_greeter.liy`.
 
 ## 2. File Processing With Handle APIs
 
 Prefer handle APIs for multi-line workflows.
 
-```aic
+```liyana
 import std.fs;
 
 fn process() -> Int effects { fs } capabilities { fs } {
@@ -42,8 +42,8 @@ fn process() -> Int effects { fs } capabilities { fs } {
 
 References:
 
-- `examples/io/file_processor.aic`
-- `examples/io/line_reader.aic`
+- `examples/io/file_processor.liy`
+- `examples/io/line_reader.liy`
 
 ## 2b. Buffered Copy With `stream_copy`
 
@@ -53,7 +53,7 @@ Copies between files and standard streams use up to 64 KiB of private storage pe
 
 On Linux and macOS the copy preserves NUL, CR and LF bytes. Files open in binary mode on Windows too. Windows stdin can translate CRLF in text mode. The runtime puts stdout and stderr in binary mode.
 
-```aic
+```liyana
 import std.io;
 
 fn relay(reader: Reader, writer: Writer) -> Int effects { io } capabilities { io } {
@@ -64,13 +64,13 @@ fn relay(reader: Reader, writer: Writer) -> Int effects { io } capabilities { io
 }
 ```
 
-Reference: `examples/io/stream_copy.aic`.
+Reference: `examples/io/stream_copy.liy`.
 
 ## 3. Tee-Style Logging (stdout + stderr + file)
 
 Use stdout for user-facing status, stderr for operator diagnostics, and `std.fs` for persistent logs.
 
-```aic
+```liyana
 import std.io;
 import std.fs;
 
@@ -84,17 +84,17 @@ fn log_once(path: String) -> Int effects { io, fs } capabilities { io, fs } {
 }
 ```
 
-Reference: `examples/io/log_tee.aic`.
+Reference: `examples/io/log_tee.liy`.
 
 ## 4. Environment-Driven Config
 
 Use `std.env.get` for optional values and keep defaults local.
 
-```aic
+```liyana
 import std.env;
 
 fn config_token() -> String effects { env } capabilities { env } {
-    match get("AIC_TOKEN") {
+    match get("LIYANA_TOKEN") {
         Ok(value) => value,
         Err(NotFound) => "default-token",
         Err(_) => "default-token",
@@ -102,13 +102,13 @@ fn config_token() -> String effects { env } capabilities { env } {
 }
 ```
 
-Reference: `examples/io/env_config.aic`.
+Reference: `examples/io/env_config.liy`.
 
 ## 5. Subprocess Pipelines
 
 Use `run_program` for one program, `pipe_programs` for several, and the forms with `_with` for a folder, variables, an input or a time limit. No shell reads the arguments, so `file` can be any text.
 
-```aic
+```liyana
 import std.proc;
 import std.vec;
 
@@ -119,7 +119,7 @@ fn largest_lines(file: String) -> Result[ProcResult, ProcError] effects { proc, 
 
 `run`, `run_with` and `pipe_chain` give a text to the shell. Never put text from outside into it. See [Programs and the Shell](io-process-env-path.md#programs-and-the-shell).
 
-Reference: `examples/io/run_program.aic`, `examples/io/subprocess_pipeline.aic`.
+Reference: `examples/io/run_program.liy`, `examples/io/subprocess_pipeline.liy`.
 
 ## 6. Retry + Timeout
 
@@ -129,7 +129,7 @@ A retry is a loop with a waiting time that grows. `docs/examples/retry-workflow.
 
 Use `ByteBuffer` for protocol layouts that require endian-aware integers, null-terminated strings, and backpatching.
 
-```aic
+```liyana
 import std.buffer;
 
 fn frame() -> Result[ByteBuffer, BufferError] {
@@ -154,9 +154,9 @@ fn frame() -> Result[ByteBuffer, BufferError] {
 }
 ```
 
-Reference: `examples/data/binary_protocol.aic`.
+Reference: `examples/data/binary_protocol.liy`.
 
-`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`: an `Int` value does not narrow into a fixed-width parameter (`E1214`). A plain literal needs no suffix: `0` and `1` take the `Int32` and `UInt8` types that `buf_write_i32_be` and `buf_write_u8` declare, and a literal out of that range is rejected by `aic check` (`E1204`). Reference: `examples/data/buffer_untyped_literals.aic`.
+`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`: an `Int` value does not narrow into a fixed-width parameter (`E1214`). A plain literal needs no suffix: `0` and `1` take the `Int32` and `UInt8` types that `buf_write_i32_be` and `buf_write_u8` declare, and a literal out of that range is rejected by `liyana check` (`E1204`). Reference: `examples/data/buffer_untyped_literals.liy`.
 
 Use `buf_close` when a frame buffer is no longer needed in long-lived workers to release memory eagerly.
 
@@ -164,7 +164,7 @@ Use `buf_close` when a frame buffer is no longer needed in long-lived workers to
 
 Use byte-level checks for digest validation and prefer typed decode/derive error handling.
 
-```aic
+```liyana
 import std.crypto;
 import std.bytes;
 
@@ -180,13 +180,13 @@ fn scram_seed(password: String) -> Bytes {
 }
 ```
 
-Reference: `examples/crypto/pg_scram_auth.aic`.
+Reference: `examples/crypto/pg_scram_auth.liy`.
 
 ## 9. Platform Caveat Patterns
 
 When cross-platform behavior differs, branch on typed errors.
 
-```aic
+```liyana
 import std.net;
 
 fn connect_or_skip(addr: String) -> Int effects { net } capabilities { net } {
@@ -208,7 +208,7 @@ Current runtime caveats to account for:
 
 Give each connection to a task, and run the work for a request in `panic.catch`. Then a slow client does not stop the others, and a request that panics does not end the server. For HTTP, use the package [`http`](https://github.com/keaz/aicore-http), which does both. Read the settings of the program before it takes requests ([Configuration](config-loading.md)).
 
-```aic
+```liyana
 import std.bytes;
 import std.concurrent;
 import std.net;
@@ -246,13 +246,13 @@ fn serve(listener: TcpListener) -> ()
 }
 ```
 
-Reference: `examples/core/catch_panic.aic` and `examples/io/sockets_close_themselves.aic`.
+Reference: `examples/core/catch_panic.liy` and `examples/io/sockets_close_themselves.liy`.
 
 ## 11. TLS Client Handshake + Typed Fallback
 
-Use `std.tls` for encrypted transport and branch on `TlsError`. A program with it needs OpenSSL when `aic` compiles it.
+Use `std.tls` for encrypted transport and branch on `TlsError`. A program with it needs OpenSSL when `liyana` compiles it.
 
-```aic
+```liyana
 import std.tls;
 import std.bytes;
 
@@ -277,14 +277,14 @@ fn tls_probe(addr: String, host: String) -> Int effects { net } capabilities { n
 }
 ```
 
-Reference: `examples/io/tls_connect.aic`.
+Reference: `examples/io/tls_connect.liy`.
 Policy: `docs/security-ops/tls-policy.v1.json`.
 
 ## 12. One Error Type for Several Modules
 
 Each module of `std` has its own error enum. When a flow uses several of them, give the program an error type of its own and convert to it in one place:
 
-```aic
+```liyana
 import std.buffer;
 
 struct FlowError {
@@ -304,7 +304,7 @@ fn first_byte(frame: ByteBuffer) -> Result[UInt8, FlowError] {
 }
 ```
 
-Reference: `examples/io/postgres_tls_scram_reference.aic`.
+Reference: `examples/io/postgres_tls_scram_reference.liy`.
 
 ## 13. Postgres TLS/SCRAM Canonical Replay
 
@@ -318,5 +318,5 @@ What this flow covers:
 - a second try after an error that can go away, and a time limit (`std.time`)
 - one error type for all steps, also for a pool without a free connection
 
-Reference example: `examples/io/postgres_tls_scram_reference.aic`.
+Reference example: `examples/io/postgres_tls_scram_reference.liy`.
 Replay artifact: `docs/security-ops/postgres-tls-scram-replay.v1.json`.

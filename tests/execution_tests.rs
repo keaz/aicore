@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use aicore::codegen::{
+use liyana::codegen::{
     compile_with_clang_artifact, compile_with_clang_artifact_with_options, ArtifactKind,
     CodegenOptions, CodegenOutput, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use aicore::diagnostics::Diagnostic;
-use aicore::driver::{has_errors, FrontendOutput};
-use aicore::package_loader::{Sources, ON_DISK};
-use aicore::{codegen, ir, resolver};
+use liyana::diagnostics::Diagnostic;
+use liyana::driver::{has_errors, FrontendOutput};
+use liyana::package_loader::{Sources, ON_DISK};
+use liyana::{codegen, ir, resolver};
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -55,8 +55,8 @@ fn emit_llvm_with_resolution_and_options(
 
 /// `make test-exec-levels` runs these tests for more than one level.
 fn level_of_tests() -> OptimizationLevel {
-    match std::env::var("AIC_EXEC_TEST_OPT_LEVEL") {
-        Ok(level) => level.parse().expect("AIC_EXEC_TEST_OPT_LEVEL"),
+    match std::env::var("LIYANA_EXEC_TEST_OPT_LEVEL") {
+        Ok(level) => level.parse().expect("LIYANA_EXEC_TEST_OPT_LEVEL"),
         Err(_) => OptimizationLevel::Debug,
     }
 }
@@ -92,7 +92,7 @@ where
     F: FnOnce(&Path),
 {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend(&src).expect("frontend");
@@ -162,7 +162,7 @@ where
     F: FnOnce(&Path) -> Option<Child>,
 {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend(&src).expect("frontend");
@@ -234,7 +234,7 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
 
 fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, String, String) {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
     let front = run_frontend(&src).expect("frontend");
     let diagnostics = &front.diagnostics;
@@ -260,7 +260,7 @@ fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, Strin
     )
     .expect("clang build");
     let mut command = Command::new(exe);
-    let output = command.env("AIC_BACKTRACE", "1").output();
+    let output = command.env("LIYANA_BACKTRACE", "1").output();
     let output = output.expect("run exe");
     (
         output.status.code().unwrap_or(1),
@@ -269,8 +269,8 @@ fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, Strin
     )
 }
 
-/// Builds and runs `main.aic` next to the module files in `modules`, each
-/// given as a path relative to the project root (`app/alpha.aic`).
+/// Builds and runs `main.liy` next to the module files in `modules`, each
+/// given as a path relative to the project root (`app/alpha.liy`).
 fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32, String, String) {
     compile_and_run_with_sources(source, modules, &ON_DISK)
 }
@@ -286,7 +286,7 @@ fn compile_and_run_with_sources(
         fs::create_dir_all(file.parent().expect("module dir")).expect("mkdir module dir");
         fs::write(&file, text).expect("write module");
     }
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend_with_sources(&src, sources).expect("frontend");
@@ -330,7 +330,7 @@ fn compile_and_run_in_std(source: &str) -> (i32, String, String) {
     );
     let main = format!("import std.probe;\n\n{signature}\n    probe.probe()\n}}\n");
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
-    let file = std.canonicalize().expect("path of std").join("probe.aic");
+    let file = std.canonicalize().expect("path of std").join("probe.liy");
     compile_and_run_with_sources(&main, &[], &Sources::from([(file, probe)]))
 }
 
@@ -341,10 +341,10 @@ fn assert_program_prints_42(source: &str) {
 }
 
 fn assert_unsupported_map_key_diagnostic(source: &str) {
-    // `aic check` rejects key types without `Hash` (E1361), so the program
+    // `liyana check` rejects key types without `Hash` (E1361), so the program
     // never reaches code generation.
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
     let front = run_frontend(&src).expect("frontend");
     assert!(
@@ -1060,12 +1060,12 @@ fn main() -> Int effects { panic } {
         src,
         &[],
         "",
-        &[("AIC_BACKTRACE", "1")],
+        &[("LIYANA_BACKTRACE", "1")],
         |_| {},
     );
     assert_ne!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "");
-    assert!(stderr.contains("AICore panic"), "stderr={stderr}");
+    assert!(stderr.contains("Liyana panic"), "stderr={stderr}");
     assert!(stderr.contains("trace-check"), "stderr={stderr}");
     assert!(stderr.contains("stack backtrace:"), "stderr={stderr}");
 }
@@ -1088,7 +1088,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
 }}
 "#
     );
-    let env = [("AIC_BACKTRACE", "1")];
+    let env = [("LIYANA_BACKTRACE", "1")];
     let (code, _, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(&src, &[], "", &env, |_| {});
     assert_ne!(code, 0, "stderr={stderr}");
@@ -1833,7 +1833,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 
 #[test]
 fn exec_bound_trait_methods_run_whatever_the_parameter_is_called() {
-    // #514: `fn s[X: Show](y: X)` failed `aic check` with `E1214` because
+    // #514: `fn s[X: Show](y: X)` failed `liyana check` with `E1214` because
     // `Show`'s own parameter `T` was not replaced by `X`.
     let src = r#"
 import std.io;
@@ -2351,7 +2351,7 @@ async fn main() -> Int effects { io, concurrency } capabilities { io, concurrenc
         "1 2 3 4",
     ];
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     assert!(
@@ -3532,7 +3532,7 @@ pub fn m_ok() -> Int {
 fn exec_fstring_let_builds_as_object_artifact_without_std_string() {
     for (idx, prelude) in ["", "import std.vec;\n"].into_iter().enumerate() {
         let dir = tempdir().expect("tempdir");
-        let src = dir.path().join("fmt.aic");
+        let src = dir.path().join("fmt.liy");
         let llvm_ir = compile_to_llvm(&src, &format!("{prelude}{FSTRING_LET_OBJECT_SOURCE}"));
 
         let obj = dir.path().join("fmt.o");
@@ -4492,7 +4492,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_stream_copy_copies_until_the_end_of_the_input() {
     let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("main.aic");
+    let source = dir.path().join("main.liy");
     let program = r#"
 import std.fs;
 import std.io;
@@ -4554,8 +4554,8 @@ fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concur
 }
 "#;
     std::fs::write(&source, program).expect("write source");
-    let mut child = Command::new(support::aic())
-        .args(["run", "main.aic"])
+    let mut child = Command::new(support::liyana())
+        .args(["run", "main.liy"])
         .current_dir(dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -4588,7 +4588,7 @@ fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concur
 #[test]
 fn exec_streams_know_whether_they_are_a_terminal() {
     let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("main.aic");
+    let source = dir.path().join("main.liy");
     let program = r#"
 import std.io;
 import std.vec;
@@ -4608,7 +4608,7 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     std::fs::write(&source, program).expect("write source");
     let exe = dir.path().join("main");
-    let built = Command::new(support::aic())
+    let built = Command::new(support::liyana())
         .arg("build")
         .args([&source, Path::new("-o"), &exe])
         .current_dir(dir.path())
@@ -4657,10 +4657,10 @@ sys.stdout.write(text.decode().replace("\r\n", "\n"))
     assert_eq!(in_terminal(">result"), "");
     let written = std::fs::read_to_string(&result).expect("read the output");
     assert_eq!(written, "prompt> terminal no terminal\nno\n");
-    // `aic test` runs a test without real input and output. A person can sit at the
+    // `liyana test` runs a test without real input and output. A person can sit at the
     // terminal then too. The program prints nothing, and the exit code has the answer.
     assert_eq!(
-        in_terminal("; echo $?; AIC_TEST_NO_REAL_IO=1 \"$0\"; echo $?"),
+        in_terminal("; echo $?; LIYANA_TEST_NO_REAL_IO=1 \"$0\"; echo $?"),
         "prompt> terminal terminal terminal\nno\n10\n0\n"
     );
 }
@@ -5066,7 +5066,7 @@ fn main() -> Int effects { io } capabilities { io } {
         expected,
         "stderr={stderr}"
     );
-    assert!(stderr.contains("AICore panic"), "{stderr}");
+    assert!(stderr.contains("Liyana panic"), "{stderr}");
 }
 
 /// `trim_end` gave a text with only whitespace back as it was.
@@ -5857,7 +5857,8 @@ import std.result;
 import std.string;
 import std.vec;
 
-const NET: String = "AIC_SANDBOX_ALLOW_NET";
+const NET: String = "LIYANA_SANDBOX_ALLOW_NET";
+const OTHER: String = "AIC_SANDBOX_ALLOW_NET";
 
 fn listens() -> String effects { net } capabilities { net } {
     match net.tcp_listen("127.0.0.1:0") {
@@ -5890,12 +5891,14 @@ fn with(variables: Vec[String]) -> RunOptions {
 fn limited(child: String) -> () effects { env, io, net, proc } capabilities { env, io, net, proc } {
     println_str(f"start: {listens()}");
     println_str(f"set: {changed(env.set(NET, "1"))}, {listens()}");
+    println_str(f"set the other name: {changed(env.set(OTHER, "1"))}, {listens()}");
     println_str(f"remove: {changed(env.remove(NET))}, {listens()}");
     println_str(f"another variable: {changed(env.set("TEA", "green"))}");
     println_str(f"run: {told(proc.run(child))}");
     println_str(f"run_timeout: {told(proc.run_timeout(child, 20000))}");
     println_str(f"run_with: {told(proc.run_with(child, with(["TEA=black"])))}");
     println_str(f"run_with the variable: {told(proc.run_with(child, with([f"{NET}=1"])))}");
+    println_str(f"run_with the other name: {told(proc.run_with(child, with([f"{OTHER}=1"])))}");
     println_str(f"pipe: {told(proc.pipe("echo", child))}");
     let status = match proc.spawn(f"test \"$({child})\" = denied") {
         Ok(handle) => proc.wait(handle).unwrap_or(99),
@@ -5910,10 +5913,12 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
         "child" => println_str(listens()),
         "limited" => limited(f"{program} child"),
         "test" => {
-            // As in `aic test`, where a program prints nothing.
+            // As in `liyana test`, where a program prints nothing.
             let start = listens();
-            let result = changed(env.set("AIC_TEST_NO_REAL_IO", "0"));
-            return if f"{start} {result} {listens()}" == "denied refused denied" { 10 } else { 11 };
+            let result = changed(env.set("LIYANA_TEST_NO_REAL_IO", "0"));
+            let other = changed(env.set("AIC_TEST_NO_REAL_IO", "0"));
+            let all = f"{start} {result} {other} {listens()}";
+            return if all == "denied refused refused denied" { 10 } else { 11 };
         },
         _ => {
             // Without a sandbox, a program can make one for its children.
@@ -5921,7 +5926,7 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
             println_str(f"child: {told(proc.run(f"{program} child"))}");
             println_str(f"free again: {changed(env.remove(NET))}, {listens()}");
             println_str(told(proc.run_with(f"{program} limited", with([f"{NET}=0"]))));
-            let options = with(["AIC_TEST_NO_REAL_IO=1"]);
+            let options = with(["LIYANA_TEST_NO_REAL_IO=1"]);
             println_str(match proc.run_with(f"{program} test", options) {
                 Ok(got) => f"test: {got.status}",
                 Err(_) => "test: not started",
@@ -5931,29 +5936,32 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
     let expected = [
         "free: changed, open",
         "child: denied",
         "free again: changed, open",
         "start: denied",
         "set: refused, denied",
+        "set the other name: refused, denied",
         "remove: refused, denied",
         "another variable: changed",
         "run: denied",
         "run_timeout: denied",
         "run_with: denied",
         "run_with the variable: refused",
+        "run_with the other name: refused",
         "pipe: denied",
         "spawn: 0",
         "test: 10",
     ];
-    assert_eq!(
-        stdout.lines().collect::<Vec<_>>(),
-        expected,
-        "stderr={stderr}"
-    );
+    // Each name can carry the limit, and the program can change none of them then.
+    let swapped = src.replace("LIYANA_", "NEW_").replace("AIC_", "LIYANA_");
+    for src in [src, &swapped.replace("NEW_", "AIC_")] {
+        let (code, stdout, stderr) = compile_and_run(src);
+        assert_eq!(code, 0, "stderr={stderr}");
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(lines, expected, "stderr={stderr}");
+    }
 }
 
 /// The names in the message come from the environment and went into the JSON as they were.
@@ -5970,10 +5978,10 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
 "#;
     let trace = "a\"b\\c\nd";
     let envs = [
-        ("AIC_SANDBOX_ALLOW_FS", "0"),
-        ("AIC_SANDBOX_DIAGNOSTIC_JSON", "1"),
-        ("AIC_SANDBOX_PROFILE", "\t\"x"),
-        ("AIC_TRACE_ID", trace),
+        ("LIYANA_SANDBOX_ALLOW_FS", "0"),
+        ("LIYANA_SANDBOX_DIAGNOSTIC_JSON", "1"),
+        ("LIYANA_SANDBOX_PROFILE", "\t\"x"),
+        ("LIYANA_TRACE_ID", trace),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -6562,7 +6570,7 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
         src,
         &[],
         "",
-        &[("AIC_RT_LIMIT_FS_ASYNC_OPS", "1")],
+        &[("LIYANA_RT_LIMIT_FS_ASYNC_OPS", "1")],
         |_| {},
     );
     assert_eq!(code, 0, "stderr={stderr}");
@@ -7339,13 +7347,13 @@ fn main() -> Int effects { io, env, fs } capabilities { io, env, fs  } {
         Ok(path) => path,
         Err(_) => "",
     };
-    let set_ok = ok_bool(env.set("AIC_EXEC_ENV_KEY", "value-xyz"));
-    let got_len = match env.get("AIC_EXEC_ENV_KEY") {
+    let set_ok = ok_bool(env.set("LIYANA_EXEC_ENV_KEY", "value-xyz"));
+    let got_len = match env.get("LIYANA_EXEC_ENV_KEY") {
         Ok(value) => len(value),
         Err(_) => 0,
     };
-    let rm_ok = ok_bool(env.remove("AIC_EXEC_ENV_KEY"));
-    let missing_ok = match env.get("AIC_EXEC_ENV_KEY") {
+    let rm_ok = ok_bool(env.remove("LIYANA_EXEC_ENV_KEY"));
+    let missing_ok = match env.get("LIYANA_EXEC_ENV_KEY") {
         Ok(_) => 0,
         Err(err) => match err {
             NotFound => 1,
@@ -8773,9 +8781,9 @@ fn main() -> Int effects { io, rand, time } capabilities { io, rand, time  } {
         &[],
         "",
         &[
-            ("AIC_TEST_MODE", "1"),
-            ("AIC_TEST_SEED", "42"),
-            ("AIC_TEST_TIME_MS", "0"),
+            ("LIYANA_TEST_MODE", "1"),
+            ("LIYANA_TEST_SEED", "42"),
+            ("LIYANA_TEST_TIME_MS", "0"),
         ],
         |_| {},
     );
@@ -10528,7 +10536,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     0
 }
 "#;
-    let envs = [("AIC_RT_LIMIT_CONC_CHANNELS", "128")];
+    let envs = [("LIYANA_RT_LIMIT_CONC_CHANNELS", "128")];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
@@ -10873,10 +10881,10 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     let opts = RunOptions {
         stdin: "from-stdin",
         cwd: "workdir",
-        env: vec.vec_of("AIC_PROC_ENV=from-env"),
+        env: vec.vec_of("LIYANA_PROC_ENV=from-env"),
         timeout_ms: 0,
     };
-    let out = match run_with("cat input.txt; printf '|'; printf \"$AIC_PROC_ENV\"; printf '|'; cat", opts) {
+    let out = match run_with("cat input.txt; printf '|'; printf \"$LIYANA_PROC_ENV\"; printf '|'; cat", opts) {
         Ok(value) => value,
         Err(_) => ProcResult { status: proc_nonnegative_int_to_i32(99), stdout: "", stderr: "" },
     };
@@ -10944,10 +10952,10 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     let opts = RunOptions {
         stdin: "from-stdin",
         cwd: "workdir",
-        env: vec.vec_of("AIC_PROC_ENV=from-env"),
+        env: vec.vec_of("LIYANA_PROC_ENV=from-env"),
         timeout_ms: 0,
     };
-    let out = match run_with("type input.txt & set /p =\"|\" <NUL & set /p =\"%AIC_PROC_ENV%|\" <NUL & findstr \"^\"", opts) {
+    let out = match run_with("type input.txt & set /p =\"|\" <NUL & set /p =\"%LIYANA_PROC_ENV%|\" <NUL & findstr \"^\"", opts) {
         Ok(value) => value,
         Err(_) => ProcResult { status: proc_nonnegative_int_to_i32(99), stdout: "", stderr: "" },
     };
@@ -12176,7 +12184,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 }
 "#;
     // Without a limit, all 600 start (#753).
-    let limit = [("AIC_RT_LIMIT_NET_ASYNC_OPS", "512")];
+    let limit = [("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "512")];
     for (envs, refused) in [(&limit[..], "88\n"), (&[], "0\n")] {
         let (code, stdout, stderr) =
             compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", envs, |_| {});
@@ -12318,9 +12326,9 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_NET_ASYNC_OPS", "3"),
-        ("AIC_RT_LIMIT_NET_ASYNC_QUEUE", "2"),
-        ("AIC_RT_LIMIT_TLS_ASYNC_OPS", "4"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "3"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_QUEUE", "2"),
+        ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "4"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -12855,8 +12863,8 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn exec_net_async_lifecycle_controls_example_smoke() {
-    let src = fs::read_to_string("examples/io/async_lifecycle_controls.aic")
-        .expect("read examples/io/async_lifecycle_controls.aic");
+    let src = fs::read_to_string("examples/io/async_lifecycle_controls.liy")
+        .expect("read examples/io/async_lifecycle_controls.liy");
     let (code, stdout, stderr) = compile_and_run(&src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
@@ -13070,8 +13078,8 @@ fn main() -> Int effects { io } capabilities { io  } {
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_JSON_DEPTH", "4"),
-        ("AIC_RT_LIMIT_JSON_BYTES", "48"),
+        ("LIYANA_RT_LIMIT_JSON_DEPTH", "4"),
+        ("LIYANA_RT_LIMIT_JSON_BYTES", "48"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -13387,7 +13395,7 @@ fn main() -> Int {
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, src).expect("write source");
     let front = run_frontend(&path).expect("frontend");
     assert!(
@@ -13596,8 +13604,8 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_numeric_examples_smoke() {
     for path in [
-        "examples/types/bigint_factorial.aic",
-        "examples/types/decimal_invoice_total.aic",
+        "examples/types/bigint_factorial.liy",
+        "examples/types/decimal_invoice_total.liy",
     ] {
         let src = fs::read_to_string(path).expect("read numeric example");
         let (code, stdout, stderr) = compile_and_run(&src);
@@ -14268,7 +14276,7 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
 #[test]
 fn exec_debug_build_reports_panic_source_line() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("panic_line_map.aic");
+    let src = dir.path().join("panic_line_map.liy");
     let source = r#"import std.io;
 
 fn main() -> Int effects { panic } {
@@ -14313,7 +14321,7 @@ fn main() -> Int effects { panic } {
     assert_ne!(output.status.code().unwrap_or(0), 0);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("AICore panic at panic_line_map.aic:4:"),
+        stderr.contains("Liyana panic at panic_line_map.liy:4:"),
         "stderr did not contain mapped source line:\n{stderr}"
     );
 }
@@ -14321,7 +14329,7 @@ fn main() -> Int effects { panic } {
 #[test]
 fn exec_o2_outperforms_o0_on_deterministic_workload() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("opt_bench.aic");
+    let src = dir.path().join("opt_bench.liy");
     let source = r#"import std.io;
 
 fn mix(x: Int, y: Int) -> Int {
@@ -14664,7 +14672,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 #[test]
 fn exec_optimization_levels_preserve_semantics_across_o0_to_o3() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("opt_semantics.aic");
+    let src = dir.path().join("opt_semantics.liy");
     let source = r#"import std.io;
 
 fn branchy(x: Int) -> Int {
@@ -14836,7 +14844,7 @@ struct BuiltProgram {
 impl BuiltProgram {
     fn new(source: &str) -> Self {
         let dir = tempdir().expect("tempdir");
-        let src = dir.path().join("main.aic");
+        let src = dir.path().join("main.liy");
         fs::write(&src, source).expect("write source");
         let front = run_frontend(&src).expect("frontend");
         assert!(
@@ -14894,7 +14902,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 1, "stderr={stderr}");
     assert_eq!(stdout, "255 255\n0\n");
-    let message = "main.aic:5:13: integer_overflow{op:add,type:UInt8}: UInt8 addition overflows";
+    let message = "main.liy:5:13: integer_overflow{op:add,type:UInt8}: UInt8 addition overflows";
     assert!(stderr.contains(message), "stderr={stderr}");
 }
 
@@ -16248,8 +16256,8 @@ fn main() -> Int effects { io } capabilities { io } {
     let (code, stdout, stderr) = compile_and_run_with_modules(
         src,
         &[
-            ("app/alpha.aic", SAME_NAMED_METER_ALPHA),
-            ("app/beta.aic", SAME_NAMED_METER_BETA),
+            ("app/alpha.liy", SAME_NAMED_METER_ALPHA),
+            ("app/beta.liy", SAME_NAMED_METER_BETA),
         ],
     );
     assert_eq!(code, 0, "stderr={stderr}");
@@ -16286,7 +16294,7 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     let alpha = "module a.util;\nenum Alpha { Zeroth(Int), Red(Int) }\n\
                  pub fn go() -> Int { let x = Zeroth(3); match x { Zeroth(n) => n, Red(n) => n + 10 } }\n";
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.aic", alpha)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.liy", alpha)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "5\n3\n6\n4\n9\n");
 }
@@ -16335,7 +16343,7 @@ pub fn go() -> Int {
     o + g + match m { Meters(n) => n } * 10 + match p { Pair(a, b) => a + b }
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/names.aic", names)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/names.liy", names)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "3\n4\n13\n375\n6\n8\n1145\n");
 }
@@ -16361,7 +16369,7 @@ fn main() -> Int effects { io } capabilities { io } {
         "module a.util;\nimport std.vec;\npub struct Config { pub x: Int = 3 }\nstruct Blank;\n\
                 pub fn first() -> Int { let c = Config::default(); let e = Blank; c.x }\n\
                 pub fn last() -> Int { let v: Vec[Int] = [1, 2]; vec.vec_len(v) }\n";
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.aic", util)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.liy", util)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "3\n3\n");
 }
@@ -16391,19 +16399,19 @@ fn main() -> Int effects { io } capabilities { io } {
         src,
         &[
             (
-                "a/util.aic",
+                "a/util.liy",
                 "module a.util;\n\npub fn one() -> Int {\n    1\n}\n\npub fn same() -> Int {\n    10\n}\n",
             ),
             (
-                "b/util.aic",
+                "b/util.liy",
                 "module b.util;\n\npub fn two() -> Int {\n    2\n}\n\npub fn same() -> Int {\n    30\n}\n",
             ),
             (
-                "c/mid.aic",
+                "c/mid.liy",
                 "module c.mid;\nimport a.util;\nimport b.util;\n\npub fn total() -> Int {\n    a.util.same() * 100 + b.util.same()\n}\n",
             ),
             (
-                "util.aic",
+                "util.liy",
                 "module util;\n\npub fn same() -> Int {\n    7\n}\n",
             ),
         ],
@@ -16444,11 +16452,11 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     let modules = [
         (
-            "a/util.aic",
+            "a/util.liy",
             "module a.util;\npub struct Pair { pub left: Int }\nimpl Pair { pub fn make(n: Int) -> Pair { Pair { left: n } } }\npub fn add(x: Int, y: Int) -> Int { x + y }\n",
         ),
         (
-            "b/util.aic",
+            "b/util.liy",
             "module b.util;\npub fn add(x: Int, y: Int) -> Int { x * y }\n",
         ),
     ];
@@ -16567,7 +16575,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 fn is_std_schema(s: String) -> Bool { s != "codec-schema" }
 "#;
-    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("app/codec.aic", codec)]);
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("app/codec.liy", codec)]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "77\n{\"x\":1,\"y\":2}\n88\n12\ncodec-schema\n1\n");
 }
@@ -17199,7 +17207,7 @@ fn assert_contract_panic_at(src: &str, kind: &str, owner: &str, clause: &str) {
     let (code, _stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0, "src={src}\nstderr={stderr}");
     let expected = format!(
-        "AICore panic at main.aic:{}: contract_violation{{kind:{kind},owner:{owner}}}",
+        "Liyana panic at main.liy:{}: contract_violation{{kind:{kind},owner:{owner}}}",
         source_location(src, clause)
     );
     assert!(
@@ -17319,7 +17327,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_extern_effects_pure_caller_is_rejected_before_codegen() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(
         &src,
         r#"
@@ -17340,7 +17348,7 @@ fn main() -> Int {
     let codes = front
         .diagnostics
         .iter()
-        .filter(|d| d.severity == aicore::diagnostics::Severity::Error)
+        .filter(|d| d.severity == liyana::diagnostics::Severity::Error)
         .map(|d| d.code.as_str())
         .collect::<Vec<_>>();
     assert!(codes.contains(&"E2001"), "codes={codes:?}");
@@ -17350,7 +17358,7 @@ fn main() -> Int {
 #[test]
 fn exec_extern_c_string_view_parameter_round_trips_through_native_fixture() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("ffi_string_view.aic");
+    let src = dir.path().join("ffi_string_view.liy");
     let source = r#"import std.io;
 
 extern "C" fn ffi_string_len(s: String) -> Int effects { };
@@ -17437,7 +17445,7 @@ int64_t ffi_string_len(const char* ptr, int64_t len, int64_t cap) {
 #[test]
 fn exec_object_artifact_links_from_external_c_harness() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("math.aic");
+    let src = dir.path().join("math.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17496,7 +17504,7 @@ fn exec_object_artifact_with_shared_values_links_without_the_runtime() {
     // a function that knows about their copies in other threads (MEM-T8).
     // The module brings weak definitions for a C program that links only it.
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("shared.aic");
+    let src = dir.path().join("shared.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17576,7 +17584,7 @@ int main(int argc, char** argv) {
     assert_eq!(output.status.code(), Some(71), "stderr={stderr}");
     assert!(
         stderr.ends_with(
-            "AICore runtime: out of memory: cannot allocate 4611686018427387904 bytes\n"
+            "Liyana runtime: out of memory: cannot allocate 4611686018427387904 bytes\n"
         ),
         "stderr={stderr}"
     );
@@ -17587,7 +17595,7 @@ fn exec_object_artifact_with_boxes_links_without_the_runtime() {
     // #473: the weak definitions release a long list in a loop as well, and
     // `drop` methods run in the same order as with the runtime.
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("boxes.aic");
+    let src = dir.path().join("boxes.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17684,7 +17692,7 @@ int main(void) {
 #[test]
 fn exec_library_artifacts_report_overflow_panics_without_the_runtime() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("math.aic");
+    let src = dir.path().join("math.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17735,7 +17743,7 @@ int main(void) {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n", "{kind:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "AICore panic at math.aic:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
+            "Liyana panic at math.liy:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
             "{kind:?}"
         );
     }
@@ -17744,7 +17752,7 @@ int main(void) {
 #[test]
 fn exec_static_library_artifact_links_from_external_c_harness() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("math.aic");
+    let src = dir.path().join("math.liy");
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
@@ -17801,7 +17809,7 @@ int main(void) {
 #[test]
 fn exec_signal_wait_for_sigterm_is_deterministic() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("signal_wait.aic");
+    let src = dir.path().join("signal_wait.liy");
     let source = r#"
 import std.io;
 import std.signal;
@@ -19286,8 +19294,8 @@ fn score_connected(stream: TlsStream, addr: String, secure: TlsConfig) -> Int ef
 }
 
 fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
-    let ca_pem = read_file_or(read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem"), "");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
+    let ca_pem = read_file_or(read_env_or("LIYANA_TLS_CA_PATH", "tls_cert.pem"), "");
 
     let insecure = TlsConfig {
         verify_server: false,
@@ -19321,8 +19329,8 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     let addr_env = format!("127.0.0.1:{port}");
     let cert_env = "tls_cert.pem".to_string();
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_TLS_CA_PATH", cert_env.as_str()),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_TLS_CA_PATH", cert_env.as_str()),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -19600,7 +19608,7 @@ fn connects(host: String, port: String, config: TlsConfig) -> () effects { io, n
 }
 
 fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
-    let Ok(port) = env.get("AIC_TLS_PORT") else { return 2 };
+    let Ok(port) = env.get("LIYANA_TLS_PORT") else { return 2 };
     connects("localhost", port, client(true, None()));
     connects("127.0.0.1", port, client(true, None()));
     connects("127.0.0.1", port, client(true, Some("localhost")));
@@ -19636,7 +19644,7 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
         program,
         &[],
         "",
-        &[("AIC_TLS_PORT", &port.to_string())],
+        &[("LIYANA_TLS_PORT", &port.to_string())],
         |_| {},
     );
     assert_eq!(code, 0, "stderr={stderr}");
@@ -19714,8 +19722,8 @@ fn connect_code(addr: String, verify: Bool, ca_pem: String, host: String) -> Int
 }
 
 fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
-    let ca_pem = read_file_or(read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem"), "");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
+    let ca_pem = read_file_or(read_env_or("LIYANA_TLS_CA_PATH", "tls_cert.pem"), "");
     let a = connect_code(addr, true, ca_pem, "localhost");
     let b = connect_code(addr, true, ca_pem, "other.invalid");
     let c = connect_code(addr, false, ca_pem, "localhost");
@@ -19730,8 +19738,8 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_TLS_CA_PATH", "tls_cert.pem"),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_TLS_CA_PATH", "tls_cert.pem"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -19836,7 +19844,7 @@ fn score_connected(stream: TlsStream) -> Int effects { net } capabilities { net 
 }
 
 fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
         ca_cert_pem: none_string(),
@@ -19860,7 +19868,7 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
     drop(listener);
 
     let addr_env = format!("127.0.0.1:{port}");
-    let envs = [("AIC_TLS_ADDR", addr_env.as_str())];
+    let envs = [("LIYANA_TLS_ADDR", addr_env.as_str())];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
             generate_local_tls_cert(root);
@@ -19921,7 +19929,7 @@ fn tls_code(err: TlsError) -> Int {
 }
 
 fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, net, env, concurrency, time } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
         ca_cert_pem: none_string(),
@@ -19982,7 +19990,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     drop(listener);
 
     let addr_env = format!("127.0.0.1:{port}");
-    let envs = [("AIC_TLS_ADDR", addr_env.as_str())];
+    let envs = [("LIYANA_TLS_ADDR", addr_env.as_str())];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
             generate_local_tls_cert(root);
@@ -20040,7 +20048,7 @@ fn tls_cfg() -> TlsConfig {
 }
 
 fn connect_tls() -> Result[TlsStream, TlsError] effects { net, env } capabilities { net, env } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     tls_connect_addr(addr, tls_cfg(), 5000)
 }
 
@@ -20165,7 +20173,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     drop(listener);
 
     let addr_env = format!("127.0.0.1:{port}");
-    let envs = [("AIC_TLS_ADDR", addr_env.as_str())];
+    let envs = [("LIYANA_TLS_ADDR", addr_env.as_str())];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
             generate_local_tls_cert(root);
@@ -20248,7 +20256,7 @@ fn pressure_u32_ok(value: AsyncRuntimePressureU32, active: UInt32, depth: UInt32
 }
 
 fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, net, env, concurrency, time } {
-    let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+    let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
         ca_cert_pem: none_string(),
@@ -20332,10 +20340,10 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_RT_LIMIT_TLS_ASYNC_OPS", "1"),
-        ("AIC_RT_LIMIT_TLS_HANDLES", "4"),
-        ("AIC_RT_LIMIT_NET_HANDLES", "8"),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "1"),
+        ("LIYANA_RT_LIMIT_TLS_HANDLES", "4"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -20589,8 +20597,8 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
 #[test]
 fn exec_postgres_tls_scram_replay_scenarios_are_deterministic() {
-    let src = fs::read_to_string("examples/io/postgres_tls_scram_reference.aic")
-        .expect("read examples/io/postgres_tls_scram_reference.aic");
+    let src = fs::read_to_string("examples/io/postgres_tls_scram_reference.liy")
+        .expect("read examples/io/postgres_tls_scram_reference.liy");
     let replay_text = fs::read_to_string("docs/security-ops/postgres-tls-scram-replay.v1.json")
         .expect("read docs/security-ops/postgres-tls-scram-replay.v1.json");
     let replay: Value =
@@ -20749,7 +20757,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 }
 "#;
 
-    let envs = [("AIC_RT_LIMIT_NET_HANDLES", "1")];
+    let envs = [("LIYANA_RT_LIMIT_NET_HANDLES", "1")];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
@@ -20809,7 +20817,7 @@ fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
 }
 "#;
 
-    let envs = [("AIC_RT_LIMIT_PROC_HANDLES", "1")];
+    let envs = [("LIYANA_RT_LIMIT_PROC_HANDLES", "1")];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
@@ -20909,9 +20917,9 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
-        ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
-        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+        ("LIYANA_RT_LIMIT_CONC_TASKS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_CHANNELS", "1"),
+        ("LIYANA_RT_LIMIT_CONC_MUTEXES", "1"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -21005,9 +21013,9 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_NET_HANDLES", "8"),
-        ("AIC_RT_LIMIT_NET_ASYNC_OPS", "8"),
-        ("AIC_RT_LIMIT_NET_ASYNC_QUEUE", "8"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "8"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_QUEUE", "8"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -21208,10 +21216,10 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
 
     let envs = [
-        ("AIC_RT_LIMIT_NET_HANDLES", "64"),
-        ("AIC_RT_LIMIT_NET_ASYNC_OPS", "64"),
-        ("AIC_RT_LIMIT_NET_ASYNC_QUEUE", "32"),
-        ("AIC_RT_LIMIT_NET_ASYNC_WORKERS", "4"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "64"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_OPS", "64"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_QUEUE", "32"),
+        ("LIYANA_RT_LIMIT_NET_ASYNC_WORKERS", "4"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
@@ -21266,7 +21274,7 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
     let mut ok = 0;
     let mut i = 0;
     while i < 24 {
-        let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
+        let addr = read_env_or("LIYANA_TLS_ADDR", "127.0.0.1:65535");
         let cfg = TlsConfig {
             verify_server: false,
             ca_cert_pem: none_string(),
@@ -21328,10 +21336,10 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
 
     let addr_env = format!("127.0.0.1:{port}");
     let envs = [
-        ("AIC_TLS_ADDR", addr_env.as_str()),
-        ("AIC_RT_LIMIT_TLS_HANDLES", "4"),
-        ("AIC_RT_LIMIT_TLS_ASYNC_OPS", "4"),
-        ("AIC_RT_LIMIT_NET_HANDLES", "8"),
+        ("LIYANA_TLS_ADDR", addr_env.as_str()),
+        ("LIYANA_RT_LIMIT_TLS_HANDLES", "4"),
+        ("LIYANA_RT_LIMIT_TLS_ASYNC_OPS", "4"),
+        ("LIYANA_RT_LIMIT_NET_HANDLES", "8"),
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
@@ -21347,7 +21355,7 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
 #[test]
 fn exec_frontend_accepts_int128_uint128_boundary_literals() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("int128_frontend_ok.aic");
+    let src = dir.path().join("int128_frontend_ok.liy");
     let source = r#"
 fn main() -> Int {
     let signed_min: Int128 = -170141183460469231731687303715884105728i128;
@@ -21373,7 +21381,7 @@ fn main() -> Int {
 #[test]
 fn exec_frontend_reports_int128_uint128_range_failures() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("int128_frontend_fail.aic");
+    let src = dir.path().join("int128_frontend_fail.liy");
     let source = r#"
 fn main() -> Int {
     let bad_signed: Int128 = 170141183460469231731687303715884105728i128;
@@ -21545,7 +21553,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 #[test]
 fn exec_frontend_rejects_size_integer_sign_change_and_kind_mismatch() {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("size_integer_frontend_fail.aic");
+    let src = dir.path().join("size_integer_frontend_fail.liy");
     let source = r#"
 fn sample(a: USize, b: Int) -> Int {
     let _bad_to_int: Int = a;
@@ -21903,7 +21911,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0);
     assert_eq!(stdout, "5\n", "stderr={stderr}");
-    assert!(stderr.contains("AICore panic"), "stderr={stderr}");
+    assert!(stderr.contains("Liyana panic"), "stderr={stderr}");
 }
 
 #[test]
@@ -22397,7 +22405,7 @@ impl ConvValue {
         }
     }
 
-    /// An AICore expression of type `ty` with this value. Literals hold
+    /// A Liyana expression of type `ty` with this value. Literals hold
     /// 64-bit values, so larger magnitudes are built from base-2^32 digits.
     fn expr(self, ty: &str) -> String {
         if self.mag <= i64::MAX as u128 {
@@ -22522,7 +22530,7 @@ fn exec_integer_conversions_match_two_complement_semantics() {
     );
 }
 
-/// An AICore Float64 expression with exactly this value.
+/// A Liyana Float64 expression with exactly this value.
 fn conv_f64_expr(x: f64) -> String {
     if x.is_nan() {
         "f64_nan()".to_string()
@@ -23605,8 +23613,8 @@ fn main() -> Int effects { io } capabilities { io } {
 fn exec_untyped_literals_reach_fixed_width_buffer_writers() {
     // #509: builtin lowerings generated their arguments without the
     // parameter type, so an untyped literal passed to a `std.buffer` writer
-    // was lowered as `Int` and `aic build` failed with E5011 although
-    // `aic check` passed. Every writer width and byte order gets a literal
+    // was lowered as `Int` and `liyana build` failed with E5011 although
+    // `liyana check` passed. Every writer width and byte order gets a literal
     // (with the range limits and negative values), and the first write is
     // the program from the issue.
     let src = r#"
@@ -23670,7 +23678,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_untyped_literals_reach_buffer_patch_writers() {
     // #509: the `buf_patch_*` family takes an `Int` offset and a fixed-width
-    // value; an untyped literal value failed with E5011 in `aic build`.
+    // value; an untyped literal value failed with E5011 in `liyana build`.
     let src = r#"
 import std.io;
 import std.buffer;
@@ -23814,7 +23822,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 
 #[test]
 fn exec_unit_values_from_the_issue_build_and_run() {
-    // #510: each program passed `aic check` and failed `aic build` because
+    // #510: each program passed `liyana check` and failed `liyana build` because
     // codegen emitted `alloca void`, `void %arg0` or `{ void }`.
     let cases = [
         ("fn main() -> Int { let u = (); 0 }\n", 0),
@@ -24057,8 +24065,8 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn exec_lets_typed_by_a_later_use_build_and_run() {
-    // #513: an unannotated `let` typed only by a later use passed `aic check`
-    // and failed `aic build` (`E5012` for `aic_vec_new_intrinsic`, then
+    // #513: an unannotated `let` typed only by a later use passed `liyana check`
+    // and failed `liyana build` (`E5012` for `aic_vec_new_intrinsic`, then
     // `E5001`). Each program now builds and runs.
     let cases = [
         (
@@ -24816,10 +24824,10 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
             list(&|n| format!("    println_str(get{n}(V{n}(\"a\")));"), functions).join("\n"),
         );
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         let program = dir.path().join("program");
         fs::write(&file, source).expect("write source");
-        let built = Command::new(support::aic())
+        let built = Command::new(support::liyana())
             .args(["build", "-O0"])
             .arg(&file)
             .arg("-o")

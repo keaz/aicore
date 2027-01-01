@@ -342,7 +342,7 @@ mod tests {
 
     /// The formatted text, which another run does not change and whose lines fit.
     fn fmt(source: &str) -> String {
-        let run = |source| format_source(source, "test.aic").unwrap_or_else(|it| panic!("{it}"));
+        let run = |source| format_source(source, "test.liy").unwrap_or_else(|it| panic!("{it}"));
         let once = run(source);
         assert_eq!(run(&once), once, "a second run changes the text");
         for line in once.lines() {

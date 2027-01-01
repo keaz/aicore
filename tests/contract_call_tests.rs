@@ -1,6 +1,6 @@
 //! Calls that always break a `requires` clause (`E4006`, VERIFY-T3, #489).
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -32,7 +32,7 @@ fn any() -> Int { 3 }
 fn errors(function: &str) -> Vec<String> {
     let source = format!("{FUNCTIONS}{function}\nfn main() -> Int {{ 0 }}\n");
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("calls.aic");
+    let file = dir.path().join("calls.liy");
     std::fs::write(&file, &source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let errors = front.diagnostics.iter();

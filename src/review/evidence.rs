@@ -17,7 +17,7 @@ const EVIDENCE_VERSION: &str = "1.0";
 struct EvidenceFile {
     schema_version: String,
     name: String,
-    /// The checksums of the two versions, as `aic review` shows them.
+    /// The checksums of the two versions, as `liyana review` shows them.
     base: String,
     candidate: String,
     status: EvidenceStatus,
@@ -80,7 +80,7 @@ pub(super) fn check(
         let file = match file {
             Ok(file) => file,
             Err(error) => {
-                let message = format!("`{shown}` is no report that `aic` can read: {error}");
+                let message = format!("`{shown}` is no report that `liyana` can read: {error}");
                 found.unknown(Item::new(Check::Evidence, "invalid_evidence", message));
                 entries.push(EvidenceEntry {
                     name: shown,
@@ -94,7 +94,7 @@ pub(super) fn check(
         let status = match file.status {
             _ if is_stale => EvidenceStatus::Stale,
             EvidenceStatus::Passed if !file.findings.is_empty() => EvidenceStatus::Findings,
-            // Only `aic` says these two.
+            // Only `liyana` says these two.
             EvidenceStatus::Stale | EvidenceStatus::Invalid => EvidenceStatus::Unknown,
             status => status,
         };

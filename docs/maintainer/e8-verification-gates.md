@@ -1,6 +1,6 @@
 # Verification, Fuzzing, and Performance Gates (E8)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This document defines the E8 quality gates and where they are implemented.
 
@@ -50,7 +50,7 @@ cargo test --locked --test e8_fuzz_tests -- --ignored
 ## E8-T3: Differential roundtrip validation
 
 - Differential runner: `src/differential.rs`
-- Reference seed: `examples/e8/roundtrip_random_seed.aic`
+- Reference seed: `examples/e8/roundtrip_random_seed.liy`
 - Differential corpus path: `tests/differential/`
 - Test: `tests/e8_differential_tests.rs`
 - Randomized differential suite: deterministic seeded generator (`run_randomized_roundtrip`)
@@ -68,7 +68,7 @@ cargo test --locked --test e8_differential_tests
 
 - Matrix definition: `examples/e8/execution-matrix.json`
 - Matrix runner: `src/execution_matrix.rs`
-- Matrix program: `examples/e8/matrix_program.aic`
+- Matrix program: `examples/e8/matrix_program.liy`
 - Test: `tests/e8_matrix_tests.rs`
 - CI matrix job: `execution-matrix` in `.github/workflows/ci.yml`
 
@@ -103,16 +103,16 @@ The perf gate loads host-target baseline data (`linux`/`macos`/`windows`) and fa
 
 CLI entrypoint:
 
-- `aic bench --budget benchmarks/service_baseline/budget.v1.json --output bench.json`
-- optional compare mode: `aic bench --compare <baseline.json> --output bench.json`
+- `liyana bench --budget benchmarks/service_baseline/budget.v1.json --output bench.json`
+- optional compare mode: `liyana bench --compare <baseline.json> --output bench.json`
 - compare accepts a direct `PerfBaseline`, a previous `PerfReport`/`bench` output, or a target baseline manifest (`baselines.v1.json`)
 - exit code is `1` when `report.violations` is non-empty
 
 Run locally:
 
 ```bash
-aic bench --budget benchmarks/service_baseline/budget.v1.json --output target/e8/bench.json
-aic bench --budget benchmarks/service_baseline/budget.v1.json --compare benchmarks/service_baseline/baselines.v1.json --output target/e8/bench-compare.json
+liyana bench --budget benchmarks/service_baseline/budget.v1.json --output target/e8/bench.json
+liyana bench --budget benchmarks/service_baseline/budget.v1.json --compare benchmarks/service_baseline/baselines.v1.json --output target/e8/bench-compare.json
 cargo test --locked --test e8_perf_tests
 ```
 
@@ -128,11 +128,11 @@ cargo test --locked --test e8_perf_tests
 
 Coverage focus:
 
-- channels/generic channel lifecycle: `examples/io/generic_channel_types.aic`
-- mutex + task coordination: `examples/io/worker_pool.aic`
-- task race/select semantics: `examples/io/structured_concurrency.aic`
-- Selecting across 16 receivers checks each stream in order in `examples/io/select_many_receivers.aic`.
-- many threads that wait for one channel and one lock: `examples/io/many_senders_and_receivers.aic`
+- channels/generic channel lifecycle: `examples/io/generic_channel_types.liy`
+- mutex + task coordination: `examples/io/worker_pool.liy`
+- task race/select semantics: `examples/io/structured_concurrency.liy`
+- Selecting across 16 receivers checks each stream in order in `examples/io/select_many_receivers.liy`.
+- many threads that wait for one channel and one lock: `examples/io/many_senders_and_receivers.liy`
 
 Runtime budget and flaky policy:
 
@@ -143,7 +143,7 @@ Replay example:
 
 ```bash
 cat target/e8/concurrency-stress-replay.txt
-AIC_CONC_STRESS_REPLAY='<seed>:<round>:<case_id>' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
+LIYANA_CONC_STRESS_REPLAY='<seed>:<round>:<case_id>' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget --nocapture --test-threads=1
 ```
 
 ## Unified command

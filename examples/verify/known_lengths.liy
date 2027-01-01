@@ -1,0 +1,98 @@
+// What the compiler knows about the length of a list, a text and bytes.
+//
+//     liyana check examples/verify/known_lengths.liy --show-checks
+//
+// says that all places have a proof. The checks stay in the program.
+module verify.known_lengths;
+
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+
+// `i` is below the length in the whole loop, so the index has a proof.
+fn largest(values: Vec[Int]) -> Int {
+    let mut found = 0;
+    for i in 0..values.len() {
+        if values[i] > found {
+            found = values[i];
+        };
+    };
+    found
+}
+
+// The length of a text counts bytes. `text[i]` counts characters, so a loop to `text.len()`
+// reads the bytes.
+fn last_space(text: String) -> Int {
+    let data = bytes.from_string(text);
+    let mut found = 0;
+    for i in 0..text.len() {
+        if data[i] == 32u8 {
+            found = i;
+        };
+    };
+    found
+}
+
+// `char_count` counts what `text[i]` finds, so each index below it has a proof.
+fn capitals(text: String) -> Int {
+    let mut found = 0;
+    for i in 0..string.char_count(text) {
+        if text[i] != string.to_lower(text[i]) {
+            found += 1;
+        };
+    };
+    found
+}
+
+// The place that `index_of` finds is in the text, and the text that it looked for is there.
+fn value_of(line: String) -> String {
+    match string.index_of(line, "=") {
+        Some(at) => bytes.byte_substring(line, at + 1, line.len()),
+        None => "",
+    }
+}
+
+// The new list has one element more, so its last index is the old length.
+fn with_total(values: Vec[Int], total: Int) -> Int {
+    let row = vec.push(values, total);
+    row[values.len()]
+}
+
+// An `ensures` clause tells the callers what happens to the length. The clauses of `std` do
+// the same for its functions, and `liyana doc` shows them.
+fn without_first(values: Vec[Int]) -> Vec[Int]
+    ensures values.is_empty() || result.len() == values.len() - 1
+{
+    vec.remove_at(values, 0)
+}
+
+// So `rest` has two elements here.
+fn third(values: Vec[Int]) -> Int {
+    if values.len() < 3 {
+        return 0;
+    };
+    let rest = without_first(values);
+    rest[1]
+}
+
+// After the first index, the compiler knows that the list has an element.
+fn ends(values: Vec[Int]) -> Vec[Int] {
+    if values.is_empty() {
+        values
+    } else {
+        [values[0], values[values.len() - 1]]
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let values = [3, 8, 5];
+    print_int(largest(values));
+    print_int(last_space("a b c"));
+    print_int(capitals("Ada Lovelace"));
+    println_str(value_of("port=8080"));
+    print_int(with_total(values, 16));
+    print_int(third(values));
+    print_int(ends(values).len());
+    0
+}

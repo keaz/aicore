@@ -3,7 +3,7 @@
 //! `Lease` prints when it is dropped, so the expected output of each program
 //! states what is dropped, how often and in which order. Each case runs in a task
 //! of its own, because a panic ends there: `run` prints `panic` for it and goes
-//! on. Programs run under `aic run --check-leaks`: a block that the panic did not
+//! on. Programs run under `liyana run --check-leaks`: a block that the panic did not
 //! release, or released twice, fails the test.
 //!
 //! `scripts/ci/memory-fuzz.py --panics` does the same with random programs.
@@ -55,14 +55,14 @@ fn run(work: Fn() -> Int effects { io, concurrency }) -> () effects { io, concur
 
 fn run_program(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
         .current_dir(dir.path())
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }
@@ -552,7 +552,7 @@ async fn main() -> Int effects { io, concurrency, fs } capabilities { io, concur
         "drop 2; drop 1; text 0; drop 3; 6; drop 2; drop 1; drop 3; drop 4",
         1,
     );
-    assert!(stderr.contains("AICore panic at "), "{stderr}");
+    assert!(stderr.contains("Liyana panic at "), "{stderr}");
     assert!(stderr.contains("index_out_of_bounds"), "{stderr}");
 }
 
@@ -573,7 +573,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 "#;
     let stderr = assert_ends(source, "drop 2; drop 900", 1);
-    assert_eq!(stderr.matches("AICore panic at ").count(), 2, "{stderr}");
+    assert_eq!(stderr.matches("Liyana panic at ").count(), 2, "{stderr}");
     assert!(
         stderr.contains("a `drop` method panicked during another panic"),
         "{stderr}"

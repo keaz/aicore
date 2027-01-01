@@ -80,7 +80,7 @@ fn reasoning_missing_semicolon(diag: &Diagnostic) -> DiagnosticReasoning {
             diag,
             [
                 "Apply the suggested semicolon fix.".to_string(),
-                "Re-run `aic check --json` after the syntax repair to discard recovery noise.".to_string(),
+                "Re-run `liyana check --json` after the syntax repair to discard recovery noise.".to_string(),
             ],
         ),
         spec_refs: Vec::new(),
@@ -195,7 +195,7 @@ fn reasoning_type_mismatch(diag: &Diagnostic) -> DiagnosticReasoning {
                 hypothesis(
                     "guessed-overload",
                     "The caller assumed a different helper variant existed",
-                    "AICore does not dispatch by ad-hoc overload sets here; the arity must match the single resolved signature.",
+                    "Liyana does not dispatch by ad-hoc overload sets here; the arity must match the single resolved signature.",
                     69,
                 ),
             ],
@@ -284,7 +284,7 @@ fn reasoning_unknown_callable(diag: &Diagnostic) -> DiagnosticReasoning {
                 diag,
                 [
                     format!("Verify the exact module-qualified name for '{target}'."),
-                    "Run `aic suggest --partial <name> --project .` or inspect `aic context` before drafting follow-up edits.".to_string(),
+                    "Run `liyana suggest --partial <name> --project .` or inspect `liyana context` before drafting follow-up edits.".to_string(),
                 ],
             ),
             spec_refs: Vec::new(),
@@ -305,7 +305,7 @@ fn reasoning_unknown_callable(diag: &Diagnostic) -> DiagnosticReasoning {
                 hypothesis(
                     "missing-field-defaults",
                     "Not every struct field has a default expression",
-                    "AICore only synthesizes `Struct::default` when every field can be initialized without caller input.",
+                    "Liyana only synthesizes `Struct::default` when every field can be initialized without caller input.",
                     94,
                 ),
                 hypothesis(
@@ -729,7 +729,7 @@ mod tests {
     use super::derive_reasoning;
 
     fn diag(code: &str, message: &str) -> Diagnostic {
-        Diagnostic::error(code, message, "main.aic", Span::new(10, 20))
+        Diagnostic::error(code, message, "main.liy", Span::new(10, 20))
     }
 
     #[test]

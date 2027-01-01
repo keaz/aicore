@@ -1,4 +1,4 @@
-//! Parameter modes by place in the source. The symbol query, `aic context`,
+//! Parameter modes by place in the source. The symbol query, `liyana context`,
 //! hover and the `std` API baseline list functions from parsed files; the modes
 //! come from the compiled program, so both meet at the file and position of a
 //! function.
@@ -11,7 +11,7 @@ use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::machine_paths;
 use crate::ownership::{category_of_name, ParameterMode, ValueCategory};
-use crate::package_loader::resolve_entry_path;
+use crate::package_loader::{resolve_entry_path, ON_DISK};
 
 /// The most programs that one query compiles to find modes. A tree with more
 /// files that do not belong together, such as a folder of examples, gets modes
@@ -92,7 +92,7 @@ impl ModeIndex {
     pub(crate) fn load(&mut self, path: &Path) -> Option<FrontendOutput> {
         self.entries
             .insert(machine_paths::canonical_machine_path(path));
-        resolve_entry_path(path)
+        resolve_entry_path(path, &ON_DISK)
             .and_then(|file| run_frontend_with_options(&file, FrontendOptions::default()))
             .ok()
     }

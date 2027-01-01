@@ -1,6 +1,6 @@
 # Filesystem API (IO-T1)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 See also the complete IO runtime guide: `docs/io-runtime/README.md`.
 
@@ -25,7 +25,7 @@ It covers the current surface: byte APIs, file-handle APIs, directory helpers, s
 
 ## Types
 
-```aic
+```liyana
 enum FsError {
     NotFound,
     PermissionDenied,
@@ -81,7 +81,7 @@ Runtime maps host errors to `FsError` as follows:
 
 ## API Surface
 
-```aic fragment
+```liyana fragment
 fn exists(path: String) -> Bool effects { fs } capabilities { fs }
 fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
@@ -99,7 +99,7 @@ Notes:
 
 - `Bool` results for write/copy/move/delete are success flags (`true` on success).
 - `copy` of a file onto itself, also through a link, is `Err(InvalidInput())`, and the file keeps its content. A copy that fails in the middle leaves a part of the content in the target.
-- `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `aic test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
+- `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `liyana test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
 - `read_bytes`, `write_bytes`, and `append_bytes` are the binary-oriented path helpers.
 - Always pair `open_*` with `file_close` in long-lived flows.
 - `walk_dir` returns the names of everything below a directory, relative to it: `a`, `a/b.txt`. A directory comes before its content, and the order is not fixed otherwise. Links are in the list, and the walk does not follow them. A directory that the program cannot read ends the walk with its error.
@@ -126,13 +126,13 @@ Each file handle has a buffer of 8 KiB for its writes. Many short texts then nee
 - `file_flush` gives the data to the system. It does not wait until the data is on the disk: `file_sync` does.
 - **A handle that reads and writes** (`open_with`) sees its own texts: each read, `file_length` and `file_set_length` give the waiting ones to the system first. `file_write_at` does that too, and then writes its bytes at once.
 
-[`examples/io/file_flush.aic`](../examples/io/file_flush.aic) shows a log that others read while the program runs.
+[`examples/io/file_flush.liy`](../examples/io/file_flush.liy) shows a log that others read while the program runs.
 
 ## Open a file with options
 
 `open_read`, `open_write` and `open_append` are enough for most programs. `open_with` has more choices:
 
-```aic fragment
+```liyana fragment
 fn open_options() -> OpenOptions
 fn open_with(path: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
@@ -159,7 +159,7 @@ fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilit
 
 A program can change a part of a file and leave the rest, for example one page of a database. The file can be larger than the memory.
 
-```aic fragment
+```liyana fragment
 fn file_read_at(file: FileHandle, offset: Int, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }
 fn file_write_at(file: FileHandle, offset: Int, data: Bytes) -> Result[Bool, FsError] effects { fs }
 fn file_read_bytes(file: FileHandle, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }
@@ -175,13 +175,13 @@ fn file_set_length(file: FileHandle, length: Int) -> Result[Bool, FsError] effec
 - A handle from `open_append`, or with `AppendOnly`, has no `file_write_at`: the system adds to the end of such a file only. The result is `InvalidInput`.
 - `file_write_at` can stop in the middle, for example when the disk is full or the machine loses its power. A program that must not lose data writes the change to a second file first, calls `file_sync`, and then changes the main file. After a start it does the changes in the second file again.
 
-[`examples/io/file_pages.aic`](../examples/io/file_pages.aic) keeps records of a fixed size in a file.
+[`examples/io/file_pages.liy`](../examples/io/file_pages.liy) keeps records of a fixed size in a file.
 
 ## Locks
 
 Two programs that change the same file at the same time destroy it. A server can lock its data when it starts, so that a second one stops with a message:
 
-```aic fragment
+```liyana fragment
 fn file_try_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }
 fn file_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }
 fn file_unlock(file: FileHandle) -> Result[Bool, FsError] effects { fs }
@@ -209,7 +209,7 @@ The system keeps written data in its own memory for some seconds before it goes 
 
 A new file needs both: its content, and its name in the directory. To replace a file so that nobody ever sees a part of it, take these four steps:
 
-```aic fragment
+```liyana fragment
 let file = fs.open_write(new)?;
 fs.file_write_str(file, content)?;
 fs.file_sync(file)?;    // 1. the new content is on the disk
@@ -218,7 +218,7 @@ fs.move(new, old)?;     // 3. the new file has the old name
 fs.sync_dir(folder)?;   // 4. the name is on the disk
 ```
 
-Both files have to be in the same directory. Without step 1, the file can be empty after a loss of power, and without step 4 it can have the old content. [`examples/io/replace_file_safely.aic`](../examples/io/replace_file_safely.aic) is the whole program.
+Both files have to be in the same directory. Without step 1, the file can be empty after a loss of power, and without step 4 it can have the old content. [`examples/io/replace_file_safely.liy`](../examples/io/replace_file_safely.liy) is the whole program.
 
 **After an error**, the system does not say which data it lost, and it forgets the error. So:
 
@@ -238,7 +238,7 @@ Both files have to be in the same directory. Without step 1, the file can be emp
 
 A function with a `Dir` or a `ReadDir` can use the files below one directory and no others. It has `effects { fs }` and needs no capability. [The reference](reference/effects.md#a-directory-as-a-value) has the rules.
 
-```aic fragment
+```liyana fragment
 fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs }
 fn scratch_dir() -> Result[Dir, FsError] effects { fs }
 
@@ -271,16 +271,16 @@ impl Dir {
 - `delete` removes a file, a link or an empty directory. For a link, the target stays.
 - An open `Dir` or `ReadDir` takes one of the file handles of the process and closes itself.
 - `scratch_dir` makes its directory in `TMPDIR`, or in `/tmp`. The directory goes away with the value, with all that is in it. Links in it are removed and not followed.
-- In `aic test`, `scratch_dir` and the files in it work. `open_dir` and the functions with a path stay refused.
+- In `liyana test`, `scratch_dir` and the files in it work. `open_dir` and the functions with a path stay refused.
 - Windows has no such check of a name, so both functions return `Io` there.
 
-`examples/io/scoped_directory.aic` shows all of it.
+`examples/io/scoped_directory.liy` shows all of it.
 
 ## Effect Enforcement
 
 Pure functions cannot call `std.fs` APIs. The compiler reports `E2001` for the undeclared effect and `E2009` for the missing capability. The functions that take a path have `capabilities { fs }`. The ones that take a `FileHandle` have none, so a function that only reads an open file has only `effects { fs }`.
 
-```aic error=E2001,E2009
+```liyana error=E2001,E2009
 import std.fs;
 
 fn invalid() -> Int {
@@ -291,7 +291,7 @@ fn invalid() -> Int {
 
 Valid usage:
 
-```aic
+```liyana
 import std.fs;
 
 fn load() -> Int effects { fs } capabilities { fs } {
@@ -330,7 +330,7 @@ These are implemented in the C runtime that the code generator links (`src/codeg
 
 Reference example:
 
-- `examples/io/fs_backup.aic`
+- `examples/io/fs_backup.liy`
 
 It exercises:
 

@@ -3,8 +3,8 @@
 
     python3 measure.py path/to/aic results --runs 11
 
-Use a fresh results directory and the compiler's matching AIC_STD_ROOT. The mixed
-program is predicate.aic. The other two programs differ only in which operations
+Use a fresh results directory and the compiler's matching LIYANA_STD_ROOT. The mixed
+program is predicate.liy. The other two programs differ only in which operations
 share a generic definition. Every call continues to infer its own type arguments.
 """
 
@@ -34,15 +34,15 @@ FALLBACK = ("unknown", "foreign", "later", "observed")
 MAX_EXTRA_BYTES = 2048
 MAX_EXTRA_PERCENT = 1
 GUARDS = {
-    "leaks": ("AIC_CHECK_LEAKS", b"memory_leak_detected"),
-    "asan": ("AIC_ASAN", b"__asan_init"),
-    "tsan": ("AIC_TSAN", b"__tsan_init"),
+    "leaks": ("LIYANA_CHECK_LEAKS", b"memory_leak_detected"),
+    "asan": ("LIYANA_ASAN", b"__asan_init"),
+    "tsan": ("LIYANA_TSAN", b"__tsan_init"),
 }
 
 
 def source(version: str) -> str:
     """Use a separate definition only for one ownership behavior at a time."""
-    text = (HERE / "predicate.aic").read_text(encoding="utf-8")
+    text = (HERE / "predicate.liy").read_text(encoding="utf-8")
     if version == "mixed":
         return text
     if version not in VERSIONS:
@@ -200,7 +200,7 @@ def verify_run(binary: Path, mode: str, env: dict, source_file: Path) -> None:
         # Both callbacks fail at this line, once for Packet and once for String.
         lines = source_file.read_text().splitlines()
         line = lines.index("    small[s.len()] == 0") + 1
-        errors = (f"AICore panic at predicate.aic:{line}:5: "
+        errors = (f"Liyana panic at predicate.liy:{line}:5: "
                   "index_out_of_bounds{op:index}: index is out of bounds\n").encode() * 2
     require((done.returncode, done.stdout, done.stderr) == (0, expected(mode), errors),
             f"{binary} {mode}: {done.returncode} {done.stdout!r} {done.stderr!r}")
@@ -241,14 +241,14 @@ def check_guard(image: bytes, guard: str | None = None) -> None:
 def program(compiler: Path, folder: Path, version: str, env: dict, guards: list[str]) -> dict:
     folder.mkdir()
     if version == "fallback":
-        path = folder / "fallback.aic"
+        path = folder / "fallback.liy"
         shutil.copyfile(HERE / path.name, path)
         modes = ("fallback",)
     else:
-        path = folder / "predicate.aic"
+        path = folder / "predicate.liy"
         path.write_text(source("mixed" if version == "candidate" else version), encoding="utf-8")
         modes = MODES
-    env = dict(env, AIC_BUILD_CACHE=str(folder / "cache"))
+    env = dict(env, LIYANA_BUILD_CACHE=str(folder / "cache"))
     report = checked([compiler, "check", path, "--report-ownership=full", "--json"], env)
     (folder / "ownership.json").write_bytes(report)
     summary = {"source": digest(path), "compiler": digest(compiler)}
@@ -262,7 +262,7 @@ def program(compiler: Path, folder: Path, version: str, env: dict, guards: list[
 
     ir = folder / "ir"
     ir.mkdir()
-    release = build("release", ["--release"], STUDY_IR=str(ir), AIC_CLANG=str(capture(folder)))
+    release = build("release", ["--release"], STUDY_IR=str(ir), LIYANA_CLANG=str(capture(folder)))
     check_guard(release.read_bytes())
     summary["llvm"] = inspect_llvm(ir, version, env)
     summary["text_bytes"] = text_size(release, env)
@@ -273,7 +273,7 @@ def program(compiler: Path, folder: Path, version: str, env: dict, guards: list[
     for mode in modes:
         verify_run(release, mode, env, path)
         output = folder / f"{mode}.json"
-        verify_run(counted, mode, env | {"AIC_COUNT_MEMORY_OUTPUT": str(output)}, path)
+        verify_run(counted, mode, env | {"LIYANA_COUNT_MEMORY_OUTPUT": str(output)}, path)
         summary["counts"][mode] = counts_of(json.loads(output.read_bytes()))
     for guard in guards:
         flag, _ = GUARDS[guard]
@@ -351,11 +351,11 @@ def main():
     compilers = {name: compiler for name in VERSIONS}
     if args.candidate:
         compilers["candidate"] = args.candidate.resolve()
-    clang = shutil.which(os.environ.get("AIC_CLANG", "clang"))
+    clang = shutil.which(os.environ.get("LIYANA_CLANG", "clang"))
     require(clang is not None, "clang not found")
     env = dict(os.environ, STUDY_CLANG=clang)
-    env.setdefault("AIC_STD_ROOT", str(HERE.parents[2] / "std"))
-    for key in ("AIC_COUNT_MEMORY_OUTPUT", "AIC_CHECK_LEAKS", "AIC_ASAN", "AIC_TSAN", "AIC_CHECK_PROOFS"):
+    env.setdefault("LIYANA_STD_ROOT", str(HERE.parents[2] / "std"))
+    for key in ("LIYANA_COUNT_MEMORY_OUTPUT", "LIYANA_CHECK_LEAKS", "LIYANA_ASAN", "LIYANA_TSAN", "LIYANA_CHECK_PROOFS"):
         env.pop(key, None)
     summaries = {}
     for version, binary in compilers.items():

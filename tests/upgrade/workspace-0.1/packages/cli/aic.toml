@@ -1,0 +1,8 @@
+[package]
+name = "cli"
+version = "0.1.0"
+main = "src/start.aic"
+aic = ">=0.1.0"
+
+[dependencies]
+shapes = { path = "../shapes" }

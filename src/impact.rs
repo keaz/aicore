@@ -1,4 +1,4 @@
-//! `aic impact`: which functions, tests and contracts a change of one function
+//! `liyana impact`: which functions, tests and contracts a change of one function
 //! can reach.
 //!
 //! The callers come from the type checker, so names are resolved like in a
@@ -18,7 +18,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::machine_paths::canonical_machine_path;
-use crate::package_loader::{collect_aic_files, resolve_entry_path};
+use crate::package_loader::{collect_sources, resolve_entry_path, ON_DISK};
 use crate::parser;
 use crate::project_root::{find_manifest_root, project_dir};
 use crate::spec_files::is_spec_file;
@@ -141,7 +141,7 @@ pub fn analyze(
 
 /// Functions by the name that the report shows: `app.math.area`,
 /// `app.shapes.Sq::area`, `main` in the input without a `module` line, and
-/// `tests/math_test.aic::doubles` in another file without one.
+/// `tests/math_test.liy::doubles` in another file without one.
 #[derive(Default)]
 pub(crate) struct Graph {
     functions: BTreeMap<String, FunctionNode>,
@@ -429,7 +429,7 @@ impl FunctionNode {
             || name.starts_with("test_")
             || name.ends_with("_test")
             || module.is_some_and(module_is_test_like)
-            // `aic test` runs the `main` function of these files.
+            // `liyana test` runs the `main` function of these files.
             || name == "main" && label.is_some_and(|label| has_directory(label, "run-pass"));
         Self {
             name: name.to_string(),
@@ -460,12 +460,12 @@ impl OtherFiles {
         let mut paths = Vec::new();
         let root = find_manifest_root(input);
         if let Some(root) = &root {
-            collect_aic_files(project_dir(root), &mut paths);
+            collect_sources(project_dir(root), &mut paths);
         }
         let root = root.unwrap_or_default();
         let loaded = loaded_files(front);
-        // The other fixtures of `aic test` hold programs that do not run. A
-        // directory with an own `aic.toml` is another package.
+        // The other fixtures of `liyana test` hold programs that do not run. A
+        // directory with an own `liyana.toml` is another package.
         paths.retain(|path| {
             let label = path.to_string_lossy();
             !has_directory(&label, "compile-fail")
@@ -571,8 +571,8 @@ fn unknown_callers(
 /// has no `main` function.
 fn is_library(input: &Path) -> bool {
     let entry = match find_manifest_root(input) {
-        Some(root) => resolve_entry_path(project_dir(&root)).ok(),
-        None => resolve_entry_path(input).ok(),
+        Some(root) => resolve_entry_path(project_dir(&root), &ON_DISK).ok(),
+        None => resolve_entry_path(input, &ON_DISK).ok(),
     };
     let Some(source) = entry.and_then(|entry| fs::read_to_string(entry).ok()) else {
         return true;

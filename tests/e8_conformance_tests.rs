@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use aicore::conformance::load_catalog;
+use liyana::conformance::load_catalog;
 use tempfile::tempdir;
 
 mod support;
@@ -14,7 +14,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -80,8 +80,8 @@ fn verification_quality_docs_cover_qv_gates() {
         "QV-T5",
         "QV-T6",
         "AGX3-T3",
-        "examples/verify/qv_contract_proof_fail.aic",
-        "examples/verify/qv_contract_proof_fixed.aic",
+        "examples/verify/qv_contract_proof_fail.liy",
+        "examples/verify/qv_contract_proof_fixed.liy",
         "concurrency-stress-replay.md",
         "e8_concurrency_stress_tests",
     ] {
@@ -120,7 +120,7 @@ fn verification_quality_docs_cover_qv_gates() {
     let concurrency =
         fs::read_to_string(root.join("docs/verification-quality/concurrency-stress-replay.md"))
             .expect("read concurrency stress runbook");
-    assert!(concurrency.contains("AIC_CONC_STRESS_REPLAY"));
+    assert!(concurrency.contains("LIYANA_CONC_STRESS_REPLAY"));
     assert!(concurrency.contains("concurrency-stress-report.json"));
 
     let incident =
@@ -179,7 +179,7 @@ fn verification_quality_workflows_are_release_blocking() {
 fn verification_quality_examples_report_expected_statuses() {
     let contract_fail = run_aic(&[
         "check",
-        "examples/verify/qv_contract_proof_fail.aic",
+        "examples/verify/qv_contract_proof_fail.liy",
         "--json",
     ]);
     assert_eq!(contract_fail.status.code(), Some(1));
@@ -190,7 +190,7 @@ fn verification_quality_examples_report_expected_statuses() {
 
     let contract_fixed = run_aic(&[
         "check",
-        "examples/verify/qv_contract_proof_fixed.aic",
+        "examples/verify/qv_contract_proof_fixed.liy",
         "--json",
     ]);
     assert_eq!(contract_fixed.status.code(), Some(0));
@@ -201,7 +201,7 @@ fn verification_quality_examples_report_expected_statuses() {
 
     let protocol_fail = run_aic(&[
         "check",
-        "examples/verify/file_protocol_invalid.aic",
+        "examples/verify/file_protocol_invalid.liy",
         "--json",
     ]);
     assert_eq!(protocol_fail.status.code(), Some(1));
@@ -210,12 +210,12 @@ fn verification_quality_examples_report_expected_statuses() {
         "expected E1277 from invalid protocol example"
     );
 
-    let protocol_ok = run_aic(&["check", "examples/verify/file_protocol.aic", "--json"]);
+    let protocol_ok = run_aic(&["check", "examples/verify/file_protocol.liy", "--json"]);
     assert_eq!(protocol_ok.status.code(), Some(0));
 
     let generic_protocol_fail = run_aic(&[
         "check",
-        "examples/verify/generic_channel_protocol_invalid.aic",
+        "examples/verify/generic_channel_protocol_invalid.liy",
         "--json",
     ]);
     assert_eq!(generic_protocol_fail.status.code(), Some(1));
@@ -224,7 +224,7 @@ fn verification_quality_examples_report_expected_statuses() {
         "expected E1277 from generic channel protocol invalid example"
     );
 
-    let fs_protocol_fail = run_aic(&["check", "examples/verify/fs_protocol_invalid.aic", "--json"]);
+    let fs_protocol_fail = run_aic(&["check", "examples/verify/fs_protocol_invalid.liy", "--json"]);
     assert_eq!(fs_protocol_fail.status.code(), Some(1));
     assert!(
         has_code(&fs_protocol_fail.stdout, "E1277"),
@@ -233,7 +233,7 @@ fn verification_quality_examples_report_expected_statuses() {
 
     let net_proc_fail = run_aic(&[
         "check",
-        "examples/verify/net_proc_protocol_invalid.aic",
+        "examples/verify/net_proc_protocol_invalid.liy",
         "--json",
     ]);
     assert_eq!(net_proc_fail.status.code(), Some(1));
@@ -244,7 +244,7 @@ fn verification_quality_examples_report_expected_statuses() {
 
     let capability_fail = run_aic(&[
         "check",
-        "examples/verify/capability_missing_invalid.aic",
+        "examples/verify/capability_missing_invalid.liy",
         "--json",
     ]);
     assert_eq!(capability_fail.status.code(), Some(1));
@@ -253,26 +253,26 @@ fn verification_quality_examples_report_expected_statuses() {
         "expected E2009 from missing capability example"
     );
 
-    let fs_protocol_ok = run_aic(&["check", "examples/verify/fs_protocol_ok.aic", "--json"]);
+    let fs_protocol_ok = run_aic(&["check", "examples/verify/fs_protocol_ok.liy", "--json"]);
     assert_eq!(fs_protocol_ok.status.code(), Some(0));
 
     let net_proc_ok = run_aic(&[
         "check",
-        "examples/verify/net_proc_protocol_ok.aic",
+        "examples/verify/net_proc_protocol_ok.liy",
         "--json",
     ]);
     assert_eq!(net_proc_ok.status.code(), Some(0));
 
     let capability_ok = run_aic(&[
         "check",
-        "examples/verify/capability_protocol_ok.aic",
+        "examples/verify/capability_protocol_ok.liy",
         "--json",
     ]);
     assert_eq!(capability_ok.status.code(), Some(0));
 
     let generic_protocol_ok = run_aic(&[
         "check",
-        "examples/verify/generic_channel_protocol_ok.aic",
+        "examples/verify/generic_channel_protocol_ok.liy",
         "--json",
     ]);
     assert_eq!(generic_protocol_ok.status.code(), Some(0));
@@ -349,7 +349,7 @@ fn integration_harness_contract_and_wiring_are_enforced() {
         "Integration harness offline replay gate",
         "make integration-harness-offline",
         "Integration harness live smoke (opt-in)",
-        "AIC_ENABLE_INTEGRATION_LIVE",
+        "LIYANA_ENABLE_INTEGRATION_LIVE",
         "integration-harness-linux",
         "target/e8/integration-harness-report.json",
     ] {
@@ -361,7 +361,7 @@ fn integration_harness_contract_and_wiring_are_enforced() {
     for token in [
         "offline_cases",
         "live_cases",
-        "AIC_INTEGRATION_LIVE=1",
+        "LIYANA_INTEGRATION_LIVE=1",
         "protocol-harness.matrix.json",
         "External Client Library Plug-In Path",
     ] {
@@ -391,7 +391,7 @@ fn integration_harness_live_mode_requires_explicit_opt_in() {
                 .expect("integration harness report path utf-8"),
         )
         .current_dir(&root)
-        .env_remove("AIC_INTEGRATION_LIVE")
+        .env_remove("LIYANA_INTEGRATION_LIVE")
         .output()
         .expect("run integration harness live mode without opt-in");
 
@@ -409,7 +409,7 @@ fn integration_harness_live_mode_requires_explicit_opt_in() {
     );
     assert_eq!(
         report.get("reason").and_then(|value| value.as_str()),
-        Some("set AIC_INTEGRATION_LIVE=1 to enable live container integration runs")
+        Some("set LIYANA_INTEGRATION_LIVE=1 to enable live container integration runs")
     );
 
     let _ = fs::remove_file(report_path);
@@ -424,7 +424,7 @@ fn integration_harness_defaults_std_root_for_offline_cases() {
     let matrix_path = tmp.path().join("protocol-harness.matrix.json");
 
     let command = format!(
-        "python3 -c \"import os,pathlib; pathlib.Path(r'{}').write_text(os.environ.get('AIC_STD_ROOT', ''))\"",
+        "python3 -c \"import os,pathlib; pathlib.Path(r'{}').write_text(os.environ.get('LIYANA_STD_ROOT', ''))\"",
         marker_path.display()
     );
     let matrix = serde_json::json!({
@@ -464,6 +464,7 @@ fn integration_harness_defaults_std_root_for_offline_cases() {
                 .expect("integration harness report path utf-8"),
         )
         .current_dir(&root)
+        .env_remove("LIYANA_STD_ROOT")
         .env_remove("AIC_STD_ROOT")
         .output()
         .expect("run integration harness offline mode");

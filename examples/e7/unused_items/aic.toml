@@ -1,4 +1,0 @@
-[package]
-name = "unused_items"
-version = "0.1.0"
-main = "src/main.aic"

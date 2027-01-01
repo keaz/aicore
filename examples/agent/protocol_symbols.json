@@ -15,7 +15,7 @@
       "signature": "enum AppError { NotFound, InvalidInput(String) }",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 9,
         "column": 1,
         "span_start": 105,
@@ -30,7 +30,7 @@
       "signature": "struct Audit[T] { item: T }",
       "module": "demo.admin",
       "location": {
-        "file": "examples/e7/symbol_query/src/admin.aic",
+        "file": "examples/e7/symbol_query/src/admin.liy",
         "line": 3,
         "column": 1,
         "span_start": 20,
@@ -48,7 +48,7 @@
       "signature": "AppError::InvalidInput(String)",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 11,
         "column": 5,
         "span_start": 139,
@@ -64,7 +64,7 @@
       "signature": "AppError::NotFound",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 10,
         "column": 5,
         "span_start": 125,
@@ -80,7 +80,7 @@
       "signature": "struct User[T] { name: String, age: Int, meta: T } invariant age >= 0",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 3,
         "column": 1,
         "span_start": 21,
@@ -100,7 +100,7 @@
       "signature": "module demo.admin",
       "module": "demo.admin",
       "location": {
-        "file": "examples/e7/symbol_query/src/admin.aic",
+        "file": "examples/e7/symbol_query/src/admin.liy",
         "line": 1,
         "column": 8,
         "span_start": 7,
@@ -115,7 +115,7 @@
       "signature": "module demo.search",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 1,
         "column": 8,
         "span_start": 7,
@@ -130,7 +130,7 @@
       "signature": "fn helper() -> Int",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 18,
         "column": 1,
         "span_start": 302,
@@ -145,7 +145,7 @@
       "signature": "fn main() -> Int",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 22,
         "column": 1,
         "span_start": 332,
@@ -160,7 +160,7 @@
       "signature": "fn save_audit[T](audit: Audit[T]) -> Bool effects { fs } capabilities { fs }",
       "module": "demo.admin",
       "location": {
-        "file": "examples/e7/symbol_query/src/admin.aic",
+        "file": "examples/e7/symbol_query/src/admin.liy",
         "line": 7,
         "column": 1,
         "span_start": 54,
@@ -183,7 +183,7 @@
       "signature": "fn validate_user[T](user: User[T]) -> Bool effects { io } capabilities { io } requires user.age >= 0 ensures result == true",
       "module": "demo.search",
       "location": {
-        "file": "examples/e7/symbol_query/src/main.aic",
+        "file": "examples/e7/symbol_query/src/main.liy",
         "line": 14,
         "column": 1,
         "span_start": 164,

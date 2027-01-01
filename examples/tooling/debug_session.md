@@ -1,11 +1,11 @@
-# Example Debug Session (`aic build --debug-info`)
+# Example Debug Session (`liyana build --debug-info`)
 
 This is a concrete session you can replay locally.
 
 ## Build
 
 ```bash
-aic build examples/e5/panic_line_map.aic --debug-info -o target/debug/panic_line_map_dbg
+liyana build examples/e5/panic_line_map.liy --debug-info -o target/debug/panic_line_map_dbg
 ```
 
 Output:
@@ -33,7 +33,7 @@ Process ... stopped
 Expected runtime message when not stopping first:
 
 ```text
-AICore panic at panic_line_map.aic:4:11: panic_line_map example
+Liyana panic at panic_line_map.liy:4:11: panic_line_map example
 ```
 
 ## GDB session
@@ -54,4 +54,4 @@ Breakpoint 1, aic_rt_panic (...)
 ## What this verifies
 
 - `--debug-info` produced debugger-visible symbols and line locations.
-- Panic sites map back to `.aic` source coordinates (`4:11` in this example).
+- Panic sites map back to `.liy` source coordinates (`4:11` in this example).

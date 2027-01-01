@@ -1,4 +1,4 @@
-//! What `aic diff --semantic` compares besides functions: traits, `impl` blocks, and the
+//! What `liyana diff --semantic` compares besides functions: traits, `impl` blocks, and the
 //! constants and types in them. The methods are functions with a name such as
 //! `Circle::area`, `Show::show` or `Show[Circle]::show`.
 
@@ -445,7 +445,7 @@ pub(super) mod tests {
             fs::write(&path, format!("module demo.main;\n{text}")).expect("write file");
             path
         };
-        diff_files(&write("v1.aic", old), &write("v2.aic", new)).expect("diff")
+        diff_files(&write("v1.liy", old), &write("v2.liy", new)).expect("diff")
     }
 
     pub(crate) fn assert_changes(old: &str, new: &str, expected: &[(&str, &str, bool)]) {

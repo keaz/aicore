@@ -14,7 +14,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -40,7 +40,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -69,7 +69,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -92,7 +92,7 @@ fn add(store: Store, key: String, value: Int, limit: Int) -> Store {
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.io;
 import std.map;
 import std.vec;

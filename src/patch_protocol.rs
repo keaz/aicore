@@ -13,9 +13,11 @@ use crate::full_check::{complete_check, Steps};
 use crate::machine_paths;
 use crate::package_check::{check_package, packages_of};
 use crate::package_loader::LoadRequest;
-use crate::package_loader::{source_text, Sources};
+use crate::package_loader::{is_there, source_text, Sources};
 use crate::package_workflow::{collect_project_sources, read_manifest};
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
+use crate::source_files::{self, is_source, with_other_ending, MAIN_FILES};
 use crate::spec_files::is_spec_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use crate::synthesize;
@@ -731,14 +733,21 @@ impl PatchedProject {
     /// The path of a file of the project, on the disk or not.
     fn existing_file(&self, raw: &str) -> Option<PathBuf> {
         let path = machine_paths::canonical_machine_path_buf(&self.root.join(raw));
-        (self.files.contains_key(&path) || path.exists()).then_some(path)
+        self.has_file(&path).then_some(path)
+    }
+
+    fn has_file(&self, path: &Path) -> bool {
+        self.files.contains_key(path) || path.exists()
     }
 
     /// The path of a file that is not there yet.
     fn new_file(&self, raw: &str) -> Result<PathBuf, String> {
         let raw = Path::new(raw);
-        if raw.extension().is_none_or(|extension| extension != "aic") {
-            return Err("create_file requires a `target_file` that ends in `.aic`".to_string());
+        if !is_source(raw) {
+            let [present, former] = source_files::ENDINGS;
+            return Err(format!(
+                "create_file requires a `target_file` that ends in `.{present}`, or in `.{former}`"
+            ));
         }
         let path = machine_paths::canonical_machine_path_buf(&self.root.join(raw));
         let goes_up = raw.components().any(|part| part == Component::ParentDir);
@@ -747,6 +756,14 @@ impl PatchedProject {
         }
         if self.files.contains_key(&path) || fs::symlink_metadata(&path).is_ok() {
             return Err(format!("the file `{}` exists already", raw.display()));
+        }
+        let other = with_other_ending(&path).filter(|other| self.has_file(other));
+        if let Some(other) = other {
+            let other = other.strip_prefix(&self.root).unwrap_or(&other).display();
+            let raw = raw.display();
+            return Err(format!(
+                "`{other}` is there: `{raw}` would be the same file with another ending"
+            ));
         }
         let folder = path.ancestors().skip(1).find(|folder| folder.exists());
         if folder.is_some_and(|folder| !folder.is_dir()) || self.is_in_new_file(&path) {
@@ -765,15 +782,20 @@ impl PatchedProject {
         if let Some(raw) = target.file {
             return self.existing_file(raw).ok_or_else(|| {
                 let path = self.root.join(raw);
-                format!("target file does not exist: {}", path.display())
+                let other = with_other_ending(Path::new(raw));
+                let other = other.filter(|other| self.has_file(&self.root.join(other)));
+                let hint =
+                    other.map_or(String::new(), |it| format!("; `{}` is there", it.display()));
+                format!("target file does not exist: {}{hint}", path.display())
             });
         }
         if let Some(symbol) = target.symbol {
             return self.file_of_symbol(target.kinds, symbol);
         }
-        self.existing_file("src/main.aic").ok_or_else(|| {
+        self.default_main_file().ok_or_else(|| {
             let kind = operation.kind();
-            format!("{kind} requires `target_file` when `src/main.aic` is missing")
+            let [present, former] = MAIN_FILES;
+            format!("{kind} requires `target_file` when `{present}` and `{former}` are missing")
         })
     }
 
@@ -823,16 +845,24 @@ impl PatchedProject {
         }
     }
 
-    /// The main file of the project, which can be missing when no `aic.toml` names it.
+    /// The main file of the project, which can be missing when no `liyana.toml` names it.
     pub fn main_file(&self) -> anyhow::Result<Option<PathBuf>> {
         let manifest = read_manifest(&self.root).context("failed to read the project manifest")?;
         Ok(match manifest {
-            Some(manifest) => Some(self.root.join(manifest.main)),
-            None => self.existing_file("src/main.aic"),
+            Some(manifest) => {
+                let main = manifest.main_file(&self.root, |file| self.has_file(file));
+                Some(self.root.join(main))
+            }
+            None => self.default_main_file(),
         })
     }
 
-    /// Finds the errors that `aic check` finds for the project with the texts after the last
+    fn default_main_file(&self) -> Option<PathBuf> {
+        let mut names = MAIN_FILES.into_iter();
+        names.find_map(|name| self.existing_file(name))
+    }
+
+    /// Finds the errors that `liyana check` finds for the project with the texts after the last
     /// operation, and those of each changed file that no other program has. Gives the files
     /// that this read. The error has the operation that brought it.
     fn check(
@@ -900,7 +930,7 @@ impl PatchedProject {
         ))
     }
 
-    /// The files outside of `src`, such as tests, that have one of `names`. `aic check` for
+    /// The files outside of `src`, such as tests, that have one of `names`. `liyana check` for
     /// the project does not read them, and a new signature can break them.
     fn other_users(
         &self,
@@ -915,8 +945,8 @@ impl PatchedProject {
         let packages = packages_of(&self.root)
             .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
         let is_user = |file: &PathBuf| {
-            // These fixtures of `aic test` have errors that they expect. A folder with an
-            // own `aic.toml` is another package.
+            // These fixtures of `liyana test` have errors that they expect. A folder with an
+            // own `liyana.toml` is another package.
             let mut folders = file.ancestors().skip(1).filter_map(|it| it.file_name());
             if folders.any(|name| name == "compile-fail" || name == "golden") {
                 return false;
@@ -934,7 +964,7 @@ impl PatchedProject {
         Ok(files)
     }
 
-    /// Checks the programs of `aic check`, and then each file of `changed` that none of them
+    /// Checks the programs of `liyana check`, and then each file of `changed` that none of them
     /// has. Each of `users` only has to pass the type check. Stops at the first program for
     /// which `wanted` gives errors, and otherwise gives the files that the checks read.
     fn search(
@@ -977,10 +1007,10 @@ impl PatchedProject {
             .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
         for package in packages {
             let has_main = || {
-                let main = machine_paths::canonical_machine_path_buf(&package.join("src/main.aic"));
-                main.exists() || sources.contains_key(&main)
+                let mut names = MAIN_FILES.iter();
+                names.any(|name| is_there(&package.join(name), sources))
             };
-            if package.join("aic.toml").exists() || has_main() {
+            if ProjectFile::Manifest.find(&package).is_some() || has_main() {
                 check_package(&package, sources, |input| visit(input, true))?;
             }
         }
@@ -1234,7 +1264,7 @@ fn names_with_a_new_form(operation: &PatchOperation, file: &SourceFile) -> BTree
     }
 }
 
-/// Checks the program of `input` as `aic check` does. `trials` has the functions that ran for
+/// Checks the program of `input` as `liyana check` does. `trials` has the functions that ran for
 /// another program with the same texts, and gets those of this one. Without it, only the
 /// frontend checks the program.
 fn check_program(
@@ -1273,10 +1303,10 @@ fn check_program(
     }
     let packages = output.module_files.iter().filter_map(|(module, file)| {
         let folders = Path::new(file).ancestors().skip(1);
-        let mut manifests = folders.map(|folder| folder.join("aic.toml"));
+        let mut manifests = folders.filter_map(|folder| ProjectFile::Manifest.find(folder));
         match module.split('.').next() {
             Some("std") => None,
-            _ => manifests.find(|path| path.is_file()),
+            _ => manifests.next(),
         }
     });
     let mut files: BTreeSet<String> = packages.map(|path| display_path(&path)).collect();
@@ -1291,7 +1321,7 @@ fn check_program(
     }
 }
 
-/// Checks a file for `aic synthesize`, which no program has.
+/// Checks a file for `liyana synthesize`, which no program has.
 fn check_spec_file(root: &Path, file: &Path, text: &str, sources: &Sources) -> Check {
     let errors = synthesize::spec_errors(root, file, text, sources);
     let errors = errors.unwrap_or_else(|error| vec![format!("{error:#}")]);

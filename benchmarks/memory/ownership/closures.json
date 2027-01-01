@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "closures.aic",
+      "input": "closures.liy",
       "digest": "965e9b712f814da7551de71a3ac17f61a3b7ca5a2d9df2ac79cbb7ec5360fd84",
       "functions": [
         {
           "key": "both",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 8,
           "parameters": [{"name": "often", "mode": "borrows", "value": "data"}, {"name": "once", "mode": "borrows", "value": "data"}],
           "possible": ["allocate", "copy", "release", "free"],
@@ -31,13 +31,13 @@
                 {
                   "function": "both",
                   "site": "call:once#1",
-                  "at": {"file": "closures.aic", "line": 9, "column": 21},
+                  "at": {"file": "closures.liy", "line": 9, "column": 21},
                   "in_loop": false
                 },
                 {
                   "function": "main::closure#2",
                   "site": "name:n#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 49},
+                  "at": {"file": "closures.liy", "line": 24, "column": 49},
                   "in_loop": false
                 }
               ]
@@ -47,13 +47,13 @@
                 {
                   "function": "both",
                   "site": "call:once#1",
-                  "at": {"file": "closures.aic", "line": 9, "column": 21},
+                  "at": {"file": "closures.liy", "line": 9, "column": 21},
                   "in_loop": false
                 },
                 {
                   "function": "main::closure#2",
                   "site": "name:n#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 49},
+                  "at": {"file": "closures.liy", "line": 24, "column": 49},
                   "in_loop": false
                 }
               ]
@@ -63,13 +63,13 @@
                 {
                   "function": "both",
                   "site": "call:once#1",
-                  "at": {"file": "closures.aic", "line": 9, "column": 21},
+                  "at": {"file": "closures.liy", "line": 9, "column": 21},
                   "in_loop": false
                 },
                 {
                   "function": "main::closure#2",
                   "site": "name:n#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 49},
+                  "at": {"file": "closures.liy", "line": 24, "column": 49},
                   "in_loop": false
                 }
               ]
@@ -79,13 +79,13 @@
                 {
                   "function": "both",
                   "site": "call:once#1",
-                  "at": {"file": "closures.aic", "line": 9, "column": 21},
+                  "at": {"file": "closures.liy", "line": 9, "column": 21},
                   "in_loop": false
                 },
                 {
                   "function": "main::closure#2",
                   "site": "scope_end#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 57},
+                  "at": {"file": "closures.liy", "line": 24, "column": 57},
                   "in_loop": false
                 }
               ]
@@ -119,7 +119,7 @@
         },
         {
           "key": "main",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 23,
           "possible": ["allocate", "copy", "release", "free", "bookkeeping"],
           "unknown": ["library"],
@@ -130,7 +130,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "closures.aic", "line": 25, "column": 5},
+                  "at": {"file": "closures.liy", "line": 25, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -140,7 +140,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "closures.aic", "line": 25, "column": 5},
+                  "at": {"file": "closures.liy", "line": 25, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -150,7 +150,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "closures.aic", "line": 25, "column": 5},
+                  "at": {"file": "closures.liy", "line": 25, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -160,7 +160,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "closures.aic", "line": 25, "column": 5},
+                  "at": {"file": "closures.liy", "line": 25, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -170,7 +170,7 @@
                 {
                   "function": "main",
                   "site": "call:print_int#1",
-                  "at": {"file": "closures.aic", "line": 25, "column": 5},
+                  "at": {"file": "closures.liy", "line": 25, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -185,7 +185,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "closures.aic", "line": 25, "column": 5},
+                    "at": {"file": "closures.liy", "line": 25, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -254,7 +254,7 @@
         },
         {
           "key": "main::closure#1",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 24,
           "possible": [],
           "unknown": [],
@@ -267,7 +267,7 @@
         },
         {
           "key": "main::closure#2",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 24,
           "possible": ["allocate", "copy", "release", "free"],
           "unknown": [],
@@ -278,7 +278,7 @@
                 {
                   "function": "main::closure#2",
                   "site": "name:n#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 49},
+                  "at": {"file": "closures.liy", "line": 24, "column": 49},
                   "in_loop": false
                 }
               ]
@@ -288,7 +288,7 @@
                 {
                   "function": "main::closure#2",
                   "site": "name:n#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 49},
+                  "at": {"file": "closures.liy", "line": 24, "column": 49},
                   "in_loop": false
                 }
               ]
@@ -298,7 +298,7 @@
                 {
                   "function": "main::closure#2",
                   "site": "name:n#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 49},
+                  "at": {"file": "closures.liy", "line": 24, "column": 49},
                   "in_loop": false
                 }
               ]
@@ -308,7 +308,7 @@
                 {
                   "function": "main::closure#2",
                   "site": "scope_end#1",
-                  "at": {"file": "closures.aic", "line": 24, "column": 57},
+                  "at": {"file": "closures.liy", "line": 24, "column": 57},
                   "in_loop": false
                 }
               ]
@@ -346,7 +346,7 @@
         },
         {
           "key": "nested",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 16,
           "possible": ["allocate"],
           "unknown": [],
@@ -357,7 +357,7 @@
                 {
                   "function": "nested",
                   "site": "closure#1",
-                  "at": {"file": "closures.aic", "line": 17, "column": 5},
+                  "at": {"file": "closures.liy", "line": 17, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -379,7 +379,7 @@
         },
         {
           "key": "nested::closure#1",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 17,
           "possible": [],
           "unknown": [],
@@ -403,7 +403,7 @@
         },
         {
           "key": "nested::closure#2",
-          "file": "closures.aic",
+          "file": "closures.liy",
           "line": 18,
           "possible": [],
           "unknown": [],

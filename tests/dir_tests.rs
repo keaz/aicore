@@ -50,7 +50,7 @@ fn same(a: String, b: String) -> String { if a == b { a } else { f"{a} but {b}" 
 "#;
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .output()
@@ -59,9 +59,9 @@ fn aic(args: &[&str], dir: &Path) -> Output {
 
 /// Compiles `source` in `dir`.
 fn build(dir: &Path, source: &str) -> PathBuf {
-    let file = dir.join("main.aic");
+    let file = dir.join("main.liy");
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write the program");
-    let out = aic(&["build", "main.aic", "-o", "program"], dir);
+    let out = aic(&["build", "main.liy", "-o", "program"], dir);
     assert!(out.status.success(), "{out:?}");
     dir.join("program")
 }
@@ -483,7 +483,7 @@ fn a_directory_that_is_gone_or_a_file_gives_an_error() {
 /// The codes of the errors that the checker finds.
 fn codes(source: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, format!("{PRELUDE}{source}\n")).expect("write the program");
     let front = run_on_compiler_stack("dir", move || run_frontend(&file));
     let front = front.expect("start the checker").expect("run the checker");
@@ -696,7 +696,7 @@ fn main() -> Int effects {{ fs, env, io, panic, concurrency }} capabilities {{ f
 #[test]
 fn tests_can_use_a_scratch_directory() {
     let work = tempdir().expect("tempdir");
-    let (tmp, file) = (work.path().join("tmp"), work.path().join("main.aic"));
+    let (tmp, file) = (work.path().join("tmp"), work.path().join("main.liy"));
     fs::create_dir(&tmp).expect("directory");
     let source = r#"
 #[test]
@@ -724,8 +724,8 @@ fn another_directory_is_refused() -> () effects { fs, panic } capabilities { fs 
 fn main() -> Int { 0 }
 "#;
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write the program");
-    let out = Command::new(support::aic())
-        .args(["test", "main.aic"])
+    let out = Command::new(support::liyana())
+        .args(["test", "main.liy"])
         .current_dir(work.path())
         .env("TMPDIR", &tmp)
         .output()
@@ -747,11 +747,11 @@ fn main() -> Int effects { fs, io } capabilities { fs, io } {
     println_str(count(match fs.open_dir(".") { Ok(d) => d.list("."), Err(e) => Err(e) }));
     0
 }"#;
-    fs::write(work.path().join("main.aic"), format!("{PRELUDE}{source}")).expect("program");
+    fs::write(work.path().join("main.liy"), format!("{PRELUDE}{source}")).expect("program");
     let policy = r#"{ "profile": "dir", "permissions": { "fs": false, "net": true, "proc": true, "time": true } }"#;
     fs::write(work.path().join("policy.json"), policy).expect("policy");
     let out = aic(
-        &["run", "main.aic", "--sandbox-config", "policy.json"],
+        &["run", "main.liy", "--sandbox-config", "policy.json"],
         work.path(),
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "denied\ndenied\n");
@@ -822,7 +822,7 @@ fn a_name_with_a_zero_byte_is_refused_everywhere() {
     println_str(if fs.exists(cut) { "yes" } else { "no" });
     println_str(if fs.metadata(cut).is_ok() { "yes" } else { "no" });
     println_str(match env.set_cwd(f"{base}\0/x") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
-    println_str(match env.set("AIC_A", "a\0b") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
+    println_str(match env.set("LIYANA_A", "a\0b") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
     println_str(text(fs.read_text(secret)));"#,
         "invalid; invalid; invalid; invalid; invalid; invalid; invalid; invalid; invalid; no; no; \
          invalid; invalid; SECRET",

@@ -14,7 +14,7 @@ const OUT_OF_MEMORY: i32 = 71;
 
 fn build(source: &Path, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
     let binary = source.with_extension("bin");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("build")
         .arg(source)
         .args(flags)
@@ -22,7 +22,7 @@ fn build(source: &Path, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
         .arg(&binary)
         .envs(env.iter().copied())
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(
         output.status.success(),
         "{}{}",
@@ -54,7 +54,7 @@ fn run(binary: &Path, env: &[(&str, &str)]) -> Output {
 
 fn run_source(source: &str, flags: &[&str]) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
     run(&build(&file, flags, &[]), &[])
 }
@@ -72,21 +72,21 @@ fn assert_ends(output: &Output, code: i32, stdout: &str, message: &str) {
 /// `no memory` when it gets the error.
 fn assert_no_allocation_fails_silently(name: &str, source: &str) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, source).expect("write source");
-    let binary = build(&file, &[], &[("AIC_CHECK_LEAKS", "1")]);
+    let binary = build(&file, &[], &[("LIYANA_CHECK_LEAKS", "1")]);
     let whole = run(&binary, &[]);
     assert_eq!(whole.status.code(), Some(0), "{name}: {whole:?}");
     let whole = String::from_utf8_lossy(&whole.stdout);
     for number in 1.. {
         let output = run(
             &binary,
-            &[("AIC_TEST_FAIL_ALLOCATION", &number.to_string())],
+            &[("LIYANA_TEST_FAIL_ALLOCATION", &number.to_string())],
         );
         let place = format!("{name}, allocation {number}");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let note = format!("AICore runtime: allocation {number} fails for a test\n");
+        let note = format!("Liyana runtime: allocation {number} fails for a test\n");
         let Some(message) = stderr.strip_prefix(&note) else {
             assert_eq!(output.status.code(), Some(0), "{place}: {stderr}");
             assert_eq!(stdout, whole, "{place}");
@@ -109,7 +109,7 @@ fn assert_no_allocation_fails_silently(name: &str, source: &str) {
             "{place}: {stderr}"
         );
         assert!(
-            message.starts_with("AICore runtime: out of memory: cannot allocate ")
+            message.starts_with("Liyana runtime: out of memory: cannot allocate ")
                 && message.ends_with(" bytes\n")
                 && message.lines().count() == 1,
             "{place}: {stderr}"
@@ -230,13 +230,13 @@ async fn main() -> Int effects { io, concurrency } capabilities { io, concurrenc
 #[test]
 fn no_allocation_of_an_example_fails_silently() {
     for name in [
-        "core/try_reserve.aic",
-        "data/config_json.aic",
-        "data/json_derive.aic",
-        "data/map_headers.aic",
-        "data/regex_capture_groups.aic",
-        "io/atomic_counter_vs_mutex.aic",
-        "io/structured_concurrency.aic",
+        "core/try_reserve.liy",
+        "data/config_json.liy",
+        "data/json_derive.liy",
+        "data/map_headers.liy",
+        "data/regex_capture_groups.liy",
+        "io/atomic_counter_vs_mutex.liy",
+        "io/structured_concurrency.liy",
     ] {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
@@ -273,7 +273,7 @@ fn a_size_that_no_memory_has_ends_the_program_with_a_message() {
             &run_source(&source(statement), &[]),
             OUT_OF_MEMORY,
             "start\n",
-            &format!("AICore runtime: out of memory: cannot allocate {size}\n"),
+            &format!("Liyana runtime: out of memory: cannot allocate {size}\n"),
         );
     }
 }
@@ -316,7 +316,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 const OVERFLOW_MESSAGE: &str =
-    "AICore runtime: stack overflow: the program has too many nested calls\n";
+    "Liyana runtime: stack overflow: the program has too many nested calls\n";
 
 #[test]
 fn a_recursion_that_is_too_deep_ends_the_program_with_a_message() {
@@ -393,10 +393,10 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     };
     let dir = tempdir().expect("tempdir");
     let ends = |room: &str, count: &str, number: &str| {
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         std::fs::write(&file, program(room, count)).expect("write source");
-        let binary = build(&file, &[], &[("AIC_CHECK_LEAKS", "1")]);
-        let output = run(&binary, &[("AIC_TEST_FAIL_ALLOCATION", number)]);
+        let binary = build(&file, &[], &[("LIYANA_CHECK_LEAKS", "1")]);
+        let output = run(&binary, &[("LIYANA_TEST_FAIL_ALLOCATION", number)]);
         let text = String::from_utf8_lossy(&output.stdout).replace('\n', " ");
         (output.status.code(), text)
     };
@@ -415,7 +415,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
 #[test]
 fn an_output_allocation_failure_preserves_the_first_map_effect() {
     let dir = tempdir().unwrap();
-    let source = dir.path().join("map.aic");
+    let source = dir.path().join("map.liy");
     std::fs::write(
         &source,
         r#"
@@ -432,12 +432,12 @@ fn main() -> Int effects { io } capabilities { io } {
 "#,
     )
     .unwrap();
-    let binary = build(&source, &["--release"], &[("AIC_CHECK_LEAKS", "1")]);
+    let binary = build(&source, &["--release"], &[("LIYANA_CHECK_LEAKS", "1")]);
     // An eager allocation for all five elements would fail after printing
     // 0 but before the mapper has printed 1.
     let mut saw_first = false;
     for n in 1..=16 {
-        let output = run(&binary, &[("AIC_TEST_FAIL_ALLOCATION", &n.to_string())]);
+        let output = run(&binary, &[("LIYANA_TEST_FAIL_ALLOCATION", &n.to_string())]);
         if output.status.success() {
             assert_eq!(output.stdout, b"0\n1\n2\n3\n4\n5\n5\n");
             break;

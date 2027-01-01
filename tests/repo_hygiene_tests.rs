@@ -61,12 +61,14 @@ fn no_document_has_a_path_of_a_local_computer() {
     assert_eq!(output.status.code(), Some(1), "{found}");
 }
 
-/// Paths written by `aic build`, `aic test`, `aic testgen`, the scripts,
+/// Paths written by `liyana build`, `liyana test`, `liyana testgen`, the scripts,
 /// editors and the OS.
 const ARTEFACT_PATHS: &[&str] = &[
     "build.json",
     "examples/e7/task_cli_tooling/build.json",
+    ".liyana/artifacts/exe/0123/a.out",
     ".aic/artifacts/exe/0123/a.out",
+    "examples/e6/pkg_app/.liyana-cache/util-72c0fbf599bea618/liyana.toml",
     "examples/e6/pkg_app/.aic-cache/util-72c0fbf599bea618/aic.toml",
     "examples/e7/task_cli_tooling/.aic-cache/state.json",
     "examples/test/.aic-replay/replay.json",
@@ -74,7 +76,7 @@ const ARTEFACT_PATHS: &[&str] = &[
     "examples/e7/property_framework/test_results.json",
     "examples/io/ffi_string_view_demo/native/ffi_string_view.o",
     "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
-    "tests/generated/case_1.aic",
+    "tests/generated/case_1.liy",
     ".ci-local-bin/python3",
     "scripts/port/__pycache__/equal.cpython-312.pyc",
     "tools/vscode-aic/.vscode-test/vscode-darwin-arm64/README.md",
@@ -91,9 +93,9 @@ const ARTEFACT_PATHS: &[&str] = &[
 /// ignored artefacts.
 const SOURCE_PATHS: &[&str] = &[
     "src/main.rs",
-    "std/io.aic",
-    "examples/e6/std_smoke.aic",
-    "examples/e6/pkg_app/aic.lock",
+    "std/io.liy",
+    "examples/e6/std_smoke.liy",
+    "examples/e6/pkg_app/liyana.lock",
     "examples/agent/protocol_build.json",
     "tests/golden_tests.rs",
     "tests/port/corpus.json",
@@ -148,10 +150,8 @@ fn is_tracked_artefact(path: &str) -> bool {
         || file_name.ends_with(".o")
         || file_name.starts_with(".codex_tmp_")
         || dirs.iter().any(|dir| {
-            matches!(
-                *dir,
-                ".aic" | ".aic-cache" | ".aic-replay" | "target" | "__pycache__" | "graphify-out"
-            )
+            matches!(*dir, "target" | "__pycache__" | "graphify-out")
+                || liyana::project_files::is_of_tool(dir)
         })
 }
 
@@ -186,6 +186,7 @@ fn artefact_classifier_matches_expected_paths() {
         "build.json",
         "examples/test/test_results.json",
         "examples/io/native/demo.o",
+        "examples/e6/pkg_app/.liyana-cache/util-1/liyana.toml",
         "examples/e6/pkg_app/.aic-cache/util-1/aic.toml",
         "examples/test/.aic-replay/a.json",
         "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
@@ -204,9 +205,9 @@ fn artefact_classifier_matches_expected_paths() {
         "examples/io/out.txt.md",
         "docs/out.txt",
         "src/codegen/runtime/io.c",
-        "std/io.aic",
-        "examples/e6/pkg_app/aic.lock",
-        "tests/golden/aic_cache.aic",
+        "std/io.liy",
+        "examples/e6/pkg_app/liyana.lock",
+        "tests/golden/aic_cache.liy",
     ] {
         assert!(!is_tracked_artefact(path), "{path} should be source");
     }
@@ -268,11 +269,11 @@ fn make_check_runs_every_test_file() {
     );
 }
 
-/// See `support::aic` in `tests/support/mod.rs`.
+/// See `support::liyana` in `tests/support/mod.rs`.
 #[test]
 fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
     let root = repo_root();
-    let of_cargo = ["CARGO_BIN_EXE", "_aic"].concat();
+    let of_cargo = ["CARGO_BIN_EXE", "_liyana"].concat();
     let mut wrong = Vec::new();
     let mut folders = vec![root.join("tests")];
     while let Some(folder) = folders.pop() {
@@ -294,12 +295,12 @@ fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
     assert!(
         wrong.is_empty(),
         "with `make -j`, a `cargo` command can replace the compiler while a test starts it; \
-         use `mod support;` and `support::aic()` in {wrong:?}"
+         use `mod support;` and `support::liyana()` in {wrong:?}"
     );
     let makefile = std::fs::read_to_string(root.join("Makefile")).expect("read Makefile");
     assert!(
-        !makefile.contains("target/debug/aic "),
-        "use $(COPY_AIC) and \"$$aic\" in the Makefile"
+        !makefile.contains("target/debug/liyana "),
+        "use $(COPY_LIYANA) and \"$$liyana\" in the Makefile"
     );
 }
 
@@ -359,8 +360,11 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "perf_gate::write_report",
     "perf_gate::write_trend_report",
     "project::init_project",
+    "project_files::is_of_tool",
     "resolver",
     "resolver::resolve",
+    "source_files::names_of",
+    "source_files::with_other_ending",
     "telemetry::read_events",
     "type_names",
     "type_names::separate",
@@ -379,7 +383,7 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "perf_gate::run_perf_gate",
 ];
 
-/// The paths of a `use` tree or of an expression, without `aicore::`.
+/// The paths of a `use` tree or of an expression, without `liyana::`.
 fn paths_of_library(text: &str) -> BTreeSet<String> {
     fn expand(prefix: &str, tree: &str, paths: &mut BTreeSet<String>) {
         let Some(open) = tree.find('{') else {
@@ -400,7 +404,7 @@ fn paths_of_library(text: &str) -> BTreeSet<String> {
         }
     }
     let mut paths = BTreeSet::new();
-    for (at, name) in text.match_indices("aicore::") {
+    for (at, name) in text.match_indices("liyana::") {
         let before = &text[..at];
         if before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '"') {
             continue;
@@ -434,7 +438,7 @@ fn tests_compile_with_the_functions_that_record_the_source() {
             let unknown = paths
                 .iter()
                 .filter(|path| !LIBRARY_WITHOUT_SOURCES.contains(&path.as_str()));
-            wrong.extend(unknown.map(|it| format!("{}: aicore::{it}", path.display())));
+            wrong.extend(unknown.map(|it| format!("{}: liyana::{it}", path.display())));
         }
     }
     assert!(
@@ -481,9 +485,9 @@ fn work_for_all_tests_of_a_file_is_recorded_for_none_of_them() {
 
 #[test]
 fn the_paths_of_the_library_are_found_in_each_form() {
-    let source = "use aicore::driver::{\n    self, has_errors, FrontendOutput};\n\
-                  use aicore::{ir, cost::{calls::unknown, Settings}, parser::parse as p};\n\
-                  fn f() { aicore::lexer::lex(\"\", \"\"); aicore::ir::Program::new(); }\n\
+    let source = "use liyana::driver::{\n    self, has_errors, FrontendOutput};\n\
+                  use liyana::{ir, cost::{calls::unknown, Settings}, parser::parse as p};\n\
+                  fn f() { liyana::lexer::lex(\"\", \"\"); liyana::ir::Program::new(); }\n\
                   use support::library::driver::build;\n";
     let expected = [
         "cost::calls::unknown",
@@ -580,8 +584,8 @@ fn no_document_offers_the_compiler_in_aicore_for_programs() {
                 "self-host compiler as a supported",
                 "supported compiler path",
                 "release-grade self-host",
-                "aicc is supported",
-                "aicc builds every program",
+                "liyanac is supported",
+                "liyanac builds every program",
             ] {
                 if line.contains(claim) {
                     wrong.push(format!("{file}:{}: {claim}", index + 1));

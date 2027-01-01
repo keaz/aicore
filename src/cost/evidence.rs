@@ -1,5 +1,5 @@
-//! What the compiler knows about the costs of single functions: `aic context --ownership`,
-//! `aic query --ownership`, and the hover of an editor that asks for it.
+//! What the compiler knows about the costs of single functions: `liyana context --ownership`,
+//! `liyana query --ownership`, and the hover of an editor that asks for it.
 //!
 //! The facts are those of the ownership report ([`super::report`]). An answer has the most
 //! important ones, says how many it leaves out, and has the command for all of them.
@@ -179,7 +179,7 @@ impl<'a> EvidenceIndex<'a> {
         found.unwrap_or_else(|| Evidence::without_answer(Status::NotChecked))
     }
 
-    /// Answers for the functions of a compiled program. `aic check <input>` checks it.
+    /// Answers for the functions of a compiled program. `liyana check <input>` checks it.
     pub fn add(&mut self, front: &mut FrontendOutput, input: &Path) {
         self.entries
             .insert(canonical_machine_path(Path::new(&front.file)));
@@ -348,7 +348,7 @@ fn top_of(costs: &FunctionCosts, input: &Path) -> Option<Top> {
     let mut shares = details.shares.clone();
     shares.sort_by_key(|share| Reverse(share.in_loop));
     let command = [
-        "aic",
+        "liyana",
         "check",
         &input.to_string_lossy(),
         "--report-ownership",

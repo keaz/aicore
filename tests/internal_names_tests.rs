@@ -14,7 +14,7 @@ fn modules(folder: &Path, prefix: &str, found: &mut Vec<String>) {
         let name = format!("{prefix}.{stem}");
         if path.is_dir() {
             modules(&path, &name, found);
-        } else if path.extension().is_some_and(|it| it == "aic") {
+        } else if support::corpus::is_source(&path) {
             found.push(name);
         }
     }
@@ -33,8 +33,8 @@ fn the_tools_show_no_internal_names() {
     fs::create_dir(dir.path().join("src")).expect("make src");
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).expect("write");
     write(
-        "aic.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
     let program = "effect db;
 const LIMIT: Int = 3;
@@ -44,13 +44,13 @@ fn work[T, effect E](f: Fn() -> T effects { E, db }) -> T effects { E, db } capa
 fn main() -> Int { LIMIT - 3 }
 ";
     let source = format!("module app.main;\n{}{program}", imports.concat());
-    write("src/main.aic", &source);
+    write("src/main.liy", &source);
 
     let run = |args: &[&str]| -> String {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(args)
             .current_dir(dir.path())
-            .env("AIC_STD_ROOT", root.join("std"))
+            .env("LIYANA_STD_ROOT", root.join("std"))
             .output()
             .expect("run aic");
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -78,7 +78,7 @@ fn main() -> Int { LIMIT - 3 }
     let spawn =
         "fn std.concurrent.spawn[T, effect E](f: Fn() -> T effects { E, panic }) -> Task[T]";
     assert!(outputs[6].contains(spawn), "{}", outputs[6]);
-    run(&["doc", "src/main.aic", "--output", "docs"]);
+    run(&["doc", "src/main.liy", "--output", "docs"]);
     for name in ["index.md", "index.html", "api.json"] {
         outputs.push(fs::read_to_string(dir.path().join("docs").join(name)).expect("read doc"));
     }

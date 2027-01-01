@@ -9,7 +9,7 @@ import unittest
 from overlay import prepare
 from report import paired, retained, show
 
-ROOT = Path(os.environ.get("AIC_REPO", Path(__file__).resolve().parents[3])).resolve()
+ROOT = Path(os.environ.get("LIYANA_REPO", Path(__file__).resolve().parents[3])).resolve()
 
 
 class CostEmissionTests(unittest.TestCase):

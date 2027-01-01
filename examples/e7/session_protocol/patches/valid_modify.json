@@ -2,7 +2,7 @@
   "operations": [
     {
       "kind": "modify_match_arm",
-      "target_file": "src/main.aic",
+      "target_file": "src/main.liy",
       "target_function": "handle_result",
       "match_index": 0,
       "arm_pattern": "Err(e)",

@@ -15,6 +15,7 @@ use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::package_workflow::collect_project_sources;
 use crate::parser;
+use crate::settings;
 use crate::test_jobs::run_all;
 use crate::test_program::{RunError, RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
@@ -48,7 +49,7 @@ pub struct HarnessCase {
     /// What a test with `#[allocation_limit(N)]` requested, also when it passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allocations: Option<Allocations>,
-    /// How the case ended, for `aic review`.
+    /// How the case ended, for `liyana review`.
     #[serde(skip)]
     pub end: CaseEnd,
 }
@@ -179,7 +180,7 @@ pub fn run_harness_with_settings(
 ) -> anyhow::Result<HarnessReport> {
     let root = root.to_path_buf();
     let mut files = Vec::new();
-    collect_aic_files(&root, &mut files)?;
+    collect_sources(&root, &mut files)?;
     files.sort();
 
     let mut report = HarnessReport {
@@ -289,12 +290,12 @@ fn run_pass_case(path: &Path, settings: &RunSettings) -> anyhow::Result<String> 
     )?;
 
     let mut command = program.command();
-    command.env("AIC_TEST_MODE", "1");
-    if std::env::var_os("AIC_TEST_SEED").is_none() {
-        command.env("AIC_TEST_SEED", "0");
+    settings::give(&mut command, "LIYANA_TEST_MODE", "1");
+    if settings::var_os("LIYANA_TEST_SEED").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_SEED", "0");
     }
-    if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-        command.env("AIC_TEST_TIME_MS", "1767225600000");
+    if settings::var_os("LIYANA_TEST_TIME_MS").is_none() {
+        settings::give(&mut command, "LIYANA_TEST_TIME_MS", "1767225600000");
     }
     let output = program.output(&mut command)?;
     if !output.status.success() {
@@ -376,7 +377,7 @@ fn golden_case(path: &Path, mode: GoldenMode) -> anyhow::Result<String> {
             let snapshot_path = golden_snapshot_path(path);
             let expected = fs::read_to_string(&snapshot_path).map_err(|err| {
                 anyhow::anyhow!(
-                    "missing golden snapshot {} for {} (run `aic test {} --mode golden --update-golden`) ({err})",
+                    "missing golden snapshot {} for {} (run `liyana test {} --mode golden --update-golden`) ({err})",
                     snapshot_path.display(),
                     path.display(),
                     path.parent().unwrap_or_else(|| Path::new(".")).display()
@@ -450,8 +451,8 @@ fn normalize_source(source: &str) -> String {
     normalized
 }
 
-/// Adds the `.aic` files of the folder `root`, or `root` when it is a file.
-pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+/// Adds the sources of the folder `root`, or `root` when it is a file.
+pub(crate) fn collect_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if !root.exists() {
         return Ok(());
     }
@@ -468,7 +469,7 @@ mod tests {
 
     #[test]
     fn parses_assertion_reports_from_panic_output() {
-        let output = "stdout:\n\nstderr:\nAICore panic: assertion failed: assert_eq\n  left: \"a\\nb\"\n  right: \"c\"\n  message: names differ\nstack backtrace:\n  0: frame\n";
+        let output = "stdout:\n\nstderr:\nLiyana panic: assertion failed: assert_eq\n  left: \"a\\nb\"\n  right: \"c\"\n  message: names differ\nstack backtrace:\n  0: frame\n";
         assert_eq!(
             parse_assertion_failure(output),
             Some(AssertionFailure {
@@ -478,7 +479,7 @@ mod tests {
                 message: Some("names differ".to_string()),
             })
         );
-        let located = "AICore panic at a_test.aic:4:5: assertion failed: assert\n";
+        let located = "Liyana panic at a_test.liy:4:5: assertion failed: assert\n";
         assert_eq!(
             parse_assertion_failure(located),
             Some(AssertionFailure {
@@ -493,7 +494,7 @@ mod tests {
     #[test]
     fn ignores_output_without_an_assertion_report() {
         assert_eq!(
-            parse_assertion_failure("AICore panic: index out of bounds\n"),
+            parse_assertion_failure("Liyana panic: index out of bounds\n"),
             None
         );
         assert_eq!(
@@ -518,19 +519,19 @@ mod tests {
         fs::create_dir_all(root.join("golden")).expect("mkdir golden");
 
         fs::write(
-            root.join("run-pass/ok.aic"),
+            root.join("run-pass/ok.liy"),
             "// expect:\nfn main() -> Int {\n    0\n}\n",
         )
         .expect("write run pass");
 
         fs::write(
-            root.join("compile-fail/bad.aic"),
+            root.join("compile-fail/bad.liy"),
             "// expect-error: E2001\nimport std.io;\n\nfn io_side_effect() -> Unit effects { io } {\n  print_int(1)\n}\n\nfn main() -> Int {\n  io_side_effect();\n  0\n}\n",
         )
         .expect("write compile fail");
 
         fs::write(
-            root.join("golden/fmt.aic"),
+            root.join("golden/fmt.liy"),
             "fn main() -> Int {\n    1\n}\n",
         )
         .expect("write golden");
@@ -547,7 +548,7 @@ mod tests {
         fs::create_dir_all(root.join("run-pass")).expect("mkdir run-pass");
 
         fs::write(
-            root.join("run-pass/deterministic_time_rand.aic"),
+            root.join("run-pass/deterministic_time_rand.liy"),
             concat!(
                 "// expect: 42\n",
                 "import std.io;\n",

@@ -8,7 +8,7 @@
       "chapter_id": "01-hello-world",
       "chapter_file": "docs/tutorial/01-hello-world.md",
       "example_files": [
-        "examples/e5/hello_int.aic"
+        "examples/e5/hello_int.liy"
       ],
       "steps": [
         {
@@ -26,13 +26,13 @@
         {
           "step_id": "01.3",
           "action": "run_command",
-          "command": "aic check examples/e5/hello_int.aic",
+          "command": "liyana check examples/e5/hello_int.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "01.4",
           "action": "run_command",
-          "command": "aic run examples/e5/hello_int.aic",
+          "command": "liyana run examples/e5/hello_int.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -50,7 +50,7 @@
       "chapter_id": "02-types-and-variables",
       "chapter_file": "docs/tutorial/02-types-and-variables.md",
       "example_files": [
-        "examples/core/mut_vec.aic"
+        "examples/core/mut_vec.liy"
       ],
       "steps": [
         {
@@ -68,13 +68,13 @@
         {
           "step_id": "02.3",
           "action": "run_command",
-          "command": "aic check examples/core/mut_vec.aic",
+          "command": "liyana check examples/core/mut_vec.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "02.4",
           "action": "run_command",
-          "command": "aic run examples/core/mut_vec.aic",
+          "command": "liyana run examples/core/mut_vec.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "2"
@@ -92,7 +92,7 @@
       "chapter_id": "03-functions",
       "chapter_file": "docs/tutorial/03-functions.md",
       "example_files": [
-        "examples/core/async_ping.aic"
+        "examples/core/async_ping.liy"
       ],
       "steps": [
         {
@@ -110,13 +110,13 @@
         {
           "step_id": "03.3",
           "action": "run_command",
-          "command": "aic check examples/core/async_ping.aic",
+          "command": "liyana check examples/core/async_ping.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "03.4",
           "action": "run_command",
-          "command": "aic run examples/core/async_ping.aic",
+          "command": "liyana run examples/core/async_ping.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -134,7 +134,7 @@
       "chapter_id": "04-control-flow",
       "chapter_file": "docs/tutorial/04-control-flow.md",
       "example_files": [
-        "examples/core/loop_control.aic"
+        "examples/core/loop_control.liy"
       ],
       "steps": [
         {
@@ -152,13 +152,13 @@
         {
           "step_id": "04.3",
           "action": "run_command",
-          "command": "aic check examples/core/loop_control.aic",
+          "command": "liyana check examples/core/loop_control.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "04.4",
           "action": "run_command",
-          "command": "aic run examples/core/loop_control.aic",
+          "command": "liyana run examples/core/loop_control.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -176,7 +176,7 @@
       "chapter_id": "05-structs-and-enums",
       "chapter_file": "docs/tutorial/05-structs-and-enums.md",
       "example_files": [
-        "examples/e5/enum_match.aic"
+        "examples/e5/enum_match.liy"
       ],
       "steps": [
         {
@@ -194,13 +194,13 @@
         {
           "step_id": "05.3",
           "action": "run_command",
-          "command": "aic check examples/e5/enum_match.aic",
+          "command": "liyana check examples/e5/enum_match.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "05.4",
           "action": "run_command",
-          "command": "aic run examples/e5/enum_match.aic",
+          "command": "liyana run examples/e5/enum_match.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -218,7 +218,7 @@
       "chapter_id": "06-generics",
       "chapter_file": "docs/tutorial/06-generics.md",
       "example_files": [
-        "examples/e5/generic_pair.aic"
+        "examples/e5/generic_pair.liy"
       ],
       "steps": [
         {
@@ -236,13 +236,13 @@
         {
           "step_id": "06.3",
           "action": "run_command",
-          "command": "aic check examples/e5/generic_pair.aic",
+          "command": "liyana check examples/e5/generic_pair.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "06.4",
           "action": "run_command",
-          "command": "aic run examples/e5/generic_pair.aic",
+          "command": "liyana run examples/e5/generic_pair.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -260,7 +260,7 @@
       "chapter_id": "07-error-handling",
       "chapter_file": "docs/tutorial/07-error-handling.md",
       "example_files": [
-        "examples/core/result_propagation.aic"
+        "examples/core/result_propagation.liy"
       ],
       "steps": [
         {
@@ -278,13 +278,13 @@
         {
           "step_id": "07.3",
           "action": "run_command",
-          "command": "aic check examples/core/result_propagation.aic",
+          "command": "liyana check examples/core/result_propagation.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "07.4",
           "action": "run_command",
-          "command": "aic run examples/core/result_propagation.aic",
+          "command": "liyana run examples/core/result_propagation.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -302,8 +302,8 @@
       "chapter_id": "08-effects-and-contracts",
       "chapter_file": "docs/tutorial/08-effects-and-contracts.md",
       "example_files": [
-        "examples/e4/verified_abs.aic",
-        "examples/e4/effect_decl.aic"
+        "examples/e4/verified_abs.liy",
+        "examples/e4/effect_decl.liy"
       ],
       "steps": [
         {
@@ -321,13 +321,13 @@
         {
           "step_id": "08.3",
           "action": "run_command",
-          "command": "aic check examples/e4/verified_abs.aic",
+          "command": "liyana check examples/e4/verified_abs.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "08.4",
           "action": "run_command",
-          "command": "aic run examples/e4/verified_abs.aic",
+          "command": "liyana run examples/e4/verified_abs.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "7"
@@ -336,13 +336,13 @@
         {
           "step_id": "08.5",
           "action": "run_command",
-          "command": "aic check examples/e4/effect_decl.aic",
+          "command": "liyana check examples/e4/effect_decl.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "08.6",
           "action": "run_command",
-          "command": "aic run examples/e4/effect_decl.aic",
+          "command": "liyana run examples/e4/effect_decl.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "1"
@@ -360,10 +360,10 @@
       "chapter_id": "09-modules-and-packages",
       "chapter_file": "docs/tutorial/09-modules-and-packages.md",
       "example_files": [
-        "examples/e2/multi_file_app/src/main.aic",
-        "examples/e2/multi_file_app/src/math.aic",
-        "examples/e2/explicit_imports.aic",
-        "examples/pkg/consume_http_client.aic"
+        "examples/e2/multi_file_app/src/main.liy",
+        "examples/e2/multi_file_app/src/math.liy",
+        "examples/e2/explicit_imports.liy",
+        "examples/pkg/consume_http_client.liy"
       ],
       "steps": [
         {
@@ -381,13 +381,13 @@
         {
           "step_id": "09.3",
           "action": "run_command",
-          "command": "aic check examples/e2/multi_file_app/src/main.aic",
+          "command": "liyana check examples/e2/multi_file_app/src/main.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "09.4",
           "action": "run_command",
-          "command": "aic run examples/e2/multi_file_app/src/main.aic",
+          "command": "liyana run examples/e2/multi_file_app/src/main.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -396,13 +396,13 @@
         {
           "step_id": "09.5",
           "action": "run_command",
-          "command": "aic check examples/e2/explicit_imports.aic",
+          "command": "liyana check examples/e2/explicit_imports.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "09.6",
           "action": "run_command",
-          "command": "aic run examples/e2/explicit_imports.aic",
+          "command": "liyana run examples/e2/explicit_imports.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "42"
@@ -411,13 +411,13 @@
         {
           "step_id": "09.7",
           "action": "run_command",
-          "command": "aic check examples/pkg/consume_http_client.aic",
+          "command": "liyana check examples/pkg/consume_http_client.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "09.8",
           "action": "run_command",
-          "command": "aic run examples/pkg/consume_http_client.aic",
+          "command": "liyana run examples/pkg/consume_http_client.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "GET /health 200 OK"
@@ -435,7 +435,7 @@
       "chapter_id": "10-io",
       "chapter_file": "docs/tutorial/10-io.md",
       "example_files": [
-        "examples/io/stderr_logging.aic"
+        "examples/io/stderr_logging.liy"
       ],
       "steps": [
         {
@@ -453,13 +453,13 @@
         {
           "step_id": "10.3",
           "action": "run_command",
-          "command": "aic check examples/io/stderr_logging.aic",
+          "command": "liyana check examples/io/stderr_logging.liy",
           "expect_exit_code": 0
         },
         {
           "step_id": "10.4",
           "action": "run_command",
-          "command": "aic run examples/io/stderr_logging.aic",
+          "command": "liyana run examples/io/stderr_logging.liy",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
             "stdout",

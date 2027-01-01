@@ -1,4 +1,4 @@
-//! The threads of `aic test`.
+//! The threads of `liyana test`.
 
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;

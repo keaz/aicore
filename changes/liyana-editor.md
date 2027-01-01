@@ -1,0 +1,2 @@
+- The VS Code extension knows `.liy` files, and its settings, commands and debugger are called `liyana`. An installed extension updates to it, and your settings, key bindings and `launch.json` with the former names still work ([what changes](../tools/vscode-aic/README.md#from-aicore-to-liyana)).
+- The language server reads its settings under `liyana`, and under `aic` as before. The code in its answers is marked as `liyana` ([settings](../docs/agent-tooling/commands/liyana-lsp.md#inlay-hint-settings)).

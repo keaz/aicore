@@ -1,6 +1,6 @@
 # Connection Pools
 
-*For users of AICore.*
+*For users of Liyana.*
 
 A pool of connections is a package, not a part of `std`: <https://github.com/keaz/aicore-pool>. The module was `std.pool` before ([#555](https://github.com/keaz/aicore/issues/555)). An `import std.pool;` is `E2100` now, and its help names the package.
 
@@ -9,7 +9,7 @@ A pool of connections is a package, not a part of `std`: <https://github.com/kea
 pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }
 ```
 
-```aic fragment
+```liyana fragment
 import pool;
 ```
 
@@ -25,4 +25,4 @@ The package has no code in the compiler or the runtime. These general parts are 
 - The last copy of a `Sender` closes the channel. So the task ends when nobody can send a request any more, and a program needs no close call.
 - Effect variables (`[T, effect E]`), so that the functions that make and end a connection can have effects of their own.
 
-[`examples/io/tasks_end_by_themselves.aic`](../../examples/io/tasks_end_by_themselves.aic) has a small service of this kind, and [`examples/io/channel_slot_reuse.aic`](../../examples/io/channel_slot_reuse.aic) asks a task 1,000 times.
+[`examples/io/tasks_end_by_themselves.liy`](../../examples/io/tasks_end_by_themselves.liy) has a small service of this kind, and [`examples/io/channel_slot_reuse.liy`](../../examples/io/channel_slot_reuse.liy) asks a task 1,000 times.

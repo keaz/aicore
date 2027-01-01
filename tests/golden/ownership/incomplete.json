@@ -14,7 +14,7 @@
       "digest": "<hash>",
       "functions": [
         {
-          "file": "src/main.aic",
+          "file": "src/main.liy",
           "key": "shop.main::main",
           "line": 9,
           "lists": [],
@@ -28,7 +28,7 @@
                   {
                     "at": {
                       "column": 20,
-                      "file": "src/main.aic",
+                      "file": "src/main.liy",
                       "line": 9
                     },
                     "function": "shop.main::main",
@@ -38,7 +38,7 @@
                   {
                     "at": {
                       "column": 35,
-                      "file": "src/main.aic",
+                      "file": "src/main.liy",
                       "line": 5
                     },
                     "function": "shop.main::size",
@@ -76,7 +76,7 @@
           "witnesses": {}
         },
         {
-          "file": "src/main.aic",
+          "file": "src/main.liy",
           "key": "shop.main::run",
           "line": 7,
           "lists": [],
@@ -101,7 +101,7 @@
                   {
                     "at": {
                       "column": 45,
-                      "file": "src/main.aic",
+                      "file": "src/main.liy",
                       "line": 7
                     },
                     "function": "shop.main::run",
@@ -118,7 +118,7 @@
                   {
                     "at": {
                       "column": 55,
-                      "file": "src/main.aic",
+                      "file": "src/main.liy",
                       "line": 7
                     },
                     "function": "shop.main::run",
@@ -180,7 +180,7 @@
                 {
                   "at": {
                     "column": 55,
-                    "file": "src/main.aic",
+                    "file": "src/main.liy",
                     "line": 7
                   },
                   "function": "shop.main::run",
@@ -194,7 +194,7 @@
                 {
                   "at": {
                     "column": 55,
-                    "file": "src/main.aic",
+                    "file": "src/main.liy",
                     "line": 7
                   },
                   "function": "shop.main::run",
@@ -208,7 +208,7 @@
                 {
                   "at": {
                     "column": 55,
-                    "file": "src/main.aic",
+                    "file": "src/main.liy",
                     "line": 7
                   },
                   "function": "shop.main::run",
@@ -222,7 +222,7 @@
                 {
                   "at": {
                     "column": 55,
-                    "file": "src/main.aic",
+                    "file": "src/main.liy",
                     "line": 7
                   },
                   "function": "shop.main::run",
@@ -234,7 +234,7 @@
           }
         },
         {
-          "file": "src/main.aic",
+          "file": "src/main.liy",
           "key": "shop.main::size",
           "line": 5,
           "lists": [],
@@ -248,7 +248,7 @@
                   {
                     "at": {
                       "column": 35,
-                      "file": "src/main.aic",
+                      "file": "src/main.liy",
                       "line": 5
                     },
                     "function": "shop.main::size",
@@ -285,7 +285,7 @@
           "witnesses": {}
         }
       ],
-      "input": "src/main.aic",
+      "input": "src/main.liy",
       "package": "shop"
     }
   ],

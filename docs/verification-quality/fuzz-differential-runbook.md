@@ -61,7 +61,7 @@ Implementation:
 
 - runner: `src/differential.rs`
 - corpus: `tests/differential/`
-- seed: `examples/e8/roundtrip_random_seed.aic`
+- seed: `examples/e8/roundtrip_random_seed.liy`
 - tests: `tests/e8_differential_tests.rs`
 
 Pipeline:

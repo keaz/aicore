@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,9 +9,16 @@ use serde::{Deserialize, Serialize};
 use crate::ir::{migrate_json_to_current, CURRENT_IR_SCHEMA_VERSION};
 use crate::lexer::{self, TokenKind};
 use crate::machine_paths;
-use crate::package_workflow::{is_hidden, is_part_of_package};
+use crate::project_root::project_dir;
+use crate::source_files::{is_source, ENDINGS};
 
+mod found;
 mod hidden_changes;
+mod names;
+mod steps;
+
+use found::Found;
+use steps::Step;
 
 pub const MIGRATION_REPORT_SCHEMA_VERSION: &str = "1.0";
 
@@ -25,6 +33,38 @@ pub struct MigrationReport {
     pub high_risk_edits: usize,
     pub warnings: Vec<String>,
     pub files: Vec<FileMigration>,
+    /// The files and folders that get another name. Their paths in `files` are the old ones.
+    #[serde(default)]
+    pub moves: Vec<MigrationMove>,
+    /// What the user has to decide first. With one of them, nothing is written.
+    #[serde(default)]
+    pub conflicts: Vec<MigrationNote>,
+    /// What the new names need and this command does not do.
+    #[serde(default)]
+    pub manual_steps: Vec<MigrationNote>,
+    /// The parts of the project with old names that belong to somebody else.
+    #[serde(default)]
+    pub left_alone: Vec<MigrationNote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationMove {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct MigrationNote {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MigrationOptions {
+    /// Only plan, and write nothing.
+    pub dry_run: bool,
+    /// Leave out `MIG005`, for a project that older versions have to read too.
+    pub keep_names: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,62 +106,85 @@ struct SourceFile {
     rel: String,
     /// The path as the compiler names it.
     key: String,
+    before: String,
     text: String,
     edits: Vec<MigrationEdit>,
 }
 
-pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationReport> {
+pub fn run_migration(path: &Path, options: MigrationOptions) -> anyhow::Result<MigrationReport> {
     if !path.exists() {
         anyhow::bail!("migration path does not exist: {}", path.display());
     }
 
     if path.is_file() && !is_supported_file(path) {
         anyhow::bail!(
-            "unsupported migration input file `{}`; expected .aic or .json",
-            path.display()
+            "unsupported migration input file `{}`; expected .{} or .json",
+            path.display(),
+            ENDINGS[0]
         );
     }
 
-    let root = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-
-    let files = collect_candidates(path)?;
+    let mut conflicts = Vec::new();
     let mut warnings = Vec::new();
+    if let Some(journal) = steps::interrupted(path) {
+        if options.dry_run {
+            conflicts.push(MigrationNote {
+                path: journal.display().to_string(),
+                message: "an earlier run was interrupted. Run `liyana migrate` without `--dry-run`: it takes back that run first".to_string(),
+            });
+        } else {
+            steps::recover(&journal)?;
+            warnings
+                .push("an earlier run was interrupted; its changes were taken back first".into());
+        }
+    }
+
+    // The folders have no links from here on, so each file has one path.
+    let is_folder = path.is_dir();
+    let root = if is_folder {
+        path
+    } else {
+        path.parent().unwrap_or(Path::new(""))
+    };
+    let root = fs::canonicalize(project_dir(root))
+        .with_context(|| format!("failed to read {}", root.display()))?;
+    let found = if is_folder {
+        found::look_through(&root)?
+    } else {
+        only(&root.join(path.file_name().unwrap_or_default()))
+    };
     let mut migrated_files = Vec::new();
     let mut source_files = Vec::new();
+    let mut steps = Vec::new();
 
-    for file in files {
-        let rel = stable_rel_path(&root, &file);
-        if file.extension().and_then(|ext| ext.to_str()) == Some("aic") {
-            let source = fs::read_to_string(&file)
+    for file in &found.candidates {
+        let rel = names::shown(&root, file);
+        if is_source(file) {
+            let source = fs::read_to_string(file)
                 .with_context(|| format!("failed to read source {}", file.display()))?;
             let (text, edits) = migrate_source_text(&source);
             source_files.push(SourceFile {
                 rel,
-                key: machine_paths::canonical_machine_path(&file),
-                path: file,
+                key: machine_paths::canonical_machine_path(file),
+                path: file.clone(),
+                before: source,
                 text,
                 edits,
             });
             continue;
         }
 
-        let raw = fs::read_to_string(&file)
+        let raw = fs::read_to_string(file)
             .with_context(|| format!("failed to read JSON file {}", file.display()))?;
 
-        let strict_json = path.is_file();
+        let strict_json = !is_folder;
         match migrate_ir_json_text(&raw) {
             Ok(Some((rewritten, edit))) => {
-                if !dry_run {
-                    fs::write(&file, rewritten).with_context(|| {
-                        format!("failed to write migrated IR JSON {}", file.display())
-                    })?;
-                }
+                steps.push(Step::Write {
+                    path: file.clone(),
+                    before: raw,
+                    after: rewritten,
+                });
                 migrated_files.push(FileMigration {
                     path: rel,
                     file_kind: "ir-json".to_string(),
@@ -158,12 +221,16 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
     }
 
     hidden_changes::migrate(&mut source_files, &mut warnings);
+    let mut texts = BTreeMap::new();
     for file in source_files {
         let changed = !file.edits.is_empty();
-        if changed && !dry_run {
-            fs::write(&file.path, &file.text).with_context(|| {
-                format!("failed to write migrated source {}", file.path.display())
-            })?;
+        if changed {
+            texts.insert(file.path.clone(), file.text.clone());
+            steps.push(Step::Write {
+                path: file.path,
+                before: file.before,
+                after: file.text,
+            });
         }
         migrated_files.push(FileMigration {
             path: file.rel,
@@ -172,6 +239,48 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
             highest_risk: highest_risk(&file.edits),
             edits: file.edits,
         });
+    }
+
+    let note = |path: &Path, message: &str| MigrationNote {
+        path: names::shown(&root, path),
+        message: message.to_string(),
+    };
+    let left_alone = found.left_alone.iter();
+    let left_alone = left_alone
+        .map(|(path, reason)| note(path, reason))
+        .collect();
+    let mut moves = Vec::new();
+    let mut manual_steps = Vec::new();
+    if !options.keep_names {
+        let around = root.ancestors().skip(usize::from(is_folder));
+        let around: Vec<_> = around.map(Path::to_path_buf).collect();
+        let plan = names::plan(&root, &found, &around, texts)?;
+        conflicts.extend(plan.conflicts);
+        manual_steps = plan.manual_steps;
+        for text in plan.texts {
+            migrated_files.push(FileMigration {
+                path: names::shown(&root, &text.path),
+                file_kind: text.kind.to_string(),
+                changed: true,
+                highest_risk: highest_risk(&text.edits),
+                edits: text.edits,
+            });
+            steps.push(Step::Write {
+                path: text.path,
+                before: text.before,
+                after: text.after,
+            });
+        }
+        for (from, to) in plan.renamed {
+            moves.push(MigrationMove {
+                from: names::shown(&root, &from),
+                to: names::shown(&root, &to),
+            });
+            steps.push(Step::Move { from, to });
+        }
+    }
+    if !options.dry_run && conflicts.is_empty() {
+        steps::apply(steps)?;
     }
 
     migrated_files.sort_by(|a, b| a.path.cmp(&b.path).then(a.file_kind.cmp(&b.file_kind)));
@@ -189,13 +298,17 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
     Ok(MigrationReport {
         schema_version: MIGRATION_REPORT_SCHEMA_VERSION.to_string(),
         root: path.display().to_string(),
-        dry_run,
+        dry_run: options.dry_run,
         files_scanned,
         files_changed,
         edits_planned,
         high_risk_edits,
         warnings,
         files: migrated_files,
+        moves,
+        conflicts,
+        manual_steps,
+        left_alone,
     })
 }
 
@@ -209,53 +322,20 @@ pub fn write_report(path: &Path, report: &MigrationReport) -> anyhow::Result<()>
     Ok(())
 }
 
-fn collect_candidates(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    if path.is_file() {
-        return Ok(vec![path.to_path_buf()]);
+/// The file that the user names, with its snapshot. Its folder is no part of the migration.
+fn only(file: &Path) -> Found {
+    let mut snapshot = file.as_os_str().to_owned();
+    snapshot.push(".golden");
+    let snapshot = Some(PathBuf::from(snapshot)).filter(|it| it.is_file());
+    Found {
+        candidates: vec![file.to_path_buf()],
+        snapshots: snapshot.into_iter().collect(),
+        ..Found::default()
     }
-    let mut out = Vec::new();
-    collect_candidates_recursive(path, &mut out)?;
-    out.sort();
-    Ok(out)
-}
-
-fn collect_candidates_recursive(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    let mut entries = fs::read_dir(root)
-        .with_context(|| format!("failed to read directory {}", root.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .with_context(|| format!("failed to enumerate directory {}", root.display()))?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        if is_hidden(&path) {
-            continue;
-        }
-        if path.is_dir() {
-            if path.file_name() == Some(OsStr::new("node_modules")) || !is_part_of_package(&path) {
-                continue;
-            }
-            collect_candidates_recursive(&path, out)?;
-            continue;
-        }
-
-        if is_supported_file(&path) && is_part_of_package(&path) {
-            if path.extension().and_then(|ext| ext.to_str()) == Some("json")
-                && !is_ir_candidate_json(&path)
-            {
-                continue;
-            }
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 fn is_supported_file(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|ext| ext.to_str()),
-        Some("aic" | "json")
-    )
+    is_source(path) || path.extension() == Some(OsStr::new("json"))
 }
 
 fn is_ir_candidate_json(path: &Path) -> bool {
@@ -406,11 +486,6 @@ fn risk_rank(risk: &str) -> u8 {
         "low" => 1,
         _ => 0,
     }
-}
-
-fn stable_rel_path(root: &Path, path: &Path) -> String {
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    rel.display().to_string().replace('\\', "/")
 }
 
 fn offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {

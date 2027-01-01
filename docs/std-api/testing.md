@@ -4,7 +4,7 @@
 [property tests](#property-tests). A failed assertion panics
 (`effects { panic }`) with a structured report.
 
-```aic fragment
+```liyana fragment
 fn assert(condition: Bool) -> () effects { panic }
 fn assert_msg(condition: Bool, message: String) -> () effects { panic }
 fn assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic }
@@ -27,13 +27,13 @@ The panic message is a block of lines. The first names the assertion; each
 further line is `  <field>: <value>`:
 
 ```text
-AICore panic at src/main.aic:12:5: assertion failed: assert_eq
+Liyana panic at src/main.liy:12:5: assertion failed: assert_eq
   left: 3
   right: 4
   message: totals differ
 ```
 
-- `src/main.aic:12:5` is the place of the call of the assertion. An assertion that the
+- `src/main.liy:12:5` is the place of the call of the assertion. An assertion that the
   program calls as a function value has no place.
 - The first line is `assertion failed: <assertion>`, where `<assertion>` is
   `assert`, `assert_eq`, `assert_ne` or `fail` (the `_msg` forms use the name
@@ -44,16 +44,16 @@ AICore panic at src/main.aic:12:5: assertion failed: assert_eq
   newline, carriage return and tab are escaped in every field, and `"` / `'`
   inside strings / characters, so each field stays on one line.
 - The panic has no source location: the assertion runs inside `std.testing`.
-  `aic test` names the failing test.
+  `liyana test` names the failing test.
 
 `assertion_report(assertion, has_values, left, right, message)` builds the
 same text without panicking.
 
-## With `aic test`
+## With `liyana test`
 
 A test file that imports `std.testing` uses these functions:
 
-```aic
+```liyana
 import std.testing;
 
 fn half(n: Int) -> Int { n / 2 }
@@ -65,7 +65,7 @@ fn test_half() -> () {
 }
 ```
 
-`aic test --json` adds an `assertion` object to a failed case whose output has
+`liyana test --json` adds an `assertion` object to a failed case whose output has
 a report: `{"assertion": "assert_eq", "left": "4", "right": "5", "message":
 "..."}` (`left`, `right` and `message` only when present).
 
@@ -74,15 +74,15 @@ and `assert_ne`. They take values of every type that `==` compares, and report
 only `assert_eq failed: left != right`. A function of the file, or of a module
 of the project that the file imports, goes before the plain one with its name.
 
-`aic check` and `aic test` have the same rules, and report the same errors at the
+`liyana check` and `liyana test` have the same rules, and report the same errors at the
 same places of the file:
 
 - Each test has the effect `panic`, and without an `effects` or a `capabilities`
   clause `io` too. It declares every other effect as any function does.
 - A test needs no `-> ()`.
 - Only the tests have the plain assertions. A function that a test calls is a
-  part of the program that `aic build` makes, so `assert` in it is `E1218`
-  without an import. `aic diag apply-fixes` adds `import std.testing;`.
+  part of the program that `liyana build` makes, so `assert` in it is `E1218`
+  without an import. `liyana diag apply-fixes` adds `import std.testing;`.
 - A file imports what it uses, also in its tests: `println_str` needs
   `import std.io;`.
 
@@ -91,13 +91,13 @@ A failed `assert` that the test calls through a function value
 
 ## A limit for memory
 
-`#[allocation_limit(80)]` next to `#[test]` makes the test fail when it requests more than 80 bytes of heap memory. The limit says something only about the arguments of this test. [Memory](../reference/memory.md#allocation_limit) has the rules, and `examples/test/allocation_limit.aic` shows them.
+`#[allocation_limit(80)]` next to `#[test]` makes the test fail when it requests more than 80 bytes of heap memory. The limit says something only about the arguments of this test. [Memory](../reference/memory.md#allocation_limit) has the rules, and `examples/test/allocation_limit.liy` shows them.
 
 ## Tests that check nothing
 
-A test that cannot fail finds no mistake. `aic check` and `aic test` warn about it. The test still passes:
+A test that cannot fail finds no mistake. `liyana check` and `liyana test` warn about it. The test still passes:
 
-```aic
+```liyana
 import std.testing;
 
 fn half(n: Int) -> Int { n / 2 }
@@ -124,15 +124,15 @@ warning[E4019]: test 'test_empty' checks nothing, so it does not see a wrong res
 - `E4020` is about each assertion outside of `std`, also in a helper function. It is always true when it has only literals, when both sides read the same name or field, or when each value of the types fulfills it (`assert(n >= 0)` for a `UInt8`).
 - There is no `E4020` for a value that can be different from itself (a `Float`, or a type with its own `Eq`), for a comparison of two calls, or for an assertion that is always false: the run shows that one.
 - There is none either in one arm of a `match` or one branch of an `if` when another arm or branch of it can fail. `match mode { Fast => assert(true), _ => fail("wrong mode") }` checks the mode.
-- `aic test --json` has them in `warnings`, with the same fields as `aic check --json`. They do not change the exit code. `--filter` leaves out those in tests that do not run.
+- `liyana test --json` has them in `warnings`, with the same fields as `liyana check --json`. They do not change the exit code. `--filter` leaves out those in tests that do not run.
 
-Example: `examples/verify/says_nothing.aic`.
+Example: `examples/verify/says_nothing.liy`.
 
 ## A test that returns a `Result`
 
 A test or property can return a `Result`, so that `?` works in it. An `Err` is a failure:
 
-```aic
+```liyana
 import std.string;
 
 fn port_of(text: String) -> Result[Int, String] {
@@ -148,17 +148,17 @@ fn test_ports() -> Result[(), String] {
 ```
 
 ```text
-AICore panic: assertion failed: fail
+Liyana panic: assertion failed: fail
   message: the test returned Err("no port")
 ```
 
-The report shows the `debug()` text of the error, or `<Type>` for a type without `Debug`. `aic test` does not look at a value of another type, such as `Bool` or `Option`: compare it with an assertion. With `#[should_panic]` a test has to panic, so an `Err` is not enough.
+The report shows the `debug()` text of the error, or `<Type>` for a type without `Debug`. `liyana test` does not look at a value of another type, such as `Bool` or `Option`: compare it with an assertion. With `#[should_panic]` a test has to panic, so an `Err` is not enough.
 
 ## Property tests
 
-`aic test` runs a function with `#[property]` many times (100, or `#[property(iterations = N)]`), each time with other arguments. A parameter can have every type with the trait `Arbitrary`:
+`liyana test` runs a function with `#[property]` many times (100, or `#[property(iterations = N)]`), each time with other arguments. A parameter can have every type with the trait `Arbitrary`:
 
-```aic
+```liyana
 import std.iterator;
 import std.testing;
 
@@ -204,7 +204,7 @@ The edges are the values where most mistakes are:
 
 So a property about a sum fails when the sum can overflow:
 
-```aic
+```liyana
 import std.testing;
 
 #[property]
@@ -214,14 +214,14 @@ fn prop_order(a: Int, b: Int) -> () effects { panic } {
 ```
 
 ```text
-shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="AICore panic at sums_test.aic:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
+shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="Liyana panic at sums_test.liy:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
 ```
 
 The code has this fault for real callers too. When they never use such numbers, say so in the property: take a smaller type (`a: Int32`, and `a as Int` in the sum), or a type of your own whose generator calls `gen.int_in(-1000, 1000)`.
 
-A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `aic check` reports a parameter without `Arbitrary` as `E1258`, also a parameter whose type is a type parameter of the property.
+A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `liyana check` reports a parameter without `Arbitrary` as `E1258`, also a parameter whose type is a type parameter of the property.
 
-`aic testgen --strategy property --for function <name>` writes a property that calls a function with the arguments that its `requires` clause accepts, and checks its `ensures` clauses. See [the rules](../cli-contract.md#aic-testgen-output-modes).
+`liyana testgen --strategy property --for function <name>` writes a property that calls a function with the arguments that its `requires` clause accepts, and checks its `ensures` clauses. See [the rules](../cli-contract.md#liyana-testgen-output-modes).
 
 ### Own generators
 
@@ -235,7 +235,7 @@ Write an `impl` when a type allows only some values, or when a test needs other 
 
 `T::arbitrary(gen)` makes a part. For a type with type arguments, write `Arbitrary::arbitrary::[Vec[Int]](gen)`.
 
-```aic
+```liyana
 import std.testing;
 
 #[derive(Debug)]
@@ -254,31 +254,31 @@ impl Arbitrary[Range] {
 - A generator should decide everything with its `gen`, so that the same choices give the same value again.
 - `requires` protects both methods: `gen.int_in(5, 1)` is `E4006`.
 
-`seeded_gen(seed)` gives a `Gen` to code that runs without `aic test`.
+`seeded_gen(seed)` gives a `Gen` to code that runs without `liyana test`.
 
 ### A failing property
 
-`aic test` looks for a simpler counterexample. It runs the property again with fewer and smaller choices, up to 2000 times. So the `shrunk` values have the shortest lists and the numbers nearest to 0 that it found, for each type, and they still keep what the generator promises. `assert(a < 100000)` can fail with the largest `Int` first, and the report shows `100000`:
+`liyana test` looks for a simpler counterexample. It runs the property again with fewer and smaller choices, up to 2000 times. So the `shrunk` values have the shortest lists and the numbers nearest to 0 that it found, for each type, and they still keep what the generator promises. `assert(a < 100000)` can fail with the largest `Int` first, and the report shows `100000`:
 
 ```text
 iteration=3 seed=5164 counterexample={parcel: Parcel { size: Large, weight: 88, labels: ["k#", "9"] }} shrunk={parcel: Parcel { size: Small, weight: 51, labels: [] }} failure=status=1 ..
 ```
 
-- `failure` is the report of the run with the `shrunk` values: the message of the panic, without the backtrace. A value and the message can have up to 2000 characters each. `aic test --json` also has the parts of a failed assertion in `assertion`, as for a `#[test]`.
+- `failure` is the report of the run with the `shrunk` values: the message of the panic, without the backtrace. A value and the message can have up to 2000 characters each. `liyana test --json` also has the parts of a failed assertion in `assertion`, as for a `#[test]`.
 - The values are `debug()` texts. A type without `Debug` is shown as `<Parcel>`, and `hint=` at the end says where to add `#[derive(Debug)]`. So derive both traits.
 - `--seed N` makes a run with the same arguments again.
-- `gen_from_text`, `property_choices` and `property_value` are the functions of `std.testing` that `aic test` uses for this.
+- `gen_from_text`, `property_choices` and `property_value` are the functions of `std.testing` that `liyana test` uses for this.
 
 A generator that panics fails the property too, and the report has no values then.
 
 The derive and the parameters of a property need no import. An `impl Arbitrary` needs `import std.testing;`.
 
-A complete example is `examples/test/derived_generators.aic`. `examples/test/edge_values.aic` has functions whose former mistakes only the edges show. `examples/test/condition_values.aic` has values of types with a condition. `examples/test/derived_generators_invalid.aic` shows the errors.
+A complete example is `examples/test/derived_generators.liy`. `examples/test/edge_values.liy` has functions whose former mistakes only the edges show. `examples/test/condition_values.liy` has values of types with a condition. `examples/test/derived_generators_invalid.liy` shows the errors.
 
 ## Example
 
-`examples/test/std_testing_asserts.aic`:
+`examples/test/std_testing_asserts.liy`:
 
 ```bash
-aic test examples/test --filter std_testing --json
+liyana test examples/test --filter std_testing --json
 ```

@@ -1,15 +1,15 @@
-# The Result Of S1: The Lexer And The Parser In AICore
+# The Result Of S1: The Lexer And The Parser In Liyana
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 S1 is the first part of [the port](port-plan.md) and the test of the whole plan ([decision](port-decision.md#when-the-port-stops)). This record has the numbers, what the port found, and the decision (`#671`).
 
-**In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong at first. It is corrected, and all pairs are [equal there too](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
+**In short:** the lexer and the parser in Liyana write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong at first. It is corrected, and all pairs are [equal there too](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
 
 ## What Was Measured
 
-- The reference is `aic`, and the candidate is `aicc`, both from `b65388d1`.
-- Both are release builds: `cargo build --release` and `aic build --release`.
+- The reference is `liyana`, and the candidate is `aicc`, both from `b65388d1`. Since `#779` the candidate is called `liyanac` and is in `compiler/liyanac/`. This record keeps the name and the paths of its time.
+- Both are release builds: `cargo build --release` and `liyana build --release`.
 - The commands are `tokens` and `syntax`. `ast --json` has the results of later parts and belongs to S2 (`#680`).
 - The corpus has 11,880 entries. All 23,760 pairs are equal: output, errors and exit code.
 - The systems are macOS arm64 with 14 processors and Linux arm64 with 4 processors and 8 GB. The plan names `linux-x64` for a gate. It is **not measured** with a release build of the reference, [see below](#on-x86-64).
@@ -57,7 +57,7 @@ The longest run is `syntax` for the third file: 190 ms against 72 ms on macOS, a
 
 ### The Size Of The Programs
 
-| System | `aicc` | `aic` |
+| System | `aicc` | `liyana` |
 |---|---:|---:|
 | macOS | 1,979,344 bytes | 39,095,776 bytes |
 | Linux | 2,147,880 bytes | 39,728,632 bytes |

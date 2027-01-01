@@ -105,10 +105,10 @@ fn a_repository_in_a_temporary_folder_has_its_own_files() {
         repository,
     };
     for (path, expected) in [
-        ("repository/std/new.aic", Some("std/new.aic")),
-        ("repository/work/.tmpA/main.aic", None),
-        ("repository/target/main.aic", None),
-        (".tmpA/main.aic", None),
+        ("repository/std/new.liy", Some("std/new.liy")),
+        ("repository/work/.tmpA/main.liy", None),
+        ("repository/target/main.liy", None),
+        (".tmpA/main.liy", None),
     ] {
         let found = caller.in_repository(&folder.join(path));
         assert_eq!(found.as_deref(), expected.map(Path::new), "{path}");
@@ -119,11 +119,11 @@ fn a_repository_in_a_temporary_folder_has_its_own_files() {
 #[ignore = "another test starts it"]
 fn compiles_a_new_source() {
     let folder = tempdir().expect("a folder");
-    write(folder.path(), &[("wrong.aic", NEW_SOURCE)]);
-    let found = run_frontend(&folder.path().join("wrong.aic")).expect("check");
-    assert!(aicore::driver::has_errors(&found.diagnostics));
-    let output = Command::new(support::aic())
-        .args(["check", "wrong.aic", "--json"])
+    write(folder.path(), &[("wrong.liy", NEW_SOURCE)]);
+    let found = run_frontend(&folder.path().join("wrong.liy")).expect("check");
+    assert!(liyana::driver::has_errors(&found.diagnostics));
+    let output = Command::new(support::liyana())
+        .args(["check", "wrong.liy", "--json"])
         .current_dir(folder.path())
         .output()
         .expect("run aic");
@@ -142,19 +142,19 @@ fn compiles_packages() {
         folder.path(),
         &[
             (
-                "app/aic.toml",
+                "app/liyana.toml",
                 "[package]\nname = \"app\"\n\n[dependencies]\ntools = { path = \"../tools\" }\n",
             ),
-            ("app/src/main.aic", &source),
+            ("app/src/main.liy", &source),
             ("app/notes.txt", "no source\n"),
-            ("tools/aic.toml", "[package]\nname = \"tools\"\n"),
+            ("tools/liyana.toml", "[package]\nname = \"tools\"\n"),
             (
-                "tools/src/text.aic",
+                "tools/src/text.liy",
                 "module tools.text;\npub fn size(text: String) -> Int { 7 }\n",
             ),
         ],
     );
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("check")
         .current_dir(folder.path().join("app"))
         .output()
@@ -167,8 +167,8 @@ fn compiles_packages() {
 fn asks_a_daemon() {
     let folder = tempdir().expect("a folder");
     let source = "fn main() -> Int { a_name_that_only_the_daemon_gets }\n";
-    write(folder.path(), &[("main.aic", source)]);
-    let mut daemon = Command::new(support::aic())
+    write(folder.path(), &[("main.liy", source)]);
+    let mut daemon = Command::new(support::liyana())
         .arg("daemon")
         .current_dir(folder.path())
         .stdin(Stdio::piped())
@@ -176,7 +176,7 @@ fn asks_a_daemon() {
         .spawn()
         .expect("start the daemon");
     let messages = concat!(
-        r#"{"jsonrpc": "2.0", "id": 1, "method": "check", "params": {"input": "main.aic"}}"#,
+        r#"{"jsonrpc": "2.0", "id": 1, "method": "check", "params": {"input": "main.liy"}}"#,
         "\n",
         r#"{"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {}}"#,
         "\n"
@@ -188,15 +188,15 @@ fn asks_a_daemon() {
     assert!(text(&output).contains("E1208"), "{}", text(&output));
 }
 
-/// The project of an editor, and its messages for `aic lsp`: two files are opened directly after
+/// The project of an editor, and its messages for `liyana lsp`: two files are opened directly after
 /// each other, one of them changes, and both are closed.
 fn project_and_messages(folder: &Path) -> Vec<Vec<u8>> {
     let main = "import app.new;\nfn main() -> Int { 0 }\n";
     write(
         folder,
         &[
-            ("aic.toml", "[package]\nname = \"app\"\n"),
-            ("src/main.aic", main),
+            ("liyana.toml", "[package]\nname = \"app\"\n"),
+            ("src/main.liy", main),
         ],
     );
     let uri = |name: &str| format!("file://{}/src/{name}", folder.display());
@@ -211,19 +211,19 @@ fn project_and_messages(folder: &Path) -> Vec<Vec<u8>> {
         })
     };
     let change = serde_json::json!({
-        "textDocument": {"uri": uri("new.aic"), "version": 2},
+        "textDocument": {"uri": uri("new.liy"), "version": 2},
         "contentChanges": [{"text": "wrong"}, {"text": NEW_TEXTS[1]}]
     });
     let messages = [
-        ("textDocument/didOpen", document("main.aic", MAIN_TEXT)),
-        ("textDocument/didOpen", document("new.aic", NEW_TEXTS[0])),
+        ("textDocument/didOpen", document("main.liy", MAIN_TEXT)),
+        ("textDocument/didOpen", document("new.liy", NEW_TEXTS[0])),
         ("textDocument/didChange", change),
-        ("textDocument/hover", place("main.aic")),
-        ("textDocument/didClose", place("main.aic")),
-        ("textDocument/didClose", place("new.aic")),
+        ("textDocument/hover", place("main.liy")),
+        ("textDocument/didClose", place("main.liy")),
+        ("textDocument/didClose", place("new.liy")),
         ("shutdown", serde_json::Value::Null),
         // The server has ended.
-        ("textDocument/didOpen", document("main.aic", "too late")),
+        ("textDocument/didOpen", document("main.liy", "too late")),
     ];
     let messages = messages.into_iter().enumerate();
     let texts = messages.map(|(id, (method, params))| {
@@ -250,7 +250,7 @@ fn in_pieces(messages: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
     vec![vec![all.clone()], messages.to_vec(), of(1), of(97)]
 }
 
-/// Gives the pieces to a process of `aic <command>`. The records of each message, as names and
+/// Gives the pieces to a process of `liyana <command>`. The records of each message, as names and
 /// texts of files, and all bytes for the process.
 fn states(folder: &Path, command: &str, pieces: &[Vec<u8>]) -> (Vec<Vec<String>>, Vec<u8>) {
     let records = tempdir().expect("a folder");
@@ -306,8 +306,8 @@ fn the_records_of_messages_do_not_depend_on_the_pieces() {
     let folder = tempdir().expect("a folder");
     let folder = folder.path().canonicalize().expect("the path");
     let messages = project_and_messages(&folder);
-    let on_disk = fs::read_to_string(folder.join("src/main.aic")).expect("a file");
-    // `main.aic` and `new.aic` after each message that changes something. A request has the
+    let on_disk = fs::read_to_string(folder.join("src/main.liy")).expect("a file");
+    // `main.liy` and `new.liy` after each message that changes something. A request has the
     // state of the message before it.
     let expected = [
         (MAIN_TEXT, None),
@@ -321,8 +321,8 @@ fn the_records_of_messages_do_not_depend_on_the_pieces() {
         assert_eq!(given, messages.concat());
         assert_eq!(states.len(), expected.len(), "{states:#?}");
         for (state, (main, new)) in states.iter().zip(expected) {
-            let mut files = vec!["name: src/main.aic".to_string(), format!("text: {main}")];
-            files.extend(new.map(|_| "name: src/new.aic".to_string()));
+            let mut files = vec!["name: src/main.liy".to_string(), format!("text: {main}")];
+            files.extend(new.map(|_| "name: src/new.liy".to_string()));
             files.extend(new.map(|text| format!("text: {text}")));
             assert!(state.ends_with(&files), "{state:#?}\n{files:#?}");
         }
@@ -333,11 +333,11 @@ fn the_records_of_messages_do_not_depend_on_the_pieces() {
     let folder = folder.path();
     write(
         folder,
-        &[("a.aic", "fn a() -> Int { 1 }\n"), ("b.aic", "fn b() {}\n")],
+        &[("a.liy", "fn a() -> Int { 1 }\n"), ("b.liy", "fn b() {}\n")],
     );
     let ask =
         |file: &str| format!(r#"{{"id": 1, "method": "check", "params": {{"input": "{file}"}}}}"#);
-    let messages = [ask("a.aic") + "\n", "\n".to_string(), ask("b.aic")];
+    let messages = [ask("a.liy") + "\n", "\n".to_string(), ask("b.liy")];
     let messages = messages.map(String::into_bytes);
     for pieces in in_pieces(&messages) {
         let (states, given) = states(folder, "daemon", &pieces);
@@ -363,7 +363,7 @@ fn opens_two_files_in_an_editor() {
     let folder = folder.path().canonicalize().expect("the path");
     let messages = project_and_messages(&folder);
     for pieces in in_pieces(&messages[..7]) {
-        let mut server = Command::new(support::aic())
+        let mut server = Command::new(support::liyana())
             .arg("lsp")
             .current_dir(&folder)
             .stdin(Stdio::piped())
@@ -404,20 +404,20 @@ fn has_files_that_only_an_editor_has() {
     write(
         &folder,
         &[
-            ("aic.toml", "[package]\nname = \"app\"\n"),
-            ("src/main.aic", main),
+            ("liyana.toml", "[package]\nname = \"app\"\n"),
+            ("src/main.liy", main),
         ],
     );
     let std = Path::new(ROOT).canonicalize().expect("the repository");
     let texts = [
-        (folder.join("src/more.aic"), "module app.more;\n"),
-        (std.join("std/only_here.aic"), "module std.only_here;\n"),
+        (folder.join("src/more.liy"), "module app.more;\n"),
+        (std.join("std/only_here.liy"), "module std.only_here;\n"),
     ];
     let texts = texts.map(|(path, text)| (path, text.to_string()));
-    let main = folder.join("src/main.aic");
+    let main = folder.join("src/main.liy");
     let found = run_frontend_with_sources(&main, Default::default(), &texts.into());
     let found = found.expect("check").diagnostics;
-    assert!(!aicore::driver::has_errors(&found), "{found:#?}");
+    assert!(!liyana::driver::has_errors(&found), "{found:#?}");
 }
 
 #[test]
@@ -472,13 +472,13 @@ fn an_entry_has_the_packages_and_no_path_of_this_computer() {
     let folders = fs::read_dir(&files).expect("the entries");
     let mut folders = folders.map(|it| it.expect("an entry").path());
     let of_test = folders.find(|it| {
-        let main = fs::read_to_string(it.join("app/src/main.aic")).unwrap_or_default();
+        let main = fs::read_to_string(it.join("app/src/main.liy")).unwrap_or_default();
         main.contains("let path = \"/entry/data\"")
     });
     let of_test = of_test.expect("the entry of the test");
-    assert!(of_test.join("app/aic.toml").exists());
-    assert!(of_test.join("tools/aic.toml").exists());
-    assert!(of_test.join("tools/src/text.aic").exists());
+    assert!(of_test.join("app/liyana.toml").exists());
+    assert!(of_test.join("tools/liyana.toml").exists());
+    assert!(of_test.join("tools/src/text.liy").exists());
     assert!(!of_test.join("app/notes.txt").exists());
 }
 
@@ -496,11 +496,11 @@ fn files_that_only_an_editor_has_are_inputs() {
         [
             (
                 "file".to_string(),
-                serde_json::json!([{"call": call, "of": "std/only_here.aic"}])
+                serde_json::json!([{"call": call, "of": "std/only_here.liy"}])
             ),
             (
                 "package".to_string(),
-                serde_json::json!([{"call": call, "of": "{entry}/src/main.aic"}])
+                serde_json::json!([{"call": call, "of": "{entry}/src/main.liy"}])
             ),
         ]
     );
@@ -511,7 +511,7 @@ fn files_that_only_an_editor_has_are_inputs() {
     let mut folders = folders.map(|it| it.expect("an entry").path());
     let more = "module app.more;\n";
     assert!(
-        folders.any(|it| fs::read(it.join("src/more.aic")).is_ok_and(|it| it == more.as_bytes()))
+        folders.any(|it| fs::read(it.join("src/more.liy")).is_ok_and(|it| it == more.as_bytes()))
     );
 }
 

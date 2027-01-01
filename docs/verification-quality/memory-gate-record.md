@@ -88,7 +88,7 @@ gh run view RUN_ID --repo keaz/aicore --log | grep -E "(memory-counts|ownership)
 
 1. The period is over, no finding is open, and for the ownership gate #640 and #641 are done.
 2. A change that makes a program worse fails with the variable, and passes after the change is taken back. This must also hold when the change updates its own reviewed file.
-3. The change sets `AIC_REQUIRE_MEMORY_COUNTS=1` at the step `Memory counts`, or `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership`. Each gate has a change of its own.
+3. The change sets `LIYANA_REQUIRE_MEMORY_COUNTS=1` at the step `Memory counts`, or `LIYANA_REQUIRE_OWNERSHIP=1` at the step `Ownership`. Each gate has a change of its own.
 
 **To accept a loss for some time**, use an [exception](memory-gates.md#exceptions) with an owner, a reason and a last day.
 

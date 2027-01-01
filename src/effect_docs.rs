@@ -1,5 +1,5 @@
 //! The declarations behind the effects of a function, with their `///` text.
-//! Hover, `aic context` and `aic doc` show them next to the function, so that a
+//! Hover, `liyana context` and `liyana doc` show them next to the function, so that a
 //! reader does not have to look for `effect db;` to know what `db` stands for.
 
 use std::collections::{BTreeMap, BTreeSet};

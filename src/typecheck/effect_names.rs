@@ -38,7 +38,7 @@ impl Checker<'_> {
     }
 
     /// Gives the errors at the calls of a function the same fix for its clause as `fix`,
-    /// which also counts the effects behind these calls. `aic diag apply-fixes` takes no
+    /// which also counts the effects behind these calls. `liyana diag apply-fixes` takes no
     /// fix when two of them write different texts to one place.
     pub(super) fn widen_clause_fixes(&mut self, file: &str, fix: &SuggestedFix) {
         let errors = self.diagnostics.iter_mut();

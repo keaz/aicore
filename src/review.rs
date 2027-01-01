@@ -1,4 +1,4 @@
-//! `aic review --base <revision>`: what a change of a project does to its proofs, its tests
+//! `liyana review --base <revision>`: what a change of a project does to its proofs, its tests
 //! and its callers, in one report with one verdict.
 //!
 //! The two versions are copies: the files of a commit, and the files of the checkout or of
@@ -6,7 +6,7 @@
 //! the checks:
 //!
 //! - [`programs`] compiles the programs, and asks the other parts of the compiler,
-//! - [`api`] reads the changes that `aic diff --semantic` finds,
+//! - [`api`] reads the changes that `liyana diff --semantic` finds,
 //! - [`assertions`] compares the text of the tests,
 //! - [`rules`] says what the tests may do, and runs them,
 //! - [`regression`] runs the new tests on the base too,
@@ -24,7 +24,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::package_git::checkout::{Checkout, Files};
+use crate::project_files::ProjectFile;
 use crate::semantic_diff::SemanticChange;
+use crate::source_files::is_source;
 use crate::work_dir::WorkDir;
 
 use self::version::Version;
@@ -289,7 +291,7 @@ pub struct Summary {
     pub unknown: usize,
 }
 
-/// The report of `aic review`.
+/// The report of `liyana review`.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub schema_version: &'static str,
@@ -315,7 +317,7 @@ pub struct Report {
     pub clauses: Vec<Clause>,
     /// The changed functions that ran in both versions.
     pub comparisons: Vec<Comparison>,
-    /// What `aic diff --semantic` finds.
+    /// What `liyana diff --semantic` finds.
     pub changes: Vec<SemanticChange>,
     pub rules: Rules,
     pub tests: Vec<TestResult>,
@@ -582,7 +584,8 @@ fn skipped_files(old: &Version, new: &Version, found: &mut Found) {
     for path in &new.files.links {
         let message = "a symbolic link, which the review does not follow";
         // A program can need the file behind it.
-        if path.ends_with(".aic") || path.ends_with("aic.toml") || path.ends_with("aic.lock") {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if is_source(Path::new(path)) || ProjectFile::of(name).is_some() {
             found.unknown(Item::new(Check::Sources, "link", message).at(path, 0));
         } else if !old.files.links.contains(path) {
             found.note(Item::new(Check::Sources, "link", message).at(path, 0));

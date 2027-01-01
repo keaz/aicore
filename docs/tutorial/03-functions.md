@@ -10,7 +10,7 @@ Define pure functions, call async functions, and use `await` correctly.
 - `await` is only valid inside an `async fn`.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 async fn ping(x: Int) -> Int {
@@ -26,7 +26,7 @@ async fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/core/async_ping.aic
+liyana run examples/core/async_ping.liy
 ```
 
 Expected output:

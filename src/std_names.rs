@@ -206,7 +206,7 @@ const BY_TYPE: &[ByType] = &[
     ByType { module: "math", names: &["max"], near: &[], functions: &[("Float", "max_float"), ("Int", "max")] },
 ];
 
-/// The values of other languages: the name, the one of AICore, and whether it is the same
+/// The values of other languages: the name, the one of Liyana, and whether it is the same
 /// in each program.
 pub const VALUES: &[(&str, &str, bool)] = &[
     ("True", "true", true),
@@ -221,7 +221,7 @@ pub const VALUES: &[(&str, &str, bool)] = &[
     ("this", "self", true),
 ];
 
-/// The types of other languages, with the ones of AICore for the same values.
+/// The types of other languages, with the ones of Liyana for the same values.
 #[rustfmt::skip]
 pub(crate) const TYPES: &[(&str, Names)] = &[
     ("Int8", &["i8", "I8", "sbyte"]),

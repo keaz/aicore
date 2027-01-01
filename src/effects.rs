@@ -170,7 +170,7 @@ mod tests {
 
     /// The program of one file after the passes that check its clauses.
     fn checked(source: &str) -> (ir::Program, Vec<Diagnostic>) {
-        let (program, errors) = parse(source, "test.aic");
+        let (program, errors) = parse(source, "test.liy");
         assert!(errors.is_empty(), "{errors:?}");
         let program = program.expect("program");
         let separated = separate(
@@ -180,7 +180,7 @@ mod tests {
                 imports: &BTreeMap::new(),
                 packages: &BTreeMap::new(),
                 files: &BTreeMap::new(),
-                entry_file: "test.aic",
+                entry_file: "test.liy",
             },
             &ON_DISK,
         );

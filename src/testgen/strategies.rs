@@ -127,7 +127,7 @@ pub(super) fn function_suite<'t>(
     }
     if is_unknown {
         notes.push(format!(
-            "`aic testgen` cannot run all of `{}` itself, so it does not know whether the \
+            "`liyana testgen` cannot run all of `{}` itself, so it does not know whether the \
              tests that call it pass",
             func.name
         ));
@@ -233,7 +233,7 @@ pub(super) fn search<'t>(
         .any(|param| target.program.can_drop(param.ty))
     {
         bail!(
-            "`{name}` has a parameter with a `drop` method, and `aic testgen` makes no such value"
+            "`{name}` has a parameter with a `drop` method, and `liyana testgen` makes no such value"
         );
     }
     let params = params.map(|param| {
@@ -312,7 +312,7 @@ pub(crate) fn contract_arguments(
 /// `ty` has the form that the compiler uses, such as `Fn[Int, Int]`.
 fn no_value_of(ty: &str) -> anyhow::Error {
     let ty = crate::formatter::format_type_repr(ty);
-    anyhow!("`aic testgen` cannot make a value of the type `{ty}`")
+    anyhow!("`liyana testgen` cannot make a value of the type `{ty}`")
 }
 
 fn searched<'t>(
@@ -328,7 +328,7 @@ fn searched<'t>(
 
 fn run(search: &mut Search) -> anyhow::Result<()> {
     search.run().map_err(|ty| match ty.as_str() {
-        "" => anyhow!("`aic testgen` does not know the type of an argument"),
+        "" => anyhow!("`liyana testgen` does not know the type of an argument"),
         ty => no_value_of(ty),
     })
 }
@@ -349,7 +349,7 @@ fn solver_examples(target: &Target, func: &ir::Function) -> anyhow::Result<Vec<V
         None,
     );
     let findings = findings.map_err(|message| {
-        anyhow!("E4009: `aic testgen --solver` cannot use the solver: {message}")
+        anyhow!("E4009: `liyana testgen --solver` cannot use the solver: {message}")
     })?;
     let examples = findings
         .into_iter()
@@ -487,14 +487,14 @@ fn condition_notes(target: &Target, search: &Search) -> Vec<String> {
         let clause = clause.unwrap_or_default();
         if answers.clone().all(|it| it.answer == Answer::Unknown) {
             notes.push(format!(
-                "`aic testgen` cannot tell whether `{clause}` is true"
+                "`liyana testgen` cannot tell whether `{clause}` is true"
             ));
         } else if !search.found.contains_key(&Goal::Refused(index)) {
-            notes.push(format!("there are no arguments that break only `{clause}`, or `aic testgen` did not find them"));
+            notes.push(format!("there are no arguments that break only `{clause}`, or `liyana testgen` did not find them"));
         }
     }
     if !search.found.contains_key(&Goal::Accepted) {
-        notes.push("`aic testgen` found no arguments that all conditions accept".to_string());
+        notes.push("`liyana testgen` found no arguments that all conditions accept".to_string());
     }
     notes
 }
@@ -568,7 +568,7 @@ fn unreached_arms(
             if !search.found.contains_key(&goal) {
                 let arm = arm_text(target, arm);
                 notes.push(format!(
-                    "`aic testgen` found no arguments for the arm `{arm}`"
+                    "`liyana testgen` found no arguments for the arm `{arm}`"
                 ));
             }
         }
@@ -654,7 +654,7 @@ pub(super) fn struct_suite<'t>(
         })?;
     let (name, ty) = target.own_type(&def.name);
     if !matches!(ty, Type::Data(_)) {
-        bail!("`aic testgen` cannot make a value of the type `{name}`");
+        bail!("`liyana testgen` cannot make a value of the type `{name}`");
     }
     let search = searched(
         target,
@@ -773,7 +773,7 @@ pub(super) fn enum_suite<'t>(
 ) -> anyhow::Result<Suite<'t>> {
     let (name, ty) = target.own_type(&def.name);
     let Type::Data(full_name) = ty else {
-        bail!("`aic testgen` cannot make a value of the type `{name}`");
+        bail!("`liyana testgen` cannot make a value of the type `{name}`");
     };
     let Data::Enum(variants) = target.program.data(&full_name) else {
         bail!("`{name}` is not an enum");

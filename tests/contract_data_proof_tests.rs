@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::{Diagnostic, Severity};
 use tempfile::tempdir;
 
 mod support;
@@ -631,7 +631,7 @@ fn random_functions() -> BTreeMap<String, Function> {
 
 fn check(source: &str, with_solver: bool) -> Vec<Diagnostic> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("contracts.aic");
+    let file = dir.path().join("contracts.liy");
     std::fs::write(&file, source).expect("write source");
     let mut front = run_frontend(&file).expect("frontend");
     if with_solver {
@@ -790,9 +790,9 @@ fn outcomes(
     source.push_str("    0\n}\n");
 
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("runs.aic");
+    let file = dir.path().join("runs.liy");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

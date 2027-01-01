@@ -1,26 +1,26 @@
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where self < 0;"}, "id": "092838f740da26ebdf83"}
-{"files": {"main.aic": "module demo.main;\n\npub struct Account { pub id: String, name: String, secret: String, pub(crate) kind: Bool, pub limit: Int, more: Int }\npub struct Point { pub x: Int, pub y: Int, pub z: Int = 0, pub label: String }\nstruct Inner { left: Bool }\npub struct Span(pub Int, pub Float64);\npub struct New { pub x: Int }\npub struct Tag[T: Eq] { pub value: T }\nstruct Same { b: Vec[Int], a: Int }\npub struct User { #[name(\"user\")] pub id: Int, #[name(\"userName\")] name: String, pub kind: Int }\n"}, "id": "178946a65f50a4a155d4"}
-{"files": {"main.aic": "module demo.main;\ntype Port = UInt16 where self > 0;"}, "id": "1e4516d12cabf2409a9d"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where self > 0;"}, "id": "2c1b9a79ee09547a05db"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where self > 0 && self < 9;"}, "id": "4c9916c5eb1a8e9837e4"}
-{"files": {"main.aic": "module demo.main;\nconst TOP: Int = 1 << 10;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "4dc4f52495a2adb20226"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Float where self >= 0.0;"}, "id": "5ce125401f942c59a383"}
-{"files": {"main.aic": "module demo.main;\nnewtype Port = Int;"}, "id": "68a37b5b9639fde16fde"}
-{"files": {"main.aic": "module demo.main;\nnewtype Port = Int where self > 0;"}, "id": "7118dc83e68bb1b99d85"}
-{"files": {"main.aic": "module demo.main;\npub newtype Port = pub Int;"}, "id": "72ef020514968b9a8d9b"}
-{"files": {"main.aic": "module demo.main;\n\npub struct Account { pub id: Int, pub name: String, secret: Int, pub(crate) kind: Int, pub limit: Int = 3 }\npub struct Point { pub x: Int, pub y: Int, pub label: String = \"p\" }\nstruct Inner { left: Int }\npub struct Span(pub Int, pub Int);\npub struct Old { pub x: Int }\npub struct Tag[T] { pub value: T }\nstruct Same { a: Int, b: Vec[Int] }\npub struct User { #[name(\"userId\")] pub id: Int, name: String, #[name(\"kind\")] pub kind: Int }\n"}, "id": "80700381228df92b8b91"}
-{"files": {"main.aic": "module demo.main;\nconst TOP: Int = 4 + 4;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "89203b6a6a156b2921d7"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where 1 <= self;"}, "id": "8ab5ee88b884c0a6c3e9"}
-{"files": {"main.aic": "module demo.main;\nconst TOP: Int = 65535;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "8ef3cd23b49425aff38d"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Float where !(self < 0.0);"}, "id": "98f8f79b4400ec67f5b9"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where true;"}, "id": "a9e2a6f9ab7bc958eda7"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int;"}, "id": "b01d7ab306589965c568"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where self != 0;"}, "id": "b7aff19c006694293668"}
-{"files": {"main.aic": "module demo.main;\npub newtype Port = pub Int where self > 0;"}, "id": "ba1926e67ae0bada0ef6"}
-{"files": {"main.aic": "module demo.main;\npub struct P { pub n: Vec[String] }\npub enum E { A { x: Int }, B { y: Int } }\n"}, "id": "d093dc1f78adfc26f6bf"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where 2 * (self / 2) == self;"}, "id": "d22d927d9fb8859c7318"}
-{"files": {"main.aic": "module demo.main;\ntype Port = Int where self % 2 == 0;"}, "id": "d57bb26a1bc3af3267a1"}
-{"files": {"main.aic": "module demo.main;\n\npub enum Shape { Dot, Circle(Int), Square { side: Int, name: String }, Line(Int), Bar { n: Int } }\npub newtype Meters = pub Int;\nnewtype Grams = Int;\ntype Port = Int where self > 0;\ntype Name = String;\ntype Pairs[T] = Vec[T];\npub struct Range { pub low: Int, pub high: Int } invariant low <= high\npub enum Gone { One }\npub struct Plain { pub n: Int }\npub enum Less { One }\n"}, "id": "da58d36323cb230eec49"}
-{"files": {"main.aic": "module demo.main;\npub struct P { pub n: Int }\npub enum E { A { x: Int } }\n"}, "id": "e53710e1e763577fe9d3"}
-{"files": {"main.aic": "module demo.main;\n\npub enum Shape { Dot, Circle(Float64), Square { side: Float64, color: Int }, Oval(Int), Bar(Int) }\npub newtype Meters = pub Float64;\nstruct Grams(Int);\ntype Port = Int where self > 1;\ntype Name = Int;\ntype Pairs[T] = Vec[T];\npub struct Range { pub low: Int, pub high: Int }\npub struct Gone { pub n: Int }\npub struct Plain { pub n: Int } invariant n > 0\nenum Less { One }\n"}, "id": "fabc7899934c4fd0a662"}
-{"files": {"main.aic": "module demo.main;\nconst TOP: Int = 8;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "fada2ee25378a66991b5"}
+{"files": {"main.liy": "module demo.main;\npub newtype Port = pub Int where self > 0;"}, "id": "007b280643dd1e41f4c6"}
+{"files": {"main.liy": "module demo.main;\ntype Port = UInt16 where self > 0;"}, "id": "12a7dc136400db079bca"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where self > 0 && self < 9;"}, "id": "17dce352f157cac58afd"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int;"}, "id": "1bd86e6e5b71f88f1125"}
+{"files": {"main.liy": "module demo.main;\nnewtype Port = Int where self > 0;"}, "id": "257dd741d3d70a18bace"}
+{"files": {"main.liy": "module demo.main;\n\npub enum Shape { Dot, Circle(Int), Square { side: Int, name: String }, Line(Int), Bar { n: Int } }\npub newtype Meters = pub Int;\nnewtype Grams = Int;\ntype Port = Int where self > 0;\ntype Name = String;\ntype Pairs[T] = Vec[T];\npub struct Range { pub low: Int, pub high: Int } invariant low <= high\npub enum Gone { One }\npub struct Plain { pub n: Int }\npub enum Less { One }\n"}, "id": "29f3af66a575fda503f8"}
+{"files": {"main.liy": "module demo.main;\nconst TOP: Int = 8;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "304d64f82fef95b917da"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Float where !(self < 0.0);"}, "id": "318742621e67dd9aaa60"}
+{"files": {"main.liy": "module demo.main;\n\npub enum Shape { Dot, Circle(Float64), Square { side: Float64, color: Int }, Oval(Int), Bar(Int) }\npub newtype Meters = pub Float64;\nstruct Grams(Int);\ntype Port = Int where self > 1;\ntype Name = Int;\ntype Pairs[T] = Vec[T];\npub struct Range { pub low: Int, pub high: Int }\npub struct Gone { pub n: Int }\npub struct Plain { pub n: Int } invariant n > 0\nenum Less { One }\n"}, "id": "3ddf6a5a93c11f160a82"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where self < 0;"}, "id": "400594e605dc08cb94e3"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where 2 * (self / 2) == self;"}, "id": "445a4f3c00440d3abc76"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where self > 0;"}, "id": "46cb4ee6355e0f201be7"}
+{"files": {"main.liy": "module demo.main;\npub newtype Port = pub Int;"}, "id": "508261e1698bcc273bfc"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Float where self >= 0.0;"}, "id": "57f7796bc69480ac77f6"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where self % 2 == 0;"}, "id": "7c032a9b197659a1873b"}
+{"files": {"main.liy": "module demo.main;\nconst TOP: Int = 65535;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "87225ff926f82df3da4c"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where self != 0;"}, "id": "87a2d2e671aa9a12d7e9"}
+{"files": {"main.liy": "module demo.main;\npub struct P { pub n: Vec[String] }\npub enum E { A { x: Int }, B { y: Int } }\n"}, "id": "906d7f6e940bf5e2b1b9"}
+{"files": {"main.liy": "module demo.main;\nnewtype Port = Int;"}, "id": "9284856d678b967cec11"}
+{"files": {"main.liy": "module demo.main;\npub struct P { pub n: Int }\npub enum E { A { x: Int } }\n"}, "id": "94ea8eeb6474d2bde8ba"}
+{"files": {"main.liy": "module demo.main;\n\npub struct Account { pub id: String, name: String, secret: String, pub(crate) kind: Bool, pub limit: Int, more: Int }\npub struct Point { pub x: Int, pub y: Int, pub z: Int = 0, pub label: String }\nstruct Inner { left: Bool }\npub struct Span(pub Int, pub Float64);\npub struct New { pub x: Int }\npub struct Tag[T: Eq] { pub value: T }\nstruct Same { b: Vec[Int], a: Int }\npub struct User { #[name(\"user\")] pub id: Int, #[name(\"userName\")] name: String, pub kind: Int }\n"}, "id": "9db71fb7b1748248fe95"}
+{"files": {"main.liy": "module demo.main;\n\npub struct Account { pub id: Int, pub name: String, secret: Int, pub(crate) kind: Int, pub limit: Int = 3 }\npub struct Point { pub x: Int, pub y: Int, pub label: String = \"p\" }\nstruct Inner { left: Int }\npub struct Span(pub Int, pub Int);\npub struct Old { pub x: Int }\npub struct Tag[T] { pub value: T }\nstruct Same { a: Int, b: Vec[Int] }\npub struct User { #[name(\"userId\")] pub id: Int, name: String, #[name(\"kind\")] pub kind: Int }\n"}, "id": "ade01c2cf57793ad4a70"}
+{"files": {"main.liy": "module demo.main;\nconst TOP: Int = 1 << 10;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "aefbdb6e095e2a1a8e11"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where true;"}, "id": "bd58fe70b6c6f141c2c5"}
+{"files": {"main.liy": "module demo.main;\ntype Port = Int where 1 <= self;"}, "id": "dd7ece74056192d78227"}
+{"files": {"main.liy": "module demo.main;\nconst TOP: Int = 4 + 4;\ntype Port = Int where 0 < self && self <= TOP;"}, "id": "f077722a46b393c3e8d8"}

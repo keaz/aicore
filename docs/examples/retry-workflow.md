@@ -15,7 +15,7 @@ retry = { git = "https://github.com/keaz/aicore-retry", tag = "v0.1.0" }
 
 For one place in a program, a loop is enough:
 
-```aic
+```liyana
 import std.io;
 import std.net;
 import std.time;
@@ -48,4 +48,4 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
 2. Give each try a limit of its own, as `tcp_connect` has it. A wait around the call does not stop it.
 3. Repeat only what can run twice. A request that was lost on the way back did its work already.
 
-`examples/io/postgres_tls_scram_reference.aic` has such a loop, with a limit for the whole flow.
+`examples/io/postgres_tls_scram_reference.liy` has such a loop, with a limit for the whole flow.

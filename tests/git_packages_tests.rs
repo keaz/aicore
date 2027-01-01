@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use support::aic;
+use support::liyana;
 use tempfile::TempDir;
 
 /// A folder with repositories, projects and home folders.
@@ -63,7 +63,7 @@ impl Place {
         let source =
             format!("module {name}.main;\n{imports}pub fn value() -> Int {{\n    {value}\n}}\n");
         let manifest = format!("[package]\nname = \"{name}\"\n\n[dependencies]\n{dependencies}");
-        let files = [("aic.toml", &*manifest), ("src/main.aic", &*source)];
+        let files = [("liyana.toml", &*manifest), ("src/main.liy", &*source)];
         self.commit(name, &files, tag)
     }
 
@@ -75,15 +75,15 @@ impl Place {
         let manifest = format!("[package]\nname = \"app\"\n\n[dependencies]\n{dependencies}");
         self.write(
             folder,
-            &[("aic.toml", &manifest), ("src/main.aic", &source)],
+            &[("liyana.toml", &manifest), ("src/main.liy", &source)],
         )
     }
 
     fn command(&self, home: &str, folder: &Path, arguments: &[&str]) -> Command {
-        let mut command = Command::new(aic());
+        let mut command = Command::new(liyana());
         command.args(arguments).current_dir(folder);
         command.env("HOME", self.path(home));
-        command.env("AIC_HOME", self.path(home).join(".aic"));
+        command.env("LIYANA_HOME", self.path(home).join(".aic"));
         command.stdin(Stdio::null());
         without_settings(&mut command);
         command
@@ -185,12 +185,12 @@ fn a_project_builds_on_a_second_computer_and_offline() {
 
     let text = place.error("one", &first, &["check", "."], "E2106");
     assert!(
-        text.contains("`http`") && text.contains("run `aic lock`"),
+        text.contains("`http`") && text.contains("run `liyana lock`"),
         "{text}"
     );
     place.ok("one", &first, &["lock"]);
     assert_eq!(place.ok("one", &first, &["run", "."]), "42\n");
-    let lock = fs::read_to_string(first.join("aic.lock")).expect("read aic.lock");
+    let lock = fs::read_to_string(first.join("liyana.lock")).expect("read liyana.lock");
     assert!(lock.contains("\"schema_version\": 3"), "{lock}");
     assert!(lock.contains("\"url\": \"../http\""), "{lock}");
     assert!(
@@ -201,7 +201,7 @@ fn a_project_builds_on_a_second_computer_and_offline() {
 
     // The second computer gets only the project.
     let second = place.project("second", "http", dependency);
-    fs::copy(first.join("aic.lock"), second.join("aic.lock")).expect("copy aic.lock");
+    fs::copy(first.join("liyana.lock"), second.join("liyana.lock")).expect("copy liyana.lock");
     for command in ["check", "build", "run"] {
         // One error for each package that is missing.
         let output = place.aic("two", &second, &[command, ".", "--offline"]);
@@ -222,14 +222,14 @@ fn a_project_builds_on_a_second_computer_and_offline() {
     assert_eq!(place.ok("two", &second, &["run", ".", "--offline"]), "42\n");
     place.ok("two", &second, &["check", "."]);
     place.ok("two", &second, &["lock", "--offline"]);
-    let again = fs::read_to_string(second.join("aic.lock")).expect("read aic.lock");
+    let again = fs::read_to_string(second.join("liyana.lock")).expect("read liyana.lock");
     assert_eq!(again, lock);
     let text = place.error("two", &second, &["lock"], "E2134");
     assert!(
         text.contains("`http`") && text.contains("`../http`"),
         "{text}"
     );
-    fs::remove_file(second.join("aic.lock")).expect("remove aic.lock");
+    fs::remove_file(second.join("liyana.lock")).expect("remove liyana.lock");
     let text = place.error("two", &second, &["lock", "--offline"], "E2108");
     assert!(text.contains("`http`"), "{text}");
 }
@@ -254,7 +254,7 @@ fn a_tag_that_moved_is_an_error_with_both_commits() {
     // The files of the locked commit are still in the first cache.
     assert_eq!(place.ok("one", &project, &["run", "."]), "1\n");
     // What the help says.
-    fs::remove_file(project.join("aic.lock")).expect("remove aic.lock");
+    fs::remove_file(project.join("liyana.lock")).expect("remove liyana.lock");
     place.ok("one", &project, &["lock"]);
     assert_eq!(place.ok("one", &project, &["run", "."]), "2\n");
 }
@@ -288,7 +288,7 @@ fn two_versions_of_a_package_are_one_error_with_both_ways() {
     let line = format!("{http}json = {{ git = \"{mirror}\", tag = \"v0.1.0\" }}\n");
     place.project("app", "http", &line);
     place.ok("one", &project, &["lock"]);
-    let lock = fs::read_to_string(project.join("aic.lock")).expect("read aic.lock");
+    let lock = fs::read_to_string(project.join("liyana.lock")).expect("read liyana.lock");
     assert_eq!(lock.matches(&one).count(), 2, "{lock}");
     assert!(lock.contains(&format!("\"url\": \"{mirror}\"")), "{lock}");
     assert_eq!(place.ok("one", &project, &["run", "."]), "1\n");
@@ -305,12 +305,12 @@ fn two_versions_of_a_package_are_one_error_with_both_ways() {
     place.write(
         "folders/deps",
         &[
-            ("http/aic.toml", http),
-            ("http/src/main.aic", main),
-            ("http/deps/json/aic.toml", &package("0.1.0", "")),
-            ("http/deps/json/src/main.aic", &json("1")),
-            ("json/aic.toml", &package("0.2.0", "")),
-            ("json/src/main.aic", &json("2")),
+            ("http/liyana.toml", http),
+            ("http/src/main.liy", main),
+            ("http/deps/json/liyana.toml", &package("0.1.0", "")),
+            ("http/deps/json/src/main.liy", &json("1")),
+            ("json/liyana.toml", &package("0.2.0", "")),
+            ("json/src/main.liy", &json("2")),
         ],
     );
     place.ok("one", &project, &["lock"]);
@@ -324,7 +324,7 @@ fn two_versions_of_a_package_are_one_error_with_both_ways() {
         let text = place.error("one", &project, &[command, "."], "E2132");
         assert!(ways.iter().all(|way| text.contains(way)), "{text}");
     }
-    fs::remove_file(project.join("aic.lock")).expect("remove aic.lock");
+    fs::remove_file(project.join("liyana.lock")).expect("remove liyana.lock");
     place.error("one", &project, &["check", "."], "E2132");
 }
 
@@ -348,7 +348,7 @@ fn an_address_starts_no_command() {
             place.error("one", &project, &[command, "."], "E2128");
         }
     }
-    // A tag cannot do it either, and neither can a package or a changed `aic.lock`.
+    // A tag cannot do it either, and neither can a package or a changed `liyana.lock`.
     place.package("http", "1", "", "v0.1.0");
     let project = place.project(
         "app",
@@ -370,9 +370,9 @@ fn an_address_starts_no_command() {
         "http = { git = \"../http\", tag = \"v0.1.0\" }\n",
     );
     place.ok("one", &project, &["lock"]);
-    let lock = fs::read_to_string(project.join("aic.lock")).expect("read aic.lock");
+    let lock = fs::read_to_string(project.join("liyana.lock")).expect("read liyana.lock");
     let changed = lock.replace("../http", &addresses[0]);
-    fs::write(project.join("aic.lock"), changed).expect("write aic.lock");
+    fs::write(project.join("liyana.lock"), changed).expect("write liyana.lock");
     place.error("two", &project, &["check", "."], "E2106");
     assert!(!mark.exists());
 }
@@ -395,7 +395,7 @@ fn a_fetch_that_stops_leaves_no_entry() {
     assert!(text.contains("error[E2134]"), "{text}");
     assert!(place.cached("one").is_empty(), "{:?}", place.cached("one"));
 
-    // `aic` ends in the middle of the first file.
+    // `liyana` ends in the middle of the first file.
     let mut command = place.command("one", &project, &["lock"]);
     command.env("PATH", place.other_git("exec sleep 60"));
     let mut child = command.stderr(Stdio::null()).spawn().expect("start aic");
@@ -403,7 +403,7 @@ fn a_fetch_that_stops_leaves_no_entry() {
     let has_file = || {
         let folder = place.path("one").join(".aic/packages/git");
         let scratch = place.cached("one").into_iter().next();
-        scratch.is_some_and(|scratch| folder.join(scratch).join("new/files/aic.toml").exists())
+        scratch.is_some_and(|scratch| folder.join(scratch).join("new/files/liyana.toml").exists())
     };
     while !has_file() {
         assert!(Instant::now() < end, "no fetch");
@@ -451,7 +451,7 @@ fn a_changed_file_in_the_cache_is_fetched_again() {
     );
     place.ok("one", &project, &["lock"]);
     let folder = place.path("one").join(".aic/packages/git").join(&commit);
-    let file = folder.join("files/src/main.aic");
+    let file = folder.join("files/src/main.liy");
     let source = fs::read_to_string(&file).expect("read the source");
     let permissions = fs::metadata(&file).expect("find the source").permissions();
     assert!(permissions.readonly());
@@ -492,7 +492,7 @@ fn a_repository_without_a_usable_package_is_an_error() {
         .join(".aic/packages/git")
         .join(commit)
         .join("files");
-    assert!(files.join("aic.toml").is_file());
+    assert!(files.join("liyana.toml").is_file());
     assert!(fs::symlink_metadata(files.join("hosts")).is_err());
 
     git(
@@ -515,7 +515,39 @@ fn a_repository_without_a_usable_package_is_an_error() {
         "empty = { git = \"../empty\", tag = \"v0.1.0\" }\n",
     );
     let text = place.error("one", &project, &["lock"], "E2134");
-    assert!(text.contains("no `aic.toml`"), "{text}");
+    assert!(text.contains("no `liyana.toml`"), "{text}");
+}
+
+#[test]
+fn a_package_with_the_new_ending_works() {
+    let place = Place::new();
+    let value = "module http.parts.value;\npub fn value() -> Int {\n    7\n}\n";
+    let main = "module http.main;\nimport http.parts.value;\npub fn value() -> Int {\n    value.value()\n}\n";
+    let manifest = "[package]\nname = \"http\"\n";
+    let files = [
+        ("aic.toml", manifest),
+        ("src/main.liy", main),
+        ("src/http/parts/value.liy", value),
+    ];
+    let (http, _) = place.commit("http", &files, "v0.1.0");
+    let dependency = "http = { git = \"../http\", tag = \"v0.1.0\" }\n";
+    let project = place.project("app", "http", dependency);
+    place.ok("one", &project, &["lock"]);
+    for arguments in [
+        &["check", "."][..],
+        &["check", ".", "--offline"],
+        &["build", "."],
+    ] {
+        place.ok("one", &project, arguments);
+    }
+    assert_eq!(place.ok("one", &project, &["run", "."]), "7\n");
+
+    // A source that is a link can lead out of the package.
+    std::os::unix::fs::symlink("/etc/hosts", Path::new(&http).join("src/more.liy")).expect("link");
+    place.commit("http", &[], "v0.2.0");
+    let project = place.project("app", "http", &dependency.replace("0.1", "0.2"));
+    let text = place.error("one", &project, &["lock"], "E2134");
+    assert!(text.contains("`src/more.liy` is a symbolic link"), "{text}");
 }
 
 #[test]
@@ -527,11 +559,11 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
     place.commit(
         "http",
         &[
-            ("aic.toml", http),
-            ("src/main.aic", main),
-            ("deps/json/aic.toml", "[package]\nname = \"json\"\n"),
+            ("liyana.toml", http),
+            ("src/main.liy", main),
+            ("deps/json/liyana.toml", "[package]\nname = \"json\"\n"),
             (
-                "deps/json/src/main.aic",
+                "deps/json/src/main.liy",
                 "module json.main;\npub fn value() -> Int { 5 }\n",
             ),
         ],
@@ -542,10 +574,10 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
     let root = place.write(
         "all",
         &[
-            ("aic.workspace.toml", members),
-            ("tool/aic.toml", tool),
+            ("liyana.workspace.toml", members),
+            ("tool/liyana.toml", tool),
             (
-                "tool/src/main.aic",
+                "tool/src/main.liy",
                 "module tool.main;\nfn main() -> Int { 0 }\n",
             ),
         ],
@@ -553,7 +585,7 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
     let line = "http = { git = \"../../http\", tag = \"v0.1.0\" }\n";
     let app = place.project("all/app", "http", line);
     place.ok("one", &root, &["lock"]);
-    let lock = fs::read_to_string(root.join("aic.lock")).expect("read aic.lock");
+    let lock = fs::read_to_string(root.join("liyana.lock")).expect("read liyana.lock");
     assert!(lock.contains("\"url\": \"../http\""), "{lock}");
     assert!(lock.contains("\"dir\": \"deps/json\""), "{lock}");
     place.ok("one", &root, &["check", "."]);
@@ -561,7 +593,7 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
         assert_eq!(place.ok("one", &app, arguments), "5\n");
     }
 
-    // A new commit in `aic.lock` builds the member that uses the package, and no other one.
+    // A new commit in `liyana.lock` builds the member that uses the package, and no other one.
     let build = || {
         let shown = place.ok("one", &root, &["build", "."]);
         (
@@ -572,15 +604,15 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
     assert_eq!(build(), (2, 0));
     assert_eq!(build(), (0, 2));
     let source = "module json.main;\npub fn value() -> Int { 6 }\n";
-    place.commit("http", &[("deps/json/src/main.aic", source)], "v0.1.0");
-    fs::remove_file(root.join("aic.lock")).expect("remove aic.lock");
+    place.commit("http", &[("deps/json/src/main.liy", source)], "v0.1.0");
+    fs::remove_file(root.join("liyana.lock")).expect("remove liyana.lock");
     place.ok("one", &root, &["lock"]);
     assert_eq!(build(), (1, 1));
     assert_eq!(place.ok("one", &app, &["run", "."]), "6\n");
 
     // A package cannot name a folder outside of its repository.
     let out = http.replace("deps/json", "../json");
-    place.commit("http", &[("aic.toml", &out)], "v0.2.0");
+    place.commit("http", &[("liyana.toml", &out)], "v0.2.0");
     place.project("all/app", "http", &line.replace("0.1.0", "0.2.0"));
     let text = place.error("one", &root, &["lock"], "E2134");
     assert!(
@@ -593,9 +625,10 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
 fn run_job(list: &Path) -> Output {
     let mut command = Command::new("python3");
     command
-        .args(["scripts/ci/packages.py", "--aic", aic(), "--list"])
+        .args(["scripts/ci/packages.py", "--aic", liyana(), "--list"])
         .arg(list)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("LIYANA_TEST_NO_REAL_IO")
         .env_remove("AIC_TEST_NO_REAL_IO");
     without_settings(&mut command);
     command.output().expect("run the job")
@@ -609,7 +642,7 @@ fn the_job_for_the_packages_names_a_broken_one() {
     let (http, _) = place.package("http", "json.main.value()", &uses_json, "v0.9.0");
     // Only the newest version counts, and it is broken in an example.
     let example = "module example.main;\nfn main() -> Int { \"text\" }\n";
-    place.commit("http", &[("examples/broken.aic", example)], "v0.10.0");
+    place.commit("http", &[("examples/broken.liy", example)], "v0.10.0");
     let list = format!("# name address\nhttp {http}\n\njson {json}\n");
     let list = place.write(
         "list",
@@ -620,7 +653,7 @@ fn the_job_for_the_packages_names_a_broken_one() {
     let shown = text(&output);
     assert_eq!(output.status.code(), Some(1), "{shown}");
     assert!(
-        shown.contains("BROKEN  http v0.10.0: aic check examples/broken.aic"),
+        shown.contains("BROKEN  http v0.10.0: liyana check examples/broken.liy"),
         "{shown}"
     );
     assert!(shown.contains("ok      json v0.1.0"), "{shown}");
@@ -632,7 +665,7 @@ fn the_job_for_the_packages_names_a_broken_one() {
     assert!(output.status.success() && text(&output).contains("nothing was built"));
 }
 
-/// `aic test` refuses sockets, so the line of a package whose tests need them says so.
+/// `liyana test` refuses sockets, so the line of a package whose tests need them says so.
 #[test]
 fn the_job_for_the_packages_uses_the_settings_of_a_package() {
     let place = Place::new();
@@ -647,13 +680,13 @@ fn a_socket_opens() -> () effects { net, panic } capabilities { net } {
 }
 ";
     place.package("server", "1", "", "v0.0.1");
-    let (server, _) = place.commit("server", &[("tests/socket_test.aic", test)], "v0.1.0");
+    let (server, _) = place.commit("server", &[("tests/socket_test.liy", test)], "v0.1.0");
     let list = place.write(
         "list",
         &[
             (
                 "packages.txt",
-                &format!("server {server} AIC_TEST_NO_REAL_IO=0\nother {server}\n"),
+                &format!("server {server} LIYANA_TEST_NO_REAL_IO=0\nother {server}\n"),
             ),
             ("wrong.txt", &format!("server {server} PATH=/tmp\n")),
         ],
@@ -661,13 +694,13 @@ fn a_socket_opens() -> () effects { net, panic } capabilities { net } {
     let shown = text(&run_job(&list.join("packages.txt")));
     assert!(shown.contains("ok      server v0.1.0"), "{shown}");
     assert!(
-        shown.contains("BROKEN  other v0.1.0: aic test: exit code 1"),
+        shown.contains("BROKEN  other v0.1.0: liyana test: exit code 1"),
         "{shown}"
     );
     let output = run_job(&list.join("wrong.txt"));
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output).contains("is not `name address AIC_NAME=value ..`"),
+        text(&output).contains("is not `name address LIYANA_NAME=value ..`"),
         "{}",
         text(&output)
     );

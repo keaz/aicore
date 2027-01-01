@@ -1,2 +1,4 @@
-{"files": {"main.aic": "fn main() -> Int {\n    42\n}\n"}, "id": "0e2e05aafdb2c225f944"}
-{"files": {"main.aic": "fn main() -> Int { 42 }"}, "id": "b71bc5931733522815cd"}
+{"files": {"main.liy": "fn main() -> Int { 42 }"}, "id": "4069f1310c935c5a94b0"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n}\n"}, "id": "5738b514aeefed70bdfe"}
+{"files": {"main.liy": "fn main() -> Int { 0 }\n"}, "id": "b0aba245df9c7c42d2c2"}
+{"files": {"main.liy": "fn main() -> Int {\n    42\n}\n"}, "id": "dbd43c35ca681bbd4b57"}

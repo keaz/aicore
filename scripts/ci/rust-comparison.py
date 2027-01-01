@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares AICore programs with the same programs in Rust, for a named set and profile (#656).
+"""Compares Liyana programs with the same programs in Rust, for a named set and profile (#656).
 
     rust-comparison.py list                          show the sets and the profiles
     rust-comparison.py run --set SET --profile PROFILE    measure, and write a report
@@ -35,6 +35,7 @@ from pathlib import Path
 
 import example_programs as examples
 import gate_report
+import liyana_names
 import speed_gate
 from gate_report import Result, failed
 
@@ -57,7 +58,7 @@ COUNTS = ("instructions", "cycles")
 # The time in the system is often 0, so it has no useful average.
 AVERAGED = ("user_cpu", "elapsed", "peak_rss", "instructions", "cycles")
 STATISTICS = {"median": statistics.median, "best": min}
-ORDER = "all rounds with times, then all with counts; in turns through the pairs; AICore first in even rounds"
+ORDER = "all rounds with times, then all with counts; in turns through the pairs; Liyana first in even rounds"
 # When the middle half of the runs is further apart, the number is noisy.
 NOISE_LIMIT = 0.05
 
@@ -108,7 +109,7 @@ def digest(*files: Path) -> str:
     found = hashlib.sha256()
     for file in files:
         content = file.read_bytes()
-        found.update(f"{file.name} {len(content)}\n".encode())
+        found.update(f"{liyana_names.name_in_fingerprint(file)} {len(content)}\n".encode())
         found.update(content)
     return found.hexdigest()
 
@@ -125,7 +126,7 @@ def case_of(name: str, entry: dict, outputs: dict[str, str]) -> Case:
     output = entry["output"] if "output" in entry else outputs[name]
     return Case(
         name,
-        folder / f"{name}.aic",
+        liyana_names.same(folder / f"{name}.aic"),
         (folder if is_direct else crate / "src/bin") / f"{name}.rs",
         output,
         entry["work"],
@@ -158,7 +159,8 @@ def checked_cases_of(manifest: dict, set_name: str) -> list[Case]:
 
 def helper(name: str, is_direct: bool) -> Case:
     """A program that no set has."""
-    aic, rust = FOLDER / f"programs/{name}.aic", FOLDER / f"rust/src/bin/{name}.rs"
+    aic = liyana_names.same(FOLDER / f"programs/{name}.aic")
+    rust = FOLDER / f"rust/src/bin/{name}.rs"
     return Case(name, aic, rust, "", {}, {}, {}, "", is_direct=is_direct)
 
 
@@ -174,7 +176,7 @@ class Builder:
     def build_aic(self, case: Case) -> Path:
         program = self.scratch / f"{case.name}-aic"
         arguments = ("build", str(case.aic), "--release", "-o", str(program))
-        env = {"AIC_STD_ROOT": str(self.std)}
+        env = liyana_names.for_any_compiler({"STD_ROOT": str(self.std)})
         try:
             result = examples.run_aic(self.aic, *arguments, scratch=self.scratch, env=env)
         except subprocess.TimeoutExpired:
@@ -194,7 +196,7 @@ class Builder:
             rust = f"rustc {options} NAME.rs -o PROGRAM"
         else:
             rust = f"cargo build --release --locked --bin NAME, with the settings {options}"
-        return {"aic": "aic build NAME.aic --release -o PROGRAM", "rust": rust}
+        return {"aic": "liyana build NAME --release -o PROGRAM", "rust": rust}
 
     def build_rust(self, case: Case) -> Path:
         if case.is_direct:
@@ -489,15 +491,15 @@ def measure_set(options: argparse.Namespace, report: dict) -> None:
 
     aic = examples.compiler(options)
     std = options.std.resolve()
-    # With `--aic`, the commit of the report is the one of this script, and not of the compiler.
+    # With `--liyana`, the commit of the report is the one of this script, and not of the compiler.
     report["compiler_was_given"] = bool(options.aic)
     report["compiler"] = {
         "sha256": digest(Path(aic)),
-        "std_sha256": digest(*sorted(std.rglob("*.aic"))),
+        "std_sha256": digest(*liyana_names.sources(std)),
     }
     pairs: dict[str, dict] = {}
     report["pairs"] = pairs
-    with tempfile.TemporaryDirectory(prefix="aic-comparison.") as folder:
+    with tempfile.TemporaryDirectory(prefix="liyana-comparison.") as folder:
         builder = Builder(aic, std, profile, Path(folder).resolve())
         report["method"]["builds"] = builder.commands(is_direct)
         report["overflow"] = check_overflow(builder, is_direct)
@@ -566,7 +568,7 @@ def print_report(report: dict) -> None:
     checks = "stops" if profile["overflow_checks"] else "wraps"
     print(
         f"rust-comparison: set {report['set']['name']}, profile {profile['name']}:"
-        f" Rust with opt-level {profile['opt_level']}, an overflow {checks}; AICore with --release,"
+        f" Rust with opt-level {profile['opt_level']}, an overflow {checks}; Liyana with --release,"
         f" an overflow stops"
     )
     print(f"  {method['statistic']} of {method['rounds']} rounds, load average {report['load']}")
@@ -576,7 +578,7 @@ def print_report(report: dict) -> None:
         print(f"  {name:16}{''.join(f'{cell:>14}' for cell in cells)}")
 
     def table(title: str, prefix: str, entry_of) -> None:
-        print(f"  AICore / Rust, {title}, `~` is noisy:")
+        print(f"  Liyana / Rust, {title}, `~` is noisy:")
         row("", list(UNITS))
         for name, pair in report["pairs"].items():
             if metrics := pair.get("metrics"):
@@ -601,7 +603,7 @@ def print_report(report: dict) -> None:
         for metric, entry in report["startup"].items()
         if "aic" in entry
     ]
-    print(f"  An empty program, AICore and Rust, not subtracted above: {'; '.join(startup)}")
+    print(f"  An empty program, Liyana and Rust, not subtracted above: {'; '.join(startup)}")
 
 
 def run(options: argparse.Namespace) -> int:
@@ -666,7 +668,7 @@ def value_at(report: dict, *path: str):
 
 
 def differences_between(before: dict, after: dict) -> list[str]:
-    """Why the numbers of two reports do not belong together. Only the compiler of AICore,
+    """Why the numbers of two reports do not belong together. Only the compiler of Liyana,
     its `std` and the commit may differ. The same output is no reason to compare: other
     programs can print the same."""
     reasons = []
@@ -735,7 +737,7 @@ def change_of(metric: str, before: dict, after: dict) -> dict:
             return {"note": f"no number {when}: {entry['unavailable']}"}
     if not all(entry[side] for entry in (before, after) for side in SIDES):
         values = [" to ".join(shown(metric, entry[side]) for entry in (before, after)) for side in SIDES]
-        return {"note": f"a value is 0: AICore {values[0]}, Rust {values[1]}"}
+        return {"note": f"a value is 0: Liyana {values[0]}, Rust {values[1]}"}
     aic, rust = (ratio_of(after[side], before[side]) for side in SIDES)
     if aic is None or rust is None:
         return {"note": "the change is too large for a number"}
@@ -854,7 +856,7 @@ def check_work(options: argparse.Namespace) -> int:
     for case in cases:
         for what in case.work:
             checked += 1
-            with tempfile.TemporaryDirectory(prefix="aic-comparison.") as scratch:
+            with tempfile.TemporaryDirectory(prefix="liyana-comparison.") as scratch:
                 # The folder of the crate gives its name to the target folder of cargo.
                 folder = Path(scratch).resolve() / f"work-{case.crate.parent.name}"
                 folder.mkdir()
@@ -867,7 +869,7 @@ def check_work(options: argparse.Namespace) -> int:
                         if code != 0:
                             raise failed(f"{program.name} ended with {code}: {error[:200]}")
                     if outputs["aic"] != outputs["rust"]:
-                        raise failed(f"AICore printed {outputs['aic']!r}, and Rust {outputs['rust']!r}")
+                        raise failed(f"Liyana printed {outputs['aic']!r}, and Rust {outputs['rust']!r}")
                     if outputs["aic"] == case.output:
                         raise failed("the output is the same as before")
                     print(f"  {case.name}, {what}: both follow the change", flush=True)
@@ -911,7 +913,7 @@ def positive(text: str) -> int:
 
 def main() -> int:
     manifest = read_manifest()
-    parser = argparse.ArgumentParser(description="Compares AICore programs with the same ones in Rust.")
+    parser = argparse.ArgumentParser(description="Compares Liyana programs with the same ones in Rust.")
     commands = parser.add_subparsers(required=True)
     command = commands.add_parser("list", help="show the sets and the profiles")
     command.set_defaults(work=show_list)
@@ -933,7 +935,9 @@ def main() -> int:
     sources = commands.add_parser("check-sources", help="check the sources that must not change")
     sources.set_defaults(work=check_sources)
     for command in (command, check):
-        command.add_argument("--aic", help="use this compiler instead of building one")
+        command.add_argument(
+            "--liyana", "--aic", dest="aic", help="use this compiler instead of building one"
+        )
         command.add_argument(
             "--std", type=Path, default=examples.ROOT / "std", help="the `std` of this compiler"
         )
@@ -943,7 +947,7 @@ def main() -> int:
     command.add_argument("before", type=Path)
     command.add_argument("after", type=Path)
     options = parser.parse_args()
-    # Variables for AICore programs can change what a program does.
+    # Variables for Liyana programs can change what a program does.
     gate_report.set_environment()
     try:
         return options.work(options)

@@ -1,11 +1,11 @@
-//! End-to-end checks for `aic fmt`: comment and hole preservation through the
+//! End-to-end checks for `liyana fmt`: comment and hole preservation through the
 //! CLI, and a corpus run over every checked-in `.aic` file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::formatter::FormatError;
+use liyana::formatter::FormatError;
 use tempfile::tempdir;
 
 mod support;
@@ -18,7 +18,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -26,7 +26,7 @@ fn run_aic(args: &[&str]) -> std::process::Output {
 }
 
 fn sorted_comments(source: &str) -> Vec<String> {
-    let (_, comments, _) = lex_with_comments(source, "corpus.aic");
+    let (_, comments, _) = lex_with_comments(source, "corpus.liy");
     let mut texts = comments
         .into_iter()
         .map(|comment| comment.text)
@@ -38,7 +38,7 @@ fn sorted_comments(source: &str) -> Vec<String> {
 #[test]
 fn fmt_cli_keeps_comments_and_typed_holes() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let source = "// keep me\nfn plus_one(x: _) -> _ { x + 1 }\n\nfn main() -> Int {\n    plus_one(1) // call\n}\n";
     fs::write(&path, source).expect("write source");
     let path_arg = path.to_string_lossy().to_string();
@@ -46,7 +46,7 @@ fn fmt_cli_keeps_comments_and_typed_holes() {
     let output = run_aic(&["fmt", &path_arg]);
     assert!(
         output.status.success(),
-        "aic fmt failed\nstdout={}\nstderr={}",
+        "liyana fmt failed\nstdout={}\nstderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -69,7 +69,7 @@ fn fmt_cli_keeps_comments_and_typed_holes() {
 #[test]
 fn fmt_cli_check_reports_unformatted_file_without_writing() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let source = "// note\nfn main() -> Int { 0 }\n";
     fs::write(&path, source).expect("write source");
 
@@ -82,7 +82,7 @@ fn fmt_cli_check_reports_unformatted_file_without_writing() {
 #[test]
 fn fmt_cli_leaves_file_with_parse_errors_untouched() {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     let source = "// note\nfn main( -> Int { 0 }\n";
     fs::write(&path, source).expect("write source");
 
@@ -102,7 +102,7 @@ fn fmt_cli_formats_each_file_of_a_folder() {
     };
     let read = |path: &str| fs::read_to_string(dir.path().join(path)).expect("read source");
     let fmt = |args: &[&str]| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("fmt")
             .args(args)
             .current_dir(dir.path())
@@ -112,30 +112,30 @@ fn fmt_cli_formats_each_file_of_a_folder() {
         (output.status.code(), stderr)
     };
     let wide = "fn main() -> Int { (1 & 2) | 3 }\n";
-    write("app/src/main.aic", wide);
-    write("app/src/right.aic", "fn one() -> Int {\n    1\n}\n");
-    write("app/src/deep/more.aic", wide);
-    write("app/.aic-cache/dep/src/main.aic", wide);
-    write("app/.aic/checkpoints/main.aic", wide);
+    write("app/src/main.liy", wide);
+    write("app/src/right.liy", "fn one() -> Int {\n    1\n}\n");
+    write("app/src/deep/more.liy", wide);
+    write("app/.liyana-cache/dep/src/main.liy", wide);
+    write("app/.aic/checkpoints/main.liy", wide);
 
-    let expected = "format check failed: app/src/deep/more.aic\n\
-         format check failed: app/src/main.aic\n";
+    let expected = "format check failed: app/src/deep/more.liy\n\
+         format check failed: app/src/main.liy\n";
     assert_eq!(fmt(&["--check", "app"]), (Some(1), expected.to_string()));
-    assert_eq!(read("app/src/main.aic"), wide);
+    assert_eq!(read("app/src/main.liy"), wide);
 
     assert_eq!(fmt(&["app"]), (Some(0), String::new()));
     assert_eq!(
-        read("app/src/deep/more.aic"),
+        read("app/src/deep/more.liy"),
         "fn main() -> Int {\n    (1 & 2) | 3\n}\n"
     );
-    assert_eq!(read("app/.aic-cache/dep/src/main.aic"), wide);
+    assert_eq!(read("app/.liyana-cache/dep/src/main.liy"), wide);
     assert_eq!(fmt(&["--check", "app"]), (Some(0), String::new()));
 
     // A file with a syntax error does not stop the others.
-    write("app/src/a_broken.aic", "fn main( -> Int { 0 }\n");
-    write("app/src/main.aic", wide);
+    write("app/src/a_broken.liy", "fn main( -> Int { 0 }\n");
+    write("app/src/main.liy", wide);
     assert_eq!(fmt(&["app"]), (Some(1), String::new()));
-    assert_ne!(read("app/src/main.aic"), wide);
+    assert_ne!(read("app/src/main.liy"), wide);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn fmt_cli_has_an_error_for_a_path_that_it_cannot_use() {
     for (name, reason) in [
         ("missing.aic", "No such file"),
         ("bytes.aic", "UTF-8"),
-        ("empty", "the folder has no `.aic` file"),
+        ("empty", "the folder has no `.liy` file"),
     ] {
         let path = dir.path().join(name).to_string_lossy().to_string();
         for args in [vec!["fmt", &path], vec!["fmt", "--check", &path]] {
@@ -170,11 +170,11 @@ fn collect_aic_files(dir: &Path, out: &mut Vec<PathBuf>) {
         if path.is_dir() {
             if !matches!(
                 name.to_str(),
-                Some("target" | "node_modules" | ".git" | ".aic-cache")
+                Some("target" | "node_modules" | ".git" | ".liyana-cache")
             ) {
                 collect_aic_files(&path, out);
             }
-        } else if path.extension().is_some_and(|ext| ext == "aic") {
+        } else if support::corpus::is_source(&path) {
             out.push(path);
         }
     }

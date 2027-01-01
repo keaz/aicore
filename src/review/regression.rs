@@ -20,6 +20,7 @@ use super::{Check, Found, Item, Options};
 use crate::attr_test_runner::run_attribute_tests_with_settings;
 use crate::diagnostics::Lines;
 use crate::lexer::{self, TokenKind};
+use crate::project_files::ProjectFile;
 use crate::property_test_runner::run_property_tests_with_settings;
 use crate::test_functions::TestKind;
 use crate::test_harness::{CaseEnd, HarnessCase};
@@ -237,7 +238,7 @@ fn selected<'v>(sides: &Sides<'v>) -> Vec<Selected<'v>> {
     selected
 }
 
-/// The programs that are tests as a whole. `aic` runs none of them on the base. The answer
+/// The programs that are tests as a whole. `liyana` runs none of them on the base. The answer
 /// says whether one of them is open.
 fn whole_programs(sides: &Sides, found: &mut Found, is_shown: &mut bool) -> bool {
     let Sides { old, new, .. } = sides;
@@ -423,11 +424,14 @@ fn is_assertion_at(text: &str) -> bool {
 /// Whether the path has data that the tests read. The rules, the packages and the C code
 /// are those of the base.
 fn is_data_of_tests(path: &str, options: &Options) -> bool {
-    const NO_DATA: [&str; 9] = ["aic", "a", "c", "cc", "cpp", "dylib", "h", "o", "so"];
+    const NO_DATA: [&str; 10] = ["liy", "aic", "a", "c", "cc", "cpp", "dylib", "h", "o", "so"];
     let name = path.rsplit('/').next().unwrap_or(path);
     let extension = name.rsplit_once('.').map_or("", |(_, it)| it);
     is_in_tests(path)
-        && !matches!(name, "aic.toml" | "aic.lock")
+        && !matches!(
+            ProjectFile::of(name),
+            Some(ProjectFile::Manifest | ProjectFile::Lock)
+        )
         && !NO_DATA.contains(&extension)
         && !is_snapshot(path)
         && options.sandbox_config.as_deref() != Some(path)
@@ -535,7 +539,7 @@ fn end_of(
         return End::Assertion;
     }
     // A program can write such a text itself, and the real one is the last.
-    let Some((_, panic)) = case.details.rsplit_once("AICore panic") else {
+    let Some((_, panic)) = case.details.rsplit_once("Liyana panic") else {
         return End::Panic;
     };
     let Some(place) = panic.strip_prefix(" at ") else {

@@ -26,7 +26,7 @@ use crate::ir;
 use crate::lexer::{lex, tokens_in_template, TokenKind};
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
-use crate::package_loader::{resolve_entry_path, Sources};
+use crate::package_loader::{resolve_entry_path, Sources, ON_DISK};
 use crate::parameter_modes::MAX_PROGRAMS;
 use crate::parser::{self, STRUCT_LET_TMP_PREFIX};
 use crate::project_root::{find_project_root, project_dir};
@@ -2052,7 +2052,7 @@ impl Names {
     /// The same entry is chosen for a warm lookup and a new search.
     pub(crate) fn project_entry(file: &Path) -> Option<PathBuf> {
         let root = find_project_root(file);
-        resolve_entry_path(project_dir(&root))
+        resolve_entry_path(project_dir(&root), &ON_DISK)
             .ok()
             .filter(|entry| entry.exists() && *entry != file)
     }
@@ -2705,28 +2705,28 @@ mod tests {
     use super::*;
 
     const MANIFEST: (&str, &str) = (
-        "aic.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        "liyana.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
     );
 
     /// Two modules with a type, a function, a method and a field of one name.
     const EQUAL_NAMES: &[(&str, &str)] = &[
         (
-            "src/a/util.aic",
+            "src/a/util.liy",
             "module a.util;\n\
              pub struct Id { pub n: Int } invariant n > 0\n\
              impl Id { pub fn half(self) -> Int { self.n / 2 } }\n\
              pub fn make(n: Int) -> Id { Id { n: n } }\n",
         ),
         (
-            "src/b/util.aic",
+            "src/b/util.liy",
             "module b.util;\n\
              pub struct Id { pub n: Int } invariant n > 0\n\
              impl Id { pub fn half(self) -> Int { self.n / 2 } }\n\
              pub fn make(n: Int) -> Id { Id { n: n } }\n",
         ),
         (
-            "src/main.aic",
+            "src/main.liy",
             "module app.main;\n\
              import a.util;\n\
              import b.util;\n\
@@ -2751,7 +2751,7 @@ mod tests {
                 let path = dir.path().join(name);
                 fs::create_dir_all(path.parent().expect("parent")).expect("folder");
                 fs::write(&path, text).expect("file");
-                if name.ends_with(".aic") {
+                if crate::source_files::is_source(&path) {
                     paths.push(path);
                 }
             }
@@ -2793,7 +2793,7 @@ mod tests {
                 Err(reason) => panic!("{mark}: {reason}"),
             };
             for texts in [&Sources::new(), &texts] {
-                let entry = self.dir.path().join("src/main.aic");
+                let entry = self.dir.path().join("src/main.liy");
                 let front = run_frontend_with_sources(&entry, FrontendOptions::default(), texts);
                 let diagnostics = front.expect("program").diagnostics;
                 let errors = diagnostics.iter().filter(|it| it.is_error());
@@ -2827,7 +2827,7 @@ mod tests {
     }
 
     fn one_file(text: &str) -> Project {
-        Project::new(&[("src/main.aic", text)])
+        Project::new(&[("src/main.liy", text)])
     }
 
     #[test]
@@ -2835,45 +2835,45 @@ mod tests {
         let project = Project::new(EQUAL_NAMES);
         let cases: &[(&str, &str, &[&str])] = &[
             (
-                "src/b/util.aic",
+                "src/b/util.liy",
                 "struct ^Id",
                 &[
-                    "b/util.aic: pub struct Fresh { pub n: Int } invariant n > 0",
-                    "b/util.aic: impl Fresh { pub fn half(self) -> Int { self.n / 2 } }",
-                    "b/util.aic: pub fn make(n: Int) -> Fresh { Fresh { n: n } }",
-                    "main.aic: let y: b.util.Fresh = b.util.make(6);",
+                    "b/util.liy: pub struct Fresh { pub n: Int } invariant n > 0",
+                    "b/util.liy: impl Fresh { pub fn half(self) -> Int { self.n / 2 } }",
+                    "b/util.liy: pub fn make(n: Int) -> Fresh { Fresh { n: n } }",
+                    "main.liy: let y: b.util.Fresh = b.util.make(6);",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "= b.util.^make",
                 &[
-                    "b/util.aic: pub fn Fresh(n: Int) -> Id { Id { n: n } }",
-                    "main.aic: let y: b.util.Id = b.util.Fresh(6);",
+                    "b/util.liy: pub fn Fresh(n: Int) -> Id { Id { n: n } }",
+                    "main.liy: let y: b.util.Id = b.util.Fresh(6);",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "y.^half",
                 &[
-                    "b/util.aic: impl Id { pub fn Fresh(self) -> Int { self.n / 2 } }",
-                    "main.aic: x.half() + y.Fresh() + x.n + y.n",
+                    "b/util.liy: impl Id { pub fn Fresh(self) -> Int { self.n / 2 } }",
+                    "main.liy: x.half() + y.Fresh() + x.n + y.n",
                 ],
             ),
             (
-                "src/b/util.aic",
+                "src/b/util.liy",
                 "self.^n",
                 &[
-                    "b/util.aic: pub struct Id { pub Fresh: Int } invariant Fresh > 0",
-                    "b/util.aic: impl Id { pub fn half(self) -> Int { self.Fresh / 2 } }",
-                    "b/util.aic: pub fn make(n: Int) -> Id { Id { Fresh: n } }",
-                    "main.aic: x.half() + y.half() + x.n + y.Fresh",
+                    "b/util.liy: pub struct Id { pub Fresh: Int } invariant Fresh > 0",
+                    "b/util.liy: impl Id { pub fn half(self) -> Int { self.Fresh / 2 } }",
+                    "b/util.liy: pub fn make(n: Int) -> Id { Id { Fresh: n } }",
+                    "main.liy: x.half() + y.half() + x.n + y.Fresh",
                 ],
             ),
             (
-                "src/b/util.aic",
+                "src/b/util.liy",
                 "make(^n",
-                &["b/util.aic: pub fn make(Fresh: Int) -> Id { Id { n: Fresh } }"],
+                &["b/util.liy: pub fn make(Fresh: Int) -> Id { Id { n: Fresh } }"],
             ),
         ];
         for (file, mark, expected) in cases {
@@ -2903,40 +2903,40 @@ mod tests {
              }\n",
         );
         assert_eq!(
-            project.changed_lines("src/main.aic", "let ^x = p.x", "v"),
+            project.changed_lines("src/main.liy", "let ^x = p.x", "v"),
             [
-                "main.aic: let v = p.x + other(3);",
-                "main.aic: let text = f\"x {v} {p.x + v} {\"x}\"} {\\\"x\\\"} {f\"x {v}\"}\";",
-                "main.aic: let twice = |y: Int| y + v;",
-                "main.aic: let x = v + add(1, x: v);",
+                "main.liy: let v = p.x + other(3);",
+                "main.liy: let text = f\"x {v} {p.x + v} {\"x}\"} {\\\"x\\\"} {f\"x {v}\"}\";",
+                "main.liy: let twice = |y: Int| y + v;",
+                "main.liy: let x = v + add(1, x: v);",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/main.aic", "let ^x = x", "v"),
+            project.changed_lines("src/main.liy", "let ^x = x", "v"),
             [
-                "main.aic: let v = x + add(1, x: x);",
-                "main.aic: match p { P { x, y } => x + y + twice(x) } + v",
+                "main.liy: let v = x + add(1, x: x);",
+                "main.liy: match p { P { x, y } => x + y + twice(x) } + v",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/main.aic", "=> ^x", "v"),
-            ["main.aic: match p { P { x: v, y } => v + y + twice(v) } + x"]
+            project.changed_lines("src/main.liy", "=> ^x", "v"),
+            ["main.liy: match p { P { x: v, y } => v + y + twice(v) } + x"]
         );
         assert_eq!(
-            project.changed_lines("src/main.aic", "{ ^x: Int, y", "v"),
+            project.changed_lines("src/main.liy", "{ ^x: Int, y", "v"),
             [
-                "main.aic: struct P { v: Int, y: Int }",
-                "main.aic: let p = P { v: 1, y: 2 }; // x",
-                "main.aic: let x = p.v + other(3);",
-                "main.aic: let text = f\"x {x} {p.v + x} {\"x}\"} {\\\"x\\\"} {f\"x {x}\"}\";",
-                "main.aic: match p { P { v: x, y } => x + y + twice(x) } + x",
+                "main.liy: struct P { v: Int, y: Int }",
+                "main.liy: let p = P { v: 1, y: 2 }; // x",
+                "main.liy: let x = p.v + other(3);",
+                "main.liy: let text = f\"x {x} {p.v + x} {\"x}\"} {\\\"x\\\"} {f\"x {x}\"}\";",
+                "main.liy: match p { P { v: x, y } => x + y + twice(x) } + x",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/main.aic", "a: Int, ^x", "v"),
+            project.changed_lines("src/main.liy", "a: Int, ^x", "v"),
             [
-                "main.aic: fn add(a: Int, v: Int) -> Int { a + v }",
-                "main.aic: let x = x + add(1, v: x);",
+                "main.liy: fn add(a: Int, v: Int) -> Int { a + v }",
+                "main.liy: let x = x + add(1, v: x);",
             ]
         );
     }
@@ -2967,62 +2967,62 @@ mod tests {
         let cases: &[(&str, &[&str])] = &[
             (
                 "A(^k)",
-                &["main.aic: match e { E::A(q) | E::B(q) => q, C { k } => k + 1 }"],
+                &["main.liy: match e { E::A(q) | E::B(q) => q, C { k } => k + 1 }"],
             ),
             (
                 "=> ^k + 1",
-                &["main.aic: match e { E::A(k) | E::B(k) => k, C { k: q } => q + 1 }"],
+                &["main.liy: match e { E::A(k) | E::B(k) => k, C { k: q } => q + 1 }"],
             ),
             (
                 "C { ^k: Int",
                 &[
-                    "main.aic: enum E { A(Int), B(Int), C { q: Int } }",
-                    "main.aic: match e { E::A(k) | E::B(k) => k, C { q: k } => k + 1 }",
+                    "main.liy: enum E { A(Int), B(Int), C { q: Int } }",
+                    "main.liy: match e { E::A(k) | E::B(k) => k, C { q: k } => k + 1 }",
                 ],
             ),
             (
                 "Some(^k) = vec.get(v",
                 &[
-                    "main.aic: let Some(q) = vec.get(v, 0) else { return 0; };",
-                    "main.aic: q",
+                    "main.liy: let Some(q) = vec.get(v, 0) else { return 0; };",
+                    "main.liy: q",
                 ],
             ),
             (
                 "x: ^k, y",
                 &[
-                    "main.aic: let P { x: q, y } = P { x: 1, y: 2 };",
-                    "main.aic: let (n, m) = (q, y);",
-                    "main.aic: sum + pick(E::A(q)) + first([q])",
+                    "main.liy: let P { x: q, y } = P { x: 1, y: 2 };",
+                    "main.liy: let (n, m) = (q, y);",
+                    "main.liy: sum + pick(E::A(q)) + first([q])",
                 ],
             ),
             (
                 "for ^k in",
-                &["main.aic: for q in [1, 2] { sum = sum + q; };"],
+                &["main.liy: for q in [1, 2] { sum = sum + q; };"],
             ),
             (
                 "Some(^k) = vec.get([1]",
-                &["main.aic: if let Some(q) = vec.get([1], 0) { sum += q; };"],
+                &["main.liy: if let Some(q) = vec.get([1], 0) { sum += q; };"],
             ),
             (
                 "k, ^y } =",
                 &[
-                    "main.aic: let P { x: k, y: q } = P { x: 1, y: 2 };",
-                    "main.aic: let (n, m) = (k, q);",
+                    "main.liy: let P { x: k, y: q } = P { x: 1, y: 2 };",
+                    "main.liy: let (n, m) = (k, q);",
                 ],
             ),
             (
                 "let mut ^sum",
                 &[
-                    "main.aic: let mut q = n + m;",
-                    "main.aic: for k in [1, 2] { q = q + k; };",
-                    "main.aic: if let Some(k) = vec.get([1], 0) { q += k; };",
-                    "main.aic: q + pick(E::A(k)) + first([k])",
+                    "main.liy: let mut q = n + m;",
+                    "main.liy: for k in [1, 2] { q = q + k; };",
+                    "main.liy: if let Some(k) = vec.get([1], 0) { q += k; };",
+                    "main.liy: q + pick(E::A(k)) + first([k])",
                 ],
             ),
         ];
         for (mark, expected) in cases {
             assert_eq!(
-                project.changed_lines("src/main.aic", mark, "q"),
+                project.changed_lines("src/main.liy", mark, "q"),
                 *expected,
                 "{mark}"
             );
@@ -3050,63 +3050,63 @@ mod tests {
                 "newtype ^UserId",
                 "Q",
                 &[
-                    "main.aic: newtype Q = Int;",
-                    "main.aic: struct Two(Int, Q);",
-                    "main.aic: const ROOT: Q = Q(0);",
-                    "main.aic: let Two(a, Q(b)) = two;",
-                    "main.aic: let Q(c): Q = ROOT;",
-                    "main.aic: let Q(_) = ROOT;",
-                    "main.aic: fn main() -> Int { add(Two(FIRST, Q(2))) }",
+                    "main.liy: newtype Q = Int;",
+                    "main.liy: struct Two(Int, Q);",
+                    "main.liy: const ROOT: Q = Q(0);",
+                    "main.liy: let Two(a, Q(b)) = two;",
+                    "main.liy: let Q(c): Q = ROOT;",
+                    "main.liy: let Q(_) = ROOT;",
+                    "main.liy: fn main() -> Int { add(Two(FIRST, Q(2))) }",
                 ],
             ),
             (
                 "struct ^Two",
                 "Q",
                 &[
-                    "main.aic: struct Q(Int, UserId);",
-                    "main.aic: fn add(two: Q) -> Int {",
-                    "main.aic: let Q(a, UserId(b)) = two;",
-                    "main.aic: fn main() -> Int { add(Q(FIRST, UserId(2))) }",
+                    "main.liy: struct Q(Int, UserId);",
+                    "main.liy: fn add(two: Q) -> Int {",
+                    "main.liy: let Q(a, UserId(b)) = two;",
+                    "main.liy: fn main() -> Int { add(Q(FIRST, UserId(2))) }",
                 ],
             ),
             (
                 "UserId(^b)",
                 "q",
                 &[
-                    "main.aic: let Two(a, UserId(q)) = two;",
-                    "main.aic: a + q + c",
+                    "main.liy: let Two(a, UserId(q)) = two;",
+                    "main.liy: a + q + c",
                 ],
             ),
             (
                 "UserId(^c)",
                 "q",
                 &[
-                    "main.aic: let UserId(q): UserId = ROOT;",
-                    "main.aic: a + b + q",
+                    "main.liy: let UserId(q): UserId = ROOT;",
+                    "main.liy: a + b + q",
                 ],
             ),
             (
                 "(two: Two) -> Int {\n    let Two(^a",
                 "q",
                 &[
-                    "main.aic: let Two(q, UserId(b)) = two;",
-                    "main.aic: q + b + c",
+                    "main.liy: let Two(q, UserId(b)) = two;",
+                    "main.liy: q + b + c",
                 ],
             ),
             (
                 "const ^ROOT",
                 "Q",
                 &[
-                    "main.aic: const Q: UserId = UserId(0);",
-                    "main.aic: const FIRST: Int = Q.0 + 1;",
-                    "main.aic: let UserId(c): UserId = Q;",
-                    "main.aic: let UserId(_) = Q;",
+                    "main.liy: const Q: UserId = UserId(0);",
+                    "main.liy: const FIRST: Int = Q.0 + 1;",
+                    "main.liy: let UserId(c): UserId = Q;",
+                    "main.liy: let UserId(_) = Q;",
                 ],
             ),
         ];
         for (mark, new, expected) in cases {
             assert_eq!(
-                project.changed_lines("src/main.aic", mark, new),
+                project.changed_lines("src/main.liy", mark, new),
                 *expected,
                 "{mark}"
             );
@@ -3130,42 +3130,42 @@ mod tests {
                 "type ^Port",
                 "Q",
                 &[
-                    "main.aic: type Q = Int where LOW <= self && is_low(self);",
-                    "main.aic: fn next(port: Q) -> Option[Q] { Q::try_new(port + 1) }",
-                    "main.aic: fn read(port: Q) -> Int { match port { Q(n) => n } }",
-                    "main.aic: fn main() -> Int { let r = Rank::try_new(3); read(Q(LOW)) }",
+                    "main.liy: type Q = Int where LOW <= self && is_low(self);",
+                    "main.liy: fn next(port: Q) -> Option[Q] { Q::try_new(port + 1) }",
+                    "main.liy: fn read(port: Q) -> Int { match port { Q(n) => n } }",
+                    "main.liy: fn main() -> Int { let r = Rank::try_new(3); read(Q(LOW)) }",
                 ],
             ),
             (
                 "newtype ^Rank",
                 "Q",
                 &[
-                    "main.aic: newtype Q = Int where self > LOW;",
-                    "main.aic: fn main() -> Int { let r = Q::try_new(3); read(Port(LOW)) }",
+                    "main.liy: newtype Q = Int where self > LOW;",
+                    "main.liy: fn main() -> Int { let r = Q::try_new(3); read(Port(LOW)) }",
                 ],
             ),
             (
                 "const ^LOW",
                 "Q",
                 &[
-                    "main.aic: const Q: Int = 1;",
-                    "main.aic: type Port = Int where Q <= self && is_low(self);",
-                    "main.aic: newtype Rank = Int where self > Q;",
-                    "main.aic: fn main() -> Int { let r = Rank::try_new(3); read(Port(Q)) }",
+                    "main.liy: const Q: Int = 1;",
+                    "main.liy: type Port = Int where Q <= self && is_low(self);",
+                    "main.liy: newtype Rank = Int where self > Q;",
+                    "main.liy: fn main() -> Int { let r = Rank::try_new(3); read(Port(Q)) }",
                 ],
             ),
             (
                 "fn ^is_low",
                 "q",
                 &[
-                    "main.aic: type Port = Int where LOW <= self && q(self);",
-                    "main.aic: fn q(n: Int) -> Bool { n < 9 }",
+                    "main.liy: type Port = Int where LOW <= self && q(self);",
+                    "main.liy: fn q(n: Int) -> Bool { n < 9 }",
                 ],
             ),
         ];
         for (mark, new, expected) in cases {
             assert_eq!(
-                project.changed_lines("src/main.aic", mark, new),
+                project.changed_lines("src/main.liy", mark, new),
                 *expected,
                 "{mark}"
             );
@@ -3176,7 +3176,7 @@ mod tests {
     fn a_rename_keeps_the_methods_of_a_trait_together() {
         let project = Project::new(&[
             (
-                "src/shapes.aic",
+                "src/shapes.liy",
                 "module shapes;\n\
                  pub trait Area[T] { fn area(self: T) -> Int; }\n\
                  pub struct Square { pub side: Int }\n\
@@ -3186,7 +3186,7 @@ mod tests {
                  pub fn twice[T: Area](of: T) -> Int { of.area() * 2 }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import shapes;\n\
                  fn main() -> Int {\n\
@@ -3197,16 +3197,16 @@ mod tests {
             ),
         ]);
         let expected = [
-            "main.aic: let area = Square { side: 2 }.size();",
-            "shapes.aic: pub trait Area[T] { fn size(self: T) -> Int; }",
-            "shapes.aic: impl Area[Square] { fn size(self: Square) -> Int { self.side * self.side } }",
-            "shapes.aic: impl Area[Room] { fn size(self: Room) -> Int { self.area } }",
-            "shapes.aic: pub fn twice[T: Area](of: T) -> Int { of.size() * 2 }",
+            "main.liy: let area = Square { side: 2 }.size();",
+            "shapes.liy: pub trait Area[T] { fn size(self: T) -> Int; }",
+            "shapes.liy: impl Area[Square] { fn size(self: Square) -> Int { self.side * self.side } }",
+            "shapes.liy: impl Area[Room] { fn size(self: Room) -> Int { self.area } }",
+            "shapes.liy: pub fn twice[T: Area](of: T) -> Int { of.size() * 2 }",
         ];
         for (file, mark) in [
-            ("src/shapes.aic", "{ fn ^area(self: T)"),
-            ("src/shapes.aic", "{ fn ^area(self: Room)"),
-            ("src/main.aic", "}.^area()"),
+            ("src/shapes.liy", "{ fn ^area(self: T)"),
+            ("src/shapes.liy", "{ fn ^area(self: Room)"),
+            ("src/main.liy", "}.^area()"),
         ] {
             assert_eq!(
                 project.changed_lines(file, mark, "size"),
@@ -3215,24 +3215,24 @@ mod tests {
             );
         }
         assert_eq!(
-            project.changed_lines("src/shapes.aic", "trait ^Area", "Surface"),
+            project.changed_lines("src/shapes.liy", "trait ^Area", "Surface"),
             [
-                "shapes.aic: pub trait Surface[T] { fn area(self: T) -> Int; }",
-                "shapes.aic: impl Surface[Square] { fn area(self: Square) -> Int { self.side * self.side } }",
-                "shapes.aic: impl Surface[Room] { fn area(self: Room) -> Int { self.area } }",
-                "shapes.aic: pub fn twice[T: Surface](of: T) -> Int { of.area() * 2 }",
+                "shapes.liy: pub trait Surface[T] { fn area(self: T) -> Int; }",
+                "shapes.liy: impl Surface[Square] { fn area(self: Square) -> Int { self.side * self.side } }",
+                "shapes.liy: impl Surface[Room] { fn area(self: Room) -> Int { self.area } }",
+                "shapes.liy: pub fn twice[T: Surface](of: T) -> Int { of.area() * 2 }",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/main.aic", "twice(^of", "what"),
+            project.changed_lines("src/main.liy", "twice(^of", "what"),
             [
-                "main.aic: shapes.twice(what: room) + area",
-                "shapes.aic: pub fn twice[T: Area](what: T) -> Int { what.area() * 2 }",
+                "main.liy: shapes.twice(what: room) + area",
+                "shapes.liy: pub fn twice[T: Area](what: T) -> Int { what.area() * 2 }",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/shapes.aic", "twice[^T", "S"),
-            ["shapes.aic: pub fn twice[S: Area](of: S) -> Int { of.area() * 2 }"]
+            project.changed_lines("src/shapes.liy", "twice[^T", "S"),
+            ["shapes.liy: pub fn twice[S: Area](of: S) -> Int { of.area() * 2 }"]
         );
     }
 
@@ -3240,7 +3240,7 @@ mod tests {
     fn a_rename_covers_the_default_bodies_of_a_trait() {
         let project = Project::new(&[
             (
-                "src/shapes.aic",
+                "src/shapes.liy",
                 "module shapes;\n\
                  pub struct Room { pub area: Int }\n\
                  pub trait Shape[T] {\n\
@@ -3250,7 +3250,7 @@ mod tests {
                  pub trait Size { fn len(self) -> Int { self.half() * 2 } fn half(self) -> Int; }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import shapes;\n\
                  impl Shape[Room] { fn area(self: Room) -> Int { self.area } }\n\
@@ -3265,14 +3265,14 @@ mod tests {
             ),
         ]);
         let expected = [
-            "main.aic: fn double(self: Square, by: Int) -> Int { by }",
-            "main.aic: fn main() -> Int { Room { area: 3 }.double(1) + Square { side: 1 }.double(1) }",
-            "shapes.aic: fn double(self: T, area: Int) -> Int { let n = self.area(); n + area }",
+            "main.liy: fn double(self: Square, by: Int) -> Int { by }",
+            "main.liy: fn main() -> Int { Room { area: 3 }.double(1) + Square { side: 1 }.double(1) }",
+            "shapes.liy: fn double(self: T, area: Int) -> Int { let n = self.area(); n + area }",
         ];
         for (file, mark) in [
-            ("src/shapes.aic", "fn ^twice"),
-            ("src/main.aic", "fn ^twice"),
-            ("src/main.aic", "3 }.^twice"),
+            ("src/shapes.liy", "fn ^twice"),
+            ("src/main.liy", "fn ^twice"),
+            ("src/main.liy", "3 }.^twice"),
         ] {
             assert_eq!(
                 project.changed_lines(file, mark, "double"),
@@ -3281,22 +3281,22 @@ mod tests {
             );
         }
         assert_eq!(
-            project.changed_lines("src/shapes.aic", "fn ^area", "size"),
+            project.changed_lines("src/shapes.liy", "fn ^area", "size"),
             [
-                "main.aic: impl Shape[Room] { fn size(self: Room) -> Int { self.area } }",
-                "main.aic: fn size(self: Square) -> Int { self.side }",
-                "shapes.aic: fn size(self: T) -> Int;",
-                "shapes.aic: fn twice(self: T, area: Int) -> Int { let n = self.size(); n + area }",
+                "main.liy: impl Shape[Room] { fn size(self: Room) -> Int { self.area } }",
+                "main.liy: fn size(self: Square) -> Int { self.side }",
+                "shapes.liy: fn size(self: T) -> Int;",
+                "shapes.liy: fn twice(self: T, area: Int) -> Int { let n = self.size(); n + area }",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/shapes.aic", "fn ^half", "part"),
-            ["shapes.aic: pub trait Size { fn len(self) -> Int { self.part() * 2 } fn part(self) -> Int; }"]
+            project.changed_lines("src/shapes.liy", "fn ^half", "part"),
+            ["shapes.liy: pub trait Size { fn len(self) -> Int { self.part() * 2 } fn part(self) -> Int; }"]
         );
         // `Room` has the default `twice` and its own `edge`.
         for (file, mark, new) in [
-            ("src/main.aic", "impl Room { fn ^edge", "twice"),
-            ("src/shapes.aic", "fn ^twice", "edge"),
+            ("src/main.liy", "impl Room { fn ^edge", "twice"),
+            ("src/shapes.liy", "fn ^twice", "edge"),
         ] {
             let reason = project.refusal(file, mark, new);
             assert!(reason.contains("for the same type"), "{mark}: {reason}");
@@ -3307,7 +3307,7 @@ mod tests {
     fn a_rename_covers_the_constants_of_types() {
         let project = Project::new(&[
             (
-                "src/shapes.aic",
+                "src/shapes.liy",
                 "module shapes;\n\
                  pub trait Packet[T] {\n\
                  \x20   const SIZE: Int;\n\
@@ -3318,7 +3318,7 @@ mod tests {
                  impl Packet[Header] { const SIZE: Int = 12; fn zero() -> Header { Header { n: Self::SIZE } } }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import shapes;\n\
                  struct Pair[T] { a: T }\n\
@@ -3330,38 +3330,38 @@ mod tests {
             ),
         ]);
         let expected = [
-            "main.aic: const ALL: Int = Header::WIDTH + Pair::DEEP;",
-            "main.aic: fn main() -> Int { size(Header { n: 1 }) + Header::LIMIT + shapes.Header::WIDTH }",
-            "main.aic: fn size[T: Packet](x: T) -> Int { T::WIDTH + Packet::WIDTH::[T] }",
-            "main.aic: impl[T: Packet] Packet[Pair[T]] { const WIDTH: Int = T::WIDTH * 2; fn zero() -> Pair[T] { Pair { a: T::zero() } } }",
-            "shapes.aic: const LIMIT: Int = Self::WIDTH * 8;",
-            "shapes.aic: const WIDTH: Int;",
-            "shapes.aic: impl Packet[Header] { const WIDTH: Int = 12; fn zero() -> Header { Header { n: Self::WIDTH } } }",
+            "main.liy: const ALL: Int = Header::WIDTH + Pair::DEEP;",
+            "main.liy: fn main() -> Int { size(Header { n: 1 }) + Header::LIMIT + shapes.Header::WIDTH }",
+            "main.liy: fn size[T: Packet](x: T) -> Int { T::WIDTH + Packet::WIDTH::[T] }",
+            "main.liy: impl[T: Packet] Packet[Pair[T]] { const WIDTH: Int = T::WIDTH * 2; fn zero() -> Pair[T] { Pair { a: T::zero() } } }",
+            "shapes.liy: const LIMIT: Int = Self::WIDTH * 8;",
+            "shapes.liy: const WIDTH: Int;",
+            "shapes.liy: impl Packet[Header] { const WIDTH: Int = 12; fn zero() -> Header { Header { n: Self::WIDTH } } }",
         ];
         for (file, mark) in [
-            ("src/shapes.aic", "const ^SIZE"),
-            ("src/main.aic", "{ T::^SIZE"),
-            ("src/main.aic", "Packet::^SIZE"),
-            ("src/main.aic", "= Header::^SIZE"),
+            ("src/shapes.liy", "const ^SIZE"),
+            ("src/main.liy", "{ T::^SIZE"),
+            ("src/main.liy", "Packet::^SIZE"),
+            ("src/main.liy", "= Header::^SIZE"),
         ] {
             let mut changed = project.changed_lines(file, mark, "WIDTH");
             changed.sort();
             assert_eq!(changed, expected, "{mark}");
         }
         assert_eq!(
-            project.changed_lines("src/main.aic", "Pair::^DEEP", "LOW"),
+            project.changed_lines("src/main.liy", "Pair::^DEEP", "LOW"),
             [
-                "main.aic: impl Pair[Int] { const LOW: Int = 1; }",
-                "main.aic: const ALL: Int = Header::SIZE + Pair::LOW;",
+                "main.liy: impl Pair[Int] { const LOW: Int = 1; }",
+                "main.liy: const ALL: Int = Header::SIZE + Pair::LOW;",
             ]
         );
         assert_eq!(
             project
-                .changed_lines("src/main.aic", "a: T::^zero", "empty")
+                .changed_lines("src/main.liy", "a: T::^zero", "empty")
                 .len(),
             3
         );
-        let reason = project.refusal("src/shapes.aic", "const ^LIMIT", "SIZE");
+        let reason = project.refusal("src/shapes.liy", "const ^LIMIT", "SIZE");
         assert!(
             reason.contains("declares `SIZE` for the same type"),
             "{reason}"
@@ -3372,7 +3372,7 @@ mod tests {
     fn a_rename_covers_associated_types() {
         let project = Project::new(&[
             (
-                "src/shapes.aic",
+                "src/shapes.liy",
                 "module shapes;\n\
                  pub trait Show[T] { fn show(self: T) -> String; }\n\
                  pub trait Source[S] {\n\
@@ -3383,7 +3383,7 @@ mod tests {
                  impl Show[Item] { fn show(self: Item) -> String { \"\" } }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import shapes;\n\
                  trait Deep[D] { type Inner: Source; type Other; fn inner(self: D) -> Self::Inner; }\n\
@@ -3398,43 +3398,43 @@ mod tests {
             ),
         ]);
         let expected = [
-            "main.aic: fn four(a: Tap::Out, b: Source[Tap]::Out) -> Int { a.n + b.n }",
-            "main.aic: fn one[S: Source](s: S) -> S::Out { s.pull() }",
-            "main.aic: fn three[D: Deep](d: D) -> D::Inner::Out { d.inner().pull() }",
-            "main.aic: fn two[S: Source[Out = Item]](s: S) -> Item where S::Out: Show { s.pull() }",
-            "main.aic: impl Source[Tap] { type Out = Item; fn pull(self: Tap) -> Self::Out { Item { n: self.n } } }",
-            "shapes.aic: fn pull(self: S) -> Self::Out;",
-            "shapes.aic: type Out: Show;",
+            "main.liy: fn four(a: Tap::Out, b: Source[Tap]::Out) -> Int { a.n + b.n }",
+            "main.liy: fn one[S: Source](s: S) -> S::Out { s.pull() }",
+            "main.liy: fn three[D: Deep](d: D) -> D::Inner::Out { d.inner().pull() }",
+            "main.liy: fn two[S: Source[Out = Item]](s: S) -> Item where S::Out: Show { s.pull() }",
+            "main.liy: impl Source[Tap] { type Out = Item; fn pull(self: Tap) -> Self::Out { Item { n: self.n } } }",
+            "shapes.liy: fn pull(self: S) -> Self::Out;",
+            "shapes.liy: type Out: Show;",
         ];
         for (file, mark) in [
-            ("src/shapes.aic", "type ^Item"),
-            ("src/main.aic", "{ type ^Item"),
-            ("src/main.aic", "Self::^Item"),
-            ("src/main.aic", "Source[^Item"),
-            ("src/main.aic", "where S::^Item"),
-            ("src/main.aic", "Inner::^Item"),
-            ("src/main.aic", "Source[Tap]::^Item"),
+            ("src/shapes.liy", "type ^Item"),
+            ("src/main.liy", "{ type ^Item"),
+            ("src/main.liy", "Self::^Item"),
+            ("src/main.liy", "Source[^Item"),
+            ("src/main.liy", "where S::^Item"),
+            ("src/main.liy", "Inner::^Item"),
+            ("src/main.liy", "Source[Tap]::^Item"),
         ] {
             let mut changed = project.changed_lines(file, mark, "Out");
             changed.sort();
             assert_eq!(changed, expected, "{mark}");
         }
         assert_eq!(
-            project.changed_lines("src/main.aic", "D::^Inner", "Below"),
+            project.changed_lines("src/main.liy", "D::^Inner", "Below"),
             [
-                "main.aic: trait Deep[D] { type Below: Source; type Other; fn inner(self: D) -> Self::Below; }",
-                "main.aic: fn three[D: Deep](d: D) -> D::Below::Item { d.inner().pull() }",
+                "main.liy: trait Deep[D] { type Below: Source; type Other; fn inner(self: D) -> Self::Below; }",
+                "main.liy: fn three[D: Deep](d: D) -> D::Below::Item { d.inner().pull() }",
             ]
         );
         // The struct has the same name.
         assert_eq!(
             project
-                .changed_lines("src/shapes.aic", "struct ^Item", "Thing")
+                .changed_lines("src/shapes.liy", "struct ^Item", "Thing")
                 .len(),
             4
         );
         for (mark, new) in [("D::^Inner", "Other"), ("type ^Side", "Item")] {
-            let reason = project.refusal("src/main.aic", mark, new);
+            let reason = project.refusal("src/main.liy", mark, new);
             let part = format!("declares `{new}` for the same type");
             assert!(reason.contains(&part), "{reason}");
         }
@@ -3444,14 +3444,14 @@ mod tests {
     fn a_rename_covers_supertraits() {
         let project = Project::new(&[
             (
-                "src/shapes.aic",
+                "src/shapes.liy",
                 "module shapes;\n\
                  pub trait Base { fn area(self) -> Int; fn name(self) -> Int { self.area() } }\n\
                  pub trait Convert[T, U] { fn convert(self: T) -> U; }\n\
                  pub struct Mile { pub n: Int }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import shapes;\n\
                  trait Left: Base { fn area(self) -> Int { 1 } }\n\
@@ -3466,76 +3466,76 @@ mod tests {
             ),
         ]);
         let changed = |mark: &str, new: &str| {
-            let mut lines = project.changed_lines("src/main.aic", mark, new);
+            let mut lines = project.changed_lines("src/main.liy", mark, new);
             lines.sort();
             lines
         };
         assert_eq!(
             changed("Left: ^Base", "Root"),
             [
-                "main.aic: trait Left: Root { fn area(self) -> Int { 1 } }",
-                "main.aic: trait Right: shapes.Root { fn turn(self) -> Int { self.area() } }",
-                "shapes.aic: pub trait Root { fn area(self) -> Int; fn name(self) -> Int { self.area() } }",
+                "main.liy: trait Left: Root { fn area(self) -> Int { 1 } }",
+                "main.liy: trait Right: shapes.Root { fn turn(self) -> Int { self.area() } }",
+                "shapes.liy: pub trait Root { fn area(self) -> Int; fn name(self) -> Int { self.area() } }",
             ]
         );
         assert_eq!(
             changed("trait ^Right", "Side"),
             [
-                "main.aic: fn wide(x: dyn Side) -> Int { x.name() + x.area() }",
-                "main.aic: trait Side: shapes.Base { fn turn(self) -> Int { self.area() } }",
-                "main.aic: trait Solid[T: Note]: Left + Side + Convert[T, Mile] {",
+                "main.liy: fn wide(x: dyn Side) -> Int { x.name() + x.area() }",
+                "main.liy: trait Side: shapes.Base { fn turn(self) -> Int { self.area() } }",
+                "main.liy: trait Solid[T: Note]: Left + Side + Convert[T, Mile] {",
             ]
         );
         assert_eq!(
             changed("Convert[T, ^Mile]", "Metre"),
             [
-                "main.aic: trait Solid[T: Note]: Left + Right + Convert[T, Metre] {",
-                "shapes.aic: pub struct Metre { pub n: Int }",
+                "main.liy: trait Solid[T: Note]: Left + Right + Convert[T, Metre] {",
+                "shapes.liy: pub struct Metre { pub n: Int }",
             ]
         );
         assert_eq!(
             changed("trait ^Note", "Memo"),
             [
-                "main.aic: trait Memo[T] { fn note(self: T) -> Int; }",
-                "main.aic: trait Solid[T: Memo]: Left + Right + Convert[T, Mile] {",
+                "main.liy: trait Memo[T] { fn note(self: T) -> Int; }",
+                "main.liy: trait Solid[T: Memo]: Left + Right + Convert[T, Mile] {",
             ]
         );
         assert_eq!(
             changed("x.^note()", "memo"),
             [
-                "main.aic: fn both[T: Solid](x: T) -> Int { x.turn() + x.name() + x.memo() }",
-                "main.aic: trait Note[T] { fn memo(self: T) -> Int; }",
+                "main.liy: fn both[T: Solid](x: T) -> Int { x.turn() + x.name() + x.memo() }",
+                "main.liy: trait Note[T] { fn memo(self: T) -> Int; }",
             ]
         );
         // `area` of `Left` hides the one of `Base` in `Solid`, but not in `Right`.
         assert_eq!(
             changed("{ self.^area() + self.name()", "size"),
             [
-                "main.aic: fn volume(self: T) -> Int { self.size() + self.name() + self.convert().n }",
-                "main.aic: trait Left: Base { fn size(self) -> Int { 1 } }",
+                "main.liy: fn volume(self: T) -> Int { self.size() + self.name() + self.convert().n }",
+                "main.liy: trait Left: Base { fn size(self) -> Int { 1 } }",
             ]
         );
         assert_eq!(
             changed("x.name() + x.^area()", "size"),
             [
-                "main.aic: fn wide(x: dyn Right) -> Int { x.name() + x.size() }",
-                "main.aic: trait Right: shapes.Base { fn turn(self) -> Int { self.size() } }",
-                "shapes.aic: pub trait Base { fn size(self) -> Int; fn name(self) -> Int { self.size() } }",
+                "main.liy: fn wide(x: dyn Right) -> Int { x.name() + x.size() }",
+                "main.liy: trait Right: shapes.Base { fn turn(self) -> Int { self.size() } }",
+                "shapes.liy: pub trait Base { fn size(self) -> Int; fn name(self) -> Int { self.size() } }",
             ]
         );
         assert_eq!(
             changed("x.turn() + x.^name()", "text"),
             [
-                "main.aic: fn both[T: Solid](x: T) -> Int { x.turn() + x.text() + x.note() }",
-                "main.aic: fn volume(self: T) -> Int { self.area() + self.text() + self.convert().n }",
-                "main.aic: fn wide(x: dyn Right) -> Int { x.text() + x.area() }",
-                "shapes.aic: pub trait Base { fn area(self) -> Int; fn text(self) -> Int { self.area() } }",
+                "main.liy: fn both[T: Solid](x: T) -> Int { x.turn() + x.text() + x.note() }",
+                "main.liy: fn volume(self: T) -> Int { self.area() + self.text() + self.convert().n }",
+                "main.liy: fn wide(x: dyn Right) -> Int { x.text() + x.area() }",
+                "shapes.liy: pub trait Base { fn area(self) -> Int; fn text(self) -> Int { self.area() } }",
             ]
         );
         // The new name would hide a method of a supertrait, or the other way round.
         for (file, mark, new) in [
-            ("src/main.aic", "fn ^volume", "name"),
-            ("src/shapes.aic", "fn ^name", "volume"),
+            ("src/main.liy", "fn ^volume", "name"),
+            ("src/shapes.liy", "fn ^name", "volume"),
         ] {
             let reason = project.refusal(file, mark, new);
             assert!(reason.contains("for the same type"), "{mark}: {reason}");
@@ -3568,8 +3568,8 @@ mod tests {
              fn main() -> Int { let c = Card::of(3); c.label() + plain(c) + fancy(c) + int(c) }\n",
         );
         let changed = |mark: &str, new: &str| {
-            let lines = project.changed_lines("src/main.aic", mark, new);
-            let lines = lines.into_iter().map(|line| line.replace("main.aic: ", ""));
+            let lines = project.changed_lines("src/main.liy", mark, new);
+            let lines = lines.into_iter().map(|line| line.replace("main.liy: ", ""));
             lines.collect::<Vec<_>>()
         };
         let plain = [
@@ -3622,7 +3622,7 @@ mod tests {
         );
         let changed = changed("struct ^Card", "Sheet");
         assert_eq!(changed.len(), 8, "{changed:#?}");
-        let changed = project.changed_lines("src/main.aic", "Card { ^n: Int", "count");
+        let changed = project.changed_lines("src/main.liy", "Card { ^n: Int", "count");
         assert_eq!(changed.len(), 7, "{changed:#?}");
     }
 
@@ -3645,8 +3645,8 @@ mod tests {
              fn main() -> Int { Point { x: 1, y: 2 }.turn().x }\n",
         );
         let lines = |mark: &str, new: &str| {
-            let lines = project.changed_lines("src/main.aic", mark, new);
-            let lines = lines.into_iter().map(|line| line.replace("main.aic: ", ""));
+            let lines = project.changed_lines("src/main.liy", mark, new);
+            let lines = lines.into_iter().map(|line| line.replace("main.liy: ", ""));
             lines.collect::<Vec<_>>()
         };
         assert_eq!(
@@ -3665,7 +3665,7 @@ mod tests {
                 "fn main() -> Int { Point { left: 1, y: 2 }.turn().left }",
             ]
         );
-        let reason = project.refusal("src/main.aic", "let made: ^Self", "Other");
+        let reason = project.refusal("src/main.liy", "let made: ^Self", "Other");
         assert!(reason.contains("a type of the language"), "{reason}");
     }
 
@@ -3673,7 +3673,7 @@ mod tests {
     fn a_rename_covers_variants_constants_and_aliases() {
         let project = Project::new(&[
             (
-                "src/kinds.aic",
+                "src/kinds.liy",
                 "module kinds;\n\
                  pub enum Kind { Low, High(Int) }\n\
                  enum Level { Low }\n\
@@ -3685,7 +3685,7 @@ mod tests {
                  fn wide(n: Int8) -> Count { n as Count }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import kinds;\n\
                  fn size(kind: Kind) -> Count { match kind { Low => LIMIT, High(n) => n } }\n\
@@ -3697,40 +3697,40 @@ mod tests {
         ]);
         let cases: &[(&str, &str, &[&str])] = &[
             (
-                "src/main.aic",
+                "src/main.liy",
                 "{ ^Low =>",
                 &[
-                    "kinds.aic: pub enum Kind { Fresh, High(Int) }",
-                    "kinds.aic: pub fn low() -> Kind { Kind::Fresh }",
-                    "main.aic: fn size(kind: Kind) -> Count { match kind { Fresh => LIMIT, High(n) => n } }",
-                    "main.aic: size(Kind::Fresh) + size(kinds.low()) + far.0 + size(High(1))",
+                    "kinds.liy: pub enum Kind { Fresh, High(Int) }",
+                    "kinds.liy: pub fn low() -> Kind { Kind::Fresh }",
+                    "main.liy: fn size(kind: Kind) -> Count { match kind { Fresh => LIMIT, High(n) => n } }",
+                    "main.liy: size(Kind::Fresh) + size(kinds.low()) + far.0 + size(High(1))",
                 ],
             ),
             (
-                "src/kinds.aic",
+                "src/kinds.liy",
                 "const ^LIMIT",
                 &[
-                    "kinds.aic: const Fresh: Int = 4;",
-                    "main.aic: fn size(kind: Kind) -> Count { match kind { Low => Fresh, High(n) => n } }",
-                    "main.aic: let far = kinds.Meters(kinds.Fresh);",
+                    "kinds.liy: const Fresh: Int = 4;",
+                    "main.liy: fn size(kind: Kind) -> Count { match kind { Low => Fresh, High(n) => n } }",
+                    "main.liy: let far = kinds.Meters(kinds.Fresh);",
                 ],
             ),
             (
-                "src/kinds.aic",
+                "src/kinds.liy",
                 "type ^Count",
                 &[
-                    "kinds.aic: type Fresh = Int;",
-                    "kinds.aic: fn wide(n: Int8) -> Fresh { n as Fresh }",
-                    "main.aic: fn size(kind: Kind) -> Fresh { match kind { Low => LIMIT, High(n) => n } }",
-                    "main.aic: fn main() -> kinds.Fresh {",
+                    "kinds.liy: type Fresh = Int;",
+                    "kinds.liy: fn wide(n: Int8) -> Fresh { n as Fresh }",
+                    "main.liy: fn size(kind: Kind) -> Fresh { match kind { Low => LIMIT, High(n) => n } }",
+                    "main.liy: fn main() -> kinds.Fresh {",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "kinds.^Meters",
                 &[
-                    "kinds.aic: pub struct Fresh(pub Int);",
-                    "main.aic: let far = kinds.Fresh(kinds.LIMIT);",
+                    "kinds.liy: pub struct Fresh(pub Int);",
+                    "main.liy: let far = kinds.Fresh(kinds.LIMIT);",
                 ],
             ),
         ];
@@ -3749,7 +3749,7 @@ mod tests {
     fn a_rename_covers_values_through_an_alias() {
         let project = Project::new(&[
             (
-                "src/forms.aic",
+                "src/forms.liy",
                 "module forms;\n\
                  pub struct Port(pub Int);\n\
                  pub struct Unit;\n\
@@ -3762,7 +3762,7 @@ mod tests {
                  type Sort = Kind;\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import forms;\n\
                  type Near = Spot;\n\
@@ -3779,66 +3779,66 @@ mod tests {
         ]);
         let cases: &[(&str, &str, &[&str])] = &[
             (
-                "src/main.aic",
+                "src/main.liy",
                 "port(^P2(1))",
                 &[
-                    "forms.aic: type Fresh = Port;",
-                    "main.aic: fn port(port: Port) -> Int { match port { Fresh(1) => 0, Fresh(n) => n } }",
-                    "main.aic: let ports = port(Fresh(1)) + port(forms.Fresh(2)) + nil(Nil);",
+                    "forms.liy: type Fresh = Port;",
+                    "main.liy: fn port(port: Port) -> Int { match port { Fresh(1) => 0, Fresh(n) => n } }",
+                    "main.liy: let ports = port(Fresh(1)) + port(forms.Fresh(2)) + nil(Nil);",
                 ],
             ),
             (
-                "src/forms.aic",
+                "src/forms.liy",
                 "pub struct ^Port",
                 &[
-                    "forms.aic: pub struct Fresh(pub Int);",
-                    "forms.aic: type P2 = Fresh;",
-                    "main.aic: fn port(port: Fresh) -> Int { match port { P2(1) => 0, P2(n) => n } }",
+                    "forms.liy: pub struct Fresh(pub Int);",
+                    "forms.liy: type P2 = Fresh;",
+                    "main.liy: fn port(port: Fresh) -> Int { match port { P2(1) => 0, P2(n) => n } }",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "{ ^Nil => 1",
                 &[
-                    "forms.aic: type Fresh = Unit;",
-                    "main.aic: fn nil(nil: Unit) -> Int { match nil { Fresh => 1 } }",
-                    "main.aic: let ports = port(P2(1)) + port(forms.P2(2)) + nil(Fresh);",
+                    "forms.liy: type Fresh = Unit;",
+                    "main.liy: fn nil(nil: Unit) -> Int { match nil { Fresh => 1 } }",
+                    "main.liy: let ports = port(P2(1)) + port(forms.P2(2)) + nil(Fresh);",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "let ^Spot",
                 &[
-                    "forms.aic: type Fresh = Point;",
-                    "main.aic: type Near = Fresh;",
-                    "main.aic: fn spot(spot: Point) -> Int { let Fresh { x } = spot; match spot { Near { x: 1 } => 0, _ => x } }",
-                    "main.aic: let spots = spot(Fresh { x: 1 }) + spot(Near::new(2));",
+                    "forms.liy: type Fresh = Point;",
+                    "main.liy: type Near = Fresh;",
+                    "main.liy: fn spot(spot: Point) -> Int { let Fresh { x } = spot; match spot { Near { x: 1 } => 0, _ => x } }",
+                    "main.liy: let spots = spot(Fresh { x: 1 }) + spot(Near::new(2));",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "Sort::^One(3)",
                 &[
-                    "forms.aic: pub enum Kind { Fresh(Int), Rec { a: Int } }",
-                    "main.aic: fn sort(sort: Kind) -> Int { match sort { Sort::Fresh(n) => n, Sort::Rec { a: n } => n } }",
-                    "main.aic: ports + spots + sort(Sort::Fresh(3)) + sort(Sort::Rec { a: 4 })",
+                    "forms.liy: pub enum Kind { Fresh(Int), Rec { a: Int } }",
+                    "main.liy: fn sort(sort: Kind) -> Int { match sort { Sort::Fresh(n) => n, Sort::Rec { a: n } => n } }",
+                    "main.liy: ports + spots + sort(Sort::Fresh(3)) + sort(Sort::Rec { a: 4 })",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "Sort::Rec { ^a: 4",
                 &[
-                    "forms.aic: pub enum Kind { One(Int), Rec { Fresh: Int } }",
-                    "main.aic: fn sort(sort: Kind) -> Int { match sort { Sort::One(n) => n, Sort::Rec { Fresh: n } => n } }",
-                    "main.aic: ports + spots + sort(Sort::One(3)) + sort(Sort::Rec { Fresh: 4 })",
+                    "forms.liy: pub enum Kind { One(Int), Rec { Fresh: Int } }",
+                    "main.liy: fn sort(sort: Kind) -> Int { match sort { Sort::One(n) => n, Sort::Rec { Fresh: n } => n } }",
+                    "main.liy: ports + spots + sort(Sort::One(3)) + sort(Sort::Rec { Fresh: 4 })",
                 ],
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "Near::^new",
                 &[
-                    "forms.aic: impl Point { pub fn Fresh(x: Int) -> Point { Point { x: x } } }",
-                    "main.aic: let spots = spot(Spot { x: 1 }) + spot(Near::Fresh(2));",
+                    "forms.liy: impl Point { pub fn Fresh(x: Int) -> Point { Point { x: x } } }",
+                    "main.liy: let spots = spot(Spot { x: 1 }) + spot(Near::Fresh(2));",
                 ],
             ),
         ];
@@ -3850,12 +3850,12 @@ mod tests {
             );
         }
         assert_eq!(
-            project.changed_lines("src/main.aic", "spot(Spot { ^x: 1", "y"),
+            project.changed_lines("src/main.liy", "spot(Spot { ^x: 1", "y"),
             [
-                "forms.aic: pub struct Point { pub y: Int }",
-                "forms.aic: impl Point { pub fn new(x: Int) -> Point { Point { y: x } } }",
-                "main.aic: fn spot(spot: Point) -> Int { let Spot { y: x } = spot; match spot { Near { y: 1 } => 0, _ => x } }",
-                "main.aic: let spots = spot(Spot { y: 1 }) + spot(Near::new(2));",
+                "forms.liy: pub struct Point { pub y: Int }",
+                "forms.liy: impl Point { pub fn new(x: Int) -> Point { Point { y: x } } }",
+                "main.liy: fn spot(spot: Point) -> Int { let Spot { y: x } = spot; match spot { Near { y: 1 } => 0, _ => x } }",
+                "main.liy: let spots = spot(Spot { y: 1 }) + spot(Near::new(2));",
             ]
         );
     }
@@ -3864,14 +3864,14 @@ mod tests {
     fn a_rename_covers_constants_in_patterns() {
         let project = Project::new(&[
             (
-                "src/codes.aic",
+                "src/codes.liy",
                 "module codes;\n\
                  const LIMIT: Int = 4;\n\
                  pub struct Header { n: Int }\n\
                  impl Header { pub const SIZE: Int = 12; }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import codes;\n\
                  fn one(n: Int) -> Int { match n { LIMIT => 1, _ => 0 } }\n\
@@ -3882,20 +3882,20 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            project.changed_lines("src/codes.aic", "const ^LIMIT", "FRESH"),
+            project.changed_lines("src/codes.liy", "const ^LIMIT", "FRESH"),
             [
-                "codes.aic: const FRESH: Int = 4;",
-                "main.aic: fn one(n: Int) -> Int { match n { FRESH => 1, _ => 0 } }",
-                "main.aic: fn two(n: Int) -> Int { match n { 0..codes.FRESH => 1, FRESH..=9 => 2, _ => 0 } }",
-                "main.aic: fn three(n: Option[Int]) -> Int { match n { Some(codes.FRESH | Header::SIZE) => 1, _ => 0 } }",
+                "codes.liy: const FRESH: Int = 4;",
+                "main.liy: fn one(n: Int) -> Int { match n { FRESH => 1, _ => 0 } }",
+                "main.liy: fn two(n: Int) -> Int { match n { 0..codes.FRESH => 1, FRESH..=9 => 2, _ => 0 } }",
+                "main.liy: fn three(n: Option[Int]) -> Int { match n { Some(codes.FRESH | Header::SIZE) => 1, _ => 0 } }",
             ]
         );
         assert_eq!(
-            project.changed_lines("src/codes.aic", "const ^SIZE", "FRESH"),
+            project.changed_lines("src/codes.liy", "const ^SIZE", "FRESH"),
             [
-                "codes.aic: impl Header { pub const FRESH: Int = 12; }",
-                "main.aic: fn three(n: Option[Int]) -> Int { match n { Some(codes.LIMIT | Header::FRESH) => 1, _ => 0 } }",
-                "main.aic: fn four(n: Int) -> Int { match n { 5..Header::FRESH => 1, _ => 0 } }",
+                "codes.liy: impl Header { pub const FRESH: Int = 12; }",
+                "main.liy: fn three(n: Option[Int]) -> Int { match n { Some(codes.LIMIT | Header::FRESH) => 1, _ => 0 } }",
+                "main.liy: fn four(n: Int) -> Int { match n { 5..Header::FRESH => 1, _ => 0 } }",
             ]
         );
     }
@@ -3906,7 +3906,7 @@ mod tests {
     fn a_rename_of_an_effect_covers_every_clause() {
         let project = Project::new(&[
             (
-                "src/a/store.aic",
+                "src/a/store.liy",
                 "module a.store;\n\
                  pub effect db;\n\
                  extern \"C\" fn c_save(n: Int32) -> Int32 effects { db, io };\n\
@@ -3915,13 +3915,13 @@ mod tests {
                  pub fn rows() -> Rows effects { db } capabilities { db } { Rows { n: 1 } }\n",
             ),
             (
-                "src/b/store.aic",
+                "src/b/store.liy",
                 "module b.store;\n\
                  pub effect db;\n\
                  pub fn count() -> Int effects { db } capabilities { db } { 1 }\n",
             ),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "module app.main;\n\
                  import a.store;\n\
                  import b.store;\n\
@@ -3932,19 +3932,19 @@ mod tests {
             ),
         ]);
         for (file, mark) in [
-            ("src/a/store.aic", "effect ^db;"),
-            ("src/a/store.aic", "effects { ^db, io }"),
-            ("src/main.aic", "capabilities { a.store.^db"),
+            ("src/a/store.liy", "effect ^db;"),
+            ("src/a/store.liy", "effects { ^db, io }"),
+            ("src/main.liy", "capabilities { a.store.^db"),
         ] {
             assert_eq!(
                 project.changed_lines(file, mark, "rows_db"),
                 [
-                    "a/store.aic: pub effect rows_db;",
-                    "a/store.aic: extern \"C\" fn c_save(n: Int32) -> Int32 effects { rows_db, io };",
-                    "a/store.aic: impl Rows { pub fn sum(self) -> Int effects { rows_db } { self.n } }",
-                    "a/store.aic: pub fn rows() -> Rows effects { rows_db } capabilities { rows_db } { Rows { n: 1 } }",
-                    "main.aic: trait Sum[T] { fn total(self: T) -> Int effects { a.store.rows_db }; }",
-                    "main.aic: fn db() -> Int effects { a.store.rows_db, b.store.db } capabilities { a.store.rows_db, b.store.db } { rows().sum() + count() }",
+                    "a/store.liy: pub effect rows_db;",
+                    "a/store.liy: extern \"C\" fn c_save(n: Int32) -> Int32 effects { rows_db, io };",
+                    "a/store.liy: impl Rows { pub fn sum(self) -> Int effects { rows_db } { self.n } }",
+                    "a/store.liy: pub fn rows() -> Rows effects { rows_db } capabilities { rows_db } { Rows { n: 1 } }",
+                    "main.liy: trait Sum[T] { fn total(self: T) -> Int effects { a.store.rows_db }; }",
+                    "main.liy: fn db() -> Int effects { a.store.rows_db, b.store.db } capabilities { a.store.rows_db, b.store.db } { rows().sum() + count() }",
                 ],
                 "{mark}"
             );
@@ -3954,7 +3954,7 @@ mod tests {
             ("^effect db;", "power", "a word of the language"),
             ("effect ^db;", "net", "`net` is an effect of the language"),
         ] {
-            let reason = project.refusal("src/a/store.aic", mark, new);
+            let reason = project.refusal("src/a/store.liy", mark, new);
             assert!(reason.contains(expected), "{mark}: {reason}");
         }
     }
@@ -3963,36 +3963,36 @@ mod tests {
     fn a_rename_that_could_change_the_program_gives_the_reason() {
         let project = Project::new(EQUAL_NAMES);
         for (file, mark, new, expected) in [
-            ("src/main.aic", "import a.^util", "tools", "it is a module"),
+            ("src/main.liy", "import a.^util", "tools", "it is a module"),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "fn ^main",
                 "start",
                 "the program starts with it",
             ),
             (
-                "src/a/util.aic",
+                "src/a/util.liy",
                 "^self.n",
                 "this",
                 "it is the value of a method",
             ),
-            ("src/a/util.aic", "struct ^Id", "fn", "`fn` is not a name"),
-            ("src/a/util.aic", "struct ^Id", "a b", "`a b` is not a name"),
+            ("src/a/util.liy", "struct ^Id", "fn", "`fn` is not a name"),
+            ("src/a/util.liy", "struct ^Id", "a b", "`a b` is not a name"),
             (
-                "src/a/util.aic",
+                "src/a/util.liy",
                 "struct ^Id",
                 "Int",
                 "`Int` is a type of the language",
             ),
             (
-                "src/a/util.aic",
+                "src/a/util.liy",
                 "struct ^Id",
                 "make",
                 "`make` is declared already",
             ),
-            ("src/main.aic", "let ^x", "y", "`y` is used at "),
+            ("src/main.liy", "let ^x", "y", "`y` is used at "),
             (
-                "src/main.aic",
+                "src/main.liy",
                 "let ^x",
                 "X",
                 "a variable needs a small letter",
@@ -4007,9 +4007,9 @@ mod tests {
              fn main() -> Int { for x in vec.vec_of(3) { return x; }; [1].len() }\n",
         );
         for mark in ["vec.^vec_of", "[1].^len"] {
-            let reason = project.refusal("src/main.aic", mark, "only");
+            let reason = project.refusal("src/main.liy", mark, "only");
             assert!(
-                reason.contains("std/vec.aic declares it"),
+                reason.contains("std/vec.liy declares it"),
                 "{mark}: {reason}"
             );
         }
@@ -4020,17 +4020,17 @@ mod tests {
              fn read(p: P, vec_size: Int) -> Int { size() + p.size + missing.size + vec_size }\n\
              fn main() -> Int { 0 }\n",
         );
-        let reason = project.refusal("src/main.aic", "{ ^size: Int", "width");
+        let reason = project.refusal("src/main.liy", "{ ^size: Int", "width");
         assert!(
             reason.contains("cannot tell what the name means at"),
             "{reason}"
         );
-        assert!(reason.ends_with("src/main.aic:4:65"), "{reason}");
-        let reason = project.refusal("src/main.aic", "{ ^size: Int", "other");
+        assert!(reason.ends_with("src/main.liy:4:65"), "{reason}");
+        let reason = project.refusal("src/main.liy", "{ ^size: Int", "other");
         assert!(!reason.is_empty());
         // The function has no part in the error.
-        assert!(project.rename("src/main.aic", "fn ^size", "width").is_ok());
-        let reason = project.refusal("src/main.aic", "fn ^size", "vec_size");
+        assert!(project.rename("src/main.liy", "fn ^size", "width").is_ok());
+        let reason = project.refusal("src/main.liy", "fn ^size", "vec_size");
         assert!(
             reason.contains("`vec_size` means something else at"),
             "{reason}"
@@ -4052,10 +4052,10 @@ mod tests {
         let main = main.replacen(";\n", ";\nimport other;\n", 1);
         let main = main.replace("}\nimport other;\n", "}\n");
         let project = Project::new(&[
-            ("src/other.aic", &counter("other")),
-            ("src/main.aic", &main),
+            ("src/other.liy", &counter("other")),
+            ("src/main.liy", &main),
         ]);
-        for (file, name) in [("src/other.aic", "other"), ("src/main.aic", "main")] {
+        for (file, name) in [("src/other.liy", "other"), ("src/main.liy", "main")] {
             let expected = [
                 "struct Counter { count: Int }",
                 "fn counter() -> Counter { Counter { count: 1 } }",
@@ -4063,12 +4063,12 @@ mod tests {
             ];
             assert_eq!(
                 project.changed_lines(file, "{ ^total: Int", "count"),
-                expected.map(|line| format!("{name}.aic: {line}"))
+                expected.map(|line| format!("{name}.liy: {line}"))
             );
             assert_eq!(
                 project.changed_lines(file, "let ^total", "count"),
                 [format!(
-                    "{name}.aic: total fn next(of: Int) -> Int {{ let count = of; count }}"
+                    "{name}.liy: total fn next(of: Int) -> Int {{ let count = of; count }}"
                 )]
             );
         }
@@ -4079,7 +4079,7 @@ mod tests {
         // The checker looks at the text to see who wrote a name with `aic_`, and
         // the parser adds one for each loop.
         let project = one_file("module app.main;\nfn main() -> Int { 0 }\n");
-        let (path, ..) = project.find("src/main.aic", "fn ^main");
+        let (path, ..) = project.find("src/main.liy", "fn ^main");
         let text =
             "module app.main;\nimport std.vec;\nfn main() -> Int {\n    let numbers = [1, 2];\n\
                     \x20   for x in numbers { return x; };\n    0\n}\n";
@@ -4094,12 +4094,12 @@ mod tests {
     #[test]
     fn a_name_has_its_meaning_in_the_text_of_the_editor() {
         let project = Project::new(EQUAL_NAMES);
-        let (path, ..) = project.find("src/main.aic", "fn ^main");
+        let (path, ..) = project.find("src/main.liy", "fn ^main");
         let text = "module app.main;\nimport b.util;\nfn main() -> Int { util.make(1).half() }\n";
         let open = Sources::from([(canonical_machine_path_buf(&path), text.to_string())]);
         let mut names = Names::new("half", open);
         let meaning = names.meaning(&path, text.find("half").expect("half"));
-        let (declared, start, _) = project.find("src/b/util.aic", "fn ^half");
+        let (declared, start, _) = project.find("src/b/util.liy", "fn ^half");
         let place = Place {
             file: canonical_machine_path_buf(&declared),
             start,

@@ -33,10 +33,10 @@ Parts from before this rule are removed by #553, #554, #555 and #556. Fix defect
 
 ## Two Compilers
 
-The Rust compiler in `src/` is the reference. It is ported to AICore part by part, in `compiler/aicc/`. The plan is `docs/selfhost/port-plan.md`.
+The Rust compiler in `src/` is the reference. It is ported to Liyana part by part, in `compiler/liyanac/`. The plan is `docs/selfhost/port-plan.md`.
 
 - Implement an issue of the language in the Rust compiler, `std` and the runtime.
-- When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit. The ledger is `docs/selfhost/port-ledger.json`.
+- When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/liyanac/` in the same commit. The ledger is `docs/selfhost/port-ledger.json`.
 - A new file in `src/` needs an entry in the ledger: `make port-ledger-check` names the command. After a change of a list that both compilers share, such as the diagnostic codes, run `make port-tables` and commit the result.
 
 ## Issue Implementation Workflow (Required)
@@ -84,7 +84,7 @@ And verify no obvious placeholder markers were introduced in touched files:
 
 For changes of the parts of `std` for input and output:
 
-- All public API methods in `std/fs.aic` must have real behavior, not placeholders.
+- All public API methods in `std/fs.liy` must have real behavior, not placeholders.
 - Cross-platform limitations must be explicit and documented.
 - Error paths must be intentional and test-covered.
 

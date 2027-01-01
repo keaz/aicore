@@ -1,0 +1,3 @@
+- The schemas for patches accept a `target_file` that ends in `.liy`. A patch from before a file got its new name changes nothing and names the file that is there. A checkpoint from before takes the file back to its old name ([rules](../docs/compatibility-migration-policy.md#paths-from-before)).
+| A program writes `Liyana panic at ..` and `Liyana runtime: ..`, not `AICore panic at ..` and `AICore runtime: ..`. | A script that looks for the old words in the output of a program has to look for the new ones. The rest of the line is the same. |
+| `liyana test --replay` fails when it finds no test. Before, it passed. | Run the tests again for a new replay file. |

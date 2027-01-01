@@ -8,7 +8,7 @@ use tempfile::tempdir;
 mod support;
 
 fn run_aic_in_dir(cwd: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(cwd)
         .output()
@@ -16,7 +16,7 @@ fn run_aic_in_dir(cwd: &Path, args: &[&str]) -> std::process::Output {
 }
 
 fn write_fixture_source(root: &Path) -> PathBuf {
-    let source = root.join("hermetic_demo.aic");
+    let source = root.join("hermetic_demo.liy");
     fs::write(
         &source,
         concat!(
@@ -31,7 +31,7 @@ fn write_fixture_source(root: &Path) -> PathBuf {
 }
 
 fn write_wasm_io_fixture_source(root: &Path) -> PathBuf {
-    let source = root.join("wasm_io_demo.aic");
+    let source = root.join("wasm_io_demo.liy");
     fs::write(
         &source,
         concat!(
@@ -47,7 +47,7 @@ fn write_wasm_io_fixture_source(root: &Path) -> PathBuf {
 }
 
 fn write_windows_net_fixture_source(root: &Path) -> PathBuf {
-    let source = root.join("windows_net_fixture.aic");
+    let source = root.join("windows_net_fixture.liy");
     fs::write(
         &source,
         concat!(
@@ -130,7 +130,7 @@ fn sha256_hex(path: &Path) -> String {
 #[test]
 fn build_wasm_target_supports_tail_calls() {
     let dir = tempdir().expect("temp dir");
-    let input = dir.path().join("tail_calls.aic");
+    let input = dir.path().join("tail_calls.liy");
     fs::write(
         &input,
         concat!(
@@ -159,7 +159,7 @@ fn build_wasm_target_exports_the_table_of_functions() {
     // `aic_rt_vec_release` gets the function that releases an element, as an
     // index into this table.
     let dir = tempdir().expect("temp dir");
-    let input = dir.path().join("table.aic");
+    let input = dir.path().join("table.liy");
     fs::write(
         &input,
         concat!(
@@ -190,7 +190,7 @@ fn build_wasm_target_exports_the_table_of_functions() {
 fn build_wasm_target_takes_lists_inside_of_constant_lists() {
     // A `Vec` has its pointer in a number of 64 bits, and static data cannot have such a one here.
     let dir = tempdir().expect("temp dir");
-    let input = dir.path().join("lists.aic");
+    let input = dir.path().join("lists.liy");
     fs::write(
         &input,
         concat!(
@@ -269,8 +269,8 @@ fn main() -> Int {
     math.max(math.min(size, 7), 1)
 }
 "#;
-    fs::write(dir.path().join("math_demo.aic"), source).expect("write source");
-    let args = ["build", "math_demo.aic", "--target", "wasm32"];
+    fs::write(dir.path().join("math_demo.liy"), source).expect("write source");
+    let args = ["build", "math_demo.liy", "--target", "wasm32"];
     let run = run_aic_in_dir(dir.path(), &args);
     if !assert_wasm_build_succeeded_or_skip(&run) {
         return;

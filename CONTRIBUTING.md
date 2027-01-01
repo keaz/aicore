@@ -1,10 +1,10 @@
-# Contributing to AICore
+# Contributing to Liyana
 
 Thank you for your interest. This page says which help is useful now, and how your change gets into the project.
 
 ## What is welcome now
 
-AICore is not at version 1.0 yet, and one person maintains it.
+Liyana is not at version 1.0 yet, and one person maintains it.
 
 | | Before version 1.0 |
 |---|---|
@@ -21,7 +21,7 @@ A library belongs in a package, and not in the compiler or `std`. [The rule](doc
 
 - a small program, and the command that you ran
 - what happened, and what you expected
-- the output of `aic --version` and `clang --version`, and your operating system
+- the output of `liyana --version` and `clang --version`, and your operating system
 
 For a security problem, please use the private form in [SECURITY.md](SECURITY.md).
 
@@ -37,10 +37,10 @@ git clone https://github.com/keaz/aicore-args.git
 cd aicore
 cargo build
 cd ../aicore-args
-AIC=../aicore/target/debug/aic ./ci.sh
+AIC=../aicore/target/debug/liyana ./ci.sh
 ```
 
-The first `cargo build` takes some minutes. If a check stops with `E2127` after you built a newer compiler, run `../aicore/target/debug/aic setup` once: it installs the `std` of this compiler.
+The first `cargo build` takes some minutes. If a check stops with `E2127` after you built a newer compiler, run `../aicore/target/debug/liyana setup` once: it installs the `std` of this compiler.
 
 For a package of your own, start with the [package workflow](docs/package-workflow.md). It lives in your repository, and you need no permission from us.
 
@@ -50,13 +50,13 @@ Run the smallest check for your change, in the folder of this repository:
 
 | You change | Check |
 |---|---|
-| A page in `docs/` | `AIC_DOC_TEST_FILTER=docs/tutorial cargo test --locked --test doc_code_blocks_tests`, with the path of your page |
+| A page in `docs/` | `LIYANA_DOC_TEST_FILTER=docs/tutorial cargo test --locked --test doc_code_blocks_tests`, with the path of your page |
 | A comment in `std/` | `cargo test --locked --test std_doc_examples_tests` and `make std-doc-check` |
 | An example | `cargo run -- run <file>` |
 
 The first of these tests builds for some minutes and needs about 8 GB of memory. After that, it takes seconds. You do not need `make init` or `make ci`: they are for the maintainer, and GitHub runs the full checks for your pull request.
 
-The repository has a list of all AICore programs of its documents, examples and tests, in `tests/port/`. When you add or change one, GitHub shows a failed check "Corpus of the port" with the command that updates the list. Run it and commit `tests/port/`, or write in the pull request that you cannot run it, and the maintainer does it.
+The repository has a list of all Liyana programs of its documents, examples and tests, in `tests/port/`. When you add or change one, GitHub shows a failed check "Corpus of the port" with the command that updates the list. Run it and commit `tests/port/`, or write in the pull request that you cannot run it, and the maintainer does it.
 
 [The detailed guide](docs/contributing.md) explains the tests and the rules for code in documents, and [the architecture](docs/architecture.md) shows where each part of the compiler is.
 

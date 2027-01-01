@@ -1,0 +1,419 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Liyana",
+  "scopeName": "source.liyana",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#attribute"
+    },
+    {
+      "include": "#template-string"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#char"
+    },
+    {
+      "include": "#declaration-function"
+    },
+    {
+      "include": "#declaration-module-import"
+    },
+    {
+      "include": "#declaration-effect"
+    },
+    {
+      "include": "#declaration-newtype"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.liyana",
+          "match": "//.*$"
+        },
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.liyana",
+      "begin": "/\\*",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.begin.liyana"
+        }
+      },
+      "end": "\\*/",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.end.liyana"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "attribute": {
+      "name": "meta.annotation.liyana",
+      "begin": "#\\[",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.annotation.begin.liyana"
+        }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.annotation.end.liyana"
+        }
+      },
+      "patterns": [
+        {
+          "name": "entity.name.function.decorator.liyana",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#char"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "name": "keyword.operator.assignment.liyana",
+          "match": "="
+        },
+        {
+          "name": "punctuation.separator.comma.liyana",
+          "match": ","
+        },
+        {
+          "name": "punctuation.section.parens.liyana",
+          "match": "[()]"
+        }
+      ]
+    },
+    "template-string": {
+      "name": "string.interpolated.liyana",
+      "begin": "(?<![A-Za-z0-9_])[f$]\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.liyana"
+        }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.liyana"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#template-text"
+        }
+      ]
+    },
+    "escaped-template-string": {
+      "name": "string.interpolated.liyana",
+      "begin": "(?<![A-Za-z0-9_])[f$]\\\\\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.liyana"
+        }
+      },
+      "end": "\\\\\"",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.liyana"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#template-text"
+        }
+      ]
+    },
+    "template-text": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.liyana",
+          "match": "\\{\\{|\\}\\}|\\\\[{}]"
+        },
+        {
+          "include": "#escape"
+        },
+        {
+          "name": "meta.interpolation.liyana",
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.liyana"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.liyana"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#template-code"
+            }
+          ]
+        }
+      ]
+    },
+    "template-code": {
+      "patterns": [
+        {
+          "include": "#escaped-template-string"
+        },
+        {
+          "include": "#escaped-string"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#template-code"
+            }
+          ]
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.other.raw.liyana",
+          "begin": "(?<![A-Za-z0-9_])r(#*)\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.liyana"
+            }
+          },
+          "end": "\"\\1",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.liyana"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.triple.liyana",
+          "begin": "\"\"\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.liyana"
+            }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.liyana"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.liyana",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.liyana"
+            }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.liyana"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        }
+      ]
+    },
+    "escaped-string": {
+      "name": "string.quoted.double.liyana",
+      "begin": "\\\\\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.liyana"
+        }
+      },
+      "end": "\\\\\"",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.liyana"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#escape"
+        }
+      ]
+    },
+    "escape": {
+      "name": "constant.character.escape.liyana",
+      "match": "\\\\(?:[\"'\\\\nrt0]|u\\{[0-9A-Fa-f]{1,6}\\})"
+    },
+    "char": {
+      "name": "constant.character.liyana",
+      "match": "'(?:\\\\(?:['\"\\\\nrt0]|u\\{[0-9A-Fa-f]{1,6}\\})|[^'\\\\])'"
+    },
+    "declaration-function": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.liyana"
+            },
+            "2": {
+              "name": "entity.name.function.liyana"
+            }
+          }
+        }
+      ]
+    },
+    "declaration-module-import": {
+      "patterns": [
+        {
+          "match": "\\b(module|import)\\s+([A-Za-z_][A-Za-z0-9_\\.:]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.liyana"
+            },
+            "2": {
+              "name": "entity.name.namespace.liyana"
+            }
+          }
+        }
+      ]
+    },
+    "declaration-newtype": {
+      "patterns": [
+        {
+          "match": "\\b(newtype)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[=\\[])",
+          "captures": {
+            "1": {
+              "name": "storage.type.liyana"
+            },
+            "2": {
+              "name": "entity.name.type.liyana"
+            }
+          }
+        }
+      ]
+    },
+    "declaration-effect": {
+      "patterns": [
+        {
+          "match": "\\b(effect)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=;)",
+          "captures": {
+            "1": {
+              "name": "storage.type.liyana"
+            },
+            "2": {
+              "name": "entity.name.type.effect.liyana"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.liyana",
+          "match": "\\b(async|await|break|capabilities|const|continue|crate|effects|else|ensures|extern|for|if|impl|in|invariant|let|loop|match|module|mut|priv|pub|requires|return|unsafe|where|while)\\b"
+        },
+        {
+          "name": "keyword.control.liyana",
+          "match": "\\b(forall|exists)\\b(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s+in\\b)|\\bdecreases\\b(?=\\s+[A-Za-z0-9_(-])"
+        },
+        {
+          "name": "storage.type.liyana",
+          "match": "\\b(dyn|enum|fn|intrinsic|struct|trait|type)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.liyana",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.liyana",
+          "match": "\\bnull\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "entity.name.type.liyana",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.liyana",
+          "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.liyana",
+          "match": "\\.|\\.\\.|::|->|=>|==|!=|<=|>=|&&|\\|\\||[=+\\-*/%<>!?:&|]"
+        }
+      ]
+    }
+  }
+}

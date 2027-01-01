@@ -173,7 +173,7 @@
             "complete": true
           },
           "evidence": [
-            "aic",
+            "liyana",
             "check",
             "examples/e7/ownership_patch",
             "--report-ownership",

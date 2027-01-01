@@ -14,6 +14,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import liyana_names
+
 
 ROOT = Path(__file__).resolve().parents[2]
 # Every std module: backend-lowered intrinsics are declaration-only everywhere.
@@ -22,8 +24,8 @@ DEFAULT_POLICY_PATHS = [
 ]
 # Explicit exemptions for negative fixtures / local custom scans.
 DEFAULT_EXEMPTIONS = {
-    Path("examples/core/intrinsic_declaration_invalid_body.aic"),
-    Path("examples/verify/intrinsics/invalid_bindings.aic"),
+    Path("examples/core/intrinsic_declaration_invalid_body.liy"),
+    Path("examples/verify/intrinsics/invalid_bindings.liy"),
 }
 
 # Intrinsic names with a real function-body opening on the header line.
@@ -34,7 +36,7 @@ BODY_HEADER_LINE = re.compile(
 )
 
 # Std helpers that keep an `_intrinsic` name for API compatibility but are
-# implemented in AICore on top of backend intrinsics (no backend lowering).
+# implemented in Liyana on top of backend intrinsics (no backend lowering).
 AICORE_IMPLEMENTED_HELPERS = {
     "aic_bytes_len_intrinsic",
     "aic_bytes_concat_intrinsic",
@@ -78,8 +80,8 @@ def iter_policy_files(paths: list[Path]) -> tuple[list[Path], list[Path]]:
             missing.append(candidate)
             continue
         if candidate.is_dir():
-            files.extend(sorted(candidate.rglob("*.aic")))
-        elif candidate.suffix == ".aic":
+            files.extend(liyana_names.sources(candidate))
+        elif liyana_names.is_source(candidate):
             files.append(candidate)
     files = sorted({path.resolve() for path in files})
     return files, missing

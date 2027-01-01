@@ -26,7 +26,7 @@ use super::reach::names_in;
 use crate::core_traits::CoreTrait;
 
 /// Another number of parts. For tests: a small program has all that a large one has.
-const ENV_BUILD_PARTS: &str = "AIC_BUILD_PARTS";
+const ENV_BUILD_PARTS: &str = "LIYANA_BUILD_PARTS";
 /// A program with less text stays in one part.
 pub(super) const SMALLEST_PROGRAM: usize = 1 << 20;
 const SIZE_OF_A_PART: usize = 500_000;
@@ -66,7 +66,7 @@ pub(super) fn number_for(llvm_ir: &str) -> usize {
 }
 
 fn number_for_size(size: usize) -> usize {
-    let wanted = std::env::var(ENV_BUILD_PARTS).ok();
+    let wanted = crate::settings::var(ENV_BUILD_PARTS).ok();
     let wanted = wanted.and_then(|wanted| wanted.trim().parse().ok());
     match (wanted, size) {
         (Some(wanted), _) => wanted,
@@ -1186,10 +1186,10 @@ define internal void @aic_mem_panic_if_empty(i8* %ptr, i64 %line, i64 %column, i
     /// The functions `names` of one file with debug information. The numbers of the nodes
     /// start at `first`, and `line` is the first line of a function in the source.
     fn program_with_lines(first: usize, names: &[&str], line: impl Fn(usize) -> usize) -> String {
-        let mut text = String::from("source_filename = \"app.aic\"\n");
+        let mut text = String::from("source_filename = \"app.liy\"\n");
         let mut nodes = vec![
             "distinct !DICompileUnit(language: DW_LANG_C, file: !FILE, producer: \"a !0\")".into(),
-            "!DIFile(filename: \"app.aic\", directory: \"/!1\")".to_string(),
+            "!DIFile(filename: \"app.liy\", directory: \"/!1\")".to_string(),
             "!{i32 2, !\"Debug Info Version\", i32 3}".to_string(),
             "!{!\"aicore\"}".to_string(),
         ];
@@ -1241,7 +1241,7 @@ define hidden void @{name}() !dbg !0 {{
 !3 = distinct !DICompileUnit(language: DW_LANG_C, file: !6, producer: "a !0")
 !4 = !{{i32 2, !"Debug Info Version", i32 3}}
 !5 = !{{!"aicore"}}
-!6 = !DIFile(filename: "app.aic", directory: "/!1")
+!6 = !DIFile(filename: "app.liy", directory: "/!1")
 "#
         );
         assert_eq!(program.text_of(&["aic_two__s1"]).0, wanted);

@@ -1,5 +1,5 @@
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x < 10 ensures result >= 0 { x }\nfn main() -> Int { f(0) }"}, "id": "5de3d643f8dd8125a7b9"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x >= 0 ensures result >= 0 { x }\nfn main() -> Int { f(0) }"}, "id": "885c0e203910a2c66d12"}
-{"files": {"main.aic": "fn main() -> Int ensures result == 0 { 0 }"}, "id": "aabe9ebf79885dd54b9e"}
-{"files": {"main.aic": "fn main() -> Int ensures result == 0 { 1 }"}, "id": "e1f328faefed7a6be7a0"}
-{"files": {"main.aic": "fn f(x: Int) -> Int requires x >= 0 ensures result >= 0 { 0 - x }\nfn main() -> Int { f(0) }"}, "id": "f8bb297dd75f211cdf19"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x >= 0 ensures result >= 0 { 0 - x }\nfn main() -> Int { f(0) }"}, "id": "1ac3f40e6c6eaca47016"}
+{"files": {"main.liy": "fn main() -> Int ensures result == 0 { 0 }"}, "id": "3109595f148fdd2b0190"}
+{"files": {"main.liy": "fn main() -> Int ensures result == 0 { 1 }"}, "id": "31554baf9286e16ad51b"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x >= 0 ensures result >= 0 { x }\nfn main() -> Int { f(0) }"}, "id": "35f0ccc07d54027113c0"}
+{"files": {"main.liy": "fn f(x: Int) -> Int requires x < 10 ensures result >= 0 { x }\nfn main() -> Int { f(0) }"}, "id": "59de4bbecf8a6568eae4"}

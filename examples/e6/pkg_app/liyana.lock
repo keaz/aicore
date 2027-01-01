@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "package": "pkg_app",
+  "dependencies": [
+    {
+      "name": "util",
+      "path": "deps/util",
+      "checksum": "sha256:e84405cdbf61049d6f623291540ab4c7a549ce349cdb588e77bbd6e40987b0b7"
+    }
+  ]
+}

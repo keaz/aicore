@@ -1,6 +1,6 @@
 # Agent Tooling Docs (AG-T6)
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Machine-first reference for agent-native, IR-first compiler, diagnostic, and editor integration.
 
@@ -23,19 +23,19 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [query-response.schema.json](schemas/query-response.schema.json)
 - [symbols-response.schema.json](schemas/symbols-response.schema.json)
 - Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)
-- Report of `aic check --report-ownership`: [ownership-report.schema.json](schemas/ownership-report.schema.json), see [The Ownership Report](ownership-report.md)
-- Report of `aic check --show-checks`: [checks-report.schema.json](schemas/checks-report.schema.json), see [the places that can stop a program](../reference/contracts.md#the-places-that-can-stop-a-program)
-- Report of `aic check --trust`: [trust-report.schema.json](schemas/trust-report.schema.json), see [what a program believes](../reference/contracts.md#what-a-program-believes-without-a-proof)
-- Comparison of `aic diff --ownership`: [ownership-diff.schema.json](schemas/ownership-diff.schema.json), see [Compare two ownership reports](commands/aic-diff.md#compare-two-ownership-reports)
-- Comparison of `aic diff --behavior`: [behavior-diff.schema.json](schemas/behavior-diff.schema.json), see [Compare the results of functions](commands/aic-diff.md#compare-the-results-of-functions)
-- Report of `aic review`: [review.schema.json](schemas/review.schema.json), see [the guide](commands/aic-review.md)
-- Report of `aic run --count-memory`: [memory-counts.schema.json](schemas/memory-counts.schema.json), see [Counts of Memory Operations](../reference/memory-counts.md)
-- [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `aic check --json` / `aic diag --json` diagnostics array)
+- Report of `liyana check --report-ownership`: [ownership-report.schema.json](schemas/ownership-report.schema.json), see [The Ownership Report](ownership-report.md)
+- Report of `liyana check --show-checks`: [checks-report.schema.json](schemas/checks-report.schema.json), see [the places that can stop a program](../reference/contracts.md#the-places-that-can-stop-a-program)
+- Report of `liyana check --trust`: [trust-report.schema.json](schemas/trust-report.schema.json), see [what a program believes](../reference/contracts.md#what-a-program-believes-without-a-proof)
+- Comparison of `liyana diff --ownership`: [ownership-diff.schema.json](schemas/ownership-diff.schema.json), see [Compare two ownership reports](commands/liyana-diff.md#compare-two-ownership-reports)
+- Comparison of `liyana diff --behavior`: [behavior-diff.schema.json](schemas/behavior-diff.schema.json), see [Compare the results of functions](commands/liyana-diff.md#compare-the-results-of-functions)
+- Report of `liyana review`: [review.schema.json](schemas/review.schema.json), see [the guide](commands/liyana-review.md)
+- Report of `liyana run --count-memory`: [memory-counts.schema.json](schemas/memory-counts.schema.json), see [Counts of Memory Operations](../reference/memory-counts.md)
+- [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `liyana check --json` / `liyana diag --json` diagnostics array)
 
 Canonical surface note:
 
 - `check-response.schema.json` and `build-response.schema.json` apply to daemon JSON-RPC `check`/`build` `result` payloads.
-- CLI `aic check --json` / `aic diag --json` use `docs/diagnostics.schema.json`.
+- CLI `liyana check --json` / `liyana diag --json` use `docs/diagnostics.schema.json`.
 
 Diagnostic transport note:
 
@@ -53,45 +53,45 @@ Diagnostic transport note:
 - Language feature guidance (when/how to use each implemented feature):
   - [language-feature-playbook.md](language-feature-playbook.md)
 - Full CLI command decision playbook:
-  - [aic-command-playbook.md](aic-command-playbook.md)
+  - [liyana-command-playbook.md](liyana-command-playbook.md)
 - Scaffold command guide with exact command/output pairs:
   - [scaffold-guide.md](scaffold-guide.md)
 - Patch authoring guide:
   - [patch-authoring.md](patch-authoring.md)
 - Deep command guides:
-  - [commands/aic-init.md](commands/aic-init.md)
-  - [commands/aic-lsp.md](commands/aic-lsp.md)
-  - [commands/aic-diff.md](commands/aic-diff.md)
-  - [commands/aic-review.md](commands/aic-review.md)
-  - [commands/aic-fmt.md](commands/aic-fmt.md)
+  - [commands/liyana-init.md](commands/liyana-init.md)
+  - [commands/liyana-lsp.md](commands/liyana-lsp.md)
+  - [commands/liyana-diff.md](commands/liyana-diff.md)
+  - [commands/liyana-review.md](commands/liyana-review.md)
+  - [commands/liyana-fmt.md](commands/liyana-fmt.md)
 - What a function costs, for agents and tools:
   - [ownership-report.md](ownership-report.md)
 
 ## Core commands
 
-- `aic contract --json`
-- `aic ast --json <path>`
-- `aic check <path> --json`
-- `aic context --for function <name> --depth <n> --limit <n> --project examples/e7/context_query --json`
-- `aic query --kind function --name 'validate*' --module demo.search --has-contract --project examples/e7/symbol_query --json`
-- `aic context --for function sell_all --project examples/e7/ownership_patch --ownership --json`
-- `aic symbols --project examples/e7/symbol_query --json`
-- `aic scaffold fn process_user --param u:User --return 'Result[Int, AppError]' --effect io --capability io --requires 'u.age >= 0' --ensures 'true'`
-- `aic validate-call <target> --arg <type> --project .`
-- `aic validate-type <type_expr> --project .`
-- `aic suggest --partial <text> --project . --limit <n>`
-- `aic synthesize --from spec <name> --project . --json`
-- `aic testgen --strategy boundary --for function <name> --project . --json`
-- `aic checkpoint diff <checkpoint> [--to <checkpoint>] --project . --json`
-- `aic session merge plans/valid_plan.json --project examples/e7/session_protocol --json`
-- `aic patch --preview patches/valid_patch.json --project examples/e7/patch_protocol --json`
-- `aic diag apply-fixes <path> --dry-run --json`
-- `aic lsp`
-- `aic daemon`
+- `liyana contract --json`
+- `liyana ast --json <path>`
+- `liyana check <path> --json`
+- `liyana context --for function <name> --depth <n> --limit <n> --project examples/e7/context_query --json`
+- `liyana query --kind function --name 'validate*' --module demo.search --has-contract --project examples/e7/symbol_query --json`
+- `liyana context --for function sell_all --project examples/e7/ownership_patch --ownership --json`
+- `liyana symbols --project examples/e7/symbol_query --json`
+- `liyana scaffold fn process_user --param u:User --return 'Result[Int, AppError]' --effect io --capability io --requires 'u.age >= 0' --ensures 'true'`
+- `liyana validate-call <target> --arg <type> --project .`
+- `liyana validate-type <type_expr> --project .`
+- `liyana suggest --partial <text> --project . --limit <n>`
+- `liyana synthesize --from spec <name> --project . --json`
+- `liyana testgen --strategy boundary --for function <name> --project . --json`
+- `liyana checkpoint diff <checkpoint> [--to <checkpoint>] --project . --json`
+- `liyana session merge plans/valid_plan.json --project examples/e7/session_protocol --json`
+- `liyana patch --preview patches/valid_patch.json --project examples/e7/patch_protocol --json`
+- `liyana diag apply-fixes <path> --dry-run --json`
+- `liyana lsp`
+- `liyana daemon`
 
 Fast-path budget for hallucination-prevention commands:
 
-- `aic validate-call`, `aic validate-type`, and `aic suggest --partial` are front-end-only checks.
+- `liyana validate-call`, `liyana validate-type`, and `liyana suggest --partial` are front-end-only checks.
 - They may parse, resolve, consult the symbol index, and rank candidates.
 - They must not trigger codegen, execution, artifact writes, or daemon/session mutation.
 
@@ -108,7 +108,7 @@ Before merging command/feature documentation updates:
 1. Confirm command surface against `src/main.rs` and `docs/cli-contract.md`.
 2. Validate diagnostic references against `docs/errors/catalog.md`.
 3. Ensure README and `docs/agent-tooling/README.md` link to any new agent docs.
-4. Verify examples/command snippets use current flag shapes (`aic <command> --help`).
+4. Verify examples/command snippets use current flag shapes (`liyana <command> --help`).
 5. Keep guaranteed behavior in `docs/reference/*`, and plans in the issues.
 
 ## Maintainer notes

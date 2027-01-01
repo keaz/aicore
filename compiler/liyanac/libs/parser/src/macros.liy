@@ -1,0 +1,318 @@
+/// `println!("x = {}", x)` of Rust: `E1322`, with the function that does the same.
+module parser.macros;
+
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.expressions;
+import parser.import_fix;
+import parser.state;
+import std.bytes;
+import std.option;
+import std.string;
+import std.vec;
+
+/// What a macro call is in this language.
+struct Becomes {
+    text: String,
+    /// The module of the function.
+    origin: Option[String],
+}
+
+/// The arguments of a macro call.
+struct MacroArgs {
+    /// All of them.
+    text: String,
+    parts: Vec[String],
+    /// The first one is a string.
+    is_text: Bool,
+    /// They stand between `[` and `]`, and are no `[value; count]`.
+    is_list: Bool,
+    /// Where the macro ends.
+    end: Int,
+}
+
+impl Parser {
+    /// Whether a `!` and a bracket follow the name that ends at `end`.
+    pub(crate) fn at_macro_call(&mut self, end: Int) -> Bool {
+        self.at(Bang)
+            && [LParen, LBracket, LBrace].contains(self.kind_after(1))
+            && self.current_span().start == end
+    }
+
+    /// Reports a macro call, at its `!`. Gives the list of `vec![..]`, or nothing for a call that
+    /// goes on as `name(..)`.
+    pub(crate) fn parse_macro_call(&mut self, name: String, start: Int) -> Option[Option[Expr]] {
+        let bang = self.current_span();
+        let open = self.index + 1;
+        let is_call = self.tokens[open].kind == LParen;
+        let is_list = name == "vec" && self.tokens[open].kind == LBracket;
+        let message = f"`{name}!` is a macro call, and Liyana has no macros";
+        let error = Diagnostic::error("E1322", message, self.file, bang).with_help(help_for_macro(
+            name,
+        ));
+        let args = self.macro_args(open);
+        let becomes = args.and_then(|it: MacroArgs| function_for_macro(name, it));
+        self.report(match becomes {
+            Some(becomes) => {
+                let end = args.map(|it: MacroArgs| it.end).unwrap_or(bang.end);
+                self.with_function(error, becomes, start, end)
+            },
+            None if is_call && !is_known_macro(name) => {
+                let mut fix = certain_fix("remove the '!'", "", bang.start, bang.end);
+                // A macro of a library has no function with its name.
+                if !self.has_function(name) {
+                    fix.confidence = Guess;
+                };
+                error.with_fix(fix)
+            },
+            None => error,
+        });
+        if !is_call && !is_list {
+            return None;
+        };
+        self.bump(); // !
+        if is_list {
+            Some(Some(self.parse_primary()?))
+        } else {
+            Some(None)
+        }
+    }
+
+    /// The error with the fix that writes the function, and the import that it needs.
+    fn with_function(
+        &self,
+        error: Diagnostic,
+        becomes: Becomes,
+        start: Int,
+        end: Int,
+    ) -> Diagnostic {
+        let fixed = error.with_fix(
+            certain_fix(f"write `{becomes.text}`", becomes.text, start, end),
+        );
+        match becomes.origin {
+            Some(origin) if !self.has_import(origin) => {
+                fixed.with_fix(import_fix(self.source, origin))
+            },
+            _ => fixed,
+        }
+    }
+
+    /// Whether the file has a function with this name.
+    fn has_function(&self, name: String) -> Bool {
+        vec.range(1, self.tokens.len()).any(|i: Int| self.tokens[i - 1].kind == KwFn
+            && self.tokens[i].kind == TokenKind::Ident(name))
+    }
+
+    /// Whether the file has this import, or tests, which have the functions of `std.testing`.
+    fn has_import(&self, name: String) -> Bool {
+        let has_tests = self.source.contains("#[test]") || self.source.contains("#[property");
+        self.source.contains(f"import {name};") || (name == "std.testing" && has_tests)
+    }
+
+    /// The arguments between the bracket at `open` and the one that closes it.
+    fn macro_args(&self, open: Int) -> Option[MacroArgs] {
+        let mut depth = 0;
+        let mut start = self.tokens[open].span.end;
+        let mut parts: Vec[String] = [];
+        let mut last = 0;
+        let mut has_count = false;
+        let first = start;
+        for at in open..self.tokens.len() {
+            let token = self.tokens[at];
+            // A token that another form put there has no text of its own.
+            if token.span.start < last {
+                return None;
+            };
+            last = token.span.end;
+            match token.kind {
+                LParen | LBracket | LBrace => {
+                    depth += 1;
+                },
+                RParen | RBracket | RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let end = token.span.start;
+                        parts = parts.push(self.text(start, end).trim());
+                        // `f(a, b,)`
+                        if parts.last() == Some("") {
+                            parts = parts.pop();
+                        };
+                        let is_text = match self.tokens[open + 1].kind {
+                            TokenKind::String(_) => true,
+                            _ => false,
+                        };
+                        return Some(MacroArgs {
+                            text: self.text(first, end),
+                            parts: parts,
+                            is_text: is_text,
+                            is_list: self.tokens[open].kind == LBracket && !has_count,
+                            end: last,
+                        });
+                    };
+                },
+                Comma if depth == 1 => {
+                    parts = parts.push(self.text(start, token.span.start).trim());
+                    start = token.span.end;
+                },
+                Semi if depth == 1 => {
+                    has_count = true;
+                },
+                Eof => {
+                    return None;
+                },
+                _ => (),
+            };
+        };
+        None
+    }
+}
+
+fn is_known_macro(name: String) -> Bool {
+    [
+        "println",
+        "print",
+        "eprintln",
+        "eprint",
+        "format",
+        "panic",
+        "vec",
+        "unreachable",
+    ].contains(name)
+}
+
+fn help_for_macro(name: String) -> String {
+    match name {
+        "println" | "print" | "eprintln" | "eprint" => {
+            let print = string.replace(name, "eprintln", "eprint");
+            f"call a function instead: `{print}_str(s)` or `{print}_int(n)` from std.io; build text with string interpolation f\"x = \{x\}\""
+        },
+        "format" => "build text with string interpolation: f\"x = {x}\", or `string.format(template, args)` from std.string",
+        "vec" => "write the list between `[` and `]`: `[1, 2]`; `vec.new_vec()` from std.vec is an empty one",
+        _ => f"call the function `{name}(..)` without `!`",
+    }
+}
+
+/// The function for a macro with these arguments. `None` when there is no equal one.
+fn function_for_macro(name: String, args: MacroArgs) -> Option[Becomes] {
+    let of = |text: String, origin: String| Becomes {text: text, origin: Some(origin)};
+    match name {
+        "println" | "print" => Some(of(f"{name}_str({args.as_text("")?})", "std.io")),
+        "eprint" => Some(of(f"eprint_str({args.as_text("")?})", "std.io")),
+        // `eprint_str` ends no line.
+        "eprintln" => Some(of(f"eprint_str({args.as_text("\\n")?})", "std.io")),
+        "format" => Some(Becomes {text: args.as_text("")?, origin: None}),
+        "panic" => Some(of(f"panic({args.as_text("")?})", "std.io")),
+        "unreachable" => {
+            Some(Becomes {text: f"unreachable({args.as_text("")?})", origin: None})
+        },
+        "vec" if args.is_list => Some(of(f"[{args.text}]", "std.vec")),
+        "assert" if args.parts.len() == 1 => Some(of(f"assert({args.text})", "std.testing")),
+        "assert_eq" | "assert_ne" if args.parts.len() == 2 => {
+            Some(of(f"{name}({args.text})", "std.testing"))
+        },
+        _ => None,
+    }
+}
+
+impl MacroArgs {
+    /// `"x = {}", x` as `f"x = {x}"`, with `end` as the last characters. `None` for a format
+    /// that an f-string does not have.
+    fn as_text(&self, end: String) -> Option[String] {
+        if self.parts.is_empty() {
+            return Some(f"\"{end}\"");
+        };
+        let quoted = self.parts[0];
+        let count = string.byte_count(quoted);
+        // `"""a"""` keeps its lines.
+        if !self.is_text || count < 2 || quoted.starts_with("\"\"\"") || !quoted.ends_with("\"") {
+            return None;
+        };
+        let format = bytes.byte_substring(quoted, 1, count - 1);
+        let args = self.parts.slice(1, self.parts.len());
+        let mut text = "";
+        let mut used = 0;
+        let mut is_plain = true;
+        let mut rest = format;
+        while !rest.is_empty() {
+            let length = plain_length(rest);
+            if length > 0 {
+                let part = bytes.byte_substring(rest, 0, length);
+                is_plain = is_plain && part != "{{" && part != "}}";
+                text = f"{text}{part}";
+                rest = bytes.byte_substring(rest, length, string.byte_count(rest));
+                continue;
+            };
+            is_plain = false;
+            let halves = string.split_first(rest, "}")?;
+            let hole = bytes.byte_substring(halves[0], 1, string.byte_count(halves[0]));
+            let name = match string.split_first(hole, ":") {
+                Some(parts) if parts[1].is_empty() || parts[1] == "?" => parts[0].trim(),
+                Some(_) => {
+                    return None;
+                },
+                None => hole.trim(),
+            };
+            let value = if name.is_empty() {
+                used += 1;
+                args.get(used - 1)?
+            } else {
+                name
+            };
+            // A line break or a comment cannot stand in an f-string.
+            if value.is_empty() || value.contains("\n") || value.contains("//") {
+                return None;
+            };
+            if name.is_empty() || !starts_with_digit(name) {
+                text = f"{text}\{{value}\}";
+                rest = halves[1];
+            } else {
+                return None;
+            };
+        };
+        if used != args.len() {
+            return None;
+        };
+        let prefix = if is_plain {
+            ""
+        } else {
+            "f"
+        };
+        Some(f"{prefix}\"{text}{end}\"")
+    }
+}
+
+fn starts_with_digit(text: String) -> Bool {
+    let first = bytes.byte_at(bytes.from_string(text), 0).unwrap_or(0);
+    first >= 48 && first <= 57
+}
+
+/// The bytes at the start of a format that stand in an f-string as they are: an escape, a pair of
+/// braces, or the text up to one of them. Zero before the name of an argument.
+fn plain_length(text: String) -> Int {
+    if text.starts_with("{{") || text.starts_with("}}") {
+        return 2;
+    };
+    let data = bytes.from_string(text);
+    let count = string.byte_count(text);
+    let mut length = 0;
+    while length < count {
+        let byte = bytes.byte_at(data, length).unwrap_or(0);
+        if byte == 92 {
+            // An escape is one with the letter behind it, also `\{`.
+            return if length > 0 {
+                length
+            } else if bytes.byte_at(data, 1).unwrap_or(255) < 128 {
+                2
+            } else {
+                1
+            };
+        };
+        // `{`, or `}` that can be one of two.
+        if byte == 123 || (byte == 125 && length > 0) {
+            return length;
+        };
+        length += 1;
+    };
+    length
+}

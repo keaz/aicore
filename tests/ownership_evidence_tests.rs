@@ -1,4 +1,4 @@
-//! `aic context --ownership` and `aic query --ownership`: what a call of a function costs,
+//! `liyana context --ownership` and `liyana query --ownership`: what a call of a function costs,
 //! for agents. Older clients get the answers that they know.
 
 use std::fs;
@@ -14,7 +14,7 @@ mod support;
 const EXAMPLE: &str = "examples/e7/ownership_patch";
 
 fn aic(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(folder)
         .output()
@@ -30,8 +30,8 @@ fn json_of(out: &Output) -> Value {
 /// A folder with a package of these files under `src`.
 fn package(files: &[(&str, &str)]) -> TempDir {
     let folder = tempfile::tempdir().expect("a folder");
-    let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
-    fs::write(folder.path().join("aic.toml"), manifest).expect("write");
+    let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n";
+    fs::write(folder.path().join("liyana.toml"), manifest).expect("write");
     fs::create_dir(folder.path().join("src")).expect("make a folder");
     for (name, text) in files {
         fs::write(folder.path().join("src").join(name), text).expect("write");
@@ -110,7 +110,7 @@ fn a_client_that_does_not_ask_gets_the_answers_that_it_knows() {
     new["protocol_version"] = json!("1.1");
     assert_eq!(new, pages);
 
-    // `aic patch` has nothing new in this version.
+    // `liyana patch` has nothing new in this version.
     let patch = |version: &str| {
         let file = format!("{EXAMPLE}/patches/later_read.json");
         let args = ["patch", "--preview", &file, "--project", EXAMPLE, "--json"];
@@ -156,7 +156,7 @@ fn an_answer_says_what_it_leaves_out_and_how_to_get_it() {
          fn main() -> Int {{ total([\"tea\"]) }}\n",
         used.join(" + ")
     );
-    let folder = package(&[("main.aic", &source)]);
+    let folder = package(&[("main.liy", &source)]);
     let ownership = context(folder.path(), &["total"]);
     assert_eq!(ownership["status"], "known");
     let total = &ownership["instances"]["entries"][0];
@@ -167,7 +167,7 @@ fn an_answer_says_what_it_leaves_out_and_how_to_get_it() {
     // The command of the answer gives the rest. It is about the same texts.
     let command = total["evidence"].as_array().expect("a command").iter();
     let command: Vec<&str> = command.map(|it| it.as_str().expect("a word")).collect();
-    assert_eq!(command[0], "aic");
+    assert_eq!(command[0], "liyana");
     let report = json_of(&aic(folder.path(), &command[1..]));
     let program = &report["programs"][0];
     assert_eq!(program["digest"], ownership["digest"]);
@@ -195,7 +195,7 @@ fn an_answer_says_what_it_leaves_out_and_how_to_get_it() {
         "{text}"
     );
     assert!(
-        text.contains("all: aic check . --report-ownership --function shop::total"),
+        text.contains("all: liyana check . --report-ownership --function shop::total"),
         "{text}"
     );
 }
@@ -203,7 +203,7 @@ fn an_answer_says_what_it_leaves_out_and_how_to_get_it() {
 #[test]
 fn a_generic_function_has_an_answer_for_each_instance() {
     let folder = package(&[(
-        "main.aic",
+        "main.liy",
         "module shop;\nimport std.vec;\n\n\
          fn both[T](value: T) -> Vec[T] { [value, value] }\n\n\
          fn main() -> Int {\n    both(1).len() + both(true).len() + both('a').len() + \
@@ -222,8 +222,8 @@ fn a_generic_function_has_an_answer_for_each_instance() {
 
 #[test]
 fn equal_programs_get_equal_answers() {
-    let source = fs::read_to_string(Path::new(EXAMPLE).join("src/main.aic")).expect("read");
-    let folders = [(); 2].map(|()| package(&[("main.aic", &source)]));
+    let source = fs::read_to_string(Path::new(EXAMPLE).join("src/main.liy")).expect("read");
+    let folders = [(); 2].map(|()| package(&[("main.liy", &source)]));
     let answers = folders.each_ref().map(|folder| {
         let args = ["context", "--for", "sell_all", "--ownership", "--json"];
         let first = aic(folder.path(), &args).stdout;
@@ -239,7 +239,7 @@ fn equal_programs_get_equal_answers() {
 #[test]
 fn an_answer_says_whether_a_promise_is_kept() {
     let folder = package(&[(
-        "main.aic",
+        "main.liy",
         "module shop;\nimport std.vec;\n\n\
          #[no_alloc]\n#[no_share]\nfn add(left: Int, right: Int) -> Int { left + right }\n\n\
          #[no_copy]\nfn first[T](list: Vec[T]) -> Option[T] { vec.get(list, 0) }\n\n\
@@ -258,7 +258,7 @@ fn an_answer_says_whether_a_promise_is_kept() {
 
     // These programs have errors, and the answer says which promise is the cause.
     let folder = package(&[(
-        "main.aic",
+        "main.liy",
         "module shop;\nimport std.string;\n\n\
          #[no_alloc]\nfn title(name: String) -> String { f\"{name}!\" }\n\n\
          extern \"C\" fn hash(value: Int) -> Int effects { };\n\
@@ -279,7 +279,7 @@ fn an_answer_says_whether_a_promise_is_kept() {
     assert_eq!(promises(&context(folder.path(), &["add"])), ["no_rc: kept"]);
 
     let folder = package(&[(
-        "main.aic",
+        "main.liy",
         "module shop;\nimport std.vec;\n\n\
          #[no_share]\n#[no_alloc]\nfn grow(list: Vec[Int]) -> Int {\n    \
          let more = vec.push(list, 1);\n    more.len() + list.len()\n}\n\n\
@@ -299,12 +299,12 @@ fn an_answer_says_whether_a_promise_is_kept() {
 fn an_answer_never_reads_as_free_when_nothing_is_known() {
     let folder = package(&[
         (
-            "main.aic",
+            "main.liy",
             "module shop.main;\nimport shop.shapes;\n\nfn wrong() -> Int { \"text\" }\n\n\
              fn main() -> Int { shapes.area(2) }\n",
         ),
         (
-            "shapes.aic",
+            "shapes.liy",
             "module shop.shapes;\n\npub struct Dot { x: Int }\n\n\
              pub trait Shape { fn size(self) -> Int; }\n\n\
              pub fn area(side: Int) -> Int { side * side }\n",
@@ -350,18 +350,18 @@ fn a_promise_that_is_gone_is_a_breaking_change_of_a_green_program() {
         assert_eq!(report.status.code(), Some(0));
         fs::write(folder.path().join("report.json"), report.stdout).expect("write");
     };
-    let old = package(&[("main.aic", &source("#[no_share]\n#[no_alloc]\n"))]);
+    let old = package(&[("main.liy", &source("#[no_share]\n#[no_alloc]\n"))]);
     save(&old);
-    let old_file = old.path().join("src/main.aic").display().to_string();
+    let old_file = old.path().join("src/main.liy").display().to_string();
     let old_report = old.path().join("report.json").display().to_string();
     for (attributes, removed) in [("#[no_share]\n", "no_alloc"), ("#[no_alloc]\n", "no_share")] {
-        let new = package(&[("main.aic", &source(attributes))]);
+        let new = package(&[("main.liy", &source(attributes))]);
         save(&new);
         let args = [
             "diff",
             "--semantic",
             &old_file,
-            "src/main.aic",
+            "src/main.liy",
             "--fail-on-breaking",
         ];
         let diff = aic(new.path(), &args);
@@ -393,7 +393,7 @@ fn an_agent_finds_and_repairs_a_later_read() {
     let folder = tempfile::tempdir().expect("a folder");
     let copy = folder.path();
     fs::create_dir(copy.join("src")).expect("make a folder");
-    for file in ["aic.toml", "src/main.aic"] {
+    for file in ["liyana.toml", "src/main.liy"] {
         fs::copy(Path::new(EXAMPLE).join(file), copy.join(file)).expect("copy");
     }
     let patches = fs::canonicalize(Path::new(EXAMPLE).join("patches")).expect("a folder");
@@ -437,7 +437,7 @@ fn an_agent_finds_and_repairs_a_later_read() {
     let share = &cause["new"];
     assert_eq!(share["in_loop"], true);
     assert_eq!(share["hints"][0], "move_later_use");
-    let source = fs::read_to_string(copy.join("src/main.aic")).expect("read");
+    let source = fs::read_to_string(copy.join("src/main.liy")).expect("read");
     let line = |of: &Value| {
         let line = of["line"].as_u64().expect("a line") as usize;
         source.lines().nth(line - 1).expect("a line").trim()

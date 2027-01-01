@@ -13,7 +13,6 @@ use crate::fn_effects::{in_source_form, map_effects, result_in_source_form, resu
 use crate::ir;
 use crate::ir_builder;
 use crate::package_loader::{self, LoadOptions};
-use crate::package_workflow::read_manifest;
 use crate::parser;
 use crate::resolver::{self, FunctionInfo, Resolution};
 use crate::span::Span;
@@ -215,7 +214,8 @@ impl FastContext {
 
     fn load(project_root: &Path, offline: bool) -> anyhow::Result<Self> {
         let project_root = normalize_project_root(project_root);
-        let entry_path = default_entry_file(&project_root)?;
+        let entry_path =
+            package_loader::resolve_entry_path(&project_root, &package_loader::ON_DISK)?;
         let file_label = entry_path.to_string_lossy().to_string();
         let load = package_loader::load_entry_with_options(&project_root, LoadOptions { offline })?;
         let mut diagnostics = load.diagnostics;
@@ -647,16 +647,6 @@ fn normalize_preflight_target(resolution: &Resolution, target: &str) -> String {
     }
 
     normalized
-}
-
-fn default_entry_file(project_root: &Path) -> anyhow::Result<PathBuf> {
-    if project_root.is_dir() {
-        if let Some(manifest) = read_manifest(project_root)? {
-            return Ok(project_root.join(manifest.main));
-        }
-        return Ok(project_root.join("src/main.aic"));
-    }
-    Ok(project_root.to_path_buf())
 }
 
 fn parse_cli_type_expr(
@@ -1128,7 +1118,7 @@ mod tests {
             module: module.map(str::to_string),
             signature: format!("fn {name}() -> ()"),
             location: SymbolLocation {
-                file: "src/main.aic".to_string(),
+                file: "src/main.liy".to_string(),
                 line: 1,
                 column: 1,
                 span_start: 0,

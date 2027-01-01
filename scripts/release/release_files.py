@@ -4,7 +4,7 @@
     open     write the changes since the last release, from the files in changes/
     collect  move them into CHANGELOG.md, as the section of a new version
     changes  write the section of a version in CHANGELOG.md, when it is ready for a release
-    pack     write one archive with `aic` and the licenses
+    pack     write one archive with `liyana`, its old name `aic` and the licenses
     sums     write SHA256SUMS for all files of a release
     notes    write the text of a release: the changes, and how a user checks a download
 
@@ -55,7 +55,7 @@ def sha256(path: Path) -> str:
 
 
 def rust_library_licenses() -> bytes:
-    """The licenses of the Rust standard library, which is a part of `aic` too."""
+    """The licenses of the Rust standard library, which is a part of `liyana` too."""
     command = ["rustc", "--print", "sysroot"]
     sysroot = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
     path = Path(sysroot.stdout.strip()) / "share/doc/rust/COPYRIGHT-library.html"
@@ -69,11 +69,16 @@ def pack(program: Path, version: str, target: str, output: Path) -> Path:
         fail(f"`{version}` is no version such as `v0.1.0`")
     if not TARGET.fullmatch(target):
         fail(f"`{target}` is no target such as `linux-x64`")
-    if not program.is_file():
-        fail(f"there is no program at {program}")
-    folder = f"aicore-{version}-{target}"
     windows = target.startswith("windows")
-    entries = [("aic.exe" if windows else "aic", program.read_bytes(), 0o755)]
+    # `aic` is the old name of the command. It starts the `liyana` next to it.
+    programs = [program.with_name(f"{it}.exe" if windows else it) for it in ("liyana", "aic")]
+    if program != programs[0]:
+        fail(f"the program must have the name `{programs[0].name}`, not `{program.name}`")
+    for file in programs:
+        if not file.is_file():
+            fail(f"there is no program at {file}")
+    folder = f"liyana-{version}-{target}"
+    entries = [(file.name, file.read_bytes(), 0o755) for file in programs]
     entries += [(name, (ROOT / name).read_bytes(), 0o644) for name in TEXTS]
     entries.append(("THIRD-PARTY-LICENSES.txt", licenses_text(target).encode(), 0o644))
     entries.append(("RUST-LIBRARY-LICENSES.html", rust_library_licenses(), 0o644))

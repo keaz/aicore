@@ -1,0 +1,250 @@
+/// Search in a text with a regular expression.
+///
+/// The patterns are the extended ones of POSIX, from the C library of the system: `.`, `[a-z]`,
+/// `[^0-9]`, `[[:space:]]`, `*`, `+`, `?`, `{2,4}`, `(a|b)`, `^` and `$`. `\d`, `\w` and other
+/// short forms, look-around and names for groups are not part of them. Some systems know some of
+/// these, and others do not: write `[0-9]` for a digit. Of several matches at one place, the
+/// longest one counts.
+///
+/// In a text of Liyana a `\` is `\\`, so the pattern for a point is `"\\."`.
+///
+/// Each call reads the pattern once. A pattern from outside can need very much time and memory.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(year) = regex.compile("(19|20)[0-9]{2}") else { panic("bad pattern") };
+/// assert(regex.is_match(year, "in 1999").unwrap_or(false));
+/// assert_eq(regex.find(year, "in 1999").unwrap_or(""), "1999");
+/// ```
+module std.regex;
+
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+/// Why a function of this module failed.
+#[derive(Debug)]
+enum RegexError {
+    /// The pattern is wrong, for example `(` without `)`.
+    InvalidPattern,
+    /// The text or the pattern has a zero byte, the flags are not from this module, or the text is
+    /// not valid UTF-8 and the system refuses it.
+    InvalidInput,
+    /// `find` found no match.
+    NoMatch,
+    /// These flags do not work together.
+    UnsupportedFeature,
+    /// The pattern needs too much memory.
+    TooComplex,
+    /// Another error of the system.
+    Internal,
+}
+
+/// A pattern with its flags. `compile` makes one and checks it.
+struct Regex {
+    pattern: String,
+    flags: Int,
+}
+
+/// One match of a pattern.
+///
+/// `start` and `end` count bytes, as `string.index_of` does, and the match ends before the byte
+/// `end`. Take the part with `byte_substring` of `std.bytes`, because `string.substring` counts
+/// characters.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let text = "né: 42";
+/// let Ok(digits) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// let Ok(Some(found)) = regex.captures(digits, text) else { panic("no match") };
+/// assert_eq(found.start, 5);
+/// assert_eq(bytes.byte_substring(text, found.start, found.end), "42");
+/// ```
+struct RegexMatch {
+    /// The text of the match.
+    full: String,
+    /// The text of each group in parentheses. A group without a part in the match is empty.
+    groups: Vec[String],
+    /// The index of the first byte.
+    start: Int,
+    /// The index after the last byte.
+    end: Int,
+}
+
+/// The runtime part of `compile_with_flags`.
+intrinsic fn aic_regex_compile_intrinsic(pattern: String, flags: Int) -> Result[Regex, RegexError];
+
+/// The runtime part of `is_match`.
+intrinsic fn aic_regex_is_match_intrinsic(regex: Regex, text: String) -> Result[Bool, RegexError];
+
+/// The runtime part of `find`.
+intrinsic fn aic_regex_find_intrinsic(regex: Regex, text: String) -> Result[String, RegexError];
+
+/// The runtime part of `replace`.
+intrinsic fn aic_regex_replace_intrinsic(regex: Regex, text: String, replacement: String) -> Result[String, RegexError];
+
+/// The runtime part of `captures`.
+intrinsic fn aic_regex_captures_intrinsic(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError];
+
+/// The first match after an earlier one that ended at the byte `after`.
+intrinsic fn aic_regex_captures_after_intrinsic(regex: Regex, text: String, after: Int) -> Result[Option[RegexMatch], RegexError];
+
+/// The runtime part of `find_all`. The POSIX pattern and offsets stay inside this call.
+intrinsic fn aic_regex_find_all_intrinsic(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError];
+
+/// The flags of `compile`: none.
+///
+/// ## Example
+/// ```liyana
+/// assert(regex.compile_with_flags("tea", regex.no_flags()).is_ok());
+/// ```
+fn no_flags() -> Int {
+    0
+}
+
+/// A letter in the pattern also matches its other case, for example `é` and `É`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(tea) = regex.compile_with_flags("tea", regex.flag_case_insensitive()) else { panic("bad pattern") };
+/// assert(regex.is_match(tea, "TEA").unwrap_or(false));
+/// ```
+fn flag_case_insensitive() -> Int {
+    1
+}
+
+/// `^` and `$` also match at the start and the end of each line, and `.` and `[^a]` do not match
+/// the end of a line.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(todo) = regex.compile_with_flags("^todo", regex.flag_multiline()) else { panic("bad pattern") };
+/// assert(regex.is_match(todo, "done\ntodo").unwrap_or(false));
+/// ```
+fn flag_multiline() -> Int {
+    2
+}
+
+/// Says that `.` matches the end of a line too. It does so without this flag, as long as there is
+/// no `flag_multiline`. The two together are `UnsupportedFeature`.
+///
+/// ## Example
+/// ```liyana
+/// let flags = regex.flag_multiline() + regex.flag_dot_matches_newline();
+/// assert(regex.compile_with_flags("a.b", flags).is_err());
+/// let Ok(any) = regex.compile_with_flags("a.b", regex.flag_dot_matches_newline()) else { panic("bad pattern") };
+/// assert(regex.is_match(any, "a\nb").unwrap_or(false));
+/// ```
+fn flag_dot_matches_newline() -> Int {
+    4
+}
+
+/// Checks the pattern, for the other functions of this module. `InvalidPattern` when it is wrong,
+/// `InvalidInput` when it has a zero byte, and `TooComplex` when it needs too much memory.
+///
+/// ## Example
+/// ```liyana
+/// assert(regex.compile("[0-9]+").is_ok());
+/// assert(regex.compile("(").is_err());
+/// ```
+fn compile(pattern: String) -> Result[Regex, RegexError] {
+    compile_with_flags(pattern, no_flags())
+}
+
+/// The same as `compile`, with flags. Add them for more than one: `regex.flag_case_insensitive() +
+/// regex.flag_multiline()`. The same flag twice is another flag.
+///
+/// `UnsupportedFeature` for flags that do not work together, and `InvalidInput` for a number that
+/// is no flag.
+///
+/// ## Example
+/// ```liyana
+/// let flags = regex.flag_case_insensitive() + regex.flag_multiline();
+/// let Ok(todo) = regex.compile_with_flags("^todo", flags) else { panic("bad pattern") };
+/// assert(regex.is_match(todo, "done\nTODO").unwrap_or(false));
+/// ```
+fn compile_with_flags(pattern: String, flags: Int) -> Result[Regex, RegexError] {
+    aic_regex_compile_intrinsic(pattern, flags)
+}
+
+/// Whether the pattern matches somewhere in the text. For the whole text, begin the pattern with
+/// `^` and end it with `$`. `InvalidInput` for a text with a zero byte.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(number) = regex.compile("^[0-9]+$") else { panic("bad pattern") };
+/// assert(regex.is_match(number, "42").unwrap_or(false));
+/// assert(!regex.is_match(number, "42 km").unwrap_or(true));
+/// ```
+fn is_match(regex: Regex, text: String) -> Result[Bool, RegexError] {
+    aic_regex_is_match_intrinsic(regex, text)
+}
+
+/// The text of the first match. `NoMatch` when there is none, and `InvalidInput` for a text with a
+/// zero byte. `captures` also gives its place and its groups.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(number) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// assert_eq(regex.find(number, "7 of 42").unwrap_or(""), "7");
+/// match regex.find(number, "none") {
+///     Err(NoMatch) => println_str("no number"),
+///     _ => panic("another result"),
+/// }
+/// ```
+fn find(regex: Regex, text: String) -> Result[String, RegexError] {
+    aic_regex_find_intrinsic(regex, text)
+}
+
+/// The text with `replacement` in place of the first match, or the text itself when there is no
+/// match. `replacement` goes in as it is: `$1` or `\\1` have no meaning in it. `InvalidInput` for a
+/// text with a zero byte.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(number) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// assert_eq(regex.replace(number, "7 of 42", "#").unwrap_or(""), "# of 42");
+/// ```
+fn replace(regex: Regex, text: String, replacement: String) -> Result[String, RegexError] {
+    aic_regex_replace_intrinsic(regex, text, replacement)
+}
+
+/// The first match with its place and its groups, or `Ok(None)` when there is none. `InvalidInput`
+/// for a text with a zero byte.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(pair) = regex.compile("([a-z]+)=([0-9]*)") else { panic("bad pattern") };
+/// let Ok(Some(found)) = regex.captures(pair, "set port=80") else { panic("no match") };
+/// assert_eq(found.full, "port=80");
+/// assert(found.groups == ["port", "80"]);
+/// ```
+fn captures(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError] {
+    aic_regex_captures_intrinsic(regex, text)
+}
+
+/// All matches, in the order of the text. No two of them have a character in common, and the vector
+/// is empty when there is no match. One search prepares the pattern and text once. The matches
+/// own their text and groups, so they can outlive the input.
+///
+/// `^` matches only at the start of the text, or of a line with `flag_multiline`, and not after
+/// each match. An empty match counts, except directly after another match: in `abba`, `b*` has the
+/// matches `""`, `"bb"` and `""`.
+///
+/// `InvalidInput` for a text with a zero byte.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let Ok(digits) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// let Ok(found) = regex.find_all(digits, "7 é 42") else { panic("no search") };
+/// assert_eq(found.len, 2);
+/// assert_eq(found[1].full, "42");
+/// assert_eq(found[1].start, 5);
+/// ```
+fn find_all(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError] {
+    aic_regex_find_all_intrinsic(regex, text)
+}

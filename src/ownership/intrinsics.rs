@@ -418,7 +418,7 @@ mod tests {
         let mut declared = BTreeSet::new();
         for entry in std::fs::read_dir(std).expect("read std") {
             let path = entry.expect("entry of std").path();
-            if path.extension().is_none_or(|extension| extension != "aic") {
+            if !crate::source_files::is_source(&path) {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("read a std module");

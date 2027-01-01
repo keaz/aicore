@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn sarif_includes_rule_and_location() {
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         fs::write(&file, "fn main() -> Int { missing }\n").expect("write");
 
         let diag = Diagnostic::error(

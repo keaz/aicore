@@ -2,19 +2,19 @@
 
 This example shows a reproducible CI-friendly private registry flow.
 
-## 1. Registry Config (`aic.registry.json`)
+## 1. Registry Config (`liyana.registry.json`)
 
 ```json
 {
   "default": "public",
   "registries": {
-    "public": { "path": "/tmp/aic/public" },
+    "public": { "path": "/tmp/liyana/public" },
     "private": {
-      "path": "/tmp/aic/private",
+      "path": "/tmp/liyana/private",
       "private": true,
-      "token_env": "AIC_PRIVATE_TOKEN",
-      "token_file": "/tmp/aic/private.token",
-      "mirrors": ["/tmp/aic/private-mirror"]
+      "token_env": "LIYANA_PRIVATE_TOKEN",
+      "token_file": "/tmp/liyana/private.token",
+      "mirrors": ["/tmp/liyana/private-mirror"]
     }
   },
   "scopes": {
@@ -26,13 +26,13 @@ This example shows a reproducible CI-friendly private registry flow.
 ## 2. Publish
 
 ```bash
-aic pkg publish path/to/pkg --registry private --registry-config aic.registry.json --token "$AIC_PRIVATE_TOKEN"
+liyana pkg publish path/to/pkg --registry private --registry-config liyana.registry.json --token "$LIYANA_PRIVATE_TOKEN"
 ```
 
 ## 3. Install with Scope Routing
 
 ```bash
-aic pkg install corp/http_client@^1.2.0 --path path/to/app --registry-config aic.registry.json
+liyana pkg install corp/http_client@^1.2.0 --path path/to/app --registry-config liyana.registry.json
 ```
 
 `corp/` packages resolve to `private`, while non-scoped packages use `public`.
@@ -43,6 +43,6 @@ If the primary private registry path is unavailable or missing package metadata,
 
 ## 5. Offline/CI Guidance
 
-- Commit `aic.toml`, `aic.lock`, and `aic.registry.json`.
+- Commit `liyana.toml`, `liyana.lock`, and `liyana.registry.json`.
 - Keep secrets out of source control (`token_env` + CI secret injection).
-- Use `aic check --offline` / `aic build --offline` after lockfile refresh.
+- Use `liyana check --offline` / `liyana build --offline` after lockfile refresh.

@@ -43,9 +43,9 @@ struct_pattern  = variant_path "{" (field_pattern ("," field_pattern)* ","?)? ("
 field_pattern   = ident (":" pattern)? ;   (* `x` alone binds the field to `x` *)
 ```
 
-A whole example that `aic check` and `aic build` accept:
+A whole example that `liyana check` and `liyana build` accept:
 
-```aic
+```liyana
 enum Shape {
     Rect(Int, Int),
     Move { x: Int, y: Int },
@@ -89,7 +89,7 @@ fn main() -> Int {
   - `(Red, true)`, `(Green, _)`, `(Blue, _)` is missing `(Red, false)`
   - `Some(1)` followed by `Some(_)` is reachable
 - Types with finitely many values: `Bool`, `()`, `Option[T]`, `Result[T, E]`, declared enums, tuples and structs of such types.
-- An enum without variants (`enum Never { }`) has no values. `match never { }` without arms is complete, has any type that the context needs, and is the only `match` that can have no arms. In all other places such a value is matched by `_` or a name, so a `match` on a `Result[Int, Never]` needs an `Err` arm: `Err(never) => match never { }`. See [`enum_without_variants.aic`](../../examples/core/enum_without_variants.aic).
+- An enum without variants (`enum Never { }`) has no values. `match never { }` without arms is complete, has any type that the context needs, and is the only `match` that can have no arms. In all other places such a value is matched by `_` or a name, so a `match` on a `Result[Int, Never]` needs an `Err` arm: `Err(never) => match never { }`. See [`enum_without_variants.liy`](../../examples/core/enum_without_variants.liy).
 - Integer and `Char` patterns are value ranges over the type's values: a literal (`5`, `-3`, `'a'`) is a one-value range, and `lo..=hi`, `lo..hi`, `lo..` and `..=hi` cover the values between their bounds. Arms are split at every range boundary, so ranges that together cover the type are exhaustive (`0..=127 | 128..=255` for `UInt8`, `..=-1`, `0`, `1..` for any signed type, `'\0'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}'` for `Char`), an arm inside earlier ranges is unreachable, and a missing value is reported as the uncovered range (`101..=199`; adjacent gaps are merged).
 - Range pattern rules: bounds are integer literals (an optional `-`), char literals or [constants](#constants-as-patterns), both of the same kind (`E1310` otherwise, also for `..hi` without `=`, for `..=` without an end, and for float bounds). An integer range needs an integer scrutinee (`E1234`) and a char range needs a `Char` scrutinee (`E1245`). Each bound must fit the scrutinee type (`E1234`), over the type's whole range (`9223372036854775808..=18446744073709551615` on a `UInt64`, `-9223372036854775808` on an `Int`), and a range must contain a value (`E1309` for `5..=1` or `3..3`). Ranges over floats are not supported.
 - Float literal patterns (`0.0`, `-1.5`) compare with `==` against `Float32`/`Float64` values (`E1245` for other scrutinees); NaN matches no literal. Floats are covered only by a `_` or binding arm.
@@ -102,14 +102,14 @@ fn main() -> Int {
 - Or-pattern rules (`p1 | p2 | ...`):
   - each alternative must bind the same set of variable names (`E1271`)
   - each shared binding name must resolve to compatible types across alternatives (`E1272`)
-- The `,` after an arm is optional when its body ends with the `}` of a block, an `if`, a `match`, a loop or an `unsafe` block. The next pattern can start with any token, also with `(`, `-` or `..=`: `(_, false) => { 1 } (true, true) => 2` has two arms. Without a pattern and its `=>` behind it, such a token continues the body: `_ => { f }(1)` calls `f`. `aic fmt` writes the `,`.
+- The `,` after an arm is optional when its body ends with the `}` of a block, an `if`, a `match`, a loop or an `unsafe` block. The next pattern can start with any token, also with `(`, `-` or `..=`: `(_, false) => { 1 } (true, true) => 2` has two arms. Without a pattern and its `=>` behind it, such a token continues the body: `_ => { f }(1)` calls `f`. `liyana fmt` writes the `,`.
 - Guard rules:
   - guard expression must type-check as `Bool` (`E1270`)
   - guarded arms are typed, but they do not count toward exhaustiveness coverage
   - a guard can assign the matched variable or a part of it. The names of the arm, and the tests and names of the later arms, keep the value from before the guard. The variable has the new value.
-  - for a matched value with a resource handle or a `drop` method, which has one owner and is not copied, such a guard is an error (`E1265`). Change it in the body of the arm, or compute the condition before the `match`. A number, a `Bool` or another plain part can be assigned. [`match_guard_assigns.aic`](../../examples/core/match_guard_assigns.aic) shows both.
+  - for a matched value with a resource handle or a `drop` method, which has one owner and is not copied, such a guard is an error (`E1265`). Change it in the body of the arm, or compute the condition before the `match`. A number, a `Bool` or another plain part can be assigned. [`match_guard_assigns.liy`](../../examples/core/match_guard_assigns.liy) shows both.
 
-  ```aic
+  ```liyana
   import std.io;
   import std.string;
 
@@ -124,12 +124,12 @@ fn main() -> Int {
   }
   ```
 
-- A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches. The suggested fix inserts one arm per listed witness, `<witness> => unreachable("unhandled pattern: <witness>")`, and adds `effects { panic }` to the function (`aic diag apply-fixes` applies it):
+- A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches. The suggested fix inserts one arm per listed witness, `<witness> => unreachable("unhandled pattern: <witness>")`, and adds `effects { panic }` to the function (`liyana diag apply-fixes` applies it):
   - `E1246` for `Bool`, `E1247` for `Option`, `E1248` for `Result`, `E1249` for declared enums
   - `E1290` for every other type (tuples, structs, integers, strings, chars)
   - when every missing value is a whole variant (`Blue`, `Some(_)`), the message names the variants (``missing variant `Some` ``); otherwise it shows the witness patterns (`Some(Blue)`, `(Red, false)`, `_`)
 
-  ```aic error=E1247
+  ```liyana error=E1247
   enum Color { Red, Green, Blue }
 
   fn code(c: Option[Color]) -> Int {
@@ -151,7 +151,7 @@ fn main() -> Int {
   - bare uppercase identifier is a variant without a payload or a constant, and never a new variable. An unknown name is an error (`E1245`), which names a constant with a similar name.
   - bare lowercase identifier is treated as variable-binding pattern
   - a qualified path is a variant (`Enum::Variant`, `Option::Some`, `Result::Err`) or a constant (`codes.LIMIT`, `Header::SIZE`). The enum of a variant must be the scrutinee's type (`E1245`).
-- Code generation lowers every pattern the checker accepts, so `aic check` and `aic build` agree on the patterns of a match. Arm bodies agree too: an arm such as `None` or `Err(e)` that fixes only part of its type takes the type of the whole `match`, also when it is the tail of a block (`Some(t) => { let n = t.name; Some(Thing { name: n }) }`). A `let` without a type annotation needs no annotation for this.
+- Code generation lowers every pattern the checker accepts, so `liyana check` and `liyana build` agree on the patterns of a match. Arm bodies agree too: an arm such as `None` or `Err(e)` that fixes only part of its type takes the type of the whole `match`, also when it is the tail of a block (`Some(t) => { let n = t.name; Some(Thing { name: n }) }`). A `let` without a type annotation needs no annotation for this.
 - Pattern lowering details:
   - integer literals of every width and char literals compare with `icmp`; strings compare by content
   - enum variants test the tag; variant payloads, tuple elements, and struct fields are matched recursively to any depth (`Some(Some(Some(7)))`, `Rect((w, 0))`, `Pixel { lit: true, color: Red, level }`)
@@ -163,7 +163,7 @@ fn main() -> Int {
 
 A constant stands for its value in a pattern, alone or at the ends of a range:
 
-```aic
+```liyana
 const FOUND: Int = 200;
 const FIRST_ERROR: Int = 400;
 const LAST_ERROR: Int = FIRST_ERROR + 199;
@@ -181,11 +181,11 @@ fn main() -> Int {
 }
 ```
 
-- **Which name is a constant.** A name alone that starts with a capital letter, and each path: `LIMIT`, `codes.LIMIT` for a module, `Header::SIZE` for a type. A variant of the matched type with the same name goes first. A name alone that starts with a small letter is always a new variable, which matches every value. When a constant has the same name, `aic check` warns (`E1393`).
+- **Which name is a constant.** A name alone that starts with a capital letter, and each path: `LIMIT`, `codes.LIMIT` for a module, `Header::SIZE` for a type. A variant of the matched type with the same name goes first. A name alone that starts with a small letter is always a new variable, which matches every value. When a constant has the same name, `liyana check` warns (`E1393`).
 - **At the end of a range** there is no new variable, so a constant with a small letter works there too.
 - **Which constants.** The type is an integer type, `Bool`, `Char` or `String`, and it is the type of the matched value. A constant does not widen: an `Int32` constant for an `Int` is `E1394`, and the fix compares the values in a guard. For a [refinement type](./types.md), the constant has this type or the one of the values inside. A float has no constant pattern, and a value with parts has none.
 - **The value** counts for the check, as if the pattern had the literal: a missing value (`E1246`, `E1290`), an arm that is never reached (`E1251`, also for two constants with one value) and a range without a value (`E1309`).
 - **Visibility** has the usual rules: a private constant of a type is `E2102`.
 - **A type parameter.** `T::SIZE` is no pattern, because its value is another one for each type. Compare it in a guard: `n if n == T::SIZE => ..`.
 
-[`constant_patterns.aic`](../../examples/core/constant_patterns.aic) is a runnable program, and [`constant_patterns_invalid.aic`](../../examples/core/constant_patterns_invalid.aic) shows the errors.
+[`constant_patterns.liy`](../../examples/core/constant_patterns.liy) is a runnable program, and [`constant_patterns_invalid.liy`](../../examples/core/constant_patterns_invalid.liy) shows the errors.

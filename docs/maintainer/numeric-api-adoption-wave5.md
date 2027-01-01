@@ -1,6 +1,6 @@
 # Wave 5A Numeric API Adoption Matrix (`#330`)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This document is the human-readable Wave 5A numeric typing matrix for std APIs.
 
@@ -89,5 +89,5 @@ This document is the human-readable Wave 5A numeric typing matrix for std APIs.
 
 Wave 5D examples:
 
-- `examples/data/wave5_numeric_end_to_end.aic`
-- `examples/data/wave5_migration_buffer_u32.aic`
+- `examples/data/wave5_numeric_end_to_end.liy`
+- `examples/data/wave5_migration_buffer_u32.liy`

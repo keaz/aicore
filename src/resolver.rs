@@ -1118,10 +1118,10 @@ mod tests {
     #[test]
     fn resolves_top_level_symbols() {
         let src = "fn a() -> Int { 1 }\nstruct S { x: Int }\nenum E { A, B }";
-        let (program, diags) = parse(src, "test.aic");
+        let (program, diags) = parse(src, "test.liy");
         assert!(diags.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, diags) = resolve(&ir, "test.aic");
+        let (res, diags) = resolve(&ir, "test.liy");
         assert!(diags.is_empty());
         assert!(res.functions.contains_key("a"));
         assert!(res.structs.contains_key("S"));
@@ -1131,20 +1131,20 @@ mod tests {
     #[test]
     fn duplicate_symbol_is_diagnostic() {
         let src = "fn a() -> Int { 1 }\nfn a() -> Int { 2 }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let (_res, diags) = resolve(&ir, "test.aic");
+        let (_res, diags) = resolve(&ir, "test.liy");
         assert!(diags.iter().any(|d| d.code == "E1100"));
     }
 
     #[test]
     fn allows_type_and_value_name_shadowing() {
         let src = "struct Token { x: Int }\nfn Token(x: Int) -> Int { x }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let (_res, diags) = resolve(&ir, "test.aic");
+        let (_res, diags) = resolve(&ir, "test.liy");
         assert!(
             !diags.iter().any(|d| d.code == "E1100"),
             "diags={:#?}",
@@ -1155,20 +1155,20 @@ mod tests {
     #[test]
     fn duplicate_type_namespace_symbol_is_diagnostic() {
         let src = "struct Token { x: Int }\nenum Token { A }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let (_res, diags) = resolve(&ir, "test.aic");
+        let (_res, diags) = resolve(&ir, "test.liy");
         assert!(diags.iter().any(|d| d.code == "E1100"));
     }
 
     #[test]
     fn collects_trait_impl_capabilities() {
         let src = "trait Order[T]; impl Order[Int];";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, diags) = resolve(&ir, "test.aic");
+        let (res, diags) = resolve(&ir, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(res.traits.contains_key("Order"));
         assert!(res
@@ -1181,10 +1181,10 @@ mod tests {
     #[test]
     fn conflicting_trait_impl_is_diagnostic() {
         let src = "trait Order[T]; impl Order[Int]; impl Order[Int];";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty());
         let ir = build(&program.expect("program"));
-        let (_res, diags) = resolve(&ir, "test.aic");
+        let (_res, diags) = resolve(&ir, "test.liy");
         assert!(diags.iter().any(|d| d.code == "E1105"));
     }
 
@@ -1192,10 +1192,10 @@ mod tests {
     fn imports_sharing_a_last_segment_are_not_a_diagnostic() {
         // The checker reports E2104 only where the shared alias is used.
         let src = "import a.util;\nimport b.util;\nimport c.other;\nfn main() -> Int { 0 }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty(), "diags={d:#?}");
         let ir = build(&program.expect("program"));
-        let (res, diags) = resolve(&ir, "test.aic");
+        let (res, diags) = resolve(&ir, "test.liy");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(res.ambiguous_import_aliases.contains("util"));
         assert!(!res.import_aliases.contains_key("util"));
@@ -1210,7 +1210,7 @@ mod tests {
     fn shared_last_segment_is_tracked_per_module() {
         // `c.mid` imports both `util` modules; the entry module only one.
         let src = "import a.util;\nfn main() -> Int { 0 }";
-        let (program, d) = parse(src, "test.aic");
+        let (program, d) = parse(src, "test.liy");
         assert!(d.is_empty(), "diags={d:#?}");
         let ir = build(&program.expect("program"));
         let module_imports = BTreeMap::from([
@@ -1221,7 +1221,7 @@ mod tests {
             ),
         ]);
         let (res, diags) =
-            resolve_with_item_modules_and_imports(&ir, "test.aic", None, Some(&module_imports));
+            resolve_with_item_modules_and_imports(&ir, "test.liy", None, Some(&module_imports));
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert_eq!(
             res.import_aliases.get("util").map(String::as_str),

@@ -2,7 +2,7 @@
 //! `#[path = "support/example_checks.rs"] mod example_checks;`.
 
 /// The checks of `make examples-check` and `make examples-run` for an example, such as
-/// `prints 42`. A file that fails `aic check` on purpose has its codes here.
+/// `prints 42`. A file that fails `liyana check` on purpose has its codes here.
 pub fn checks_of_example(path: &str) -> Vec<String> {
     let mut checks = Vec::new();
     for list in ["example-results.txt", "example-check-failures.txt"] {

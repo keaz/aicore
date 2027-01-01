@@ -1,6 +1,6 @@
 # Security and Operations Runbooks (OPS-T6)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This directory is the agent-grade operations manual for release, security, migration, and incident handling.
 
@@ -25,7 +25,7 @@ This directory is the agent-grade operations manual for release, security, migra
 ```bash
 python3 scripts/release/release_ops.py policy
 make security-audit
-aic migrate examples/ops/migration_v1_to_v2 --dry-run --json
+liyana migrate examples/ops/migration_v1_to_v2 --dry-run --json
 ```
 
 For full release readiness:

@@ -1,0 +1,889 @@
+/// Assertions for tests: `assert`, `assert_eq`, `assert_ne`, their `_msg` forms with a message, and
+/// `fail`.
+///
+/// A failed assertion panics (effect `panic`) with a structured report. The first line names the
+/// assertion; each further line is `  <field>: <value>`:
+///
+/// ## Example
+/// ```text
+/// assertion failed: assert_eq
+///   left: 3
+///   right: 4
+///   message: totals differ
+/// ```
+///
+/// `left` and `right` are present for `assert_eq` and `assert_ne`; `message` is present when a
+/// non-empty message was given. Strings are shown in double quotes and characters in single quotes,
+/// with `\`, `"`, `'`, newline, carriage return and tab escaped, so every field stays on one line.
+///
+/// `assert_eq` and `assert_ne` take the integer and float types, `Bool`, `Char` and `String`.
+/// Compare other values with `assert(left == right)`.
+///
+/// `Arbitrary` makes the values for functions with `#[property]`, which `liyana test` runs many times.
+/// A `Gen` makes the choices for them.
+/// ```liyana
+/// import std.string;
+/// let name = string.to_upper("ada");
+/// assert_eq(name, "ADA");
+/// assert_ne_msg(name, "", "a user needs a name");
+/// ```
+module std.testing;
+
+import std.char;
+import std.io;
+import std.string;
+import std.vec;
+
+/// Values an assertion can print: numbers, `Bool`, `Char` and `String`.
+trait AssertValue[T] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: T) -> String;
+}
+
+impl AssertValue[Int] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int8] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int8) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int16] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int16) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int32] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int32) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int64] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int64) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int128] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int128) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt8] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt8) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt16] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt16) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt32] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt32) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt64] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt64) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt128] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt128) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[ISize] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: ISize) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Float32] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Float32) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Float64] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Float64) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Bool] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Bool) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Char] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Char) -> String {
+        "'" + string.replace(escape_text(f"{self}"), "'", "\\'") + "'"
+    }
+}
+
+impl AssertValue[String] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: String) -> String {
+        "\"" + string.replace(escape_text(self), "\"", "\\\"") + "\""
+    }
+}
+
+/// The text with `\`, the end of a line, a carriage return and a tab as two characters each, so
+/// that it fits on one line of a report.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(testing.escape_text("a\tb"), "a\\tb");
+/// ```
+fn escape_text(text: String) -> String {
+    let slashes = string.replace(text, "\\", "\\\\");
+    let newlines = string.replace(string.replace(slashes, "\n", "\\n"), "\r", "\\r");
+    string.replace(newlines, "\t", "\\t")
+}
+
+/// The report of a failed assertion: `assertion failed: <assertion>`, then `  left: ..` and `
+/// right: ..` when `has_values`, then `  message: ..` when `message` is not empty.
+///
+/// ## Example
+/// ```liyana
+/// let report = testing.assertion_report("in_order", true, "3", "2", "");
+/// assert_eq(report, "assertion failed: in_order\n  left: 3\n  right: 2");
+/// ```
+fn assertion_report(assertion: String, has_values: Bool, left: String, right: String, message: String) -> String {
+    let head = f"assertion failed: {assertion}";
+    let values = if has_values {
+        f"\n  left: {left}\n  right: {right}"
+    } else {
+        ""
+    };
+    let shown = escape_text(message);
+    let note = if string.is_empty(message) {
+        ""
+    } else {
+        f"\n  message: {shown}"
+    };
+    head + values + note
+}
+
+/// Panics with a report when `condition` is false. The report does not show the values, so for two
+/// numbers or texts use `assert_eq`.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// assert([1, 2] == [1, 2]);
+/// ```
+fn assert(condition: Bool) -> () effects { panic } {
+    if !condition {
+        panic(assertion_report("assert", false, "", "", ""));
+    }
+}
+
+/// The same as `assert`, with `message` in the report.
+///
+/// ## Example
+/// ```liyana
+/// let age = 36;
+/// assert_msg(age >= 18, f"{age} is too young");
+/// ```
+fn assert_msg(condition: Bool, message: String) -> () effects { panic } {
+    if !condition {
+        panic(assertion_report("assert", false, "", "", message));
+    }
+}
+
+/// Panics when the values differ, with both of them in the report. Two `NaN` differ.
+///
+/// ## Example
+/// ```liyana
+/// import std.string;
+/// assert_eq(string.to_upper("tea"), "TEA");
+/// ```
+fn assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic } {
+    if left != right {
+        panic(assertion_report("assert_eq", true, left.assert_text(), right.assert_text(), ""));
+    }
+}
+
+/// The same as `assert_eq`, with `message` in the report.
+///
+/// ## Example
+/// ```liyana
+/// import std.string;
+/// assert_eq_msg(string.trim(" tea "), "tea", "spaces around the word");
+/// ```
+fn assert_eq_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic } {
+    if left != right {
+        panic(assertion_report("assert_eq", true, left.assert_text(), right.assert_text(), message));
+    }
+}
+
+/// Panics when the values are equal, with both of them in the report.
+///
+/// ## Example
+/// ```liyana
+/// import std.string;
+/// assert_ne(string.to_upper("tea"), "tea");
+/// ```
+fn assert_ne[T: AssertValue](left: T, right: T) -> () effects { panic } {
+    if left == right {
+        panic(assertion_report("assert_ne", true, left.assert_text(), right.assert_text(), ""));
+    }
+}
+
+/// The same as `assert_ne`, with `message` in the report.
+///
+/// ## Example
+/// ```liyana
+/// let user = "ada";
+/// assert_ne_msg(user, "", "a user needs a name");
+/// ```
+fn assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic } {
+    if left == right {
+        panic(assertion_report("assert_ne", true, left.assert_text(), right.assert_text(), message));
+    }
+}
+
+/// Always panics, for a branch that a test must not reach.
+///
+/// ## Example
+/// ```liyana
+/// import std.string;
+/// match string.parse_int("42") {
+///     Ok(number) => assert_eq(number, 42),
+///     Err(_) => fail("42 is a number"),
+/// }
+/// ```
+fn fail(message: String) -> () effects { panic } {
+    panic(assertion_report("fail", false, "", "", message));
+}
+
+/// Makes the values of a type for property tests: `liyana test` gives them to the functions with
+/// `#[property]`.
+///
+/// Numbers, `Bool`, `Char`, `String`, `()`, tuples, `Option`, `Result`, `Vec` and `Box` have it.
+/// `#[derive(Arbitrary)]` gives it to a struct or an enum. Write an `impl` for a type that allows
+/// only some values.
+///
+/// ## Example
+/// ```liyana
+/// struct Percent { value: Int } invariant value >= 0 && value <= 100
+/// impl Arbitrary[Percent] {
+///     fn arbitrary(gen: RefMut[Gen]) -> Percent {
+///         Percent { value: gen.int_in(0, 100) }
+///     }
+/// }
+/// let mut gen = testing.seeded_gen(7);
+/// let percent = Percent::arbitrary(&mut gen);
+/// assert(percent.value <= 100);
+/// ```
+trait Arbitrary[T] {
+    /// A value that the choices of `gen` decide.
+    fn arbitrary(gen: RefMut[Gen]) -> T;
+}
+
+/// Makes the choices for the values of a property test. A generator (`Arbitrary`) gets it
+/// from `liyana test`. `seeded_gen` makes one for other code.
+///
+/// Each choice is a number, and 0 stands for the simplest one. To make a counterexample
+/// smaller, `liyana test` runs the property again with fewer and smaller numbers. So a
+/// generator should decide everything with its `gen`, and nothing with a clock or a
+/// random number.
+struct Gen {
+    seed: UInt64,
+    given: Vec[UInt64],
+    is_given: Bool,
+    choices: Vec[UInt64],
+    depth: Int,
+}
+
+impl Gen {
+    /// A number from `low` to `high`, with both ends. The simplest one is the nearest to 0. The
+    /// ends come more often than other numbers, because most faults are there.
+    ///
+    /// ## Example
+    /// ```liyana
+    /// let mut gen = testing.seeded_gen(7);
+    /// let die = gen.int_in(1, 6);
+    /// assert(die >= 1 && die <= 6);
+    /// ```
+    fn int_in(&mut self, low: Int, high: Int) -> Int requires low <= high {
+        aic_gen_int_in(&mut self, low, high)
+    }
+
+    /// `false` or `true`. `false` is the simpler one.
+    ///
+    /// ## Example
+    /// ```liyana
+    /// let mut gen = testing.seeded_gen(7);
+    /// let name = if gen.bool() { "Ada" } else { "" };
+    /// println_str(name);
+    /// ```
+    fn bool(&mut self) -> Bool {
+        aic_arbitrary_bool(&mut self)
+    }
+
+    /// A number from 0 to `count - 1`, to choose one of `count` ways. The way 0 should be the
+    /// simplest one. For a recursive type it has to be one that ends, because a value with very
+    /// many parts gets only zeros at last.
+    ///
+    /// ## Example
+    /// ```liyana
+    /// let mut gen = testing.seeded_gen(7);
+    /// let color = match gen.pick(3) {
+    ///     0 => "red",
+    ///     1 => "green",
+    ///     _ => "blue",
+    /// };
+    /// assert_ne(color, "");
+    /// ```
+    fn pick(&mut self, count: Int) -> Int requires count > 0 {
+        aic_gen_pick(&mut self, count)
+    }
+}
+
+/// A `Gen` for code that runs without `liyana test`. The same seed gives the same values.
+///
+/// ## Example
+/// ```liyana
+/// let mut first = testing.seeded_gen(7);
+/// let mut second = testing.seeded_gen(7);
+/// assert_eq(first.int_in(0, 1000), second.int_in(0, 1000));
+/// ```
+fn seeded_gen(seed: UInt64) -> Gen {
+    Gen { seed: seed, given: vec.new_vec(), is_given: false, choices: vec.new_vec(), depth: 0 }
+}
+
+/// The value behind `T::arbitrary(gen)`. The compiler calls it.
+fn aic_arbitrary_value[T](gen: RefMut[Gen]) -> T {
+    let marker: Option[T] = None();
+    aic_arbitrary_intrinsic(gen, marker)
+}
+
+/// The runtime part of `aic_arbitrary_value`.
+intrinsic fn aic_arbitrary_intrinsic[T](gen: RefMut[Gen], marker: Option[T]) -> T;
+
+/// The runtime part of `property_value` and `test_result`.
+intrinsic fn aic_debug_text_intrinsic[T](value: T) -> String;
+
+/// The next random number of `gen`: SplitMix64, which is quick and has no bad seeds.
+fn aic_gen_random(gen: RefMut[Gen]) -> UInt64 {
+    gen.seed = gen.seed.wrapping_add(11400714819323198485u64);
+    let first = gen.seed;
+    let second = (first ^ (first >> 30u64)).wrapping_mul(13787848793156543929u64);
+    let third = (second ^ (second >> 27u64)).wrapping_mul(10723151780598845931u64);
+    third ^ (third >> 31u64)
+}
+
+/// Chooses a number from 0 to `last`: the next one of the given choices, or `random`. A
+/// value with very many choices gets only zeros at last, so that it ends.
+fn aic_gen_choose(gen: RefMut[Gen], last: UInt64, random: UInt64) -> UInt64 {
+    if last == 0u64 {
+        return 0u64;
+    }
+    let at = gen.choices.len();
+    let wanted = if gen.is_given {
+        gen.given.get(at).unwrap_or(0u64)
+    } else if at < 2000 {
+        random
+    } else {
+        0u64
+    };
+    let choice = if wanted > last { last } else { wanted };
+    gen.choices = vec.push(gen.choices, choice);
+    choice
+}
+
+/// A random number from 0 to `last`, each as likely as the others.
+fn aic_gen_random_to(gen: RefMut[Gen], last: UInt64) -> UInt64 {
+    let number = aic_gen_random(gen);
+    if last == 18446744073709551615u64 { number } else { number % (last + 1u64) }
+}
+
+/// Whether the next value is a rare one, which is true for one of `count`.
+fn aic_gen_is_rare(gen: RefMut[Gen], count: UInt64) -> Bool {
+    aic_gen_random_to(gen, count - 1u64) == 0u64
+}
+
+/// `Gen::pick`: a number below `count`.
+fn aic_gen_pick(gen: RefMut[Gen], count: Int) -> Int {
+    let last = (count - 1).wrapping_to_u64();
+    let random = aic_gen_random_to(gen, last);
+    aic_gen_choose(gen, last, random).wrapping_to_int()
+}
+
+/// Chooses whether a number is below the simplest one. In a range with numbers on both
+/// sides this is a choice of its own, and the distance comes after it. So a simpler number
+/// is always nearer or on the other side, and never a large one in place of -1.
+fn aic_gen_is_down(gen: RefMut[Gen], ups: UInt64, downs: UInt64, random: Bool) -> Bool {
+    if ups == 0u64 || downs == 0u64 {
+        return downs > 0u64;
+    }
+    aic_gen_choose(gen, 1u64, if random { 1u64 } else { 0u64 }) == 1u64
+}
+
+/// A random position in a range with `ups` numbers above the first one and `downs` below
+/// it, which come after the `ups`. The ends come more often than other numbers, because
+/// most faults are there. A long range also gives many small numbers.
+fn aic_gen_random_in(gen: RefMut[Gen], ups: UInt64, downs: UInt64) -> UInt64 {
+    let last = ups + downs;
+    let is_short = last <= 1000u64;
+    let how = aic_gen_random(gen);
+    let kind = how % 16u64;
+    let ends = if is_short { 1u64 } else { 2u64 };
+    if kind < ends {
+        return ups;
+    }
+    if kind < ends + ends {
+        return if downs == 0u64 { 0u64 } else { last };
+    }
+    if is_short || kind < 8u64 {
+        return aic_gen_random_to(gen, last);
+    }
+    let small = aic_gen_random(gen) >> ((how >> 8u64) % 64u64);
+    let is_down = (how >> 16u64) % 2u64 == 1u64 && downs > 0u64;
+    let limit = if is_down { downs } else { ups };
+    let distance = if small > limit { small % (limit + 1u64) } else { small };
+    if is_down && distance > 0u64 { ups + distance } else { distance }
+}
+
+/// `Gen::int_in`. The simplest number is 0, or the one nearest to it.
+fn aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int {
+    let first = if low > 0 {
+        low
+    } else if high < 0 {
+        high
+    } else {
+        0
+    };
+    let ups = high.wrapping_sub(first).wrapping_to_u64();
+    let downs = first.wrapping_sub(low).wrapping_to_u64();
+    aic_arbitrary_int_in(gen, first, ups, downs)
+}
+
+/// The value inside of a type with a condition, for the compiler: an integer, `Char` or
+/// `Bool` from `first - downs` to `first + ups`, where `first` is the simplest one. The
+/// numbers are the bits of their type, also for `UInt64`.
+fn aic_arbitrary_int_in(gen: RefMut[Gen], first: Int, ups: UInt64, downs: UInt64) -> Int {
+    let random = aic_gen_random_in(gen, ups, downs);
+    let is_random_down = random > ups;
+    let is_down = aic_gen_is_down(gen, ups, downs, is_random_down);
+    let distance = if is_random_down { random - ups } else { random };
+    if is_down {
+        first.wrapping_sub(aic_gen_choose(gen, downs, distance).wrapping_to_int())
+    } else {
+        first.wrapping_add(aic_gen_choose(gen, ups, distance).wrapping_to_int())
+    }
+}
+
+/// Whether a list with `count` items gets one more, up to `most`. Each length is as likely
+/// as the others. The lists in a recursive type get shorter with its depth.
+fn aic_gen_one_more(gen: RefMut[Gen], count: Int, most: Int) -> Bool {
+    let limit = if gen.depth == 0 {
+        most
+    } else {
+        5 - gen.depth
+    };
+    if count >= limit {
+        return false;
+    }
+    let ways = (limit - count + 1).wrapping_to_u64();
+    let random = if aic_gen_random(gen) % ways == 0u64 { 0u64 } else { 1u64 };
+    aic_gen_choose(gen, 1u64, random) == 1u64
+}
+
+/// `Bool::arbitrary`.
+fn aic_arbitrary_bool(gen: RefMut[Gen]) -> Bool {
+    aic_gen_pick(gen, 2) == 1
+}
+
+/// A random number at the edge of a type whose numbers go up to `last`, which has `bits`
+/// bits: `last`, the one before it, or a power of two from 128 with its neighbours.
+fn aic_gen_edge(gen: RefMut[Gen], bits: UInt64, last: UInt64) -> UInt64 {
+    let how = aic_gen_random(gen);
+    let number = how >> 8u64;
+    if bits < 8u64 || how % 2u64 == 0u64 {
+        return last - number % 2u64;
+    }
+    let power = 1u64 << (7u64 + number % (bits - 7u64));
+    power - 1u64 + (how >> 32u64) % 3u64
+}
+
+/// The `arbitrary` of the integer types with up to 64 bits: from -100 to 100, or from 0
+/// without a sign, and about one of ten from the edges of the type. `bits` are the bits
+/// next to the sign. The result has the bits of the number, also for `UInt64`.
+fn aic_arbitrary_int(gen: RefMut[Gen], bits: UInt64, is_signed: Bool) -> Int {
+    let ups = 18446744073709551615u64 >> (64u64 - bits);
+    let downs = if is_signed { ups + 1u64 } else { 0u64 };
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let is_down = aic_gen_is_down(gen, ups, downs, is_random_down);
+    let last = if is_down { downs } else { ups };
+    let random = if aic_gen_is_rare(gen, 10u64) {
+        aic_gen_edge(gen, bits, last)
+    } else {
+        aic_gen_random_to(gen, 100u64)
+    };
+    let distance = aic_gen_choose(gen, last, random).wrapping_to_int();
+    if is_down { 0.wrapping_sub(distance) } else { distance }
+}
+
+/// `aic_arbitrary_int` for 128 bits.
+fn aic_arbitrary_wide(gen: RefMut[Gen], is_signed: Bool) -> UInt128 {
+    let half = 1u128 << 127u128;
+    if is_signed {
+        aic_arbitrary_wide_in(gen, 0u128, half - 1u128, half)
+    } else {
+        aic_arbitrary_wide_in(gen, 0u128, half - 1u128 + half, 0u128)
+    }
+}
+
+/// `aic_arbitrary_int_in` for 128 bits. The distance from `first` is `number << shift`, plus
+/// `rest` in the places that this leaves free. So it takes three choices, and a smaller
+/// choice is always a smaller distance: without a `shift`, `number` is the whole distance.
+fn aic_arbitrary_wide_in(gen: RefMut[Gen], first: UInt128, ups: UInt128, downs: UInt128) -> UInt128 {
+    let half = 9223372036854775808u128;
+    if ups < half && downs < half {
+        let step = aic_arbitrary_int_in(gen, 0, ups.wrapping_to_u64(), downs.wrapping_to_u64());
+        return first.wrapping_add(step.wrapping_to_u128());
+    };
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let has_ups = if ups > 0u128 {
+        1u64
+    } else {
+        0u64
+    };
+    let has_downs = if downs > 0u128 {
+        1u64
+    } else {
+        0u64
+    };
+    let is_down = aic_gen_is_down(gen, has_ups, has_downs, is_random_down);
+    let last = if is_down {
+        downs
+    } else {
+        ups
+    };
+    let random = if aic_gen_is_rare(gen, 10u64) {
+        aic_gen_wide_edge(gen, if last >> 127u128 > 0u128 && !is_down {
+            128u64
+        } else {
+            127u64
+        }, last)
+    } else {
+        aic_gen_random_to(gen, if last < 100u128 {
+            last.wrapping_to_u64()
+        } else {
+            100u64
+        }) as UInt128
+    };
+    let mut shift = 0u64;
+    while random >> (shift as UInt128) > 18446744073709551615u128 {
+        shift += 1u64;
+    };
+    let shift = aic_gen_choose(gen, 64u64, shift) as UInt128;
+    let number = aic_gen_choose(gen, 18446744073709551615u64, (random >> shift).wrapping_to_u64());
+    let free = (1u128 << shift) - 1u128;
+    let rest = aic_gen_choose(gen, free.wrapping_to_u64(), (random & free).wrapping_to_u64());
+    let distance = (number as UInt128 << shift) + rest as UInt128;
+    let distance = if distance > last {
+        last
+    } else {
+        distance
+    };
+    if is_down {
+        first.wrapping_sub(distance)
+    } else {
+        first.wrapping_add(distance)
+    }
+}
+
+/// `aic_gen_edge` for 128 bits.
+fn aic_gen_wide_edge(gen: RefMut[Gen], bits: UInt64, last: UInt128) -> UInt128 {
+    let how = aic_gen_random(gen);
+    let number = how >> 8u64;
+    if how % 2u64 == 0u64 {
+        return last - ((number % 2u64) as UInt128);
+    }
+    let power = 1u128 << ((7u64 + number % (bits - 7u64)) as UInt128);
+    power - 1u128 + (((how >> 32u64) % 3u64) as UInt128)
+}
+
+/// `Float::arbitrary`: a fraction from -10000 to 10000. About one of five is `0.0`, `-0.0`,
+/// a whole number up to 2^53, or the largest or one of the smallest numbers of the type.
+/// It is never NaN or infinite. The choice of the whole number goes up to 2^53, and the
+/// three after that are the numbers that no fraction gives.
+fn aic_arbitrary_float(gen: RefMut[Gen], is_wide: Bool) -> Float {
+    let most = 9007199254740992u64;
+    let is_down = aic_gen_pick(gen, 2) == 1;
+    let kind = if aic_gen_is_rare(gen, 5u64) { 1u64 + aic_gen_random_to(gen, 5u64) } else { 0u64 };
+    let random = match kind {
+        0u64 => aic_gen_random_to(gen, 10000u64),
+        1u64 | 2u64 => 0u64,
+        3u64 => aic_gen_edge(gen, 53u64, most),
+        _ => most + kind - 3u64,
+    };
+    let whole = aic_gen_choose(gen, most + 3u64, random);
+    let random = if kind == 0u64 { aic_gen_random_to(gen, 99u64) } else { 0u64 };
+    let part = aic_gen_choose(gen, 99u64, random) + 1u64;
+    let size = if whole <= most {
+        whole.to_f64() / part.to_f64()
+    } else if whole == most + 1u64 {
+        if is_wide { 2.2250738585072014e-308 } else { 1.1754943508222875e-38 }
+    } else if whole == most + 2u64 {
+        if is_wide { 5e-324 } else { 1.401298464324817e-45 }
+    } else {
+        if is_wide { 1.7976931348623157e308 } else { 3.4028234663852886e38 }
+    };
+    if is_down { -size } else { size }
+}
+
+/// `aic_arbitrary_int_in` for the floats from `low` to `high`. About one of eight is `low` or
+/// `high`. The others are `first` with a fraction added or taken away, which goes up to
+/// 10000. In a range shorter than 1 it is a fraction of the range.
+fn aic_arbitrary_float_in(gen: RefMut[Gen], first: Float64, low: Float64, high: Float64) -> Float64 {
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let has_ups = if first < high {
+        1u64
+    } else {
+        0u64
+    };
+    let has_downs = if low < first {
+        1u64
+    } else {
+        0u64
+    };
+    let is_down = aic_gen_is_down(gen, has_ups, has_downs, is_random_down);
+    let last = if is_down {
+        low
+    } else {
+        high
+    };
+    let random = if aic_gen_is_rare(gen, 8u64) {
+        1u64
+    } else {
+        0u64
+    };
+    if aic_gen_choose(gen, 1u64, random) == 1u64 || first == last {
+        return last;
+    };
+    let size = if is_down {
+        first - last
+    } else {
+        last - first
+    };
+    let unit = if size < 1.0 {
+        size
+    } else {
+        1.0
+    };
+    let random = aic_gen_random_to(gen, 99u64);
+    let part = aic_gen_choose(gen, 99u64, random) + 1u64;
+    let most = (size / unit * part.to_f64()).saturating_to_u64();
+    let most = if most > 10000u64 {
+        10000u64
+    } else {
+        most
+    };
+    let random = aic_gen_random_to(gen, most);
+    let whole = aic_gen_choose(gen, most, random);
+    let distance = unit * (whole.to_f64() / part.to_f64());
+    let made = if is_down {
+        first - distance
+    } else {
+        first + distance
+    };
+    // The sum is rounded, and can come after the last value.
+    if made < low {
+        low
+    } else if made > high {
+        high
+    } else {
+        made
+    }
+}
+
+/// `Char::arbitrary`: a letter, digit, space or sign of ASCII, with the letter `a` first.
+/// About one of ten has two, three or four bytes. Some of these are letters whose upper or
+/// lower case has another length. All have a picture, so that a report shows them.
+fn aic_arbitrary_char(gen: RefMut[Gen]) -> Char {
+    let is_rare = aic_gen_is_rare(gen, 10u64);
+    let random = if is_rare { 95u64 + aic_gen_random_to(gen, 11u64) } else { aic_gen_random_to(gen, 94u64) };
+    let at = aic_gen_choose(gen, 106u64, random).wrapping_to_int();
+    let code = if at < 26 {
+        97 + at
+    } else if at < 52 {
+        65 + at - 26
+    } else if at < 62 {
+        48 + at - 52
+    } else if at < 78 {
+        32 + at - 62
+    } else if at < 85 {
+        58 + at - 78
+    } else if at < 91 {
+        91 + at - 85
+    } else if at < 95 {
+        123 + at - 91
+    } else {
+        match at {
+            95 => 0xE9,
+            96 => 0xDF,
+            97 => 0x130,
+            98 => 0x3A3,
+            99 => 0x20AC,
+            100 => 0x4E2D,
+            101 => 0xFB01,
+            102 => 0x1E9E,
+            103 => 0x1F600,
+            104 => 0x10348,
+            105 => 0x1D7D8,
+            _ => 0x1D11E,
+        }
+    };
+    char.int_to_char(code).unwrap_or('a')
+}
+
+/// `String::arbitrary`: up to 12 characters of `aic_arbitrary_char`.
+fn aic_arbitrary_string(gen: RefMut[Gen]) -> String {
+    let mut text = "";
+    let mut count = 0;
+    while aic_gen_one_more(gen, count, 12) {
+        let next = aic_arbitrary_char(gen);
+        text = f"{text}{next}";
+        count += 1;
+    };
+    text
+}
+
+/// `Vec[T]::arbitrary`: up to 8 items.
+fn aic_arbitrary_vec[T](gen: RefMut[Gen]) -> Vec[T] {
+    let mut items: Vec[T] = vec.new_vec();
+    while aic_gen_one_more(gen, items.len(), 8) {
+        items = vec.push(items, aic_arbitrary_value::[T](gen));
+    };
+    items
+}
+
+/// Chooses a variant for the compiler. The first `simple` variants of the `count` end
+/// soonest. Deep in a value of a recursive type only those are left.
+fn aic_arbitrary_variant(gen: RefMut[Gen], count: Int, simple: Int) -> Int {
+    let ways = if gen.depth < 5 { count } else { simple };
+    aic_gen_pick(gen, ways)
+}
+
+/// The compiler goes into a value of a recursive type (`step` is 1) or out of it (-1).
+fn aic_arbitrary_step(gen: RefMut[Gen], step: Int) -> () {
+    gen.depth += step;
+}
+
+/// The `Gen` that `source` describes: `seed 7`, or the choices of an earlier run with spaces
+/// between them, `3 0 17`. `liyana test` starts each run of a property with it.
+///
+/// ## Example
+/// ```liyana
+/// let mut gen = testing.gen_from_text("3 0 17");
+/// assert_eq(gen.pick(10), 3);
+/// assert_eq(gen.pick(10), 0);
+/// ```
+fn gen_from_text(source: String) -> Gen {
+    let mut gen = seeded_gen(0u64);
+    let mut numbers: Vec[UInt64] = vec.new_vec();
+    let parts = string.split(source, " ");
+    for i in 0..parts.len() {
+        match string.parse_int(parts[i]) {
+            Ok(number) => {
+                numbers = vec.push(numbers, number.wrapping_to_u64());
+            },
+            Err(_) => (),
+        };
+    };
+    if string.starts_with(source, "seed ") {
+        gen.seed = numbers.get(0).unwrap_or(0u64);
+    } else {
+        gen.is_given = true;
+        gen.given = numbers;
+    };
+    gen
+}
+
+/// Shows the choices of `gen` to `liyana test`, which looks for simpler ones after a failure. The
+/// compiler calls it: a test does not need it.
+///
+/// ## Example
+/// ```liyana
+/// fn show(gen: Ref[Gen]) -> () effects { io } capabilities { io } { testing.property_choices(gen) }
+/// ```
+fn property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io } {
+    let mut choices = "";
+    for i in 0..gen.choices.len() {
+        choices = f"{choices}{gen.choices[i].wrapping_to_int()} ";
+    };
+    aic_test_report_intrinsic(f"aic-property\n{choices}\n");
+}
+
+/// Shows an argument of a property to `liyana test`: its `debug()` text, or `<Type>` for a type
+/// without `Debug`. The size of the text in bytes comes first, so that it can have any characters.
+/// The compiler calls it: a test does not need it.
+///
+/// ## Example
+/// ```liyana
+/// fn show(count: Int) -> () effects { io } capabilities { io } { testing.property_value(count) }
+/// ```
+fn property_value[T](value: T) -> () effects { io } capabilities { io } {
+    let text = aic_debug_text_intrinsic(value);
+    aic_test_report_intrinsic(f"aic-property\n{string.byte_length(text)}\n{text}\n");
+}
+
+/// Fails when a test function returned an `Err`. `liyana test` calls it with the result.
+///
+/// ## Example
+/// ```liyana
+/// let done: Result[Int, String] = Ok(1);
+/// testing.test_result(done);
+/// ```
+fn test_result[T, E](result: Result[T, E]) -> () effects { panic } {
+    match result {
+        Ok(_) => (),
+        Err(error) => fail(f"the test returned Err({aic_debug_text_intrinsic(error)})"),
+    }
+}
+
+/// The runtime part of `property_choices` and `property_value`.
+intrinsic fn aic_test_report_intrinsic(text: String) -> () effects { io };

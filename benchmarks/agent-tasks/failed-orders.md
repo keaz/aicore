@@ -20,7 +20,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.panic;
 import std.vec;
@@ -54,7 +54,7 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -85,7 +85,7 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 
 ## Keep
 
-```aic
+```liyana
 // The price for one person. An order that makes no sense is a panic.
 fn share(order: Order) -> Int effects { panic } {
     if order.price < 0 { io.panic(f"negative price {order.price}"); };
@@ -95,7 +95,7 @@ fn share(order: Order) -> Int effects { panic } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.panic;
 import std.vec;
@@ -124,7 +124,7 @@ fn share_all(orders: Vec[Order]) -> Report effects { panic } {
 
 ## Mistake
 
-```aic E1341
+```liyana E1341
 import std.io;
 import std.panic;
 import std.vec;
@@ -151,7 +151,7 @@ fn share_all(orders: Vec[Order]) -> Report effects { panic } {
 }
 ```
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 import std.panic;
 import std.vec;

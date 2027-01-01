@@ -16,8 +16,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 GRID = ROOT / "benchmarks/comparison"
-ORIGINAL = {"aic": GRID / "programs/grid.aic", "rs": GRID / "rust/src/bin/grid.rs"}
-FLAT = HERE.parent / "speed/push.aic"
+ORIGINAL = {"aic": GRID / "programs/grid.liy", "rs": GRID / "rust/src/bin/grid.rs"}
+FLAT = HERE.parent / "speed/push.liy"
 # Just before and after an 8 KiB or 16 KiB boundary, with and without a 16-byte header.
 WIDTHS = (1022, 1023, 1024, 1025, 2041, 2046, 2047, 2048, 2049)
 VARIANTS = ("grown", "reserved", "template")
@@ -149,7 +149,7 @@ def build(aic: Path, out: Path) -> None:
     compile_file(*aicore, FLAT, "-o", out / "flat")
     compile_file(*aicore, "--count-memory", FLAT, "-o", out / "flat.counts")
     for flags in (["--check-leaks", "--count-every-copy"], ["--release", "--check-leaks"]):
-        compile_file(aic, "run", *flags, "--propagate-exit-code", HERE / "shared_rows.aic")
+        compile_file(aic, "run", *flags, "--propagate-exit-code", HERE / "shared_rows.liy")
 
 
 def answers() -> dict[str, str]:
@@ -207,7 +207,7 @@ def inspect(out: Path, expected: dict[str, str]) -> None:
             record = records[key] = {}
             if language == "aic":
                 counts = out / f"{key}.json"
-                execute([path.with_suffix(".counts"), *args], answer, AIC_COUNT_MEMORY_OUTPUT=str(counts))
+                execute([path.with_suffix(".counts"), *args], answer, LIYANA_COUNT_MEMORY_OUTPUT=str(counts))
                 report = json.loads(counts.read_text())
                 assert report["complete"] and not report["overflowed"]
                 record["counts"] = report["counts"]
@@ -306,10 +306,10 @@ def main() -> None:
         parser.error("run Python without -O so storage assertions are enabled")
     out = args.output.resolve()
     out.mkdir(exist_ok=True, parents=True)
-    os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+    os.environ.setdefault("LIYANA_STD_ROOT", str(ROOT / "std"))
     aic = args.aic.resolve()
     inputs = [Path(__file__).resolve(), *ORIGINAL.values(), FLAT, HERE / "measure.c", HERE / "observe.c",
-              HERE / "phases.aic.in", HERE / "phases.rs.in", HERE / "shared_rows.aic"]
+              HERE / "phases.liy.in", HERE / "phases.rs.in", HERE / "shared_rows.liy"]
     metadata = {
         "platform": platform.platform(),
         "machine": platform.machine(),

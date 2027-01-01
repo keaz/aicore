@@ -1,6 +1,6 @@
 # Data/Text Runtime Index (`std.regex` and related data modules)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This page preserves the `std.regex` API contract implemented for `[DT-T1] std regex engine integration` and acts as a compatibility index for the broader data/text stack.
 
@@ -11,7 +11,7 @@ For the focused DT stack guides (regex/json/serde/url/http/datetime + cookbook),
 
 ## Regex module surface
 
-```aic fragment
+```liyana fragment
 module std.regex;
 
 enum RegexError {
@@ -84,8 +84,8 @@ Behavior notes:
 
 ## Example
 
-- `examples/data/log_parse_regex.aic`
-- `examples/data/regex_capture_groups.aic`
+- `examples/data/log_parse_regex.liy`
+- `examples/data/regex_capture_groups.liy`
 
 ## Compatibility appendices
 
@@ -97,7 +97,7 @@ This section documents the derive-like ADT JSON support added for `[DT-T3] Serde
 
 ### Public APIs
 
-```aic fragment
+```liyana fragment
 fn encode[T](value: T) -> Result[JsonValue, JsonError]
 fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError]
 fn schema[T](marker: Option[T]) -> Result[String, JsonError]
@@ -135,7 +135,7 @@ Notes:
 
 ### Example
 
-See `examples/data/serde_models.aic`, `examples/data/json_derive.aic` and `examples/data/json_checked_decoding.aic`.
+See `examples/data/serde_models.liy`, `examples/data/json_derive.liy` and `examples/data/json_checked_decoding.liy`.
 
 ## Date Time Formatting and Parsing (`std.time`) - DT-T5
 
@@ -159,4 +159,4 @@ Behavior:
 
 Example:
 
-- `examples/data/audit_timestamps.aic`
+- `examples/data/audit_timestamps.liy`

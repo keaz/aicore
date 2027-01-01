@@ -1,0 +1,4 @@
+[package]
+name = "stack_trace"
+version = "0.1.0"
+main = "src/main.liy"

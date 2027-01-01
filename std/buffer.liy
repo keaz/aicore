@@ -1,0 +1,1103 @@
+/// Reads and writes the bytes of a binary format, such as a file header or a message of a network
+/// protocol.
+///
+/// A `ByteBuffer` has bytes and a position. Each `buf_read_*` and `buf_write_*` works at the
+/// position and moves it behind what it read or wrote. So write a message, call `buf_reset`, and
+/// read it from the start. `buf_patch_*` writes at another place and leaves the position.
+///
+/// A name with `_be` puts the most significant byte first, as network protocols do. A name with
+/// `_le` puts it last, as most processors do.
+///
+/// A read or write that fails changes neither the bytes nor the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u16_be(message, 80).is_ok());
+/// assert(buffer.buf_write_string_prefixed(message, "tea").is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u16_be(message).unwrap_or(0), 80);
+/// let Ok(name) = buffer.buf_read_length_prefixed(message) else { panic("bad data") };
+/// assert_eq(name.byte_len(), 3);
+/// ```
+module std.buffer;
+
+import std.bytes;
+import std.result;
+
+/// The number of bytes that a buffer can hold, as an argument that cannot be negative.
+type BufferCapacityU32 = UInt32;
+/// A place in a buffer, as a number that cannot be negative. The first byte has the place 0.
+type BufferOffsetU32 = UInt32;
+/// A number of bytes that cannot be negative.
+type BufferCountU32 = UInt32;
+
+/// Why a function of this module failed.
+#[derive(Debug)]
+enum BufferError {
+    /// The buffer has fewer bytes after the position than the read needs.
+    Underflow,
+    /// The bytes do not fit into the buffer.
+    Overflow,
+    /// The bytes of a text are not valid UTF-8.
+    InvalidUtf8,
+    /// A negative number, a place after the end, or a buffer that `new_buffer` could not make.
+    InvalidInput,
+}
+
+/// Bytes with a position. It has one owner, and its memory goes back at the end of the owner. The
+/// functions of this module change the buffer itself, so there is no new value to keep.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// assert_eq(buffer.buf_size(data), 1);
+/// ```
+struct ByteBuffer {
+    pub(crate) handle: Int,
+}
+
+/// The runtime part of `new_buffer`.
+intrinsic fn aic_buffer_new_intrinsic(capacity: Int) -> ByteBuffer;
+/// The runtime part of `new_growable_buffer`.
+intrinsic fn aic_buffer_new_growable_intrinsic(initial_capacity: Int, max_capacity: Int) -> Result[ByteBuffer, BufferError];
+/// The runtime part of `buffer_from_bytes`.
+intrinsic fn aic_buffer_from_bytes_intrinsic(data: Bytes) -> ByteBuffer;
+/// The runtime part of `buffer_to_bytes`.
+intrinsic fn aic_buffer_to_bytes_intrinsic(buf: ByteBuffer) -> Bytes;
+/// The runtime part of `buf_position`.
+intrinsic fn aic_buffer_position_intrinsic(buf: ByteBuffer) -> Int;
+/// The runtime part of `buf_remaining`.
+intrinsic fn aic_buffer_remaining_intrinsic(buf: ByteBuffer) -> Int;
+/// The runtime part of `buf_seek`.
+intrinsic fn aic_buffer_seek_intrinsic(buf: ByteBuffer, position: Int) -> Result[(), BufferError];
+/// The runtime part of `buf_reset`.
+intrinsic fn aic_buffer_reset_intrinsic(buf: ByteBuffer) -> ();
+/// The runtime part of `buf_close`.
+intrinsic fn aic_buffer_close_intrinsic(buf: ByteBuffer) -> Result[Bool, BufferError];
+/// The runtime part of `buf_read_u8`.
+intrinsic fn aic_buffer_read_u8_intrinsic(buf: ByteBuffer) -> Result[UInt8, BufferError];
+/// The runtime part of `buf_read_i16_be`.
+intrinsic fn aic_buffer_read_i16_be_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError];
+/// The runtime part of `buf_read_u16_be`.
+intrinsic fn aic_buffer_read_u16_be_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError];
+/// The runtime part of `buf_read_i32_be`.
+intrinsic fn aic_buffer_read_i32_be_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError];
+/// The runtime part of `buf_read_u32_be`.
+intrinsic fn aic_buffer_read_u32_be_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError];
+/// The runtime part of `buf_read_i64_be`.
+intrinsic fn aic_buffer_read_i64_be_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError];
+/// The runtime part of `buf_read_u64_be`.
+intrinsic fn aic_buffer_read_u64_be_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError];
+/// The runtime part of `buf_read_i16_le`.
+intrinsic fn aic_buffer_read_i16_le_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError];
+/// The runtime part of `buf_read_u16_le`.
+intrinsic fn aic_buffer_read_u16_le_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError];
+/// The runtime part of `buf_read_i32_le`.
+intrinsic fn aic_buffer_read_i32_le_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError];
+/// The runtime part of `buf_read_u32_le`.
+intrinsic fn aic_buffer_read_u32_le_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError];
+/// The runtime part of `buf_read_i64_le`.
+intrinsic fn aic_buffer_read_i64_le_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError];
+/// The runtime part of `buf_read_u64_le`.
+intrinsic fn aic_buffer_read_u64_le_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError];
+/// The runtime part of `buf_read_bytes`.
+intrinsic fn aic_buffer_read_bytes_intrinsic(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError];
+/// The runtime part of `buf_read_cstring`.
+intrinsic fn aic_buffer_read_cstring_intrinsic(buf: ByteBuffer) -> Result[String, BufferError];
+/// The runtime part of `buf_read_length_prefixed`.
+intrinsic fn aic_buffer_read_length_prefixed_intrinsic(buf: ByteBuffer) -> Result[Bytes, BufferError];
+/// The runtime part of `buf_write_u8`.
+intrinsic fn aic_buffer_write_u8_intrinsic(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError];
+/// The runtime part of `buf_write_i16_be`.
+intrinsic fn aic_buffer_write_i16_be_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError];
+/// The runtime part of `buf_write_u16_be`.
+intrinsic fn aic_buffer_write_u16_be_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError];
+/// The runtime part of `buf_write_i32_be`.
+intrinsic fn aic_buffer_write_i32_be_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError];
+/// The runtime part of `buf_write_u32_be`.
+intrinsic fn aic_buffer_write_u32_be_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError];
+/// The runtime part of `buf_write_i64_be`.
+intrinsic fn aic_buffer_write_i64_be_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError];
+/// The runtime part of `buf_write_u64_be`.
+intrinsic fn aic_buffer_write_u64_be_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError];
+/// The runtime part of `buf_write_i16_le`.
+intrinsic fn aic_buffer_write_i16_le_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError];
+/// The runtime part of `buf_write_u16_le`.
+intrinsic fn aic_buffer_write_u16_le_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError];
+/// The runtime part of `buf_write_i32_le`.
+intrinsic fn aic_buffer_write_i32_le_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError];
+/// The runtime part of `buf_write_u32_le`.
+intrinsic fn aic_buffer_write_u32_le_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError];
+/// The runtime part of `buf_write_i64_le`.
+intrinsic fn aic_buffer_write_i64_le_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError];
+/// The runtime part of `buf_write_u64_le`.
+intrinsic fn aic_buffer_write_u64_le_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError];
+/// The runtime part of `buf_write_bytes`.
+intrinsic fn aic_buffer_write_bytes_intrinsic(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError];
+/// The runtime part of `buf_write_cstring`.
+intrinsic fn aic_buffer_write_cstring_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError];
+/// The runtime part of `buf_write_string_prefixed`.
+intrinsic fn aic_buffer_write_string_prefixed_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError];
+/// The runtime part of `buf_patch_u16_be`.
+intrinsic fn aic_buffer_patch_u16_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError];
+/// The runtime part of `buf_patch_u32_be`.
+intrinsic fn aic_buffer_patch_u32_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError];
+/// The runtime part of `buf_patch_u64_be`.
+intrinsic fn aic_buffer_patch_u64_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError];
+/// The runtime part of `buf_patch_u16_le`.
+intrinsic fn aic_buffer_patch_u16_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError];
+/// The runtime part of `buf_patch_u32_le`.
+intrinsic fn aic_buffer_patch_u32_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError];
+/// The runtime part of `buf_patch_u64_le`.
+intrinsic fn aic_buffer_patch_u64_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError];
+
+/// The number 0. Write `0u32` instead.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(buffer.buffer_zero_u32(), 0);
+/// ```
+fn buffer_zero_u32() -> UInt32 {
+    0u32
+}
+
+/// The number 1. Write `1u32` instead.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(buffer.buffer_one_u32(), 1);
+/// ```
+fn buffer_one_u32() -> UInt32 {
+    1u32
+}
+
+/// The largest number that the functions with `_u32` in their name accept: 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(buffer.buffer_u32_int_max(), 2_147_483_647);
+/// ```
+fn buffer_u32_int_max() -> UInt32 {
+    2147483647u32
+}
+
+/// `value` as a `UInt32`. `InvalidInput` when it is negative or above 4,294,967,295.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(buffer.buffer_int_to_u32(80).unwrap_or(0), 80);
+/// assert(buffer.buffer_int_to_u32(-1).is_err());
+/// ```
+fn buffer_int_to_u32(value: Int) -> Result[UInt32, BufferError] {
+    match value.checked_to_u32() {
+        Some(out) => Ok(out),
+        None => Err(InvalidInput()),
+    }
+}
+
+/// `value` as an `Int`. `InvalidInput` when it is above 2,147,483,647. `value as Int` has no such
+/// limit.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(buffer.buffer_u32_to_int(80).unwrap_or(0), 80);
+/// assert(buffer.buffer_u32_to_int(4_000_000_000).is_err());
+/// ```
+fn buffer_u32_to_int(value: UInt32) -> Result[Int, BufferError] {
+    if value > buffer_u32_int_max() {
+        Err(InvalidInput())
+    } else {
+        Ok(value as Int)
+    }
+}
+
+/// An empty buffer for up to `capacity` bytes. A write that does not fit is `Overflow`: use
+/// `new_growable_buffer` when the size is not known.
+///
+/// With a negative `capacity` there is no buffer, and each read and write of the result is
+/// `InvalidInput`.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(1);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// match buffer.buf_write_u8(data, 8) {
+///     Err(Overflow) => println_str("the buffer is full"),
+///     _ => panic("another result"),
+/// }
+/// ```
+fn new_buffer(capacity: Int) -> ByteBuffer {
+    aic_buffer_new_intrinsic(capacity)
+}
+
+/// The same as `new_buffer`. `InvalidInput` for a capacity above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(data) = buffer.new_buffer_u32(16) else { panic("no buffer") };
+/// assert_eq(buffer.buf_size(data), 0);
+/// ```
+fn new_buffer_u32(capacity: BufferCapacityU32) -> Result[ByteBuffer, BufferError] {
+    match buffer_u32_to_int(capacity) {
+        Ok(capacity_int) => Ok(new_buffer(capacity_int)),
+        Err(err) => Err(err),
+    }
+}
+
+/// An empty buffer that starts with room for `initial_capacity` bytes and grows up to
+/// `max_capacity`. A write that needs more is `Overflow`. Choose the largest message that the
+/// program accepts.
+///
+/// `InvalidInput` when a number is negative, `initial_capacity` is above `max_capacity`, or there
+/// is not enough memory.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(data) = buffer.new_growable_buffer(1, 1024) else { panic("no buffer") };
+/// assert(buffer.buf_write_cstring(data, "more than one byte").is_ok());
+/// assert_eq(buffer.buf_size(data), 19);
+/// assert(buffer.new_growable_buffer(8, 4).is_err());
+/// ```
+fn new_growable_buffer(initial_capacity: Int, max_capacity: Int) -> Result[ByteBuffer, BufferError] {
+    aic_buffer_new_growable_intrinsic(initial_capacity, max_capacity)
+}
+
+/// The same as `new_growable_buffer`. `InvalidInput` also for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(data) = buffer.new_growable_buffer_u32(16, 1024) else { panic("no buffer") };
+/// assert_eq(buffer.buf_size(data), 0);
+/// ```
+fn new_growable_buffer_u32(
+    initial_capacity: BufferCapacityU32,
+    max_capacity: BufferCapacityU32,
+) -> Result[ByteBuffer, BufferError] {
+    match buffer_u32_to_int(initial_capacity) {
+        Err(err) => Err(err),
+        Ok(initial_capacity_int) => match buffer_u32_to_int(max_capacity) {
+            Err(err) => Err(err),
+            Ok(max_capacity_int) => new_growable_buffer(initial_capacity_int, max_capacity_int),
+        },
+    }
+}
+
+/// A buffer with a copy of `data` and the position 0, to read it. A write replaces bytes, and the
+/// buffer cannot get longer.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea"));
+/// assert_eq(buffer.buf_read_u8(data).unwrap_or(0), 116);
+/// assert_eq(buffer.buf_remaining(data), 2);
+/// ```
+fn buffer_from_bytes(data: Bytes) -> ByteBuffer {
+    aic_buffer_from_bytes_intrinsic(data)
+}
+
+/// A copy of all bytes of the buffer, from the start to the end. The position does not count.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u16_be(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0102");
+/// ```
+fn buffer_to_bytes(buf: ByteBuffer) -> Bytes {
+    aic_buffer_to_bytes_intrinsic(buf)
+}
+
+/// The place of the next read or write, which is the number of bytes before it.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_position(data), 4);
+/// ```
+fn buf_position(buf: ByteBuffer) -> Int {
+    aic_buffer_position_intrinsic(buf)
+}
+
+/// The same as `buf_position`, as a `UInt32`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_position_u32(data).unwrap_or(0), 4);
+/// ```
+fn buf_position_u32(buf: ByteBuffer) -> Result[BufferOffsetU32, BufferError] {
+    buffer_int_to_u32(buf_position(buf))
+}
+
+/// The number of bytes from the position to the end, so what the program can still read. It is not
+/// the free room for writes.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_remaining(data), 0);
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_remaining(data), 4);
+/// ```
+fn buf_remaining(buf: ByteBuffer) -> Int {
+    aic_buffer_remaining_intrinsic(buf)
+}
+
+/// The same as `buf_remaining`, as a `UInt32`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_remaining_u32(data).unwrap_or(0), 4);
+/// ```
+fn buf_remaining_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError] {
+    buffer_int_to_u32(buf_remaining(buf))
+}
+
+/// Moves the position to `position`, from 0 to `buf_size`. Another number is `InvalidInput`, and
+/// the position stays.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert(buffer.buf_seek(data, 3).is_ok());
+/// assert_eq(buffer.buf_read_u8(data).unwrap_or(0), 7);
+/// assert(buffer.buf_seek(data, 5).is_err());
+/// ```
+fn buf_seek(buf: ByteBuffer, position: Int) -> Result[(), BufferError] {
+    aic_buffer_seek_intrinsic(buf, position)
+}
+
+/// The same as `buf_seek`.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert(buffer.buf_seek_u32(data, 0).is_ok());
+/// assert_eq(buffer.buf_position(data), 0);
+/// ```
+fn buf_seek_u32(buf: ByteBuffer, position: BufferOffsetU32) -> Result[(), BufferError] {
+    match buffer_u32_to_int(position) {
+        Ok(position_int) => buf_seek(buf, position_int),
+        Err(_) => buf_seek(buf, -1),
+    }
+}
+
+/// Moves the position to the start. The bytes stay, so this is the way from writing to reading.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_read_u32_be(data).unwrap_or(0), 7);
+/// ```
+fn buf_reset(buf: ByteBuffer) -> () {
+    aic_buffer_reset_intrinsic(buf)
+}
+
+/// Gives the memory back now, and not only at the end of the owner. It takes the buffer over, so a
+/// later use of it is `E1277`. The result is always `Ok`.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(1024);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// assert(buffer.buf_close(data).is_ok());
+/// ```
+fn buf_close(buf: ByteBuffer) -> Result[Bool, BufferError] {
+    aic_buffer_close_intrinsic(buf)
+}
+
+/// Reads one byte as a `UInt8`. `Underflow` when there are fewer bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("07") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u8(data).unwrap_or(0), 7);
+/// ```
+fn buf_read_u8(buf: ByteBuffer) -> Result[UInt8, BufferError] {
+    aic_buffer_read_u8_intrinsic(buf)
+}
+
+/// Reads 2 bytes as a `Int16`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("fffe") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i16_be(data).unwrap_or(0), -2);
+/// ```
+fn buf_read_i16_be(buf: ByteBuffer) -> Result[Int16, BufferError] {
+    aic_buffer_read_i16_be_intrinsic(buf)
+}
+
+/// Reads 2 bytes as a `UInt16`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0102") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u16_be(data).unwrap_or(0), 258);
+/// ```
+fn buf_read_u16_be(buf: ByteBuffer) -> Result[UInt16, BufferError] {
+    aic_buffer_read_u16_be_intrinsic(buf)
+}
+
+/// Reads 4 bytes as a `Int32`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("fffffffe") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i32_be(data).unwrap_or(0), -2);
+/// ```
+fn buf_read_i32_be(buf: ByteBuffer) -> Result[Int32, BufferError] {
+    aic_buffer_read_i32_be_intrinsic(buf)
+}
+
+/// Reads 4 bytes as a `UInt32`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("01020304") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u32_be(data).unwrap_or(0), 16_909_060);
+/// ```
+fn buf_read_u32_be(buf: ByteBuffer) -> Result[UInt32, BufferError] {
+    aic_buffer_read_u32_be_intrinsic(buf)
+}
+
+/// Reads 8 bytes as a `Int64`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("fffffffffffffffe") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i64_be(data).unwrap_or(0), -2);
+/// ```
+fn buf_read_i64_be(buf: ByteBuffer) -> Result[Int64, BufferError] {
+    aic_buffer_read_i64_be_intrinsic(buf)
+}
+
+/// Reads 8 bytes as a `UInt64`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0000000000000102") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u64_be(data).unwrap_or(0), 258);
+/// ```
+fn buf_read_u64_be(buf: ByteBuffer) -> Result[UInt64, BufferError] {
+    aic_buffer_read_u64_be_intrinsic(buf)
+}
+
+/// Reads 2 bytes as a `Int16`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("feff") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i16_le(data).unwrap_or(0), -2);
+/// ```
+fn buf_read_i16_le(buf: ByteBuffer) -> Result[Int16, BufferError] {
+    aic_buffer_read_i16_le_intrinsic(buf)
+}
+
+/// Reads 2 bytes as a `UInt16`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0201") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u16_le(data).unwrap_or(0), 258);
+/// ```
+fn buf_read_u16_le(buf: ByteBuffer) -> Result[UInt16, BufferError] {
+    aic_buffer_read_u16_le_intrinsic(buf)
+}
+
+/// Reads 4 bytes as a `Int32`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("feffffff") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i32_le(data).unwrap_or(0), -2);
+/// ```
+fn buf_read_i32_le(buf: ByteBuffer) -> Result[Int32, BufferError] {
+    aic_buffer_read_i32_le_intrinsic(buf)
+}
+
+/// Reads 4 bytes as a `UInt32`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("04030201") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u32_le(data).unwrap_or(0), 16_909_060);
+/// ```
+fn buf_read_u32_le(buf: ByteBuffer) -> Result[UInt32, BufferError] {
+    aic_buffer_read_u32_le_intrinsic(buf)
+}
+
+/// Reads 8 bytes as a `Int64`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("feffffffffffffff") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i64_le(data).unwrap_or(0), -2);
+/// ```
+fn buf_read_i64_le(buf: ByteBuffer) -> Result[Int64, BufferError] {
+    aic_buffer_read_i64_le_intrinsic(buf)
+}
+
+/// Reads 8 bytes as a `UInt64`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0201000000000000") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u64_le(data).unwrap_or(0), 258);
+/// ```
+fn buf_read_u64_le(buf: ByteBuffer) -> Result[UInt64, BufferError] {
+    aic_buffer_read_u64_le_intrinsic(buf)
+}
+
+/// Reads the next `count` bytes. `Underflow` when there are fewer, and `InvalidInput` for a
+/// negative number.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(word) = buffer.buf_read_bytes(data, 3) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(word), "tea");
+/// assert(buffer.buf_read_bytes(data, 6).is_err());
+/// ```
+fn buf_read_bytes(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError] {
+    aic_buffer_read_bytes_intrinsic(buf, count)
+}
+
+/// The same as `buf_read_bytes`. `InvalidInput` for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(word) = buffer.buf_read_bytes_u32(data, 3) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(word), "tea");
+/// ```
+fn buf_read_bytes_u32(buf: ByteBuffer, count: BufferCountU32) -> Result[Bytes, BufferError] {
+    match buffer_u32_to_int(count) {
+        Ok(count_int) => buf_read_bytes(buf, count_int),
+        Err(err) => Err(err),
+    }
+}
+
+/// Reads a text up to the next zero byte. The zero byte is not in the text, and the position is
+/// behind it.
+///
+/// `Underflow` when no zero byte comes, and `InvalidUtf8` when the bytes are no text.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_cstring(data, "tea").is_ok());
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_read_cstring(data).unwrap_or(""), "tea");
+/// ```
+fn buf_read_cstring(buf: ByteBuffer) -> Result[String, BufferError] {
+    aic_buffer_read_cstring_intrinsic(buf)
+}
+
+/// Reads a number of 4 bytes, the most significant byte first, and then as many bytes as it says.
+///
+/// `Underflow` when the buffer does not have them all, so a wrong length costs no memory.
+/// `InvalidInput` when the length is negative as an `Int32`.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_string_prefixed(data, "tea").is_ok());
+/// buffer.buf_reset(data);
+/// let Ok(word) = buffer.buf_read_length_prefixed(data) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(word), "tea");
+/// ```
+fn buf_read_length_prefixed(buf: ByteBuffer) -> Result[Bytes, BufferError] {
+    aic_buffer_read_length_prefixed_intrinsic(buf)
+}
+
+/// Writes `value` as one byte. `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(1);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "07");
+/// ```
+fn buf_write_u8(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError] {
+    aic_buffer_write_u8_intrinsic(buf, value)
+}
+
+/// Writes `value` as 2 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_i16_be(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "fffe");
+/// ```
+fn buf_write_i16_be(buf: ByteBuffer, value: Int16) -> Result[(), BufferError] {
+    aic_buffer_write_i16_be_intrinsic(buf, value)
+}
+
+/// Writes `value` as 2 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_u16_be(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0102");
+/// ```
+fn buf_write_u16_be(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError] {
+    aic_buffer_write_u16_be_intrinsic(buf, value)
+}
+
+/// Writes `value` as 4 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_i32_be(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "fffffffe");
+/// ```
+fn buf_write_i32_be(buf: ByteBuffer, value: Int32) -> Result[(), BufferError] {
+    aic_buffer_write_i32_be_intrinsic(buf, value)
+}
+
+/// Writes `value` as 4 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_u32_be(data, 16_909_060).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "01020304");
+/// ```
+fn buf_write_u32_be(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError] {
+    aic_buffer_write_u32_be_intrinsic(buf, value)
+}
+
+/// Writes `value` as 8 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_i64_be(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "fffffffffffffffe");
+/// ```
+fn buf_write_i64_be(buf: ByteBuffer, value: Int64) -> Result[(), BufferError] {
+    aic_buffer_write_i64_be_intrinsic(buf, value)
+}
+
+/// Writes `value` as 8 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u64_be(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0000000000000102");
+/// ```
+fn buf_write_u64_be(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError] {
+    aic_buffer_write_u64_be_intrinsic(buf, value)
+}
+
+/// Writes `value` as 2 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_i16_le(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "feff");
+/// ```
+fn buf_write_i16_le(buf: ByteBuffer, value: Int16) -> Result[(), BufferError] {
+    aic_buffer_write_i16_le_intrinsic(buf, value)
+}
+
+/// Writes `value` as 2 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_u16_le(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0201");
+/// ```
+fn buf_write_u16_le(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError] {
+    aic_buffer_write_u16_le_intrinsic(buf, value)
+}
+
+/// Writes `value` as 4 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_i32_le(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "feffffff");
+/// ```
+fn buf_write_i32_le(buf: ByteBuffer, value: Int32) -> Result[(), BufferError] {
+    aic_buffer_write_i32_le_intrinsic(buf, value)
+}
+
+/// Writes `value` as 4 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_u32_le(data, 16_909_060).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "04030201");
+/// ```
+fn buf_write_u32_le(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError] {
+    aic_buffer_write_u32_le_intrinsic(buf, value)
+}
+
+/// Writes `value` as 8 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_i64_le(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "feffffffffffffff");
+/// ```
+fn buf_write_i64_le(buf: ByteBuffer, value: Int64) -> Result[(), BufferError] {
+    aic_buffer_write_i64_le_intrinsic(buf, value)
+}
+
+/// Writes `value` as 8 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u64_le(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0201000000000000");
+/// ```
+fn buf_write_u64_le(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError] {
+    aic_buffer_write_u64_le_intrinsic(buf, value)
+}
+
+/// Writes all bytes of `data`. `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_bytes(data, bytes.from_string("tea")).is_ok());
+/// assert(buffer.buf_write_bytes(data, bytes.from_string("tea")).is_err());
+/// assert_eq(buffer.buf_size(data), 3);
+/// ```
+fn buf_write_bytes(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError] {
+    aic_buffer_write_bytes_intrinsic(buf, data)
+}
+
+/// Writes the text and a zero byte after it. `Overflow` when there is not enough room for both.
+///
+/// A reader stops at the first zero byte. So a text with a zero byte in it comes back shorter: use
+/// `buf_write_string_prefixed` for it.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_cstring(data, "tea").is_ok());
+/// assert_eq(buffer.buf_size(data), 4);
+/// ```
+fn buf_write_cstring(buf: ByteBuffer, s: String) -> Result[(), BufferError] {
+    aic_buffer_write_cstring_intrinsic(buf, s)
+}
+
+/// Writes the number of bytes of the text in 4 bytes, the most significant byte first, and then the
+/// text. `buf_read_length_prefixed` reads it. `Overflow` when there is not enough room for both.
+///
+/// ## Example
+/// ```liyana
+/// import std.crypto;
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_string_prefixed(data, "tea").is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "00000003746561");
+/// ```
+fn buf_write_string_prefixed(buf: ByteBuffer, s: String) -> Result[(), BufferError] {
+    aic_buffer_write_string_prefixed_intrinsic(buf, s)
+}
+
+/// Writes `value` as 2 bytes at `offset`, the most significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u16_be(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u16_be(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u16_be(message).unwrap_or(0), 4);
+/// ```
+fn buf_patch_u16_be(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError] {
+    aic_buffer_patch_u16_be_intrinsic(buf, offset, value)
+}
+
+/// Writes `value` as 4 bytes at `offset`, the most significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u32_be(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u32_be(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u32_be(message).unwrap_or(0), 4);
+/// ```
+fn buf_patch_u32_be(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError] {
+    aic_buffer_patch_u32_be_intrinsic(buf, offset, value)
+}
+
+/// Writes `value` as 8 bytes at `offset`, the most significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u64_be(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u64_be(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u64_be(message).unwrap_or(0), 4);
+/// ```
+fn buf_patch_u64_be(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError] {
+    aic_buffer_patch_u64_be_intrinsic(buf, offset, value)
+}
+
+/// Writes `value` as 2 bytes at `offset`, the least significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u16_le(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u16_le(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u16_le(message).unwrap_or(0), 4);
+/// ```
+fn buf_patch_u16_le(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError] {
+    aic_buffer_patch_u16_le_intrinsic(buf, offset, value)
+}
+
+/// Writes `value` as 4 bytes at `offset`, the least significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u32_le(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u32_le(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u32_le(message).unwrap_or(0), 4);
+/// ```
+fn buf_patch_u32_le(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError] {
+    aic_buffer_patch_u32_le_intrinsic(buf, offset, value)
+}
+
+/// Writes `value` as 8 bytes at `offset`, the least significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
+///
+/// ## Example
+/// ```liyana
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u64_le(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u64_le(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u64_le(message).unwrap_or(0), 4);
+/// ```
+fn buf_patch_u64_le(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError] {
+    aic_buffer_patch_u64_le_intrinsic(buf, offset, value)
+}
+
+/// The byte at `position`. The position of the buffer stays. `Underflow` for the place directly
+/// after the last byte, and `InvalidInput` for a negative one and one further behind.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea"));
+/// assert_eq(buffer.buf_peek_u8(data, 1).unwrap_or(0), 101);
+/// assert_eq(buffer.buf_position(data), 0);
+/// ```
+fn buf_peek_u8(buf: ByteBuffer, position: Int) -> Result[UInt8, BufferError] {
+    let current = buf_position(buf);
+    let seek = buf_seek(buf, position);
+    let out: Result[UInt8, BufferError] = match seek {
+        Err(err) => Err(err),
+        Ok(_) => buf_read_u8(buf),
+    };
+    let _restore = buf_seek(buf, current);
+    out
+}
+
+/// The number of bytes in the buffer. It is not the room that it has.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_size(data), 4);
+/// ```
+fn buf_size(buf: ByteBuffer) -> Int {
+    buf_position(buf) + buf_remaining(buf)
+}
+
+/// The same as `buf_size`, as a `UInt32`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```liyana
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_size_u32(data).unwrap_or(0), 4);
+/// ```
+fn buf_size_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError] {
+    buffer_int_to_u32(buf_size(buf))
+}
+
+/// A new buffer with a copy of `length` bytes from the place `start`. `InvalidInput` when they are
+/// not all in the buffer.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(part) = buffer.buf_slice(data, 4, 4) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(buffer.buffer_to_bytes(part)), "time");
+/// ```
+fn buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, BufferError] {
+    if start < 0 || length < 0 {
+        Err(InvalidInput())
+    } else {
+        let total = buf_size(buf);
+        if start > total || length > total - start {
+            Err(InvalidInput())
+        } else {
+            let raw = buffer_to_bytes(buf);
+            let end = start + length;
+            let sliced = byte_slice(raw, start, end);
+            match sliced {
+                Ok(data) => Ok(buffer_from_bytes(data)),
+                Err(_) => Err(InvalidInput()),
+            }
+        }
+    }
+}
+
+/// The same as `buf_slice`. `InvalidInput` also for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```liyana
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(part) = buffer.buf_slice_u32(data, 4, 4) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(buffer.buffer_to_bytes(part)), "time");
+/// ```
+fn buf_slice_u32(
+    buf: ByteBuffer,
+    start: BufferOffsetU32,
+    length: BufferCountU32,
+) -> Result[ByteBuffer, BufferError] {
+    match buffer_u32_to_int(start) {
+        Err(err) => Err(err),
+        Ok(start_int) => match buffer_u32_to_int(length) {
+            Err(err) => Err(err),
+            Ok(length_int) => buf_slice(buf, start_int, length_int),
+        },
+    }
+}

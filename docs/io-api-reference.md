@@ -1,9 +1,9 @@
 # IO API Reference
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This file is the agent-facing reference for the current IO runtime surface.
-Source of truth is the current repository state in `std/*.aic` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
+Source of truth is the current repository state in `std/*.liy` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
 It includes the direct IO primitives. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing).
 
 The signatures show both clauses. A function with `capabilities { .. }` asks its caller for the same capability. A function that works on a value, such as `file_read_line(file)`, has only the effect ([Capabilities](reference/effects.md#capabilities)).
@@ -76,7 +76,7 @@ The backend maps runtime status codes to typed error enums in the Rust code gene
 
 ## `std.io`
 
-```aic fragment
+```liyana fragment
 enum IoError {
     EndOfInput,
     InvalidInput,
@@ -126,7 +126,7 @@ Notes:
 - `print_int` and `print_float` end the line, as `println_int` does. `print_str`, `print_bool`, `eprint_str` and `eprint_int` do not.
 - `print_float` writes the text of `string.float_to_string`, with `NaN`, `inf` and `-inf` for the special values.
 - `prompt` writes the message, flushes stdout, then reads one line.
-- `stdin_is_terminal`, `stdout_is_terminal` and `stderr_is_terminal` tell a person at a terminal from a pipe, a file or `/dev/null`, so that a program prints its prompt for a person only. In `aic test` the answer is always `false`, and so it is for input from `install_mock_reader`. For WebAssembly the host answers ([LLVM backend](llvm-backend.md#webassembly-runtime-strategy---target-wasm32)). Line editing and history are not in `std`.
+- `stdin_is_terminal`, `stdout_is_terminal` and `stderr_is_terminal` tell a person at a terminal from a pipe, a file or `/dev/null`, so that a program prints its prompt for a person only. In `liyana test` the answer is always `false`, and so it is for input from `install_mock_reader`. For WebAssembly the host answers ([LLVM backend](llvm-backend.md#webassembly-runtime-strategy---target-wasm32)). Line editing and history are not in `std`.
 - `read_char` expects a single UTF-8 scalar value from one input line.
 - Existing `Result[..., IoError]` APIs are unchanged; context chaining is opt-in via `from_*_error_with_context(...)`.
 - Context chain format is append-only and flattened as text (for example: `open config -> fs.NotFound -> io.EndOfInput -> bootstrap`).
@@ -135,7 +135,7 @@ Notes:
 
 ## `std.fs`
 
-```aic fragment
+```liyana fragment
 enum FsError {
     NotFound,
     PermissionDenied,
@@ -223,7 +223,7 @@ Notes:
 
 ## `std.env`
 
-```aic fragment
+```liyana fragment
 enum EnvError {
     NotFound,
     PermissionDenied,
@@ -260,7 +260,7 @@ Notes:
 - `home_dir`, `temp_dir`, `os_name`, and `arch` are the stable metadata helpers used by config/bootstrap code.
 
 
-```aic fragment
+```liyana fragment
 ```
 
 Notes:
@@ -269,7 +269,7 @@ Notes:
 
 ## `std.set`
 
-```aic fragment
+```liyana fragment
 struct Set[T] {
     items: Map[T, Int],
 }
@@ -289,11 +289,11 @@ Notes:
 
 - `add`/`has`/`discard` are the supported mutator/query APIs.
 - `to_vec` is deterministic: ascending members when the type has `Ord`, the order in which they came otherwise. See [Maps and Sets](reference/maps-and-sets.md#order).
-- A member type needs `Hash` and `Eq`, like the key of a `Map`; other types fail `aic check` with `E1361`.
+- A member type needs `Hash` and `Eq`, like the key of a `Map`; other types fail `liyana check` with `E1361`.
 
 ## `std.path`
 
-```aic fragment
+```liyana fragment
 fn join(left: String, right: String) -> String
 fn basename(path: String) -> String
 fn dirname(path: String) -> String
@@ -308,7 +308,7 @@ Notes:
 
 ## `std.proc`
 
-```aic fragment
+```liyana fragment
 enum ProcError {
     NotFound,
     PermissionDenied,
@@ -369,7 +369,7 @@ Notes:
 
 ## `std.signal`
 
-```aic fragment
+```liyana fragment
 enum Signal {
     SigInt,
     SigTerm,
@@ -396,7 +396,7 @@ Notes:
 
 ## `std.net`
 
-```aic fragment
+```liyana fragment
 enum NetError {
     NotFound,
     PermissionDenied,
@@ -624,12 +624,12 @@ Notes:
 - The field `handle` of these types belongs to `std` (`E2102`), and there is no function that makes a socket out of a number. A program cannot use a socket that it inherits from the process that started it.
 - The tables of files, processes, sockets and TLS streams grow as needed.
 - Runtime handle limits are configurable at process start (invalid/out-of-range values fall back to defaults):
-  - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
-  - `AIC_RT_LIMIT_NET_ASYNC_OPS`, `AIC_RT_LIMIT_TLS_ASYNC_OPS` (default: no fixed limit)
-  - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default: `64`; `async_runtime_pressure` reports it, and it limits nothing, because each operation starts at once)
-  - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (the event loops of `std.net` and `std.tls`; default: `1`, max: `32`)
-  - `AIC_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
-  - `AIC_RT_LIMIT_CONC_TASKS` / `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
+  - `LIYANA_RT_LIMIT_FS_FILES`, `LIYANA_RT_LIMIT_PROC_HANDLES`, `LIYANA_RT_LIMIT_NET_HANDLES`, `LIYANA_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
+  - `LIYANA_RT_LIMIT_NET_ASYNC_OPS`, `LIYANA_RT_LIMIT_TLS_ASYNC_OPS` (default: no fixed limit)
+  - `LIYANA_RT_LIMIT_NET_ASYNC_QUEUE` (default: `64`; `async_runtime_pressure` reports it, and it limits nothing, because each operation starts at once)
+  - `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` (the event loops of `std.net` and `std.tls`; default: `1`, max: `32`)
+  - `LIYANA_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
+  - `LIYANA_RT_LIMIT_CONC_TASKS` / `LIYANA_RT_LIMIT_CONC_CHANNELS` / `LIYANA_RT_LIMIT_CONC_MUTEXES` / `LIYANA_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
   - Tasks, channels and locks end with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves`).
 - The limit of `tcp_connect` holds for all addresses of a name together, but not for the look-up of the name. When an address gives no answer in 250 ms, the next one gets its try at the same time, if possible of the other family (IPv4, IPv6). The first connection wins.
 - `tcp_recv` and async recv wait paths return `NetError::ConnectionClosed` on peer EOF/close.
@@ -644,7 +644,7 @@ Notes:
 - A receive with a limit of 0 bytes returns no bytes at once, and says nothing about the connection.
 - `net_format_host_port` writes an IPv6 address with brackets, `[::1]:80`. `net_parse_host_port` and the `*_endpoint` functions return its host without them.
 - `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is satisfied or the deadline expires.
-- It takes everything or nothing. A call that fails leaves the bytes that came in the stream, so the same call can come again after a `Timeout`, and `tcp_recv` can read the part. `examples/io/exact_reads.aic` reads messages that start with their length.
+- It takes everything or nothing. A call that fails leaves the bytes that came in the stream, so the same call can come again after a `Timeout`, and `tcp_recv` can read the part. `examples/io/exact_reads.liy` reads messages that start with their length.
 - `tcp_set_nodelay` and `tcp_set_keepalive` toggle runtime socket flags and can be read back with `tcp_get_*`.
 - `tcp_set/get_keepalive_idle_secs`, `tcp_set/get_keepalive_interval_secs`, and `tcp_set/get_keepalive_count` tune keepalive probe behavior where supported.
 - Fixed-width wrappers (`*_u32`) are available for keepalive tunables and preserve deterministic `Int <-> UInt32` boundary checks.
@@ -664,7 +664,7 @@ Notes:
   - Phase-1 fixed-width wrappers expose non-negative domains via `UInt32` (`*_u32` APIs) without breaking legacy `Int` signatures.
 - Recommended baseline for protocol clients: enable `tcp_set_nodelay(..., true)` for request/response latency and `tcp_set_keepalive(..., true)` for pooled long-lived connections, then tune buffer sizes with measured traffic.
 - Tune keepalive probes with `tcp_set_keepalive_idle_secs`, `tcp_set_keepalive_interval_secs`, and `tcp_set_keepalive_count` when idle-failure detection latency matters.
-- Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async operations, count [the memory for each connection](async-event-loop.md#thousands-of-connections), and raise `AIC_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
+- Capacity planning baseline: set `LIYANA_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async operations, count [the memory for each connection](async-event-loop.md#thousands-of-connections), and raise `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
 - Failover baseline: call `dns_lookup_all(host)` once per retry window, then iterate returned addresses in order while applying your per-attempt timeout budget.
 - For unsupported socket options/platforms, socket-tuning APIs return `NetError::Io` deterministically.
 - Socket-control calls on a socket that the program closed return `NetError::ConnectionClosed`. A shutdown of a stream that the peer closed can return it too: that depends on the platform.
@@ -675,17 +675,17 @@ Notes:
   - `net_int_to_u16` accepts only `0..=65535`; out-of-range values deterministically return `NetError::InvalidInput`.
   - `net_parse_host_port` parses exactly one `host:port` boundary and rejects missing/extra separators with `NetError::InvalidInput`.
   - `net_format_host_port` is canonical formatter behavior: decimal port, no hidden runtime-side widening/narrowing, no ABI field-layout changes.
-- Runnable lifecycle example: `examples/io/async_lifecycle_controls.aic`.
-- Runnable worker-pool example: `examples/io/async_net_worker_pool.aic`.
-- Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.aic`.
-- Adaptive pressure-gating example: `examples/io/async_runtime_pressure_gating.aic`.
-- Typed endpoint migration example: `examples/data/net_typed_endpoint_u16.aic`.
+- Runnable lifecycle example: `examples/io/async_lifecycle_controls.liy`.
+- Runnable worker-pool example: `examples/io/async_net_worker_pool.liy`.
+- Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.liy`.
+- Adaptive pressure-gating example: `examples/io/async_runtime_pressure_gating.liy`.
+- Typed endpoint migration example: `examples/data/net_typed_endpoint_u16.liy`.
 - Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/maintainer/numeric-api-adoption-wave5.md` and `docs/maintainer/numeric-api-adoption-wave5.json`.
 
 ## `std.tls`
 
-```aic fragment
+```liyana fragment
 enum TlsError {
     HandshakeFailed,
     CertificateInvalid,
@@ -871,24 +871,24 @@ Notes:
 - `tls_async_cancel_*` marks pending ops as cancelled and surfaces `TlsError::Cancelled` from subsequent waits.
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
 - The last copy of a TLS async op ends it, as for `std.net`. Data that a receive got already goes back into the stream.
-- Runnable async TLS submit/wait example: `examples/io/tls_async_submit_wait.aic`.
+- Runnable async TLS submit/wait example: `examples/io/tls_async_submit_wait.liy`.
 - `tls_peer_certificate` gives the certificate of the other side as DER bytes, and `tls_peer_name` the parts of its name with type and value. Both return `Ok(None)` when the other side showed none.
 - `tls_export` gives bytes that only the two sides of this connection can compute, for a channel binding (RFC 5705, RFC 9266).
 - TLS peer metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) expose generic inputs for external pinning/compliance policies.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent while unsupported metadata paths map to `TlsError::ProtocolError`.
-- Generic TLS metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.aic`.
+- Generic TLS metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.liy`.
 - `tls_recv_exact*` and `byte_stream_recv_exact*` are deadline-based exact byte readers.
 - `tls_version_code` reports bounded negotiated protocol codes (`12` or `13`) and `tls_version` remains the compatibility enum wrapper (`Tls12` or `Tls13`).
 - `tls_peer_cn` gives the last common name (CN) in the subject of the certificate. It is `ProtocolError` when there is none. It does not check the other side: `tls_connect` compares the name of the host with the certificate.
-- Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
+- Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.liy`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
-- A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
+- A program that opens TLS connections needs OpenSSL when `liyana` compiles it, and without it `liyana build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
 - Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/maintainer/numeric-api-adoption-wave5.md` and `docs/maintainer/numeric-api-adoption-wave5.json`.
 
 ## `std.time`
 
-```aic fragment
+```liyana fragment
 enum TimeError {
     InvalidFormat,
     InvalidDate,
@@ -931,7 +931,7 @@ Notes:
 
 ## `std.rand`
 
-```aic fragment
+```liyana fragment
 fn seed(seed_value: Int) -> () effects { rand } capabilities { rand }
 fn random_int() -> Int effects { rand } capabilities { rand }
 fn random_bool() -> Bool effects { rand } capabilities { rand }
@@ -957,7 +957,7 @@ They are packages: [Connection Pools](io-runtime/connection-pool.md), [Retry Wor
 
 ## `std.buffer`
 
-```aic fragment
+```liyana fragment
 enum BufferError {
     Underflow,
     Overflow,
@@ -1051,7 +1051,7 @@ Notes:
   - `UInt32 -> Int` wrapper paths reject values above runtime `Int` compatibility ceiling (`2147483647`) with `InvalidInput`.
 - `buf_close` releases buffer storage explicitly; drop cleanup is idempotent and safe after explicit close.
 - unsigned reads/writes (`u16/u32/u64`) use typed `UInt16`/`UInt32`/`UInt64` signatures, and signed variants use `Int16`/`Int32`/`Int64`. Every value of the type can be written and read.
-- An unsuffixed integer literal passed to a writer or patch helper takes the parameter's type: `buf_write_u8(buf, 1)`, `buf_write_i16_be(buf, -2)` and `buf_patch_u32_be(buf, 0, 9)` need no `u8`/`i16`/`u32` suffix. `aic check` rejects a literal outside the parameter's range (`buf_write_u8(buf, 256)` and `buf_write_u16_le(buf, -1)` are `E1204`). A narrower integer value widens into the parameter (`buf_write_u16_be(buf, b)` with `b: UInt8`); an `Int` value does not narrow (`E1214`), so convert it first (`buf_position_u32` for a position).
+- An unsuffixed integer literal passed to a writer or patch helper takes the parameter's type: `buf_write_u8(buf, 1)`, `buf_write_i16_be(buf, -2)` and `buf_patch_u32_be(buf, 0, 9)` need no `u8`/`i16`/`u32` suffix. `liyana check` rejects a literal outside the parameter's range (`buf_write_u8(buf, 256)` and `buf_write_u16_le(buf, -1)` are `E1204`). A narrower integer value widens into the parameter (`buf_write_u16_be(buf, b)` with `b: UInt8`); an `Int` value does not narrow (`E1214`), so convert it first (`buf_position_u32` for a position).
 - For explicit unsigned frame-length reads, prefer `buf_read_u32_be` + `buf_read_bytes_u32`; `buf_read_length_prefixed` stays as a signed-compatibility entrypoint.
 - Frame-length policy for Wave 5A treats protocol length prefixes as unsigned (`UInt32`) and tracks compatibility wrappers in `docs/maintainer/numeric-api-adoption-wave5.md` (row `P1`).
 - patch helpers (`buf_patch_u*_be/le`) seek-write-restore the cursor for deterministic backfill fields.
@@ -1061,7 +1061,7 @@ Notes:
 
 ## `std.crypto`
 
-```aic fragment
+```liyana fragment
 enum CryptoError {
     InvalidInput,
     UnsupportedAlgorithm,
@@ -1097,12 +1097,12 @@ Notes:
 - `hex_decode`, `base64_decode`, and `pbkdf2_sha256` return typed `CryptoError` variants instead of panicking.
 - `pbkdf2_sha256` is slow by design. 600,000 iterations take about 0.1 seconds with `-O2` on an Apple processor, whose instructions for SHA-256 it uses. Other processors take about 4 times as long, and a build with `-O0` 2 to 4 times as long as one with `-O2`.
 - `hmac_sha256_raw_secret` and `pbkdf2_sha256_secret` take the key or the password as a `Secret` and make no other copy of it.
-- Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.aic`.
-- End-to-end secure replay template: `examples/io/postgres_tls_scram_reference.aic`.
+- Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.liy`.
+- End-to-end secure replay template: `examples/io/postgres_tls_scram_reference.liy`.
 
 ## `std.secret`
 
-```aic fragment
+```liyana fragment
 struct Secret { .. }
 
 fn from_bytes(data: Bytes) -> Secret
@@ -1124,16 +1124,16 @@ Notes:
 ## Deterministic Validation Commands
 
 ```bash
-cargo run --quiet --bin aic -- std-compat
-cargo run --quiet --bin aic -- check examples/io/interactive_greeter.aic
-cargo run --quiet --bin aic -- check examples/io/tls_connect.aic
-cargo run --quiet --bin aic -- check examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- check examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin aic -- run examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin aic -- check examples/data/wave5_numeric_end_to_end.aic
-cargo run --quiet --bin aic -- run examples/data/wave5_numeric_end_to_end.aic
+cargo run --quiet --bin liyana -- std-compat
+cargo run --quiet --bin liyana -- check examples/io/interactive_greeter.liy
+cargo run --quiet --bin liyana -- check examples/io/tls_connect.liy
+cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.liy
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.liy
+cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.liy
 cargo test --locked --test unit_tests unit_wave5d_docs_examples_and_command_policy_markers_are_present
 cargo test --locked --test agent_recipe_tests wave5d_numeric_docs_examples_and_ci_policy_are_consistent
-cargo run --quiet --bin aic -- explain E2001
+cargo run --quiet --bin liyana -- explain E2001
 ```

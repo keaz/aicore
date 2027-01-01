@@ -11,7 +11,7 @@ Use built-in types, type annotations, and mutable bindings.
 - `f"{name} is {age} years old"` is a text with values in it. The `f` stands before the first quote.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -30,7 +30,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/core/mut_vec.aic
+liyana run examples/core/mut_vec.liy
 ```
 
 Expected output:
@@ -41,7 +41,7 @@ Expected output:
 ## Put values into a text
 A text with an `f` in front can hold values. Write a name between braces, and its value takes this place. Between the braces can also be an expression, such as `degrees + 3`.
 
-```aic
+```liyana
 import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {

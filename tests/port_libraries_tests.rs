@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use aicore::ast::{Block, Expr, ExprKind, MatchArm, Pattern, PatternKind, Program, Stmt, UnaryOp};
-use aicore::diagnostic_catalog::parse_catalog;
-use aicore::diagnostics::{
+use liyana::ast::{Block, Expr, ExprKind, MatchArm, Pattern, PatternKind, Program, Stmt, UnaryOp};
+use liyana::diagnostic_catalog::parse_catalog;
+use liyana::diagnostics::{
     attach_line_columns, Confidence, Diagnostic, DiagnosticSpan, Severity, TriedCall, TriedValue,
 };
-use aicore::driver::diagnostics_pretty;
-use aicore::json_text::to_indented;
-use aicore::span::Span;
+use liyana::driver::diagnostics_pretty;
+use liyana::json_text::to_indented;
+use liyana::span::Span;
 use serde_json::{json, Map, Number, Value};
 use tempfile::{tempdir, TempDir};
 
@@ -35,7 +35,7 @@ fn repository() -> &'static Path {
 fn build(package: &str) -> (TempDir, PathBuf) {
     let folder = tempdir().expect("tempdir");
     let program = folder.path().join("program");
-    let done = Command::new(support::aic())
+    let done = Command::new(support::liyana())
         .current_dir(repository())
         .args(["build", package, "-o"])
         .arg(&program)
@@ -223,12 +223,12 @@ fn assert_answers(answer: &str, expected: impl Iterator<Item = String>) {
 /// The code generator also tests these debug sizes against LLVM field offsets.
 #[test]
 fn common_nodes_fit_within_twice_the_rust_size() {
-    use aicore::ast::{BinOp, Item, TypeExpr, TypeKind, Visibility};
-    use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
+    use liyana::ast::{BinOp, Item, TypeExpr, TypeKind, Visibility};
+    use liyana::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
     use std::mem::size_of;
 
     let llvm = run_on_compiler_stack("node sizes", || {
-        let path = repository().join("tests/port/libraries/src/main.aic");
+        let path = repository().join("tests/port/libraries/src/main.liy");
         let front = run_frontend(&path).expect("load the port libraries");
         let options = CodegenOptions {
             debug_info: true,
@@ -427,7 +427,7 @@ fn diagnostics_of_the_catalog(folder: &Path) -> Vec<Diagnostic> {
     let (rows, _) = parse_catalog(&catalog);
     let mut diagnostics = Vec::new();
     for row in rows.iter().filter(|row| row.mode == "check") {
-        let file = folder.join(format!("{}.aic", row.code));
+        let file = folder.join(format!("{}.liy", row.code));
         fs::write(&file, row.trigger_program().expect("a program")).expect("write");
         diagnostics.extend(run_frontend(&file).expect("a result").diagnostics);
     }
@@ -442,9 +442,9 @@ fn diagnostics_have_the_bytes_of_the_reference() {
 
     // More than one line, characters with more than one byte, and spans that end behind the source,
     // before their start or in a character.
-    let source = folder.path().join("lines.aic");
+    let source = folder.path().join("lines.liy");
     fs::write(&source, "fn é() {}\r\nlet 漢 = \"😀\";\n\nend").expect("write");
-    let missing = folder.path().join("missing.aic");
+    let missing = folder.path().join("missing.liy");
     let spans = [
         (0, 0),
         (3, 5),
@@ -504,20 +504,23 @@ fn diagnostics_have_the_bytes_of_the_reference() {
 }
 
 #[test]
-fn aicc_has_a_version_and_refuses_each_other_command() {
-    let (_folder, aicc) = build("compiler/aicc/tools/aicc");
+fn liyanac_has_a_version_and_refuses_each_other_command() {
+    let (_folder, liyanac) = build("compiler/liyanac/tools/liyanac");
     let run = |arguments: &[&str]| {
-        let done = Command::new(&aicc).args(arguments).output().expect("aicc");
+        let done = Command::new(&liyanac)
+            .args(arguments)
+            .output()
+            .expect("liyanac");
         let text = |bytes| String::from_utf8(bytes).expect("UTF-8");
         (done.status.code(), text(done.stdout), text(done.stderr))
     };
-    let version = format!("aicc {}\n", env!("CARGO_PKG_VERSION"));
+    let version = format!("liyanac {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(run(&["--version"]), (Some(0), version, String::new()));
-    let refused = "error[E5200]: `aicc` does not have this command\n      \
-                   help: it has only `tokens`, `syntax` and `--version` until the commands of `aic` are ported to it\n";
+    let refused = "error[E5200]: `liyanac` does not have this command\n      \
+                   help: it has only `tokens`, `syntax` and `--version` until the commands of `liyana` are ported to it\n";
     for arguments in [
         &[][..],
-        &["check", "main.aic"],
+        &["check", "main.liy"],
         &["--version", "--json"],
         &["tokens", "a", "b"],
         &["syntax", "a", "b"],
@@ -526,5 +529,35 @@ fn aicc_has_a_version_and_refuses_each_other_command() {
             run(arguments),
             (Some(2), String::new(), refused.to_string())
         );
+    }
+}
+
+/// Without a path, both compilers read the program of the package in the current folder.
+#[test]
+fn both_compilers_find_the_same_program_without_a_path() {
+    let (_folder, liyanac) = build("compiler/liyanac/tools/liyanac");
+    let project = tempdir().expect("a folder");
+    fs::create_dir(project.path().join("src")).expect("make src");
+    let tokens = |compiler: &Path| {
+        let mut command = Command::new(compiler);
+        let done = command.arg("tokens").current_dir(project.path()).output();
+        let done = done.expect("run a compiler");
+        (
+            done.status.code(),
+            String::from_utf8(done.stdout).expect("UTF-8"),
+        )
+    };
+    let write = |name: &str, text: &str| {
+        fs::write(project.path().join(name), text).expect("write a source");
+    };
+    for (name, text) in [
+        ("src/main.aic", "fn former() -> Int { 0 }"),
+        ("src/main.liy", "fn present() -> Int { 0 }"),
+    ] {
+        write(name, text);
+        let expected = tokens(support::liyana().as_ref());
+        assert_eq!(expected.0, Some(0), "{expected:?}");
+        assert!(expected.1.contains(&text[3..9]), "{expected:?}");
+        assert_eq!(tokens(&liyanac), expected, "{name}");
     }
 }

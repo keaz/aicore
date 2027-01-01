@@ -27,7 +27,7 @@ const UNUSED_VARIABLE_CODE: &str = "E6006";
 const UNUSED_EFFECT_CODE: &str = "E2024";
 const UNUSED_CAPABILITY_CODE: &str = "E2030";
 
-/// The warnings for one program, as `aic check --warn-unused` gives them for its entry file.
+/// The warnings for one program, as `liyana check --warn-unused` gives them for its entry file.
 /// `source` is the text of this file, and `options` are the ones that `front` was made with.
 /// A program with errors has no warnings, because an error can hide a use.
 pub fn analyze_unused_warnings(
@@ -161,7 +161,7 @@ fn unused_effects(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
 /// allows them to every `impl`, and with the clause for a declared effect the author says
 /// that the function itself does the work, so both stay.
 fn unused_capabilities(front: &FrontendOutput, uses: &Uses, source: &str) -> Vec<Diagnostic> {
-    // A test without a clause has the capabilities of `aic test`.
+    // A test without a clause has the capabilities of `liyana test`.
     let has_clause = |index: usize| match front.ast.items.get(index) {
         Some(ast::Item::Function(func)) => !func.capabilities.is_empty(),
         _ => true,
@@ -1275,7 +1275,7 @@ mod tests {
             fs::write(path, text).expect("file");
         }
         let input = match files[0].0 {
-            "aic.toml" => dir.path().to_path_buf(),
+            "liyana.toml" => dir.path().to_path_buf(),
             name => dir.path().join(name),
         };
         let front = run_frontend(&input).expect("program");
@@ -1315,7 +1315,7 @@ mod tests {
 
     /// `source` with all fixes, which is still a program without errors.
     fn fixed(source: &str) -> String {
-        let mut edits: Vec<_> = analyze_files(&[("main.aic", source)])
+        let mut edits: Vec<_> = analyze_files(&[("main.liy", source)])
             .into_iter()
             .flat_map(|it| it.suggested_fixes)
             .map(|fix| {
@@ -1331,7 +1331,7 @@ mod tests {
         for (start, end, new) in edits.iter().rev() {
             text.replace_range(*start..*end, new);
         }
-        analyze_files(&[("main.aic", &text)]);
+        analyze_files(&[("main.liy", &text)]);
         text
     }
 
@@ -1341,7 +1341,7 @@ mod tests {
                       fn dead() -> Int { 2 }\n\
                       fn main() -> Int { let scratch = helper(); 0 }\n";
         assert_eq!(
-            unused(&[("main.aic", source)]),
+            unused(&[("main.liy", source)]),
             [
                 "import std.io",
                 "function demo.main.dead",
@@ -1361,7 +1361,7 @@ mod tests {
                       fn twice(self: T, unused: Int) -> Int { let gone = 1; self.scaled(2) }\n\
                       }\n\
                       fn main() -> Int { 0 }\n";
-        let messages = analyze_files(&[("main.aic", source)]).into_iter();
+        let messages = analyze_files(&[("main.liy", source)]).into_iter();
         let mut messages: Vec<_> = messages.map(|it| it.message).collect();
         messages.sort();
         assert_eq!(
@@ -1377,7 +1377,7 @@ mod tests {
     fn a_file_without_a_module_has_only_the_imports_that_it_writes() {
         let source = "import std.io;\n\
                       fn main() -> Int effects { io } capabilities { io } { print_int(1); 0 }\n";
-        assert_eq!(analyze_files(&[("main.aic", source)]), []);
+        assert_eq!(analyze_files(&[("main.liy", source)]), []);
     }
 
     #[test]
@@ -1404,9 +1404,9 @@ mod tests {
             };
             assert_eq!(
                 unused(&[
-                    ("main.aic", &main),
-                    ("a/shapes.aic", shapes),
-                    ("a/kinds.aic", kinds),
+                    ("main.liy", &main),
+                    ("a/shapes.liy", shapes),
+                    ("a/kinds.liy", kinds),
                 ]),
                 ["import std.io", dead],
                 "{module}"
@@ -1418,7 +1418,7 @@ mod tests {
     fn does_not_warn_when_symbols_are_used_or_intentionally_prefixed() {
         let source = "module demo.main;\nfn helper() -> Int { 1 }\n\
                       fn main() -> Int { let _scratch = helper(); _scratch }\n";
-        assert_eq!(analyze_files(&[("main.aic", source)]), []);
+        assert_eq!(analyze_files(&[("main.liy", source)]), []);
     }
 
     #[test]
@@ -1480,10 +1480,10 @@ mod tests {
             }
             let main = format!("{head}{body}\n");
             let found = unused(&[
-                ("aic.toml", "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n"),
-                ("src/main.aic", &main),
-                ("src/a/util.aic", a),
-                ("src/c/more.aic", c),
+                ("liyana.toml", "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n"),
+                ("src/main.liy", &main),
+                ("src/a/util.liy", a),
+                ("src/c/more.liy", c),
             ]);
             let imports: Vec<_> = found.iter().filter(|it| it.starts_with("import")).collect();
             match used {
@@ -1518,11 +1518,11 @@ mod tests {
             };
             let found = unused(&[
                 (
-                    "aic.toml",
-                    "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+                    "liyana.toml",
+                    "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n",
                 ),
-                ("src/main.aic", &main),
-                ("src/more.aic", more),
+                ("src/main.liy", &main),
+                ("src/more.liy", more),
             ]);
             assert!(
                 !found.iter().any(|it| it.starts_with("import")),
@@ -1547,7 +1547,7 @@ mod tests {
              pub fn unused_too() -> Int { 1 }\n\
              fn main() -> Int { apply(twice, Id { n: 1 }.get()) }\n";
         assert_eq!(
-            unused(&[("main.aic", source)]),
+            unused(&[("main.liy", source)]),
             [
                 "function app.main.dead",
                 "function app.main.also_dead",
@@ -1556,7 +1556,7 @@ mod tests {
             ]
         );
         let library = source.replace("fn main() -> Int {", "fn start() -> Int {");
-        let found = analyze_files(&[("lib.aic", &library)]);
+        let found = analyze_files(&[("lib.liy", &library)]);
         let messages: Vec<_> = found.iter().map(|it| it.message.as_str()).collect();
         assert!(messages.contains(&"function 'app.main.start' is never called"));
         assert!(
@@ -1611,7 +1611,7 @@ mod tests {
     #[test]
     fn a_program_with_errors_has_no_warnings() {
         let source = "module app.main;\nimport std.io;\nfn main() -> Int { nope(1) }\n";
-        let (_dir, front) = frontend(&[("main.aic", source)]);
+        let (_dir, front) = frontend(&[("main.liy", source)]);
         let options = FrontendOptions::default();
         assert_eq!(analyze_unused_warnings(&front, options, source), []);
     }

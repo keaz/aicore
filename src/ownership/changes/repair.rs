@@ -4,8 +4,8 @@
 //! a `*` where they need the value, and each call lends a place with `&mut`. The
 //! variable at the call gets `let mut` when it has none.
 //!
-//! A program can also have the change by mistake. So the repair is no safe fix: `aic diag
-//! apply-fixes` leaves it out. `aic migrate` makes it, because old code should go on
+//! A program can also have the change by mistake. So the repair is no safe fix: `liyana diag
+//! apply-fixes` leaves it out. `liyana migrate` makes it, because old code should go on
 //! doing what it did.
 //!
 //! Some callers have no place to lend, such as the result of a call or a name from a

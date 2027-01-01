@@ -31,7 +31,7 @@ Reports:
 
 ## Blocking TCP and TLS
 
-Use `idle_streams.aic` from the same revision for both builds. The server
+Use `idle_streams.liy` from the same revision for both builds. The server
 starts one task per connection. Each waits up to 120 seconds for a byte and
 sends the byte back. The driver uses loopback, generates a one-day test
 certificate with OpenSSL, verifies it and checks each response. Use a quiet
@@ -39,10 +39,10 @@ machine with enough thread and [descriptor capacity](../../docs/io-concurrency-r
 Run the following from the repository root with Python 3.9 or later.
 
 ```sh
-server=benchmarks/service_baseline/idle_streams.aic
+server=benchmarks/service_baseline/idle_streams.liy
 driver=benchmarks/service_baseline/idle_streams.py
-AIC_BUILD_CACHE=off /path/to/old/aic build --release "$server" -o /tmp/echo-before
-AIC_BUILD_CACHE=off /path/to/new/aic build --release "$server" -o /tmp/echo-after
+LIYANA_BUILD_CACHE=off /path/to/old/aic build --release "$server" -o /tmp/echo-before
+LIYANA_BUILD_CACHE=off /path/to/new/aic build --release "$server" -o /tmp/echo-after
 python3 "$driver" /tmp/echo-before /tmp/echo-after --requests 0 --rounds 2
 python3 "$driver" /tmp/echo-before /tmp/echo-after --seconds 0 --requests 12000 --rounds 20
 ```

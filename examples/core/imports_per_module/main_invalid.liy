@@ -1,0 +1,11 @@
+module imports_per_module.main_invalid;
+
+import order_invalid;
+import retail;
+
+// `order_invalid` uses `price` in an invariant, in a call and as a value, but it
+// does not import `retail`. The import of this file does not count for it, so
+// `liyana check` reports E2102 at the three places.
+fn main() -> Int {
+    price(1) + total() + applied()
+}

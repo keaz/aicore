@@ -2,7 +2,7 @@
 //!
 //! A property cannot refuse a value. With a check in its body, a test for `n >= 1000`
 //! would skip nearly all values and pass without a call. So a part of `requires` that
-//! limits one parameter becomes the condition of a type, and `aic test` makes only values
+//! limits one parameter becomes the condition of a type, and `liyana test` makes only values
 //! that the type allows. A clause that no such type can have is an error with the reason.
 
 use std::collections::BTreeMap;
@@ -35,7 +35,7 @@ pub(super) fn property_suite<'t>(
     let conditions = match conditions(target, func) {
         Ok(conditions) => conditions,
         Err(reason) => bail!(
-            "`aic testgen` writes no property for `{name}`: {reason}. The strategy `boundary` \
+            "`liyana testgen` writes no property for `{name}`: {reason}. The strategy `boundary` \
              looks for arguments that such a clause accepts"
         ),
     };

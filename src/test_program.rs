@@ -1,4 +1,4 @@
-//! The programs that `aic test` compiles and runs, and for `aic coverage` the
+//! The programs that `liyana test` compiles and runs, and for `liyana coverage` the
 //! functions that they call.
 
 use std::borrow::Cow;
@@ -21,6 +21,7 @@ use crate::diagnostics::{dedup_diagnostics, Diagnostic};
 use crate::driver::{sort_diagnostics, FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::sandbox::SandboxPolicy;
+use crate::settings;
 use crate::span::Span;
 use crate::test_functions::PROGRAM_MAIN;
 use crate::test_jobs::default_jobs;
@@ -66,7 +67,7 @@ impl CallRecorder {
     }
 }
 
-/// What the test programs may do in `aic review`.
+/// What the test programs may do in `liyana review`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TestSandbox {
     /// No files, no network and no other programs.
@@ -74,9 +75,9 @@ pub enum TestSandbox {
     Policy(SandboxPolicy),
 }
 
-const NO_REAL_IO: &str = "AIC_TEST_NO_REAL_IO";
+const NO_REAL_IO: &str = "LIYANA_TEST_NO_REAL_IO";
 
-/// How `aic test` and `aic coverage` run the test programs.
+/// How `liyana test` and `liyana coverage` run the test programs.
 #[derive(Debug, Clone)]
 pub struct RunSettings {
     /// Collects the functions that the programs call.
@@ -87,7 +88,7 @@ pub struct RunSettings {
     pub jobs: NonZeroUsize,
     /// How much clang optimizes the programs.
     pub opt_level: OptimizationLevel,
-    /// What the programs may do. `None` for the rules of `aic test`.
+    /// What the programs may do. `None` for the rules of `liyana test`.
     pub sandbox: Option<TestSandbox>,
     /// The files and the names of the tests to run. `None` for all of them.
     pub only: Option<Arc<BTreeSet<(PathBuf, String)>>>,
@@ -249,14 +250,14 @@ impl TestProgram {
 
     /// Runs `command`, which is one of this program.
     pub(crate) fn output(&self, command: &mut Command) -> Result<Output, RunError> {
-        // The last word: the environment of `aic` does not change these rules.
+        // The last word: the environment of `liyana` does not change these rules.
         match &self.sandbox {
             None => {}
             Some(TestSandbox::NoRealIo) => {
-                command.env(NO_REAL_IO, "1");
+                settings::give(command, NO_REAL_IO, "1");
             }
             Some(TestSandbox::Policy(policy)) => {
-                command.env(NO_REAL_IO, "0");
+                settings::give(command, NO_REAL_IO, "0");
                 policy.set_permissions(command);
             }
         }

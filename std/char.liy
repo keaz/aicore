@@ -1,0 +1,124 @@
+/// Single characters: what kind of character one is, its number in Unicode, and the way between a
+/// text and its characters.
+///
+/// A `Char` is one code point of Unicode, such as `'a'`, `'é'` or `'😀'`. What a reader sees as one
+/// character can be several of them: some emoji and letters with marks are.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let letters = char.chars("né!");
+/// assert(letters == ['n', 'é', '!']);
+/// assert_eq(char.from_chars(letters), "né!");
+/// ```
+module std.char;
+
+import std.option;
+import std.vec;
+
+/// The runtime part of `is_digit`.
+intrinsic fn aic_char_is_digit_intrinsic(c: Char) -> Bool;
+
+/// The runtime part of `is_alpha`.
+intrinsic fn aic_char_is_alpha_intrinsic(c: Char) -> Bool;
+
+/// The runtime part of `is_whitespace`.
+intrinsic fn aic_char_is_whitespace_intrinsic(c: Char) -> Bool;
+
+/// The runtime part of `char_to_int`.
+intrinsic fn aic_char_to_int_intrinsic(c: Char) -> Int;
+
+/// The runtime part of `int_to_char`.
+intrinsic fn aic_char_int_to_char_intrinsic(n: Int) -> Option[Char];
+
+/// The runtime part of `chars`.
+intrinsic fn aic_char_chars_intrinsic(s: String) -> Vec[Char];
+
+/// The runtime part of `from_chars`.
+intrinsic fn aic_char_from_chars_intrinsic(cs: Vec[Char]) -> String;
+
+/// Whether `c` is one of the digits `0` to `9`. Digits of other scripts are not.
+///
+/// ## Example
+/// ```liyana
+/// assert(char.is_digit('7'));
+/// assert(!char.is_digit('x'));
+/// ```
+fn is_digit(c: Char) -> Bool {
+    aic_char_is_digit_intrinsic(c)
+}
+
+/// Whether `c` is a letter from `a` to `z` or from `A` to `Z`. Other letters, such as `é`, are not.
+///
+/// ## Example
+/// ```liyana
+/// assert(char.is_alpha('q'));
+/// assert(!char.is_alpha('é'));
+/// ```
+fn is_alpha(c: Char) -> Bool {
+    aic_char_is_alpha_intrinsic(c)
+}
+
+/// Whether `c` is a space, a tab, the end of a line, or another character of Unicode that makes a
+/// space, such as the no-break space.
+///
+/// ## Example
+/// ```liyana
+/// assert(char.is_whitespace('\t'));
+/// assert(!char.is_whitespace('_'));
+/// ```
+fn is_whitespace(c: Char) -> Bool {
+    aic_char_is_whitespace_intrinsic(c)
+}
+
+/// The number of `c` in Unicode. `int_to_char` is the way back.
+///
+/// ## Example
+/// ```liyana
+/// assert_eq(char.char_to_int('A'), 65);
+/// assert_eq(char.char_to_int('😀'), 128512);
+/// ```
+fn char_to_int(c: Char) -> Int {
+    aic_char_to_int_intrinsic(c)
+}
+
+/// The character with the number `n` in Unicode. `None` for a number that no character can have:
+/// below 0, above 1,114,111, and from 55,296 to 57,343.
+///
+/// ## Example
+/// ```liyana
+/// assert(char.int_to_char(65) == Some('A'));
+/// assert(char.int_to_char(-1) == None);
+/// assert(char.int_to_char(55_296) == None);
+/// ```
+fn int_to_char(n: Int) -> Option[Char] {
+    aic_char_int_to_char_intrinsic(n)
+}
+
+/// The characters of `s`, in their order. A byte that belongs to no character, as in a text that a
+/// function of `std.bytes` cut, gives `'\u{FFFD}'`.
+///
+/// A direct `for letter in char.chars(text)` loop reads one character at a time and can
+/// stop early. Bind the result to a variable for a vector you can index or use again.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// let letters = char.chars("né");
+/// assert_eq(letters.len, 2);
+/// assert_eq(letters[1], 'é');
+/// ```
+fn chars(s: String) -> Vec[Char] {
+    aic_char_chars_intrinsic(s)
+}
+
+/// The text of the characters, in their order. An empty vector gives an empty text.
+///
+/// ## Example
+/// ```liyana
+/// import std.vec;
+/// assert_eq(char.from_chars(['n', 'é']), "né");
+/// ```
+fn from_chars(cs: Vec[Char]) -> String {
+    aic_char_from_chars_intrinsic(cs)
+}

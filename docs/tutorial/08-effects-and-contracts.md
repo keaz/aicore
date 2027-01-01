@@ -10,7 +10,7 @@ Declare side effects explicitly and enforce behavior with contracts.
 - Struct invariants: `struct X { ... } invariant <bool-expr>`
 
 ## Runnable snippet (contracts)
-```aic
+```liyana
 module examples.e4.verified_abs;
 import std.io;
 
@@ -26,7 +26,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Run it:
 ```bash
-aic run examples/e4/verified_abs.aic
+liyana run examples/e4/verified_abs.liy
 ```
 
 Expected output:
@@ -35,7 +35,7 @@ Expected output:
 ```
 
 ## Runnable snippet (effect declarations)
-```aic
+```liyana
 module examples.e4.effect_decl;
 import std.io;
 
@@ -52,7 +52,7 @@ fn main() -> Int effects { fs, io, time } capabilities { fs, io, time } {
 
 Run it:
 ```bash
-aic run examples/e4/effect_decl.aic
+liyana run examples/e4/effect_decl.liy
 ```
 
 Expected output:

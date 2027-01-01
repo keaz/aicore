@@ -1,4 +1,4 @@
-E1322 2:16 `vec!` is a macro call, and AICore has no macros
+E1322 2:16 `vec!` is a macro call, and Liyana has no macros
   help: write the list between `[` and `]`: `[1, 2]`; `vec.new_vec()` from std.vec is an empty one
   fix: "vec![1, 2]" -> "[1, 2]"
   fix: "" -> "import std.vec;\n"

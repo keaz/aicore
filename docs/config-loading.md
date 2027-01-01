@@ -1,6 +1,6 @@
 # Configuration
 
-*For users of AICore.*
+*For users of Liyana.*
 
 ## Settings of a program
 
@@ -10,7 +10,7 @@ Two ways do this.
 
 **With `std` alone**, a struct has the settings with their types, and `#[derive(Deserialize)]` reads them ([JSON Forms of Types](reference/json.md)):
 
-```aic
+```liyana
 import std.env;
 import std.fs;
 import std.io;
@@ -36,10 +36,10 @@ fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
 }
 ```
 
-## CLI manifest thresholds (`aic.toml`)
+## CLI manifest thresholds (`liyana.toml`)
 
-The `aic metrics` command also loads deterministic threshold configuration from the nearest
-`aic.toml` file using a `[metrics]` section:
+The `liyana metrics` command also loads deterministic threshold configuration from the nearest
+`liyana.toml` file using a `[metrics]` section:
 
 ```toml
 [metrics]
@@ -53,5 +53,5 @@ max_nesting_depth = 4
 Behavior:
 
 - All threshold keys are optional.
-- `aic metrics --check` uses configured thresholds.
+- `liyana metrics --check` uses configured thresholds.
 - `--max-cyclomatic` overrides configured `max_cyclomatic` for that invocation.

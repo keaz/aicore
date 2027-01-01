@@ -17,28 +17,28 @@ fn repo_root() -> PathBuf {
 }
 
 fn aic(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .args(args)
         .current_dir(cwd)
-        .env("AIC_STD_ROOT", repo_root().join("std"))
-        .env("AIC_BACKTRACE", "0");
+        .env("LIYANA_STD_ROOT", repo_root().join("std"))
+        .env("LIYANA_BACKTRACE", "0");
     for (key, value) in envs {
         command.env(key, value);
     }
     command.output().expect("run aic")
 }
 
-/// Runs `source` with `aic run`, passing `args` to the program.
+/// Runs `source` with `liyana run`, passing `args` to the program.
 fn run(source: &str, args: &[&str], envs: &[(&str, &str)]) -> (bool, String, String) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write program");
     let file = file.to_string_lossy().to_string();
     let check = aic(dir.path(), &["check", &file], envs);
     assert!(
         check.status.success(),
-        "aic check failed:\n{}{}",
+        "liyana check failed:\n{}{}",
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr)
     );
@@ -156,7 +156,7 @@ fn main() -> Int effects { io, rand } capabilities { io, rand } {
     0
 }
 "#;
-    let envs = [("AIC_TEST_SEED", "7"), ("AIC_TEST_MODE", "1")];
+    let envs = [("LIYANA_TEST_SEED", "7"), ("LIYANA_TEST_MODE", "1")];
     let (ok_a, first, err_a) = run(source, &[], &envs);
     let (ok_b, second, err_b) = run(source, &[], &envs);
     assert!(ok_a && ok_b, "{err_a}{err_b}");
@@ -204,35 +204,35 @@ fn testing_failures_print_structured_reports() {
     let cases = [
         (
             "assert_eq(1 + 2, 4);",
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
         ),
         (
             r#"assert_eq_msg("a\"b\nc\\d", "it's", "names differ");"#,
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
         ),
         (
             r"assert_eq('a', '\n');",
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
         ),
         (
             "assert_eq(1.5, 2.25);",
-            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
         ),
         (
             r#"assert_ne_msg(7, 7, "ids must differ\nsecond line");"#,
-            "AICore panic at main.aic:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
         ),
         (
             "assert(false);",
-            "AICore panic at main.aic:4:5: assertion failed: assert\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert\n",
         ),
         (
             r#"assert_msg(1 > 2, "one is not above two");"#,
-            "AICore panic at main.aic:4:5: assertion failed: assert\n  message: one is not above two\n",
+            "Liyana panic at main.liy:4:5: assertion failed: assert\n  message: one is not above two\n",
         ),
         (
             r#"fail("unreachable branch");"#,
-            "AICore panic at main.aic:4:5: assertion failed: fail\n  message: unreachable branch\n",
+            "Liyana panic at main.liy:4:5: assertion failed: fail\n  message: unreachable branch\n",
         ),
     ];
     for (body, expected) in cases {
@@ -247,7 +247,7 @@ fn testing_failures_print_structured_reports() {
 #[test]
 fn testing_rejects_types_without_equality() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(
         &file,
         "import std.testing;\n\nstruct P { x: Int }\n\nfn main() -> Int effects { panic } {\n    assert_eq(P { x: 1 }, P { x: 1 });\n    0\n}\n",
@@ -264,7 +264,7 @@ fn testing_rejects_types_without_equality() {
 fn attribute_tests_use_std_testing_reports() {
     let dir = tempdir().expect("tempdir");
     fs::write(
-        dir.path().join("sums.aic"),
+        dir.path().join("sums.liy"),
         r#"import std.testing;
 
 fn add(a: Int, b: Int) -> Int {
@@ -410,12 +410,12 @@ fn a_panic_inside_std_has_no_place() {
     let source =
         "import std.string;\n\nfn main() -> Int {\n    string.repeat(\"ab\", 9223372036854775807).byte_length()\n}\n";
     let in_std = run_panics(source);
-    assert!(in_std.starts_with("AICore panic: "), "{in_std}");
+    assert!(in_std.starts_with("Liyana panic: "), "{in_std}");
     let source =
         "import std.io;\n\nfn main() -> Int effects { panic } {\n    panic(\"here\");\n    0\n}\n";
     let in_entry = run_panics(source);
     assert!(
-        in_entry.starts_with("AICore panic at main.aic:4:11: here"),
+        in_entry.starts_with("Liyana panic at main.liy:4:11: here"),
         "{in_entry}"
     );
 }

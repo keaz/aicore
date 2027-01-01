@@ -379,7 +379,7 @@ fn do_while(view: &View, i: usize, _: &str) -> Option<Found> {
     becomes.push(text(if is_open { "; if !" } else { " if !" }));
     becomes.extend(view.operand(condition));
     becomes.push(text(" { break; } }"));
-    let message = "AICore has no `do`: write `loop { ..; if !a { break; } }`";
+    let message = "Liyana has no `do`: write `loop { ..; if !a { break; } }`";
     // `continue` goes to the start of the `loop`, and does not look at the condition.
     let has_continue = (i..close).any(|it| view.is(it, TokenKind::KwContinue));
     Some(Found::new(first..end, becomes, message).guess_if(has_continue))
@@ -398,7 +398,7 @@ fn switch(view: &View, i: usize, _: &str) -> Option<Found> {
     let start = statement_with(view, i, &["switch"])?;
     let end = view.end_of_statement(start);
     view.is(end.checked_sub(1)?, TokenKind::RBrace).then(|| {
-        let message = "AICore has no `switch`: write `match x { 1 => a, 2 | 3 => b, _ => c }`";
+        let message = "Liyana has no `switch`: write `match x { 1 => a, 2 | 3 => b, _ => c }`";
         Found::swap(start..end, "", message)
             .help(
                 "an arm of a `match` ends by itself, without a `break`, and all values need an arm",
@@ -416,7 +416,7 @@ fn try_catch(view: &View, i: usize, _: &str) -> Option<Found> {
     while matches!(view.word(end), Some("catch" | "except" | "finally")) {
         end = view.end_of_statement(end);
     }
-    let message = "AICore has no exceptions: a function that can fail gives a `Result[T, E]`";
+    let message = "Liyana has no exceptions: a function that can fail gives a `Result[T, E]`";
     Some(
         Found::swap(start..end, "", message)
             .help("`f()?` gives an error on to the caller, and `match f() { Ok(value) => a, Err(error) => b }` handles it")
@@ -429,7 +429,7 @@ fn throw(view: &View, i: usize, _: &str) -> Option<Found> {
     let end = view.end_from(start + 1, |_| false);
     let becomes = vec![text("return Err("), Part::Tokens(start + 1..end), text(")")];
     let message =
-        "AICore has no exceptions: write `return Err(e)` in a function that gives a `Result[T, E]`";
+        "Liyana has no exceptions: write `return Err(e)` in a function that gives a `Result[T, E]`";
     Some(
         Found::new(start..end, becomes, message)
             .help("`panic(\"text\")` stops the program, for an error that nobody can handle")
@@ -440,7 +440,7 @@ fn throw(view: &View, i: usize, _: &str) -> Option<Found> {
 fn go(view: &View, i: usize, _: &str) -> Option<Found> {
     let start = statement_with(view, i, &["go"])?;
     let end = view.end_of_statement(start);
-    let message = "AICore has no `go`: write `concurrent.try_spawn(|| -> () { f() })` with `import std.concurrent;`";
+    let message = "Liyana has no `go`: write `concurrent.try_spawn(|| -> () { f() })` with `import std.concurrent;`";
     Some(
         Found::swap(start..end, "", message)
             .help("`concurrent.join(task)` waits for the task and gives its result")
@@ -452,7 +452,7 @@ fn defer(view: &View, i: usize, _: &str) -> Option<Found> {
     let start = statement_with(view, i, &["defer"])?;
     let end = view.end_of_statement(start);
     let message =
-        "AICore has no `defer`: a value with an `impl Drop` cleans up at the end of its block";
+        "Liyana has no `defer`: a value with an `impl Drop` cleans up at the end of its block";
     Some(
         Found::swap(start..end, "", message)
             .help("`impl Drop[Lease] { fn drop(self: Lease) -> () { .. } }` runs on each way out of the block")
@@ -464,7 +464,7 @@ fn defer(view: &View, i: usize, _: &str) -> Option<Found> {
 fn delete(view: &View, i: usize, _: &str) -> Option<Found> {
     let start = statement_with(view, i, &["del", "delete"])?;
     let end = view.end_of_statement(start);
-    let message = "AICore frees a value at the end of its block";
+    let message = "Liyana frees a value at the end of its block";
     let is_name = view.word(start + 1).is_some() && view.is(start + 2, TokenKind::Semi);
     let found = Found::swap(start..end, "", message)
         .help("`map.remove(m, key)` takes one entry out of a `Map`, and `vec.remove_at(v, index)` one value out of a `Vec`");
@@ -481,7 +481,7 @@ fn hash_comment(view: &View, i: usize, _: &str) -> Option<Found> {
     }
     let end = view.end_of_line(i);
     if view.touches_next(i) && matches!(view.word(i + 1), Some("include" | "define")) {
-        let message = "AICore has no preprocessor";
+        let message = "Liyana has no preprocessor";
         let help = "`import std.io;` makes the functions of a module visible, and `const LIMIT: Int = 5;` is a constant";
         return Some(Found::swap(i..end, "", message).help(help).without_fix());
     }
@@ -610,7 +610,7 @@ pub(super) fn is_no_value(view: &View, range: &Range<usize>) -> bool {
     range.len() == 1 && is_nothing(view, range.start)
 }
 
-/// Whether `word` is a type of AICore that other languages write before a name.
+/// Whether `word` is a type of Liyana that other languages write before a name.
 fn is_number_type(word: &str) -> bool {
     crate::const_eval::IntKind::from_type_name(word).is_some()
         || ["Bool", "Char", "Float", "Float32", "Float64", "String"].contains(&word)

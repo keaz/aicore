@@ -1,4 +1,4 @@
-//! What `aic diff --semantic` compares of the conditions of newtypes and refinement types.
+//! What `liyana diff --semantic` compares of the conditions of newtypes and refinement types.
 //!
 //! A condition that allows less breaks the code that makes values, and one that allows
 //! more breaks the code that relies on it. When both conditions have known ranges, their

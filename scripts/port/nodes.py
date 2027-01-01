@@ -1,4 +1,4 @@
-"""AICore source for the syntax tree: the nodes of `src/ast.rs`, and the writer of their JSON (#669).
+"""Liyana source for the syntax tree: the nodes of `src/ast.rs`, and the writer of their JSON (#669).
 
 `tables.py` calls it, so `make port-tables` writes these files too. The declarations in `src/ast.rs`
 are the only description of the nodes. This tool reads all that `serde` reads: the order of the
@@ -16,10 +16,10 @@ from typing import NamedTuple
 from corpus import Unusable
 
 SOURCE = Path("src/ast.rs")
-PACKAGE = Path("compiler/aicc/libs/ast")
+PACKAGE = Path("compiler/liyanac/libs/ast")
 HEADER = "// `make port-tables` writes this file from the nodes in `src/ast.rs`. Do not edit.\n"
 
-# Nodes that `serde` does not write from their declaration. `src/values.aic` has them by hand.
+# Nodes that `serde` does not write from their declaration. `src/values.liy` has them by hand.
 BY_HAND = {"Span", "IntPatternValue"}
 SIMPLE = {
     "String": "String",
@@ -49,7 +49,7 @@ SHOWN_IF = {
     "is_single_contract_clause": "{} > 1",
     "StructShape::is_named": "{} != StructShape::Named",
 }
-# Fields with the name of a keyword of AICore. The JSON has the name of the reference.
+# Fields with the name of a keyword of Liyana. The JSON has the name of the reference.
 FIELDS = {
     "module": "module_decl",
     "requires": "requires_expr",

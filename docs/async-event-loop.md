@@ -1,6 +1,6 @@
 # Async Event Loop Runtime
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This document defines the runtime model used by async submit/wait APIs in `std.net`, `std.tls`, and `std.fs`.
 
@@ -18,10 +18,10 @@ This document defines the runtime model used by async submit/wait APIs in `std.n
 | Capability | Status | Evidence anchor |
 |---|---|---|
 | `std.net` async submit/wait/cancel/poll/wait-many/shutdown | Supported | Runtime async reactor in `src/codegen/runtime/part04.c` + execution tests `exec_net_async_event_loop_multi_connection`, `exec_net_async_wait_many_paths_are_stable`, `exec_net_async_queue_backpressure_and_shutdown` |
-| `std.fs` async submit/wait/cancel/poll/wait-many/shutdown | Supported | Task-backed runtime bridge in `std/fs.aic` + `src/codegen/runtime/part03.c` + execution tests `exec_fs_async_submit_wait_roundtrip`, `exec_fs_async_runtime_backpressure_is_deterministic`, `exec_fs_async_wait_timeout_retry_is_stable` |
+| `std.fs` async submit/wait/cancel/poll/wait-many/shutdown | Supported | Task-backed runtime bridge in `std/fs.liy` + `src/codegen/runtime/part03.c` + execution tests `exec_fs_async_submit_wait_roundtrip`, `exec_fs_async_runtime_backpressure_is_deterministic`, `exec_fs_async_wait_timeout_retry_is_stable` |
 | `await` submit bridge for net/tls async handles | Supported | Runtime poll helpers (`aic_rt_async_poll_int`, `aic_rt_async_poll_string`) + execution test `exec_async_await_submit_bridge_drives_reactor_without_task_spawn` |
 | `await` submit bridge for fs async handles | Supported | Task-join helper (`aic_rt_conc_join_value`) + execution test `exec_async_await_fs_submit_bridge_roundtrip` |
-| `std.tls` async submit/wait/cancel/poll/wait-many/shutdown | Supported | OpenSSL-backed builds report slot-backed TLS async pressure, and execution tests cover timeout/cancel/poll/wait-many/shutdown/backpressure paths against a local TLS harness; a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040` |
+| `std.tls` async submit/wait/cancel/poll/wait-many/shutdown | Supported | OpenSSL-backed builds report slot-backed TLS async pressure, and execution tests cover timeout/cancel/poll/wait-many/shutdown/backpressure paths against a local TLS harness; a program that opens TLS connections needs OpenSSL when `liyana` compiles it, and without it `liyana build` stops with `E5040` |
 | Linux/macOS runtime backend | Supported | Reactor-backed async paths are execution-tested on non-Windows targets |
 | Windows async runtime backend | Supported (client-runtime scope) | Shared reactor backend in `src/codegen/runtime/part04.c` + Windows CI smoke coverage for TCP loopback plus async accept/recv wait/cancel/shutdown lifecycle (`exec_net_async_wait_negative_paths_are_stable`, `exec_net_tcp_loopback_echo`) and Windows-target build smoke in `tests/e7_build_hermetic_tests.rs` |
 
@@ -29,7 +29,7 @@ Windows coverage in this document is intentionally low-level: the supported subs
 
 ## API Surface
 
-`std/net.aic` now exposes:
+`std/net.liy` now exposes:
 
 - `async_accept_submit(listener, timeout_ms) -> Result[AsyncAcceptOp, NetError]`
 - `async_wait_accept(op, timeout_ms) -> Result[TcpStream, NetError]`, and `async_cancel_accept`, `async_poll_accept`, `async_wait_many_accept` and `async_wait_any_accept`
@@ -50,7 +50,7 @@ Windows coverage in this document is intentionally low-level: the supported subs
 - `async_shutdown() -> Result[Bool, NetError]`
 - Convenience wrappers: `async_accept`, `async_tcp_send`, `async_tcp_recv`
 
-`std/tls.aic` now exposes:
+`std/tls.liy` now exposes:
 
 - `tls_async_send_submit(stream, data, timeout_ms) -> Result[AsyncIntOp, TlsError]`
 - `tls_async_recv_submit(stream, max_bytes, timeout_ms) -> Result[AsyncStringOp, TlsError]`
@@ -68,7 +68,7 @@ Windows coverage in this document is intentionally low-level: the supported subs
 - `tls_async_shutdown() -> Result[Bool, TlsError]`
 - Convenience wrappers: `tls_async_send`, `tls_async_recv`
 
-`std/fs.aic` now exposes:
+`std/fs.liy` now exposes:
 
 - `async_read_text_submit(path) -> Result[AsyncFsTextOp, FsError]`
 - `async_read_bytes_submit(path) -> Result[AsyncFsBytesOp, FsError]`
@@ -162,7 +162,7 @@ Language-level bridge:
 
 Example:
 
-```aic
+```liyana
 import std.net;
 
 // The result of the operation is the connection, and its new owner closes it.
@@ -176,9 +176,9 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 ## Runtime Architecture
 
 - One thread, the event loop, waits for all operations of `std.net` and `std.tls`. It starts with the first operation and sleeps while nothing happens. The number of threads does not depend on the number of connections or operations.
-- `AIC_RT_LIMIT_NET_ASYNC_WORKERS` sets the number of event loops (default `1`, max `32`), for programs whose async traffic needs more than one core. A connection belongs to one loop, so its operations keep their order.
+- `LIYANA_RT_LIMIT_NET_ASYNC_WORKERS` sets the number of event loops (default `1`, max `32`), for programs whose async traffic needs more than one core. A connection belongs to one loop, so its operations keep their order.
 - An operation starts at once, in the thread that submits it. When the socket is ready already, it is over before the submit returns. Otherwise the loop registers the socket and finishes the operation when the socket gets ready.
-- You can submit both a read and a write on one stream before waiting, as in the [event loop example](../examples/io/async_net_event_loop.aic).
+- You can submit both a read and a write on one stream before waiting, as in the [event loop example](../examples/io/async_net_event_loop.liy).
 - A descriptor number can be reused as soon as the socket closes. An event names the handle of its socket and not the descriptor, so an old event never reaches a new socket.
 - A close ends the operations of the socket with `ConnectionClosed` before it returns.
 - If the system refuses a poller or the registration of a socket, the loop uses `poll` for all sockets until no operation is left.
@@ -198,7 +198,7 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 
 ## Thousands of connections
 
-For a server with many quiet connections, submit one receive for each connection and put them into an `AsyncReadySet`. `async_ready_next` sleeps until one of them is over and returns the tag that you gave it, for example the place of the connection in a list. Then take the result with a time of 0, answer, submit the next receive and add it. The set holds operations of `std.net` and `std.tls` together. The time for a result does not depend on the number of connections, because nothing looks at the quiet ones. [`examples/io/async_ready_set.aic`](../examples/io/async_ready_set.aic) is a complete echo server.
+For a server with many quiet connections, submit one receive for each connection and put them into an `AsyncReadySet`. `async_ready_next` sleeps until one of them is over and returns the tag that you gave it, for example the place of the connection in a list. Then take the result with a time of 0, answer, submit the next receive and add it. The set holds operations of `std.net` and `std.tls` together. The time for a result does not depend on the number of connections, because nothing looks at the quiet ones. [`examples/io/async_ready_set.liy`](../examples/io/async_ready_set.liy) is a complete echo server.
 
 `async_wait_many_*` is easier for a few operations. It puts all of them into a new set in each call, so its time grows with their number.
 
@@ -209,7 +209,7 @@ A program can have as many operations as its memory and the open files of the sy
 | TCP | 0.7 KB | 1 for all |
 | TLS 1.3 | 50 KB, most of it of OpenSSL | the same one |
 
-The numbers leave out the buffers of the system. Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `AIC_RT_LIMIT_NET_ASYNC_OPS` and `AIC_RT_LIMIT_TLS_ASYNC_OPS`.
+The numbers leave out the buffers of the system. Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `LIYANA_RT_LIMIT_NET_ASYNC_OPS` and `LIYANA_RT_LIMIT_TLS_ASYNC_OPS`.
 
 ## File workers
 
@@ -223,15 +223,15 @@ The six `fs.async_*_submit` calls use the file workers. Explicit calls to `fs.sp
 
 ## Backpressure and Determinism
 
-- Without a setting there is no fixed limit for the operations of `std.net` and `std.tls`. Above `AIC_RT_LIMIT_NET_ASYNC_OPS`, a submit returns `NetError::Io`, and above `AIC_RT_LIMIT_TLS_ASYNC_OPS` it returns `TlsError::Timeout`. An operation has its place until the program takes its result, or until its last copy goes away.
+- Without a setting there is no fixed limit for the operations of `std.net` and `std.tls`. Above `LIYANA_RT_LIMIT_NET_ASYNC_OPS`, a submit returns `NetError::Io`, and above `LIYANA_RT_LIMIT_TLS_ASYNC_OPS` it returns `TlsError::Timeout`. An operation has its place until the program takes its result, or until its last copy goes away.
 - During `async_shutdown`, a submit returns `NetError::Timeout`.
 - Wait calls are single-consumer per operation handle.
 - Timeout while waiting does not destroy the in-flight operation; later wait can retry with the same value. The wrappers that submit and wait in one call cancel it.
-- Fs async submission is bounded by `AIC_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
+- Fs async submission is bounded by `LIYANA_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
 - `async_runtime_pressure` snapshots expose `active_ops`, `queue_depth`, `op_limit`, and `queue_limit`.
 - Net async pressure is process-wide:
   - `active_ops` counts the operations that are not over.
-  - `queue_depth` is always 0, because each operation starts at once. `queue_limit` tells the value of `AIC_RT_LIMIT_NET_ASYNC_QUEUE`, which limits nothing any more.
+  - `queue_depth` is always 0, because each operation starts at once. `queue_limit` tells the value of `LIYANA_RT_LIMIT_NET_ASYNC_QUEUE`, which limits nothing any more.
 - `std.fs.async_runtime_pressure` snapshots expose active fs task count and configured fs async op limit; current task-backed backend reports `queue_depth = 0` and `queue_limit = 0`.
 - `tls_async_runtime_pressure` snapshots expose active in-flight ops plus occupied-slot pressure.
 - TLS operations have no queue either: `queue_depth` mirrors occupied TLS async slots and `queue_limit` mirrors the configured TLS async slot limit.
@@ -247,14 +247,14 @@ The six `fs.async_*_submit` calls use the file workers. Explicit calls to `fs.sp
   - async submit+await bridge polling (`exec_async_await_submit_bridge_drives_reactor_without_task_spawn`)
   - negative async-wait paths (`exec_net_async_wait_negative_paths_are_stable`) for invalid handles, timeout retry semantics, and single-consumer re-wait behavior
   - TLS async lifecycle controls (`exec_tls_async_wait_selection_and_poll_paths_are_stable`, `exec_tls_async_cancel_reports_typed_cancelled_error`, `exec_tls_async_pressure_shutdown_and_backpressure_are_deterministic`, `exec_runtime_tls_async_lifecycle_sustained_churn_is_leak_free`)
-- CI example coverage in `scripts/ci/examples.sh` checks `examples/io/async_net_event_loop.aic` and runs it.
-- CI also includes `examples/io/async_await_submit_bridge.aic` in both check and run gates.
-- CI also includes `examples/io/async_net_worker_pool.aic` in both check and run gates for concurrent multi-connection worker-pool coverage.
-- CI also includes `examples/io/fs_async_tasks.aic` in both check and run gates for filesystem async coverage. The leak gate also runs `examples/io/fs_async_await_bridge.aic` and `examples/io/fs_async_runtime_controls.aic`.
-- CI also includes `examples/io/tls_async_submit_wait.aic` in both check and run gates for TLS async submit/wait contract coverage.
-- CI also includes `examples/io/async_lifecycle_controls.aic` in both check and run gates for lifecycle controls coverage.
-- Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.aic`.
-- Runnable pressure-gating example: `examples/io/async_runtime_pressure_gating.aic`.
+- CI example coverage in `scripts/ci/examples.sh` checks `examples/io/async_net_event_loop.liy` and runs it.
+- CI also includes `examples/io/async_await_submit_bridge.liy` in both check and run gates.
+- CI also includes `examples/io/async_net_worker_pool.liy` in both check and run gates for concurrent multi-connection worker-pool coverage.
+- CI also includes `examples/io/fs_async_tasks.liy` in both check and run gates for filesystem async coverage. The leak gate also runs `examples/io/fs_async_await_bridge.liy` and `examples/io/fs_async_runtime_controls.liy`.
+- CI also includes `examples/io/tls_async_submit_wait.liy` in both check and run gates for TLS async submit/wait contract coverage.
+- CI also includes `examples/io/async_lifecycle_controls.liy` in both check and run gates for lifecycle controls coverage.
+- Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.liy`.
+- Runnable pressure-gating example: `examples/io/async_runtime_pressure_gating.liy`.
 - Perf gate baseline is `benchmarks/service_baseline/async-net-gate.v1.json`:
   - scenario: `rest_async_echo_1000_connections`
   - encoded load: `connections = 1000`

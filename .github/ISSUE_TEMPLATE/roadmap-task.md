@@ -25,12 +25,12 @@ Roadmap: #420
 
 ## Two Compilers
 
-Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit (`docs/selfhost/port-plan.md`).
+Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/liyanac/` in the same commit (`docs/selfhost/port-plan.md`).
 
 ## Definition of Done (repository policy, see AGENTS.md)
 
 - [ ] All scope items and acceptance criteria are fully implemented in code (no stub, dummy, TODO, placeholder or fake success path).
-- [ ] Changed components compile; `aic check` and `aic build` agree for every new test program.
+- [ ] Changed components compile; `liyana check` and `liyana build` agree for every new test program.
 - [ ] Unit tests cover the change, including edge cases and failure paths; existing tests still pass.
 - [ ] `make ci` passes locally, plus targeted tests for the changed subsystem.
 - [ ] User-facing docs (`docs/reference/*`, `docs/errors/catalog.md`, `README.md` where relevant) and AI-agent docs are updated.

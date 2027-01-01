@@ -962,7 +962,7 @@ static pthread_once_t aic_rt_net_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_net_limits_init(void) {
     aic_rt_net_table_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_NET_HANDLES",
+        "LIYANA_RT_LIMIT_NET_HANDLES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
@@ -1964,25 +1964,25 @@ static pthread_once_t aic_rt_net_async_limits_once = PTHREAD_ONCE_INIT;
 static void aic_rt_net_async_limits_init(void) {
     aic_rt_net_limits_ensure();
     aic_rt_net_async_op_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_NET_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_NET_ASYNC_OPS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_net_async_queue_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_NET_ASYNC_QUEUE",
+        "LIYANA_RT_LIMIT_NET_ASYNC_QUEUE",
         AIC_RT_NET_ASYNC_QUEUE_DEFAULT,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_tls_async_op_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_TLS_ASYNC_OPS",
+        "LIYANA_RT_LIMIT_TLS_ASYNC_OPS",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
     );
     aic_rt_net_async_worker_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_NET_ASYNC_WORKERS",
+        "LIYANA_RT_LIMIT_NET_ASYNC_WORKERS",
         1,
         1,
         AIC_RT_NET_ASYNC_WORKER_CAP
@@ -5283,7 +5283,7 @@ static atomic_int aic_rt_tls_warned_insecure = 0;
 
 static void aic_rt_tls_limits_init(void) {
     aic_rt_tls_table_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_TLS_HANDLES",
+        "LIYANA_RT_LIMIT_TLS_HANDLES",
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX

@@ -35,7 +35,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 import corpus as corpora
-from corpus import MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
+import liyana_names
+from corpus import ENDINGS, MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
 
 # The commands that can be compared, as they are in the lists. Each one gets an input of the
 # entry as its last argument, and must not write into the folder of the entry.
@@ -239,15 +240,17 @@ def inputs_of(files: Iterable[str], text: Any) -> list[str]:
     """What a compiler gets for an entry with these files, below its folder.
 
     That is its package, or each one when it has more. A package without a program and a folder
-    without `main.aic` have no file where a compiler starts, so each source is an input.
+    without `main.liy` have no file where a compiler starts, so each source is an input.
     `text` gives the text of a file.
     """
     files = sorted(files)
-    sources = [file for file in files if file.endswith(".aic")]
-    packages = {str(PurePosixPath(it).parent) for it in files if PurePosixPath(it).name == MANIFEST}
-    found = ["."] if WORKSPACE in files else []
+    sources = [file for file in files if file.endswith(ENDINGS)]
+    manifests = [file for file in files if PurePosixPath(file).name in MANIFEST]
+    packages = {str(PurePosixPath(file).parent): file for file in manifests}
+    found = ["."] if set(WORKSPACE) & set(files) else []
     if not packages:
-        main = [file for file in ("main.aic", "src/main.aic") if file in files]
+        names = [f"{stem}{ending}" for stem in ("main", "src/main") for ending in ENDINGS]
+        main = [file for file in names if file in files]
         return found + (main[:1] or sources)
     of_package: dict[str, list[str]] = {folder: [] for folder in packages}
     for source in sources:
@@ -257,18 +260,20 @@ def inputs_of(files: Iterable[str], text: Any) -> list[str]:
     for folder, own in sorted(of_package.items()):
         if folder not in found:
             found.append(folder)
-        if main_of(text(str(PurePosixPath(folder) / MANIFEST)), folder) not in own:
+        if not set(mains_of(text(packages[folder]), folder)) & set(own):
             found += own
     return found
 
 
-def main_of(manifest: bytes, folder: str) -> str:
+def mains_of(manifest: bytes, folder: str) -> list[str]:
+    """The file that the manifest names, or both names that it can have without this line."""
     try:
-        main = tomllib.loads(manifest.decode()).get("package", {}).get("main", "src/main.aic")
-        return str(PurePosixPath(folder) / main)
+        main = tomllib.loads(manifest.decode()).get("package", {}).get("main")
+        names = [f"src/main{ending}" for ending in ENDINGS] if main is None else [main]
+        return [str(PurePosixPath(folder) / name) for name in names]
     except (ValueError, AttributeError, TypeError):
         # The compiler reports the error of the manifest.
-        return ""
+        return []
 
 
 class Inputs:
@@ -316,8 +321,9 @@ class Places(NamedTuple):
 
 def environment(root: Path) -> dict[str, str]:
     """Both compilers use the `std` of this repository, and no setting of the user."""
-    kept = {name: value for name, value in os.environ.items() if not name.startswith("AIC_")}
-    return kept | {"AIC_STD_ROOT": str(root / "std"), "PYTHONDONTWRITEBYTECODE": "1"}
+    kept = {name: it for name, it in os.environ.items() if not liyana_names.is_setting(name)}
+    std = liyana_names.for_any_compiler({"STD_ROOT": str(root / "std")})
+    return kept | std | {"PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def warm_up(options: Options, variables: dict[str, str]) -> None:
@@ -556,7 +562,7 @@ def command_line(text: str) -> list[str]:
     words = shlex.split(text)
     program = shutil.which(words[0]) if words else None
     if program is None:
-        raise Unusable(f"there is no program `{text}`. For `target/debug/aic`, run `make build`")
+        raise Unusable(f"there is no program `{text}`. For `target/debug/liyana`, run `make build`")
     # The other words can be files too, such as the script of an interpreter.
     others = [str(Path(it).absolute()) if Path(it).is_file() else it for it in words[1:]]
     return [str(Path(program).absolute()), *others]

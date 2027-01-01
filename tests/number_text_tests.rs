@@ -19,10 +19,10 @@ fn assert_lines(output: &Output, expected: &[&str], how: &str) {
 /// Every kind of build prints the same.
 fn assert_prints(source: &str, expected: &[&str]) {
     let folder = tempdir().expect("a folder");
-    let program = folder.path().join("main.aic");
+    let program = folder.path().join("main.liy");
     fs::write(&program, source).expect("write the program");
     let aic = |args: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(folder.path());
         command.output().expect("run aic")
     };
@@ -36,10 +36,10 @@ fn assert_prints(source: &str, expected: &[&str]) {
         options.push(&["run", "--asan"]);
     }
     for options in options {
-        let output = aic(&[options, &["main.aic"]].concat());
+        let output = aic(&[options, &["main.liy"]].concat());
         assert_lines(&output, expected, &format!("{options:?}"));
     }
-    let built = aic(&["build", "--debug-info", "main.aic", "-o", "with_debug_info"]);
+    let built = aic(&["build", "--debug-info", "main.liy", "-o", "with_debug_info"]);
     let errors = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{errors}");
     let output = Command::new(folder.path().join("with_debug_info")).output();

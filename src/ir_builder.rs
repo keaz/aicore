@@ -1095,7 +1095,7 @@ mod tests {
     #[test]
     fn builds_ir_with_stable_ids() {
         let src = "fn main() -> Int { let x = 1; x }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let ir = build(&program.expect("program"));
         assert!(!ir.symbols.is_empty());
@@ -1105,7 +1105,7 @@ mod tests {
     #[test]
     fn interns_types() {
         let src = "fn f(x: Int) -> Int { x }\nfn g(y: Int) -> Int { y }";
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let ir = build(&program.expect("program"));
         let int_count = ir.types.iter().filter(|t| t.repr == "Int").count();
@@ -1115,7 +1115,7 @@ mod tests {
     #[test]
     fn simple_type_lookups_borrow_names_in_both_spelling_modes() {
         let src = "fn f(x: UInt, y: Float, z: UInt) -> Float { y }";
-        let (program, errors) = crate::parser::parse_as_written(src, "test.aic");
+        let (program, errors) = crate::parser::parse_as_written(src, "test.liy");
         assert!(errors.is_empty());
         let program = program.expect("program");
         let crate::ast::Item::Function(f) = &program.items[0] else {
@@ -1143,7 +1143,7 @@ fn id[T](x: T) -> T { x }
 struct Box[T] { value: T }
 enum Pair[T, U] { Mk(Result[T, U]) }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty());
         let ir = build(&program.expect("program"));
 
@@ -1182,7 +1182,7 @@ struct Config {
     enabled: Bool = true,
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
+        let (program, diagnostics) = parse(src, "test.liy");
         assert!(diagnostics.is_empty(), "parse diagnostics={diagnostics:#?}");
         let ir = build(&program.expect("program"));
         let strukt = ir

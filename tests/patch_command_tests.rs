@@ -1,4 +1,4 @@
-//! `aic patch` and the other commands of a project agree with each other (#632).
+//! `liyana patch` and the other commands of a project agree with each other (#632).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,9 +12,9 @@ mod support;
 
 struct Project(TempDir);
 
-const MANIFEST: &str = "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n";
+const MANIFEST: &str = "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n";
 const STRICT: &str =
-    "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n\n[checks]\npanic = \"deny\"\n";
+    "[package]\nname = \"demo\"\nmain = \"src/main.liy\"\n\n[checks]\npanic = \"deny\"\n";
 const MAIN: &str = "module demo.main;\n\nfn main() -> Int {\n    0\n}\n";
 
 impl Project {
@@ -37,7 +37,7 @@ impl Project {
     }
 
     fn aic(&self, args: &[&str]) -> Output {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(self.root());
         command.output().expect("run aic")
     }
@@ -76,7 +76,7 @@ impl Project {
         found
     }
 
-    /// The code, the message and the place of each error of `aic check .`.
+    /// The code, the message and the place of each error of `liyana check .`.
     fn errors(&self) -> Vec<(String, String)> {
         let found = self.json(&["check", ".", "--json"]);
         let found = found.as_array().expect("an array").iter();
@@ -91,7 +91,7 @@ impl Project {
         found.collect()
     }
 
-    /// Both modes refuse the operations because of the errors that `aic check` has for the
+    /// Both modes refuse the operations because of the errors that `liyana check` has for the
     /// same text, and change no file. Gives the codes and the message.
     fn assert_same_errors(&self, operations: Value) -> (Vec<String>, String) {
         let before = self.files();
@@ -148,8 +148,8 @@ fn a_patch_has_the_errors_of_functions_that_fail_when_they_run() {
         ),
     ];
     for (code, source) in cases {
-        let project = Project::new(&[("aic.toml", MANIFEST), ("src/main.aic", MAIN)]);
-        let (codes, _) = project.assert_same_errors(json!([item("src/main.aic", source)]));
+        let project = Project::new(&[("liyana.toml", MANIFEST), ("src/main.liy", MAIN)]);
+        let (codes, _) = project.assert_same_errors(json!([item("src/main.liy", source)]));
         assert_eq!(codes, [code], "{source}");
     }
 }
@@ -157,32 +157,32 @@ fn a_patch_has_the_errors_of_functions_that_fail_when_they_run() {
 #[test]
 fn a_patch_has_the_open_places_of_a_strict_package() {
     let sum = "fn sum(a: Int, b: Int) -> Int {\n    a + b\n}";
-    let project = Project::new(&[("aic.toml", STRICT), ("src/main.aic", MAIN)]);
-    let (codes, _) = project.assert_same_errors(json!([item("src/main.aic", sum)]));
+    let project = Project::new(&[("liyana.toml", STRICT), ("src/main.liy", MAIN)]);
+    let (codes, _) = project.assert_same_errors(json!([item("src/main.liy", sum)]));
     assert_eq!(codes, ["E4021"]);
 
-    let project = Project::new(&[("aic.toml", MANIFEST), ("src/main.aic", MAIN)]);
-    let response = project.patch("--apply", &json!([item("src/main.aic", sum)]));
+    let project = Project::new(&[("liyana.toml", MANIFEST), ("src/main.liy", MAIN)]);
+    let response = project.patch("--apply", &json!([item("src/main.liy", sum)]));
     assert_eq!(response["ok"], true, "{response:#}");
     assert_eq!(project.errors(), []);
 }
 
-/// `aic check .` checks each file under `src`, also when `main` does not use it.
+/// `liyana check .` checks each file under `src`, also when `main` does not use it.
 #[test]
 fn a_patch_has_the_errors_of_files_that_the_main_program_does_not_use() {
     let lib = "module demo.lib;\n\npub fn one() -> Int {\n    1\n}\n";
     let user = "module demo.user;\nimport demo.lib;\n\npub fn two() -> Int {\n    one() + 1\n}\n";
     let files = [
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", MAIN),
-        ("src/lib.aic", lib),
-        ("src/user.aic", user),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", MAIN),
+        ("src/lib.liy", lib),
+        ("src/user.liy", user),
     ];
     let project = Project::new(&files);
     let change = |body: &str| {
         json!([{
             "kind": "replace_function_body",
-            "target_file": "src/lib.aic",
+            "target_file": "src/lib.liy",
             "target_function": "one",
             "new_body": body
         }])
@@ -191,15 +191,15 @@ fn a_patch_has_the_errors_of_files_that_the_main_program_does_not_use() {
 
     // The new function is right in its own file, and breaks the import of the other one.
     let other = "module demo.other;\nimport demo.lib;\n\npub fn two() -> Int {\n    2\n}\n";
-    project.write("src/other.aic", other);
+    project.write("src/other.liy", other);
     project.write(
-        "src/both.aic",
+        "src/both.liy",
         "module demo.both;\nimport demo.lib;\nimport demo.other;\n\npub fn all() -> Int {\n    one() + two()\n}\n",
     );
     assert_eq!(project.errors(), []);
-    let clash = item("src/lib.aic", "pub fn two() -> Int {\n    2\n}");
+    let clash = item("src/lib.liy", "pub fn two() -> Int {\n    2\n}");
     let (_, message) = project.assert_same_errors(json!([clash]));
-    assert!(message.contains("both.aic"), "{message}");
+    assert!(message.contains("both.liy"), "{message}");
 }
 
 /// An old error in a file that the patch does not change stops no patch of another file.
@@ -208,52 +208,55 @@ fn an_old_error_counts_only_in_the_programs_of_the_patch() {
     let broken = "module demo.old;\n\npub fn old() -> Int {\n    true\n}\n";
     let lib = "module demo.lib;\n\npub fn one() -> Int {\n    1\n}\n";
     let files = [
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", MAIN),
-        ("src/lib.aic", lib),
-        ("src/old.aic", broken),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", MAIN),
+        ("src/lib.liy", lib),
+        ("src/old.liy", broken),
     ];
     let project = Project::new(&files);
-    let two = item("src/lib.aic", "pub fn two() -> Int {\n    2\n}");
+    let two = item("src/lib.liy", "pub fn two() -> Int {\n    2\n}");
     assert_eq!(project.patch("--apply", &json!([two]))["ok"], true);
 
-    let three = item("src/old.aic", "pub fn three() -> Int {\n    3\n}");
+    let three = item("src/old.liy", "pub fn three() -> Int {\n    3\n}");
     let response = project.patch("--apply", &json!([three]));
     let message = response["conflicts"][0]["message"].as_str().expect("text");
     assert!(message.contains("without the patch too"), "{message}");
 
-    let wrong = item("src/lib.aic", "pub fn four() -> Int {\n    false\n}");
+    let wrong = item("src/lib.liy", "pub fn four() -> Int {\n    false\n}");
     let response = project.patch("--apply", &json!([wrong]));
     let message = response["conflicts"][0]["message"].as_str().expect("text");
-    assert!(message.contains("lib.aic"), "{message}");
+    assert!(message.contains("lib.liy"), "{message}");
     assert!(!message.contains("without the patch too"), "{message}");
 }
 
 #[test]
 fn a_patch_checks_the_members_of_a_workspace_and_a_library() {
-    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\n");
+    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nmain = \"src/main.liy\"\n");
     let app = "module app.main;\nimport app.lib;\n\nfn main() -> Int {\n    one()\n}\n";
     let lib = "module app.lib;\n\npub fn one() -> Int {\n    1\n}\n";
     let files = [
-        ("aic.workspace.toml", "[workspace]\nmembers = [\"app\"]\n"),
-        ("app/aic.toml", &manifest("app")),
-        ("app/src/main.aic", app),
-        ("app/src/lib.aic", lib),
+        (
+            "liyana.workspace.toml",
+            "[workspace]\nmembers = [\"app\"]\n",
+        ),
+        ("app/liyana.toml", &manifest("app")),
+        ("app/src/main.liy", app),
+        ("app/src/lib.liy", lib),
     ];
     let project = Project::new(&files);
     let source = "pub fn main() -> Int {\n    1\n}";
     let error = "fn half(k: Int) -> Int ensures result > k {\n    k\n}";
-    let (codes, _) = project.assert_same_errors(json!([item("app/src/lib.aic", error)]));
+    let (codes, _) = project.assert_same_errors(json!([item("app/src/lib.liy", error)]));
     assert_eq!(codes, ["E4027"]);
 
     // A package without a main file.
-    let library = Project::new(&[("aic.toml", MANIFEST), ("src/lib.aic", lib)]);
-    library.write("src/lib.aic", &lib.replace("app.lib", "demo.lib"));
+    let library = Project::new(&[("liyana.toml", MANIFEST), ("src/lib.liy", lib)]);
+    library.write("src/lib.liy", &lib.replace("app.lib", "demo.lib"));
     assert_eq!(library.errors(), []);
     let two = source.replace("main", "two");
-    let response = library.patch("--apply", &json!([item("src/lib.aic", &two)]));
+    let response = library.patch("--apply", &json!([item("src/lib.liy", &two)]));
     assert_eq!(response["ok"], true, "{response:#}");
-    let (codes, _) = library.assert_same_errors(json!([item("src/lib.aic", error)]));
+    let (codes, _) = library.assert_same_errors(json!([item("src/lib.liy", error)]));
     assert_eq!(codes, ["E4027"]);
 }
 
@@ -292,21 +295,21 @@ fn a_spec_file_changes_nothing_for_the_commands_of_a_project() {
     ];
     let folder = |has_spec: bool| {
         let project = Project::new(&[
-            ("aic.toml", MANIFEST),
-            ("src/main.aic", HALF),
-            ("tests/half_test.aic", HALF_TEST),
-            (".gitignore", "target\n.aic*\n"),
+            ("liyana.toml", MANIFEST),
+            ("src/main.liy", HALF),
+            ("tests/half_test.liy", HALF_TEST),
+            (".gitignore", "target\n.liyana*\n"),
         ]);
         // The review compares the same files in both, and one of them is a spec.
         if has_spec {
-            project.write("specs/half.aic", SPEC);
-            project.write("src/other_half.aic", SPEC);
+            project.write("specs/half.liy", SPEC);
+            project.write("src/other_half.liy", SPEC);
         }
         git(project.root(), &["init", "-q"]);
         git(project.root(), &["add", "-A"]);
         git(project.root(), &["commit", "-q", "-m", "base"]);
         if has_spec {
-            project.write("specs/half.aic", &SPEC.replace(">=", ">"));
+            project.write("specs/half.liy", &SPEC.replace(">=", ">"));
         }
         project
     };
@@ -342,9 +345,9 @@ fn a_spec_file_changes_nothing_for_the_commands_of_a_project() {
 fn a_spec_next_to_code_stays_an_error_for_a_project() {
     let both = format!("module demo.other;\n\n{SPEC}\nfn other() -> Int {{\n    1\n}}\n");
     let files = [
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", HALF),
-        ("src/other.aic", &*both),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", HALF),
+        ("src/other.liy", &*both),
     ];
     let project = Project::new(&files);
     let commands: [&[&str]; 5] = [
@@ -358,7 +361,7 @@ fn a_spec_next_to_code_stays_an_error_for_a_project() {
         let output = project.aic(args);
         let text = [output.stdout, output.stderr].concat();
         let text = String::from_utf8_lossy(&text);
-        assert!(text.contains("other.aic"), "{args:?}\n{text}");
+        assert!(text.contains("other.liy"), "{args:?}\n{text}");
     }
 }
 
@@ -368,20 +371,20 @@ fn create(file: &str, content: &str) -> Value {
 
 #[test]
 fn a_patch_creates_a_spec_file_that_synthesize_reads() {
-    let project = Project::new(&[("aic.toml", MANIFEST), ("src/main.aic", HALF)]);
+    let project = Project::new(&[("liyana.toml", MANIFEST), ("src/main.liy", HALF)]);
     // The type comes with the same document, after the spec.
     let older = "spec fn older(user: User) -> User {\n    requires user.age >= 0\n    ensures result.age > user.age\n}\n";
     let operations = json!([
-        create("specs/half.aic", SPEC),
-        create("specs/older.aic", older),
-        item("src/main.aic", "struct User {\n    age: Int,\n}"),
+        create("specs/half.liy", SPEC),
+        create("specs/older.liy", older),
+        item("src/main.liy", "struct User {\n    age: Int,\n}"),
     ]);
     let preview = project.patch("--preview", &operations);
     assert_eq!(preview["ok"], true, "{preview:#}");
     assert!(!project.root().join("specs").exists());
     let applied = project.patch("--apply", &operations);
     assert_eq!(applied["ok"], true, "{applied:#}");
-    let text = fs::read_to_string(project.root().join("specs/half.aic"));
+    let text = fs::read_to_string(project.root().join("specs/half.liy"));
     assert_eq!(text.expect("a spec"), SPEC);
     assert!(project.errors().is_empty());
 
@@ -442,16 +445,16 @@ fn a_patch_with_a_spec_that_synthesize_refuses_names_the_place() {
         (SPEC, "multiple `spec fn half` definitions found", "1:6"),
     ];
     let project = Project::new(&[
-        ("aic.toml", MANIFEST),
-        ("src/main.aic", HALF),
-        ("specs/half.aic", SPEC),
+        ("liyana.toml", MANIFEST),
+        ("src/main.liy", HALF),
+        ("specs/half.liy", SPEC),
     ]);
     let before = project.files();
     for (spec, text, place) in cases {
         for mode in ["--preview", "--apply"] {
             let operations = json!([
-                item("src/main.aic", "fn one() -> Int {\n    1\n}"),
-                create("specs/new.aic", spec),
+                item("src/main.liy", "fn one() -> Int {\n    1\n}"),
+                create("specs/new.liy", spec),
             ]);
             let response = project.patch(mode, &operations);
             assert_eq!(response["ok"], false, "{spec}\n{response:#}");
@@ -459,13 +462,13 @@ fn a_patch_with_a_spec_that_synthesize_refuses_names_the_place() {
             assert_eq!(conflict["operation_index"], 1, "{response:#}");
             let message = conflict["message"].as_str().expect("a text");
             assert!(message.contains(text), "{message}");
-            assert!(message.contains(&format!("new.aic:{place}")), "{message}");
+            assert!(message.contains(&format!("new.liy:{place}")), "{message}");
             assert_eq!(project.files(), before);
         }
     }
 
     let code = format!("{SPEC}\nfn one() -> Int {{\n    1\n}}\n");
-    let response = project.patch("--apply", &json!([create("specs/new.aic", &code)]));
+    let response = project.patch("--apply", &json!([create("specs/new.liy", &code)]));
     let conflict = &response["conflicts"][0];
     assert_eq!(conflict["kind"], "validate", "{response:#}");
     let message = conflict["message"].as_str().expect("a text");
@@ -479,10 +482,10 @@ fn a_new_parameter_changes_all_callers_or_nothing() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/e7/patch_signatures");
     let project = Project::new(&[]);
     for name in [
-        "aic.toml",
-        "src/main.aic",
-        "src/demo/parity.aic",
-        "tests/parity_test.aic",
+        "liyana.toml",
+        "src/main.liy",
+        "src/demo/parity.liy",
+        "tests/parity_test.liy",
     ] {
         let text = fs::read_to_string(folder.join(name)).expect("read example");
         project.write(name, &text);
@@ -502,7 +505,7 @@ fn a_new_parameter_changes_all_callers_or_nothing() {
     };
     assert!(refused(&operations("used_item_patch.json")).contains("STEP"));
     let message = refused(&operations("forgotten_test_patch.json"));
-    assert!(message.contains("tests/parity_test.aic:5:"), "{message}");
+    assert!(message.contains("tests/parity_test.liy:5:"), "{message}");
 
     // Without any one of its operations, the document changes nothing.
     let all = operations("add_parameter_patch.json");

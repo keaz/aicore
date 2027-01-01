@@ -1,6 +1,6 @@
-{"files": {"main.aic": "module demo.main;\nfn validate_user(age: Int) -> Bool requires age >= 0 {\n    true\n}\n"}, "id": "0a920dc71560573cb317"}
-{"files": {"main.aic": "module demo.main;\nstruct User {\n    age: Int,\n} invariant age >= 0\n\nfn validate_user(user: User) -> Bool effects { io } requires user.age >= 0 ensures result == true {\n    true\n}\n\nfn helper() -> Int {\n    0\n}\n"}, "id": "54f360b24433ba808ccf"}
-{"files": {"main.aic": "module demo.main;\nstruct User {\n    age: Int,\n} invariant age >= 0\n\nstruct Empty {\n    value: Int,\n}\n"}, "id": "755e20f4ae22a80d1ea8"}
-{"files": {"main.aic": "module demo.main;\nfn main() -> Int { 0 }\n"}, "id": "d15688068a09db4fabbe"}
-{"files": {"main.aic": "module demo.broken;\nfn broken( -> Int { 0 }\n"}, "id": "d21347748299e45c2f10"}
-{"files": {"main.aic": "module generated.testgen.boundary.validate_user;\nfn validate_user(age: Int) -> Bool requires age >= 0 {\n    true\n}\n\n#[test]\nfn test_validate_user_boundary_accepts_age_ge_0() -> () {\n    assert(validate_user(0));\n}\n"}, "id": "d361b4bb6c4c487c2379"}
+{"files": {"main.liy": "module demo.broken;\nfn broken( -> Int { 0 }\n"}, "id": "05375457d45c31df5e43"}
+{"files": {"main.liy": "module demo.main;\nfn main() -> Int { 0 }\n"}, "id": "0a555b0b56d3768c9a6b"}
+{"files": {"main.liy": "module generated.testgen.boundary.validate_user;\nfn validate_user(age: Int) -> Bool requires age >= 0 {\n    true\n}\n\n#[test]\nfn test_validate_user_boundary_accepts_age_ge_0() -> () {\n    assert(validate_user(0));\n}\n"}, "id": "0a99e6a118e23a64c05e"}
+{"files": {"main.liy": "module demo.main;\nstruct User {\n    age: Int,\n} invariant age >= 0\n\nstruct Empty {\n    value: Int,\n}\n"}, "id": "dd720e30388eb2cbaf0d"}
+{"files": {"main.liy": "module demo.main;\nstruct User {\n    age: Int,\n} invariant age >= 0\n\nfn validate_user(user: User) -> Bool effects { io } requires user.age >= 0 ensures result == true {\n    true\n}\n\nfn helper() -> Int {\n    0\n}\n"}, "id": "eece646b0d052c548ab1"}
+{"files": {"main.liy": "module demo.main;\nfn validate_user(age: Int) -> Bool requires age >= 0 {\n    true\n}\n"}, "id": "fc3d5fb595583679b0c4"}

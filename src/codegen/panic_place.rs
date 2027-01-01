@@ -1,4 +1,4 @@
-//! The place in the source that a panic names: `src/shop/stock.aic:13:39`.
+//! The place in the source that a panic names: `src/shop/stock.liy:13:39`.
 //!
 //! It is in the file of the function that panics. The functions of `std` that declare
 //! the effect `panic`, such as `assert_eq`, name the place of their call instead. All
@@ -124,7 +124,7 @@ impl SourceFile {
     }
 
     /// The line and the column of `offset`. The column counts characters, as the ones of
-    /// `aic check` do. Text that a tool added has none.
+    /// `liyana check` do. Text that a tool added has none.
     fn position(&self, offset: usize) -> Option<(u64, u64)> {
         let offset = match &self.edited {
             Some(edited) => edited.original_offset(offset)?,
@@ -361,24 +361,24 @@ mod tests {
             fs::write(&path, text).expect("write file");
             path
         };
-        let manifest = "[package]\nname = \"half\"\nmain = \"src/main.aic\"\n";
-        write("app/aic.toml", "");
+        let manifest = "[package]\nname = \"half\"\nmain = \"src/main.liy\"\n";
+        write("app/liyana.toml", "");
         // The cache has the files of each package from git in a folder with this name.
-        write("cache/files/aic.toml", manifest);
-        write("other/util/aic.toml", "not a manifest");
+        write("cache/files/liyana.toml", manifest);
+        write("other/util/liyana.toml", "not a manifest");
         let write = |path: &str| write(path, "");
-        let main = write("app/src/main.aic");
-        let stock = write("app/src/shop/stock.aic");
-        let half = write("cache/files/src/half.aic");
-        let util = write("other/util/src/util.aic");
-        let single = write("single.aic");
+        let main = write("app/src/main.liy");
+        let stock = write("app/src/shop/stock.liy");
+        let half = write("cache/files/src/half.liy");
+        let util = write("other/util/src/util.liy");
+        let single = write("single.liy");
         let app = root_of(&main);
         assert_eq!(app, root.join("app"));
-        assert_eq!(shown_path(&main, &app), "src/main.aic");
-        assert_eq!(shown_path(&stock, &app), "src/shop/stock.aic");
-        assert_eq!(shown_path(&half, &app), "half/src/half.aic");
-        assert_eq!(shown_path(&util, &app), "util/src/util.aic");
-        assert_eq!(shown_path(&single, &app), "single.aic");
-        assert_eq!(shown_path(&single, &root_of(&single)), "single.aic");
+        assert_eq!(shown_path(&main, &app), "src/main.liy");
+        assert_eq!(shown_path(&stock, &app), "src/shop/stock.liy");
+        assert_eq!(shown_path(&half, &app), "half/src/half.liy");
+        assert_eq!(shown_path(&util, &app), "util/src/util.liy");
+        assert_eq!(shown_path(&single, &app), "single.liy");
+        assert_eq!(shown_path(&single, &root_of(&single)), "single.liy");
     }
 }

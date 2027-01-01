@@ -28,7 +28,7 @@ use crate::type_params;
 /// The attribute, without `#[` and `(..)]`.
 pub const MUST_END: &str = "must_end";
 
-/// The attribute of a function that the runner of `aic test` calls with values that it
+/// The attribute of a function that the runner of `liyana test` calls with values that it
 /// makes.
 const PROPERTY_TEST: &str = "property";
 

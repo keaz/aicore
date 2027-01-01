@@ -23,13 +23,13 @@ static _Thread_local int64_t aic_rt_json_last_error_column = 1;
 
 static void aic_rt_json_limits_init(void) {
     aic_rt_json_depth_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_JSON_DEPTH",
+        "LIYANA_RT_LIMIT_JSON_DEPTH",
         AIC_RT_JSON_DEPTH_DEFAULT,
         1,
         AIC_RT_JSON_DEPTH_MAX
     );
     aic_rt_json_bytes_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_JSON_BYTES",
+        "LIYANA_RT_LIMIT_JSON_BYTES",
         AIC_RT_JSON_BYTES_DEFAULT,
         1,
         AIC_RT_JSON_BYTES_MAX
@@ -2706,7 +2706,7 @@ int64_t aic_rt_regex_replace(
 
 static int aic_rt_backtrace_enabled(void) {
     char value[16];
-    if (aic_rt_env_read("AIC_BACKTRACE", value, sizeof(value)) == 0 &&
+    if (aic_rt_env_read("LIYANA_BACKTRACE", value, sizeof(value)) == 0 &&
         aic_rt_env_read("RUST_BACKTRACE", value, sizeof(value)) == 0) {
         return 0;
     }
@@ -2804,9 +2804,9 @@ void aic_rt_panic(
     aic_rt_file_lock(stderr);
     if (line > 0 && column > 0) {
         const char* colon = file[0] == '\0' ? "" : ":";
-        fprintf(stderr, "AICore panic at %s%s%" PRId64 ":%" PRId64 ": ", file, colon, line, column);
+        fprintf(stderr, "Liyana panic at %s%s%" PRId64 ":%" PRId64 ": ", file, colon, line, column);
     } else {
-        fputs("AICore panic: ", stderr);
+        fputs("Liyana panic: ", stderr);
     }
     fwrite(ptr, 1, (size_t)len, stderr);
     fputc('\n', stderr);
@@ -2822,7 +2822,7 @@ void aic_rt_panic(
 }
 
 #ifdef AIC_RT_CHECK_PROOFS
-/* A panic of a build with AIC_CHECK_PROOFS. `source` and `source_line` say where the check
+/* A panic of a build with LIYANA_CHECK_PROOFS. `source` and `source_line` say where the check
  * is, also in `std`. When the compiler has proved the place, `proved` is not 0. Then the
  * fault is in the compiler, and no `catch` can hide it. */
 void aic_rt_checked_panic(
@@ -2840,7 +2840,7 @@ void aic_rt_checked_panic(
     aic_rt_file_lock(stderr);
     fprintf(
         stderr,
-        "AICore compiler error: a proof is wrong at %s:%" PRId64 ": %.*s\n",
+        "Liyana compiler error: a proof is wrong at %s:%" PRId64 ": %.*s\n",
         source == NULL ? "an unknown place" : source, source_line, (int)len, ptr
     );
     aic_rt_file_unlock(stderr);

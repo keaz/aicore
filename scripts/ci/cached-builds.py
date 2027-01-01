@@ -5,11 +5,11 @@ build without it.
     cached-builds.py                 40 programs, for `make ci`
     cached-builds.py --all           every example that builds
     cached-builds.py --option=--release
-                                     builds with this option of `aic build`
+                                     builds with this option of `liyana build`
     cached-builds.py <program>..     only these files
 
 Each program is built in parts, as a large program is, so the gate also checks this
-division: the program in parts must do the same as the one that `aic run` makes.
+division: the program in parts must do the same as the one that `liyana run` makes.
 
 A full run also changes one file of the new compiler, and builds it again with the cache.
 This build has a limit of time, so nothing else of the gate runs beside it.
@@ -33,51 +33,51 @@ import example_programs as examples
 
 # Each part of the language that makes code of its own kind.
 SELECTED = [
-    "examples/contracts_abs_fail.aic",
-    "examples/contracts_abs_ok.aic",
-    "examples/core/associated_types.aic",
-    "examples/core/async_trait_methods.aic",
-    "examples/core/await_in_expressions.aic",
-    "examples/core/box_tree.aic",
-    "examples/core/catch_many_panics.aic",
-    "examples/core/closure_capture_by_value.aic",
-    "examples/core/closure_fn_values.aic",
-    "examples/core/const_evaluation.aic",
-    "examples/core/contracts_with_references.aic",
-    "examples/core/core_traits.aic",
-    "examples/core/derive.aic",
-    "examples/core/drop_on_panic.aic",
-    "examples/core/dyn_trait_objects.aic",
-    "examples/core/equal_method_names/src/main.aic",
-    "examples/core/equal_type_names/src/main.aic",
-    "examples/core/extern_effects.aic",
-    "examples/core/generic_impls.aic",
-    "examples/core/generic_iterators.aic",
-    "examples/core/generic_names_with_underscores.aic",
-    "examples/core/integer_overflow_trap.aic",
-    "examples/core/map_string_workload.aic",
-    "examples/core/pub_crate_boundary/app/src/main.aic",
-    "examples/core/references.aic",
-    "examples/core/repeated_contract_clause_violation.aic",
-    "examples/core/string_ergonomics.aic",
-    "examples/core/tail_call_optimization.aic",
-    "examples/core/trait_sort.aic",
-    "examples/core/update_element.aic",
-    "examples/data/json_derive.aic",
-    "examples/e2/multi_file_app/src/main.aic",
-    "examples/e5/panic_line_map.aic",
-    "examples/io/channels_close_themselves.aic",
-    "examples/io/drop_trait_cleanup.aic",
-    "examples/io/ffi_string_view_demo/src/main.aic",
-    "examples/io/ffi_string_view_return_demo/src/main.aic",
-    "examples/ops/stack_trace/src/main.aic",
-    "examples/verify/method_contract_violation.aic",
-    "examples/verify/quantifier_violation.aic",
+    "examples/contracts_abs_fail.liy",
+    "examples/contracts_abs_ok.liy",
+    "examples/core/associated_types.liy",
+    "examples/core/async_trait_methods.liy",
+    "examples/core/await_in_expressions.liy",
+    "examples/core/box_tree.liy",
+    "examples/core/catch_many_panics.liy",
+    "examples/core/closure_capture_by_value.liy",
+    "examples/core/closure_fn_values.liy",
+    "examples/core/const_evaluation.liy",
+    "examples/core/contracts_with_references.liy",
+    "examples/core/core_traits.liy",
+    "examples/core/derive.liy",
+    "examples/core/drop_on_panic.liy",
+    "examples/core/dyn_trait_objects.liy",
+    "examples/core/equal_method_names/src/main.liy",
+    "examples/core/equal_type_names/src/main.liy",
+    "examples/core/extern_effects.liy",
+    "examples/core/generic_impls.liy",
+    "examples/core/generic_iterators.liy",
+    "examples/core/generic_names_with_underscores.liy",
+    "examples/core/integer_overflow_trap.liy",
+    "examples/core/map_string_workload.liy",
+    "examples/core/pub_crate_boundary/app/src/main.liy",
+    "examples/core/references.liy",
+    "examples/core/repeated_contract_clause_violation.liy",
+    "examples/core/string_ergonomics.liy",
+    "examples/core/tail_call_optimization.liy",
+    "examples/core/trait_sort.liy",
+    "examples/core/update_element.liy",
+    "examples/data/json_derive.liy",
+    "examples/e2/multi_file_app/src/main.liy",
+    "examples/e5/panic_line_map.liy",
+    "examples/io/channels_close_themselves.liy",
+    "examples/io/drop_trait_cleanup.liy",
+    "examples/io/ffi_string_view_demo/src/main.liy",
+    "examples/io/ffi_string_view_return_demo/src/main.liy",
+    "examples/ops/stack_trace/src/main.liy",
+    "examples/verify/method_contract_violation.liy",
+    "examples/verify/quantifier_violation.liy",
 ]
 
-COMPILER = "compiler/aicc"
+COMPILER = "compiler/liyanac"
 # A change in one of its files, and what the program does then.
-CHANGED_FILE = "tools/aicc/src/main.aic"
+CHANGED_FILE = "tools/liyanac/src/main.liy"
 CHANGE = ("EXIT_USAGE_ERROR: Int = 2;", "EXIT_USAGE_ERROR: Int = 3;")
 CHANGED_EXIT = 3
 # A build after a change has less time than this. The debug build is for the daily work on
@@ -88,7 +88,7 @@ DEBUG_SECONDS, RELEASE_SECONDS = 30, 60
 # Then each of the builds of the compiler ends, also one that hangs.
 COMPILER_TIMEOUT_SECONDS = 300
 
-IN_PARTS = {"AIC_BUILD_PARTS": "8"}
+IN_PARTS = {"LIYANA_BUILD_PARTS": "8"}
 
 
 def build(
@@ -102,7 +102,7 @@ def build(
     """The program, and what the build says about its objects."""
     output, telemetry = scratch / "program", scratch / "telemetry.jsonl"
     telemetry.unlink(missing_ok=True)
-    env = {**env, "AIC_TELEMETRY_PATH": str(telemetry)}
+    env = {**env, "LIYANA_TELEMETRY_PATH": str(telemetry)}
     command = ["build", target, "-o", str(output), *options]
     result = examples.run_aic(aic, *command, scratch=scratch, env=env, timeout=timeout)
     if result.returncode != 0:
@@ -123,7 +123,7 @@ def differs_from_whole(
 ) -> str | None:
     """Compares the program in parts, which is there now, with the one in one part."""
     in_parts = run(scratch)
-    whole = {"AIC_BUILD_PARTS": "1", "AIC_BUILD_CACHE": str(scratch / "cache")}
+    whole = {"LIYANA_BUILD_PARTS": "1", "LIYANA_BUILD_CACHE": str(scratch / "cache")}
     build(aic, target, scratch, whole, options)
     expected = run(scratch)
     # Some programs print a time or a number of their process.
@@ -136,8 +136,8 @@ def check(aic: str, program: str, options: list[str]) -> tuple[str, str, str]:
     """Returns the program, its status and what is wrong."""
     with examples.example(program) as (target, scratch):
         try:
-            cache = {**IN_PARTS, "AIC_BUILD_CACHE": str(scratch / "cache")}
-            no_cache = {**IN_PARTS, "AIC_BUILD_CACHE": "off"}
+            cache = {**IN_PARTS, "LIYANA_BUILD_CACHE": str(scratch / "cache")}
+            no_cache = {**IN_PARTS, "LIYANA_BUILD_CACHE": "off"}
             clean, about = build(aic, target, scratch, no_cache, options)
             # The C runtime is an object too.
             if about["objects"] < 3:
@@ -173,8 +173,8 @@ class ChangedCompiler:
         self.clean = b""
 
     def build(self, cache: str) -> tuple[bytes, dict[str, int]]:
-        env = {**IN_PARTS, "AIC_BUILD_CACHE": cache}
-        target = str(self.workspace / "tools/aicc")
+        env = {**IN_PARTS, "LIYANA_BUILD_CACHE": cache}
+        target = str(self.workspace / "tools/liyanac")
         timeout = COMPILER_TIMEOUT_SECONDS
         return build(self.aic, target, self.scratch, env, self.options, timeout)
 
@@ -228,7 +228,7 @@ def main() -> int:
     parser.add_argument("programs", nargs="*", help="check only these files")
     parser.add_argument("--all", action="store_true", help="every example that builds")
     parser.add_argument(
-        "--option", action="append", default=[], help="another option for `aic build`"
+        "--option", action="append", default=[], help="another option for `liyana build`"
     )
     examples.add_common_options(parser)
     options = parser.parse_args()
@@ -243,7 +243,7 @@ def main() -> int:
     if not options.programs:
         selected = [COMPILER, *selected]
 
-    with examples.scratch_folder("aic-change.") as scratch:
+    with examples.scratch_folder("liyana-change.") as scratch:
         return check_all(options, selected, failures, scratch)
 
 

@@ -5,9 +5,9 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use aicore::ast::{Field, Item, Visibility};
-use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
+use liyana::ast::{Field, Item, Visibility};
+use liyana::diagnostics::{Diagnostic, Severity};
+use liyana::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
 
 mod support;
@@ -16,7 +16,7 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 fn errors(source: &str) -> Vec<Diagnostic> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("std_fields", move || run_frontend(&path))
         .expect("compiler thread")
@@ -39,10 +39,10 @@ fn check(cases: &[(&str, &str, &[&str])]) {
 }
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
-        .env("AIC_BACKTRACE", "0")
+        .env("LIYANA_BACKTRACE", "0")
         .output()
         .expect("run aic")
 }
@@ -61,7 +61,7 @@ fn closed_fields() -> Vec<Closed> {
     let mut closed = Vec::new();
     for entry in std::fs::read_dir(root).expect("read std") {
         let path = entry.expect("entry of std").path();
-        if path.extension().is_none_or(|it| it != "aic") {
+        if !support::corpus::is_source(&path) {
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("read a module of std");
@@ -280,7 +280,7 @@ fn only_std_changes_the_length_of_a_vector() {
     )]);
 }
 
-/// The message names what makes a value, and `aic diag apply-fixes` changes the arm of
+/// The message names what makes a value, and `liyana diag apply-fixes` changes the arm of
 /// a `match` that has none. Only `main` has an obvious way out.
 #[test]
 fn apply_fixes_leaves_main_where_there_is_no_file() {
@@ -310,14 +310,14 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
     assert!(help.contains("`return 1`"), "{help}");
 
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, source).expect("write source");
-    let fixed = aic(&["diag", "apply-fixes", "main.aic"], dir.path());
+    let fixed = aic(&["diag", "apply-fixes", "main.liy"], dir.path());
     assert!(fixed.status.success(), "{fixed:?}");
     let text = std::fs::read_to_string(&path).expect("read source");
     assert!(text.contains("Err(_) => return 1,"), "{text}");
     assert!(errors(&text).is_empty(), "{text}");
-    let output = aic(&["run", "--check-leaks", "main.aic"], dir.path());
+    let output = aic(&["run", "--check-leaks", "main.liy"], dir.path());
     assert_eq!(output.status.code(), Some(1), "{output:?}");
 
     // In another function, in a closure and outside of a failed arm the program decides.
@@ -385,8 +385,8 @@ async fn main() -> Int effects { io, net, concurrency, time } capabilities { io,
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("main.aic"), source).expect("write source");
-    let output = aic(&["run", "--check-leaks", "main.aic"], dir.path());
+    std::fs::write(dir.path().join("main.liy"), source).expect("write source");
+    let output = aic(&["run", "--check-leaks", "main.liy"], dir.path());
     let lines: Vec<String> = (1..=11).map(|n| n.to_string()).collect();
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);

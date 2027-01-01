@@ -29,7 +29,7 @@ impl Project {
         let project = Self {
             root: tempdir().expect("project"),
         };
-        project.write("main.aic", PROGRAM);
+        project.write("main.liy", PROGRAM);
         project
     }
 
@@ -42,14 +42,14 @@ impl Project {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(self.root.path());
-        command.env("AIC_BUILD_CACHE", self.path("cache"));
+        command.env("LIYANA_BUILD_CACHE", self.path("cache"));
         command
     }
 
     fn build(&self, options: &[&str], environment: &[(&str, &str)]) -> Output {
-        let mut command = self.command(&["build", "main.aic", "-o", "program"]);
+        let mut command = self.command(&["build", "main.liy", "-o", "program"]);
         command.args(options).envs(environment.iter().copied());
         let output = command.output().expect("run aic");
         assert!(
@@ -125,10 +125,15 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
         ("no optimization", &["-O0"], &[], 2),
         ("the debug information", &["--debug-info"], &[], 2),
         ("the report about memory", &["--count-memory"], &[], 2),
-        ("AIC_CHECK_LEAKS", &[], &[("AIC_CHECK_LEAKS", "1")], 1),
-        ("AIC_ASAN", &[], &[("AIC_ASAN", "1")], 2),
-        ("AIC_TSAN", &[], &[("AIC_TSAN", "1")], 2),
-        ("AIC_CHECK_PROOFS", &[], &[("AIC_CHECK_PROOFS", "1")], 2),
+        ("LIYANA_CHECK_LEAKS", &[], &[("LIYANA_CHECK_LEAKS", "1")], 1),
+        ("LIYANA_ASAN", &[], &[("LIYANA_ASAN", "1")], 2),
+        ("LIYANA_TSAN", &[], &[("LIYANA_TSAN", "1")], 2),
+        (
+            "LIYANA_CHECK_PROOFS",
+            &[],
+            &[("LIYANA_CHECK_PROOFS", "1")],
+            2,
+        ),
         ("the folders with headers", &[], &with_headers, 2),
         ("the same folders", &[], &with_headers, 0),
         ("a variable of clang", &[], &[("SOURCE_DATE_EPOCH", "1")], 2),
@@ -157,7 +162,7 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
     assert_eq!(new, 2, "a header, in a release build");
 
     let before = project.entries();
-    project.write("main.aic", &PROGRAM.replace("x + y", "x - y"));
+    project.write("main.liy", &PROGRAM.replace("x + y", "x - y"));
     project.build(&[], &[]);
     assert_eq!(
         project.entries().difference(&before).count(),
@@ -172,7 +177,7 @@ fn a_program_is_the_same_with_and_without_the_cache() {
     let project = Project::new();
     for options in [&[][..], &["--release"]] {
         let programs = ["off", "cache", "cache"].map(|cache| {
-            project.build(options, &[("AIC_BUILD_CACHE", cache)]);
+            project.build(options, &[("LIYANA_BUILD_CACHE", cache)]);
             fs::read(project.path("program")).expect("read the program")
         });
         assert!(programs[0] == programs[1], "new objects, {options:?}");
@@ -187,7 +192,7 @@ fn a_program_is_the_same_with_and_without_the_cache() {
 fn a_warm_release_replaces_the_existing_output() {
     let project = Project::new();
     let program = project.path("program");
-    project.build(&["--release"], &[("AIC_BUILD_CACHE", "off")]);
+    project.build(&["--release"], &[("LIYANA_BUILD_CACHE", "off")]);
     let clean = fs::read(&program).expect("the clean program");
     project.build(&["--release"], &[]);
     let entries = project.entries();
@@ -224,8 +229,8 @@ fn a_warm_release_replaces_the_existing_output() {
     }
     // Even with a complete cache and a ready executable, verify the toolchain.
     let mismatch = project
-        .command(&["build", "--release", "main.aic", "-o", "program"])
-        .env("AIC_LLVM_PIN_MAJOR", "999999")
+        .command(&["build", "--release", "main.liy", "-o", "program"])
+        .env("LIYANA_LLVM_PIN_MAJOR", "999999")
         .output()
         .expect("build with a different pin");
     assert!(!mismatch.status.success());
@@ -257,7 +262,7 @@ fn a_changed_header_reaches_the_release_program() {
         project.program_prints(&format!("{marker}42"));
         let read = || fs::read(project.path("program")).expect("read program");
         let cached = read();
-        project.build(&["--release"], &[folder, ("AIC_BUILD_CACHE", "off")]);
+        project.build(&["--release"], &[folder, ("LIYANA_BUILD_CACHE", "off")]);
         assert!(cached == read());
     }
 }
@@ -323,13 +328,13 @@ fn a_failed_link_makes_all_objects_again_and_says_so() {
 
     // The error of a program that cannot be linked is the one of the linker.
     project.write(
-        "main.aic",
+        "main.liy",
         "extern \"C\" fn no_such_function() -> Int effects { };
 fn main() -> Int { unsafe { no_such_function() } }
 ",
     );
     for _ in 0..2 {
-        let mut build = project.command(&["build", "main.aic", "-o", "program"]);
+        let mut build = project.command(&["build", "main.liy", "-o", "program"]);
         let output = build.output().expect("run aic");
         let errors = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
@@ -343,7 +348,7 @@ fn a_cache_that_cannot_be_used_does_not_stop_a_build() {
     project.write("a-file", "");
     let places = ["a-file", "a-file/inside", "off", "/dev/null/cache"];
     for place in places {
-        let output = project.build(&[], &[("AIC_BUILD_CACHE", place)]);
+        let output = project.build(&[], &[("LIYANA_BUILD_CACHE", place)]);
         assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{place}");
         project.program_prints("42");
     }
@@ -372,7 +377,7 @@ fn a_script_as_clang_gets_no_cache() {
     project.write("clang.sh", "#!/bin/sh\nexec clang \"$@\"\n");
     let executable = fs::Permissions::from_mode(0o755);
     fs::set_permissions(project.path("clang.sh"), executable).expect("permissions");
-    project.build(&[], &[("AIC_CLANG", "./clang.sh")]);
+    project.build(&[], &[("LIYANA_CLANG", "./clang.sh")]);
     project.program_prints("42");
     assert!(project.entries().is_empty());
 }
@@ -381,7 +386,7 @@ fn a_script_as_clang_gets_no_cache() {
 fn builds_at_the_same_time_share_the_cache() {
     let project = Project::new();
     let builds = ["a", "b", "c", "d", "e", "f"].map(|name| {
-        let mut build = project.command(&["build", "main.aic", "-o", name]);
+        let mut build = project.command(&["build", "main.liy", "-o", name]);
         build.args((name > "c").then_some("--release"));
         build.spawn().expect("run aic")
     });
@@ -409,7 +414,7 @@ fn the_command_shows_and_removes_the_cache() {
     let project = Project::new();
     let run = |args: &[&str], cache: &Path| {
         let mut command = project.command(args);
-        let output = command.env("AIC_BUILD_CACHE", cache).output();
+        let output = command.env("LIYANA_BUILD_CACHE", cache).output();
         let output = output.expect("run aic");
         assert!(output.status.success(), "{output:?}");
         String::from_utf8_lossy(&output.stdout).into_owned()
@@ -431,8 +436,8 @@ fn the_command_shows_and_removes_the_cache() {
 fn a_full_cache_loses_its_oldest_entries() {
     let project = Project::new();
     for number in 0..6 {
-        project.write("main.aic", &PROGRAM.replace("40", &number.to_string()));
-        project.build(&["--release"], &[("AIC_BUILD_CACHE_MB", "1")]);
+        project.write("main.liy", &PROGRAM.replace("40", &number.to_string()));
+        project.build(&["--release"], &[("LIYANA_BUILD_CACHE_MB", "1")]);
         // Otherwise a build looks at the size once in a minute.
         let _ = fs::remove_file(project.objects().join(".size"));
     }
@@ -546,16 +551,16 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
             assert!(text.contains(old), "{name}: {old}");
             text = text.replace(old, new);
         }
-        project.write("main.aic", &text);
+        project.write("main.liy", &text);
         let before = project.entries();
-        project.build(&[], &[("AIC_BUILD_PARTS", "64")]);
+        project.build(&[], &[("LIYANA_BUILD_PARTS", "64")]);
         let new = project.entries().difference(&before).count();
         assert!(new <= most, "{name}: {new} new objects");
         let program = fs::read(project.path("program")).expect("read the program");
         let run = || {
             let mut command = Command::new(project.path("program"));
             // A stack trace has addresses, and `RUST_BACKTRACE` turns it on too.
-            let output = command.env("AIC_BACKTRACE", "0").output().expect("run");
+            let output = command.env("LIYANA_BACKTRACE", "0").output().expect("run");
             let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
             (
                 text(&output.stdout),
@@ -568,12 +573,12 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
 
         project.build(
             &[],
-            &[("AIC_BUILD_PARTS", "64"), ("AIC_BUILD_CACHE", "off")],
+            &[("LIYANA_BUILD_PARTS", "64"), ("LIYANA_BUILD_CACHE", "off")],
         );
         let clean = fs::read(project.path("program")).expect("read the program");
         assert!(program == clean, "{name}");
         // The panic names the right line, although no part has it.
-        project.build(&[], &[("AIC_BUILD_PARTS", "1")]);
+        project.build(&[], &[("LIYANA_BUILD_PARTS", "1")]);
         assert_eq!(run(), result, "{name}");
     }
 }
@@ -586,11 +591,11 @@ fn a_changed_program_with_debug_info_in_parts_is_the_one_of_a_clean_build() {
     // The panic shows the lines of all calls.
     let run = || {
         let mut command = Command::new(project.path("program"));
-        let output = command.env("AIC_BACKTRACE", "1").output().expect("run");
+        let output = command.env("LIYANA_BACKTRACE", "1").output().expect("run");
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
         let places = text.lines().map(str::trim_start);
         let places =
-            places.filter(|line| line.starts_with("at ") || line.starts_with("AICore panic"));
+            places.filter(|line| line.starts_with("at ") || line.starts_with("Liyana panic"));
         let places: Vec<String> = places.map(str::to_string).collect();
         (output.stdout, output.status.code(), places)
     };
@@ -633,9 +638,9 @@ fn a_changed_program_with_debug_info_in_parts_is_the_one_of_a_clean_build() {
             assert!(text.contains(old), "{name}: {old}");
             text = text.replace(old, new);
         }
-        project.write("main.aic", &text);
+        project.write("main.liy", &text);
         let before = project.entries();
-        let in_parts = ("AIC_BUILD_PARTS", "64");
+        let in_parts = ("LIYANA_BUILD_PARTS", "64");
         project.build(&["--debug-info"], &[in_parts]);
         let new = project.entries().difference(&before).count();
         assert!(wanted.contains(&new), "{name}: {new} new objects");
@@ -645,9 +650,12 @@ fn a_changed_program_with_debug_info_in_parts_is_the_one_of_a_clean_build() {
         // The message, and the calls of `stop` and `main`.
         assert!(result.2.len() >= 3, "{name}: {result:?}");
 
-        project.build(&["--debug-info"], &[in_parts, ("AIC_BUILD_CACHE", "off")]);
+        project.build(
+            &["--debug-info"],
+            &[in_parts, ("LIYANA_BUILD_CACHE", "off")],
+        );
         assert!(program == project.code_and_lines(), "{name}");
-        project.build(&["--debug-info"], &[("AIC_BUILD_PARTS", "1")]);
+        project.build(&["--debug-info"], &[("LIYANA_BUILD_PARTS", "1")]);
         assert_eq!(run(), result, "{name}");
     }
 }
@@ -657,8 +665,8 @@ fn a_build_says_how_long_each_step_takes() {
     let project = Project::new();
     let telemetry = project.path("telemetry.jsonl");
     let path = telemetry.to_str().expect("a UTF-8 path");
-    project.build(&["--debug-info"], &[("AIC_TELEMETRY_PATH", path)]);
-    let events = aicore::telemetry::read_events(&telemetry).expect("telemetry");
+    project.build(&["--debug-info"], &[("LIYANA_TELEMETRY_PATH", path)]);
+    let events = liyana::telemetry::read_events(&telemetry).expect("telemetry");
     let time = |step: &str| {
         let mut of_step = events
             .iter()
@@ -684,8 +692,8 @@ fn compiler_work_separates_nested_phases_and_only_counts_real_compiles() {
         project.build(
             &["--debug-info"],
             &[
-                ("AIC_COMPILER_WORK_PATH", path.to_str().unwrap()),
-                ("AIC_BUILD_JOBS", "2"),
+                ("LIYANA_COMPILER_WORK_PATH", path.to_str().unwrap()),
+                ("LIYANA_BUILD_JOBS", "2"),
             ],
         );
         let text = fs::read_to_string(&path).unwrap();
@@ -768,7 +776,7 @@ fn compiler_work_separates_nested_phases_and_only_counts_real_compiles() {
 #[test]
 fn a_build_says_how_many_parts_the_program_has() {
     let project = Project::new();
-    project.write("main.aic", LARGE_PROGRAM);
+    project.write("main.liy", LARGE_PROGRAM);
     let telemetry = project.path("telemetry.jsonl");
     let path = telemetry.to_str().expect("a UTF-8 path");
     let rows: [(&[&str], &str, bool); 5] = [
@@ -782,9 +790,12 @@ fn a_build_says_how_many_parts_the_program_has() {
         // The second build takes all objects from the cache.
         for _ in 0..2 {
             let _ = fs::remove_file(&telemetry);
-            let environment = [("AIC_TELEMETRY_PATH", path), ("AIC_BUILD_PARTS", number)];
+            let environment = [
+                ("LIYANA_TELEMETRY_PATH", path),
+                ("LIYANA_BUILD_PARTS", number),
+            ];
             project.build(options, &environment);
-            let events = aicore::telemetry::read_events(&telemetry).expect("telemetry");
+            let events = liyana::telemetry::read_events(&telemetry).expect("telemetry");
             let mut objects = events.iter().filter(|event| {
                 event.command == "codegen" && event.phase.as_deref() == Some("objects")
             });
@@ -802,10 +813,10 @@ fn a_build_says_how_many_parts_the_program_has() {
 #[test]
 fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
     let project = Project::new();
-    let in_parts = ("AIC_BUILD_PARTS", "32");
+    let in_parts = ("LIYANA_BUILD_PARTS", "32");
     let run = || {
         let mut command = Command::new(project.path("program"));
-        let output = command.env("AIC_BACKTRACE", "0").output().expect("run");
+        let output = command.env("LIYANA_BACKTRACE", "0").output().expect("run");
         (output.stdout, output.stderr, output.status.code())
     };
     let program = || fs::read(project.path("program")).expect("read the program");
@@ -835,7 +846,7 @@ fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
             assert!(text.contains(old), "{name}: {old}");
             text = text.replace(old, new);
         }
-        project.write("main.aic", &text);
+        project.write("main.liy", &text);
         let before = project.entries();
         project.build(&["--release"], &[in_parts]);
         let new = project.entries().difference(&before).count();
@@ -843,9 +854,9 @@ fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
         let (built, result) = (program(), run());
         assert_eq!(result.2, Some(1), "{name}: {result:?}");
 
-        project.build(&["--release"], &[in_parts, ("AIC_BUILD_CACHE", "off")]);
+        project.build(&["--release"], &[in_parts, ("LIYANA_BUILD_CACHE", "off")]);
         assert!(built == program(), "{name}");
-        project.build(&["--release"], &[("AIC_BUILD_PARTS", "1")]);
+        project.build(&["--release"], &[("LIYANA_BUILD_PARTS", "1")]);
         assert_eq!(run(), result, "{name}");
     }
 
@@ -871,14 +882,17 @@ fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
 #[test]
 fn builds_in_parts_at_the_same_time_share_the_cache() {
     let project = Project::new();
-    project.write("main.aic", LARGE_PROGRAM);
+    project.write("main.liy", LARGE_PROGRAM);
     for option in ["--release", "--debug-info"] {
         let folders = ["a", "b", "c"].map(|name| format!("{name}{option}"));
         let builds = folders.clone().map(|folder| {
             fs::create_dir(project.path(&folder)).expect("create a folder");
-            let mut build = project.command(&["build", "main.aic", option, "-o"]);
+            let mut build = project.command(&["build", "main.liy", option, "-o"]);
             build.arg(format!("{folder}/program"));
-            build.env("AIC_BUILD_PARTS", "16").spawn().expect("run aic")
+            build
+                .env("LIYANA_BUILD_PARTS", "16")
+                .spawn()
+                .expect("run aic")
         });
         for mut build in builds {
             assert!(build.wait().expect("wait for aic").success());
@@ -900,19 +914,19 @@ fn each_report_plan_has_a_single_parent_lowering() {
         let source = format!(
             "{promise}\nfn price(n: Int) -> Int {{ n }}\nfn main() -> Int {{ price(42) }}\n"
         );
-        project.write("main.aic", &source);
+        project.write("main.liy", &source);
         for profile in ["program", "library"] {
             let path = project.path(profile);
             let output = project
                 .command(&[
                     "check",
-                    "main.aic",
+                    "main.liy",
                     "--report-ownership=full",
                     "--profile",
                     profile,
                     "--json",
                 ])
-                .env("AIC_COMPILER_WORK_PATH", &path)
+                .env("LIYANA_COMPILER_WORK_PATH", &path)
                 .output()
                 .expect("run aic");
             assert!(output.status.success(), "{output:?}");

@@ -854,7 +854,7 @@ struct Checker<'a> {
     infinite_types: BTreeMap<TypeKey, InfiniteType>,
     const_types: BTreeMap<String, String>,
     // Compile-time values to evaluate after every item is checked, so that
-    // `aic check` reports what code generation's const evaluator would reject.
+    // `liyana check` reports what code generation's const evaluator would reject.
     compile_time_evals: CompileTimeEvals,
     current_item_index: usize,
     typed_holes: Vec<TypedHole>,
@@ -5043,7 +5043,7 @@ impl<'a> Checker<'a> {
                 func.span,
             )
             .with_help(
-                "declare only intrinsics the compiler implements (see `aic verify-intrinsics`), or write a plain function",
+                "declare only intrinsics the compiler implements (see `liyana verify-intrinsics`), or write a plain function",
             ),
         );
     }
@@ -19224,7 +19224,7 @@ impl Checker<'_> {
                 span,
                 "its `ensures` clause is checked at run time and panics when it does not hold"
                     .to_string(),
-                "the compiler could not prove the clause; state it as limits of an integer, or remove `total`. A proof by `aic check --solver` does not remove the check",
+                "the compiler could not prove the clause; state it as limits of an integer, or remove `total`. A proof by `liyana check --solver` does not remove the check",
             );
         }
     }
@@ -19469,7 +19469,7 @@ impl Checker<'_> {
                         OpenSubject::Requires { callee, node },
                         span,
                         message,
-                        "test the condition before the call, or put it into a `requires` clause of this function; a proof by `aic check --solver` does not count, because the check at run time stays",
+                        "test the condition before the call, or put it into a `requires` clause of this function; a proof by `liyana check --solver` does not count, because the check at run time stays",
                     );
                 }
             }
@@ -19590,7 +19590,7 @@ impl Checker<'_> {
             false => String::new(),
         };
         let help = format!(
-            "test the condition before, or put it into a `requires` clause of this function{or_try}; a proof by `aic check --solver` does not count"
+            "test the condition before, or put it into a `requires` clause of this function{or_try}; a proof by `liyana check --solver` does not count"
         );
         self.report_open_check(OpenSubject::Made(expr.node), expr.span, message, &help);
     }
@@ -20111,12 +20111,12 @@ mod tests {
     };
 
     fn error_codes(src: &str) -> Vec<String> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics: {d2:#?}");
-        check(&ir, &res, "test.aic")
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -20572,11 +20572,11 @@ fn f() -> Int {
     }
 
     fn error_messages(src: &str) -> Vec<String> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, _) = resolve(&ir, "test.aic");
-        check(&ir, &res, "test.aic")
+        let (res, _) = resolve(&ir, "test.liy");
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -20699,12 +20699,12 @@ fn main() -> Int { byte(1u8) + small(0i8) + wide(0) + letter('a') + bound(None) 
     }
 
     fn error_diagnostics(src: &str) -> Vec<crate::diagnostics::Diagnostic> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics: {d2:#?}");
-        check(&ir, &res, "test.aic")
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -20743,7 +20743,7 @@ fn main() -> Int { byte(1u8) + small(0i8) + wide(0) + letter('a') + bound(None) 
     /// file (the `for` loop helpers are checked against the source text).
     fn frontend_errors(src: &str) -> Vec<crate::diagnostics::Diagnostic> {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         std::fs::write(&path, src).expect("write source");
         crate::driver::run_frontend(&path)
             .expect("frontend")
@@ -20867,11 +20867,11 @@ fn f(x: Int) -> Int requires x > 0 && match x { 0 => return false, _ => true } {
     }
 
     fn unknown_type_messages(src: &str) -> Vec<(String, Vec<String>)> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, _d2) = resolve(&ir, "test.aic");
-        check(&ir, &res, "test.aic")
+        let (res, _d2) = resolve(&ir, "test.liy");
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| d.code == "E1228")
@@ -20991,11 +20991,11 @@ fn main() -> Int { 0 }
     }
 
     fn std_type_import_messages(src: &str) -> Vec<(String, Vec<String>)> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, _d2) = resolve(&ir, "test.aic");
-        check(&ir, &res, "test.aic")
+        let (res, _d2) = resolve(&ir, "test.liy");
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| d.code == "E1313")
@@ -21086,11 +21086,11 @@ fn main() -> Int { 0 }
     }
 
     fn e1289_messages(src: &str) -> Vec<String> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, _d2) = resolve(&ir, "test.aic");
-        check(&ir, &res, "test.aic")
+        let (res, _d2) = resolve(&ir, "test.liy");
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| d.code == "E1289")
@@ -21256,11 +21256,11 @@ fn rewrap[T](b: Box[T]) -> Box[Box[T]] { Box { value: b } }
     }
 
     fn match_diagnostics(src: &str) -> Vec<(String, String)> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, _d2) = resolve(&ir, "test.aic");
-        check(&ir, &res, "test.aic")
+        let (res, _d2) = resolve(&ir, "test.liy");
+        check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -21468,12 +21468,12 @@ fn f(x: Option[Int]) -> Int {
     }
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty());
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.is_empty());
     }
 
@@ -21497,12 +21497,12 @@ fn f(method: String, user: User) -> Int {
     status + age
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             !out.diagnostics
                 .iter()
@@ -21523,12 +21523,12 @@ fn pure_fn() -> () {
     io_fn()
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty());
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.iter().any(|d| d.code == "E2001"));
     }
 
@@ -21546,12 +21546,12 @@ fn top() -> () {
     middle()
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty());
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         let diag = out
             .diagnostics
             .iter()
@@ -21583,7 +21583,7 @@ fn top() -> () effects { io } {
 }
 "#;
         let file = std::env::temp_dir().join(format!(
-            "aic_capability_fix_{}_{}.aic",
+            "aic_capability_fix_{}_{}.liy",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -21684,12 +21684,12 @@ fn f() -> Int {
     x + 1
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty());
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
     }
 
@@ -21701,12 +21701,12 @@ fn f() -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty());
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out
             .diagnostics
             .iter()
@@ -21721,12 +21721,12 @@ fn f(flag: Bool) -> Int {
     x
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty());
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty());
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
     }
 
@@ -21772,12 +21772,12 @@ fn main() -> Int {
     if first_ok + second_ok + timeout_ok == 3 { 1 } else { 0 }
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             !out.diagnostics.iter().any(|diag| diag.code == "E1212"),
             "typecheck diagnostics={:#?}",
@@ -21825,12 +21825,12 @@ fn main() -> Int {
     if a_ok + b_ok == 2 { 1 } else { 0 }
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             !out.diagnostics.iter().any(|diag| diag.code == "E1212"),
             "typecheck diagnostics={:#?}",
@@ -21861,12 +21861,12 @@ fn main() -> Int {
     out
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
 
         assert!(
             !out.diagnostics
@@ -21919,12 +21919,12 @@ fn main() -> Int {
     if c.port == 42 && d.enabled { 1 } else { 0 }
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             !out.diagnostics
                 .iter()
@@ -21947,12 +21947,12 @@ fn main() -> Int {
     c.retries
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.iter().any(|diag| diag.code == "E1227"
             && diag.message.contains("missing field")
             && diag.message.contains("Config.retries")));
@@ -21971,12 +21971,12 @@ fn main() -> Int {
     c.port
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.iter().any(|diag| {
             diag.code == "E1218"
                 && diag.message.contains("auto-generated")
@@ -21993,12 +21993,12 @@ struct Bad {
     value: Int = runtime(),
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.iter().any(|diag| {
             diag.code == "E1287"
                 && diag.message.contains("default value for field")
@@ -22014,12 +22014,12 @@ struct Bad {
     value: Bool = 1,
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.iter().any(|diag| {
             diag.code == "E1226"
                 && diag.message.contains("default value for field")
@@ -22044,12 +22044,12 @@ fn main() -> Int {
     ~f
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
     }
 
@@ -22061,12 +22061,12 @@ fn sample(x: Bool, y: Bool) -> Int {
     if v { 1 } else { 0 }
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         let diag = out
             .diagnostics
             .iter()
@@ -22109,12 +22109,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         let diag = out
             .diagnostics
             .iter()
@@ -22157,12 +22157,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics
                 .iter()
@@ -22181,12 +22181,12 @@ fn sample(a: Int8, b: UInt16) -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics.iter().any(|d| {
                 d.code == "E1230"
@@ -22220,12 +22220,12 @@ fn sample(a: Int16, b: UInt16) -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         let mismatches = out.diagnostics.iter().filter(|d| d.code == "E1204").count();
         assert!(mismatches >= 3, "diags={:#?}", out.diagnostics);
     }
@@ -22241,12 +22241,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics
                 .iter()
@@ -22280,12 +22280,12 @@ fn sample(x: UInt8, y: Int8) -> Int {
     a + b
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics
                 .iter()
@@ -22313,12 +22313,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics
                 .iter()
@@ -22336,12 +22336,12 @@ fn main() -> Int {
     }
 
     fn literal_check_diagnostics(src: &str) -> Vec<crate::diagnostics::Diagnostic> {
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        check(&ir, &res, "test.aic").diagnostics
+        check(&ir, &res, "test.liy").diagnostics
     }
 
     #[test]
@@ -22501,12 +22501,12 @@ fn sample(a: Int64, b: UInt64, c: Int128, d: UInt128) -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         let mismatches = out.diagnostics.iter().filter(|d| d.code == "E1204").count();
         assert!(mismatches >= 2, "diags={:#?}", out.diagnostics);
     }
@@ -22526,12 +22526,12 @@ fn sample(a: Int, b: ISize, c: USize, d: UInt32, e: UInt) -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         let mismatches = out.diagnostics.iter().filter(|d| d.code == "E1204").count();
         assert!(mismatches >= 3, "diags={:#?}", out.diagnostics);
     }
@@ -22546,12 +22546,12 @@ fn sample(a: ISize, b: Int, c: USize, d: UInt) -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics.iter().any(|d| d.code == "E1230"
                 && d.message.contains("ISize")
@@ -22578,12 +22578,12 @@ fn main() -> Int {
     0
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics.iter().any(|d| d.code == "E1204"
                 && (d.message.contains("USize") || d.message.contains("UInt"))),
@@ -23054,10 +23054,10 @@ fn main() -> Int { 0 }
         }
         let src =
             format!("fn f() -> UInt128 {{ {p96} * 4294967296u128 }} fn main() -> Int {{ 0 }}");
-        let (program, _) = parse(&src, "test.aic");
+        let (program, _) = parse(&src, "test.liy");
         let ir = build(&program.expect("program"));
-        let (res, _) = resolve(&ir, "test.aic");
-        let message = check(&ir, &res, "test.aic")
+        let (res, _) = resolve(&ir, "test.liy");
+        let message = check(&ir, &res, "test.liy")
             .diagnostics
             .iter()
             .find(|diag| diag.code == "E1320")
@@ -23176,11 +23176,11 @@ fn main() -> Int {
         // Diagnostics name the variant, not its payload struct.
         let (program, _) = parse(
             &format!("{shape} fn main() -> Int {{ let s = Shape::Move {{ x: 1 }}; 0 }}"),
-            "test.aic",
+            "test.liy",
         );
         let ir = build(&program.expect("program"));
-        let (res, _) = resolve(&ir, "test.aic");
-        let messages = check(&ir, &res, "test.aic")
+        let (res, _) = resolve(&ir, "test.liy");
+        let messages = check(&ir, &res, "test.liy")
             .diagnostics
             .into_iter()
             .map(|d| d.message)
@@ -23361,10 +23361,10 @@ fn main() -> Int { 0 }
         ] {
             let errors = |body: &str| {
                 let source = format!("{types}fn main() -> Int {{ {body} 0 }}");
-                let (program, _) = parse(&source, "test.aic");
+                let (program, _) = parse(&source, "test.liy");
                 let ir = build(&program.expect("program"));
-                let (resolution, _) = resolve(&ir, "test.aic");
-                check(&ir, &resolution, "test.aic").diagnostics
+                let (resolution, _) = resolve(&ir, "test.liy");
+                check(&ir, &resolution, "test.liy").diagnostics
             };
             let found = errors(body);
             assert_eq!(found.len(), 1, "{body} {found:#?}");
@@ -23545,11 +23545,11 @@ fn main() -> Int {
     #[test]
     fn trait_impl_receiver_mode_must_match() {
         let src = "struct C { n: Int } trait T2[X] { fn go(&mut self) -> Int; } impl T2[C] { fn go(self) -> Int { 1 } } fn main() -> Int { 0 }";
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "{d1:#?}");
         let ir = build(&program.expect("program"));
-        let (resolution, _) = resolve(&ir, "test.aic");
-        let diagnostics = check(&ir, &resolution, "test.aic").diagnostics;
+        let (resolution, _) = resolve(&ir, "test.liy");
+        let diagnostics = check(&ir, &resolution, "test.liy").diagnostics;
         assert!(
             diagnostics.iter().any(|d| d.code == "E1108"
                 && d.message
@@ -23577,11 +23577,11 @@ fn main() -> Int {
     plus_one(c.value)
 }
 "#;
-        let (program, d1) = parse(resolved, "test.aic");
+        let (program, d1) = parse(resolved, "test.liy");
         assert!(d1.is_empty(), "{d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, _) = resolve(&ir, "test.aic");
-        let out = check(&ir, &res, "test.aic");
+        let (res, _) = resolve(&ir, "test.liy");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             out.diagnostics
                 .iter()
@@ -23862,12 +23862,12 @@ fn side(c: Bool) -> Int {
     n
 }
 "#;
-        let (program, d1) = parse(src, "test.aic");
+        let (program, d1) = parse(src, "test.liy");
         assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
         let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
+        let (res, d2) = resolve(&ir, "test.liy");
         assert!(d2.is_empty(), "resolve diagnostics: {d2:#?}");
-        let out = check(&ir, &res, "test.aic");
+        let out = check(&ir, &res, "test.liy");
         assert!(
             !out.diagnostics
                 .iter()
@@ -23898,18 +23898,18 @@ mod total_function_tests {
     use super::check;
 
     fn errors(src: &str) -> Vec<Diagnostic> {
-        let (program, parse_diags) = parse(src, "test.aic");
+        let (program, parse_diags) = parse(src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -24192,7 +24192,7 @@ mod fix_tests {
     /// can read the source text.
     pub(super) fn diagnostics_for(src: &str) -> Vec<Diagnostic> {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         std::fs::write(&path, src).expect("write source");
         let out = run_frontend(&path).expect("frontend");
         // Spans name the temporary file; the tests compare by offset.
@@ -24506,7 +24506,7 @@ fn main() -> Int {
 
     #[test]
     fn the_example_needs_only_the_import_of_its_list() {
-        let source = include_str!("../examples/agent/fixable_list_import.aic");
+        let source = include_str!("../examples/agent/fixable_list_import.liy");
         assert_eq!(error_codes(&diagnostics_for(source)), ["E1304"]);
         assert!(fix_and_recheck(source).contains("import std.math;\nimport std.vec;\n"));
     }
@@ -24754,18 +24754,18 @@ mod type_argument_width_tests {
 
     fn errors(body: &str) -> Vec<Diagnostic> {
         let src = format!("{PRELUDE}{body}");
-        let (program, parse_diags) = parse(&src, "test.aic");
+        let (program, parse_diags) = parse(&src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -24937,7 +24937,7 @@ mod type_argument_width_tests {
 #[cfg(test)]
 mod non_generic_type_argument_tests {
     //! Type arguments on a type that takes none (PARITY-T10, #511):
-    //! `Int[Bool]` passed `aic check` and failed `aic build` with E5019. It
+    //! `Int[Bool]` passed `liyana check` and failed `liyana build` with E5019. It
     //! is now E1250 wherever a type is written.
 
     use crate::diagnostics::{Diagnostic, Severity};
@@ -24946,18 +24946,18 @@ mod non_generic_type_argument_tests {
     use super::check;
 
     fn errors(src: &str) -> Vec<Diagnostic> {
-        let (program, parse_diags) = parse(src, "test.aic");
+        let (program, parse_diags) = parse(src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -25136,7 +25136,7 @@ mod try_error_type_tests {
     //! `?` returns the operand's error value unchanged (PARITY-T11, #512),
     //! so the operand's error type must be the enclosing function's error
     //! type exactly. A `Result[Int, Int8]` operand in a function returning
-    //! `Result[Int, Int]` passed `aic check` and failed `aic build` with
+    //! `Result[Int, Int]` passed `liyana check` and failed `liyana build` with
     //! E5022; it is now E1262.
 
     use crate::diagnostics::{Diagnostic, Severity};
@@ -25153,18 +25153,18 @@ mod try_error_type_tests {
 
     fn errors(body: &str) -> Vec<Diagnostic> {
         let src = format!("{PRELUDE}{body}");
-        let (program, parse_diags) = parse(&src, "test.aic");
+        let (program, parse_diags) = parse(&src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -25353,18 +25353,18 @@ mod let_later_use_tests {
 
     fn run(body: &str) -> TypecheckOutput {
         let src = format!("{PRELUDE}{body}");
-        let (program, parse_diags) = parse(&src, "test.aic");
+        let (program, parse_diags) = parse(&src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
     }
 
     fn errors(out: &TypecheckOutput) -> Vec<&Diagnostic> {
@@ -25568,18 +25568,18 @@ mod trait_bound_method_tests {
 
     fn errors(body: &str) -> Vec<Diagnostic> {
         let src = format!("{PRELUDE}{body}");
-        let (program, parse_diags) = parse(&src, "test.aic");
+        let (program, parse_diags) = parse(&src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -25735,18 +25735,18 @@ mod struct_enum_bound_tests {
 
     fn errors(body: &str) -> Vec<Diagnostic> {
         let src = format!("{PRELUDE}{body}");
-        let (program, parse_diags) = parse(&src, "test.aic");
+        let (program, parse_diags) = parse(&src, "test.liy");
         assert!(
             parse_diags.is_empty(),
             "parse diagnostics: {parse_diags:#?}"
         );
         let ir = build(&program.expect("program"));
-        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        let (resolution, resolve_diags) = resolve(&ir, "test.liy");
         assert!(
             resolve_diags.is_empty(),
             "resolve diagnostics: {resolve_diags:#?}"
         );
-        check(&ir, &resolution, "test.aic")
+        check(&ir, &resolution, "test.liy")
             .diagnostics
             .into_iter()
             .filter(|d| matches!(d.severity, Severity::Error))

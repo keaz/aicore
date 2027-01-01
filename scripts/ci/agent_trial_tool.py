@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The compiler in the folder of a trial: `./aic` or `./cargo`.
+"""The compiler in the folder of a trial: `./liyana` or `./cargo`.
 
     agent_trial_tool.py STATE ARGUMENT...
 
@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -52,12 +53,12 @@ def replaced(text: str, find: str, replace: str, times: int = 1) -> str | None:
     return text.replace(find, replace) if text.count(find) == times else None
 
 
-def code_of(project: Path, ending: str) -> dict[str, str]:
+def code_of(project: Path, endings: Sequence[str]) -> dict[str, str]:
     return {
         path.relative_to(project).as_posix(): path.read_text(encoding="utf-8", errors="replace")
         for part in ("src", "tests")
-        for path in sorted((project / part).rglob(f"*{ending}"))
-        if path.is_file() and not path.name.startswith(".")
+        for path in sorted((project / part).rglob("*"))
+        if path.suffix in endings and path.is_file() and not path.name.startswith(".")
     }
 
 
@@ -145,11 +146,11 @@ def main() -> int:
     number = next_number(log)
     if is_feedback:
         apply_events(state)
-    files = code_of(Path(state["project"]), state["ending"])
+    files = code_of(Path(state["project"]), state["endings"])
     started = time.monotonic()
     code, output = call(state, arguments, log / f"{number:03}.pid")
     if command == "patch" and "--preview" in arguments:
-        # The moment that matters for `aic patch`: after the plan and before the change.
+        # The moment that matters for `liyana patch`: after the plan and before the change.
         apply_events(state)
     entry = {
         "command": command,

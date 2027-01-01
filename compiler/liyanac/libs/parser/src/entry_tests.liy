@@ -1,0 +1,65 @@
+/// Tests for the other ways to read a file.
+module parser.entry_tests;
+
+import ast.nodes;
+import parser.items;
+import parser.parser;
+import parser.shapes;
+import source.span;
+import std.bytes;
+import std.io;
+import std.option;
+import std.string;
+import std.testing;
+import std.vec;
+
+/// The paths of the module and of the imports.
+fn paths(found: Declarations) -> String {
+    let own = found.module_decl.map(|it: ModuleDecl| string.join(it.path, ".")).unwrap_or("");
+    let others = found.imports.map_vec(|it: ImportDecl| string.join(it.path, "."));
+    f"{own}: {string.join(others, " ")}"
+}
+
+#[test]
+fn test_the_header_of_a_file_without_its_items() -> () effects { panic } {
+    for case in [
+        (
+            "/// module a.wrong;\nmodule a /* .missing */.right; import b.c; fn d() { }",
+            "a.right: b.c",
+        ),
+        ("/* test */ module a.b; import b.p; import b.q;\nfn broken(", "a.b: b.p b.q"),
+        ("fn plain() { }", ": "),
+        ("module a.b\npub fn d() -> Int { 5 }", "a.b: "),
+        ("module a.b; import b.c\nfn main() -> Int { 0 }", "a.b: b.c"),
+        ("module a.b; import b::c;", "a.b: b.c"),
+    ] {
+        let Some(found) = parse_header(case.0) else {
+            panic(case.0);
+            return;
+        };
+        assert_eq(paths(found), case.1);
+    };
+    assert(parse_header("module a.;").is_none());
+}
+
+#[test]
+fn test_the_place_of_each_item_has_all_its_tokens() -> () effects { panic } {
+    let source = "module a.b;\n#[test]\npub fn f() -> Int { 0 }\n\nconst A: Int = 1; struct S { a: Int }";
+    let found = parse_with_item_ranges(source, "test.liy");
+    let texts = found.ranges.map_vec(|it: Span| bytes.byte_substring(source, it.start, it.end));
+    assert(found.diagnostics.is_empty());
+    assert_eq(
+        string.join(texts, "|"),
+        "#[test]\npub fn f() -> Int { 0 }|const A: Int = 1;|struct S { a: Int }",
+    );
+}
+
+#[test]
+fn test_the_formatter_gets_the_names_as_they_are() -> () effects { panic } {
+    let source = "const A: UInt = 1;";
+    let is_kept = |parsed: Parsed| -> Bool {
+        parsed.program.map(|it: Program| shown(it).contains("name:UInt,")).unwrap_or(false)
+    };
+    assert(is_kept(parse_as_written(source, "test.liy")));
+    assert(!is_kept(parse(source, "test.liy")));
+}

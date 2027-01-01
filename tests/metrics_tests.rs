@@ -1,6 +1,6 @@
 use std::fs;
 
-use aicore::metrics::{
+use liyana::metrics::{
     apply_thresholds, resolve_thresholds, MetricsThresholdOverrides, MetricsThresholds,
     DEFAULT_MAX_CYCLOMATIC,
 };
@@ -12,7 +12,7 @@ use support::library::metrics::build_report;
 
 fn write_metrics_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("metrics_fixture.aic");
+    let source = dir.path().join("metrics_fixture.liy");
     fs::write(
         &source,
         concat!(

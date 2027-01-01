@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://aicore.dev/schemas/agent/review-1.0.schema.json",
-  "title": "AIC Review v1.0",
+  "title": "Liyana Review v1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -506,7 +506,7 @@
           }
         }
       },
-      "description": "The changed functions that ran in both versions, as `aic diff --behavior` does it."
+      "description": "The changed functions that ran in both versions, as `liyana diff --behavior` does it."
     },
     "changes": {
       "type": "array",
@@ -542,7 +542,7 @@
         },
         "additionalProperties": false
       },
-      "description": "The changes that `aic diff --semantic` finds."
+      "description": "The changes that `liyana diff --semantic` finds."
     },
     "rules": {
       "type": "object",
@@ -909,7 +909,7 @@
             "variant_in_rest",
             "waits_for_decision"
           ],
-          "description": "The kind of the item. `docs/agent-tooling/commands/aic-review.md` explains each one."
+          "description": "The kind of the item. `docs/agent-tooling/commands/liyana-review.md` explains each one."
         },
         "certainty": {
           "enum": [

@@ -167,7 +167,7 @@ pub fn write_crash_repro_artifacts(
 
     let mut files = Vec::new();
     for case in &report.triage {
-        let path = target_dir.join(format!("{}.aic", case.id));
+        let path = target_dir.join(format!("{}.liy", case.id));
         fs::write(&path, &case.minimized_input)?;
         files.push(path);
     }
@@ -203,26 +203,26 @@ fn parse_terminating(
 fn run_target(target: FuzzTarget, source: &str) {
     match target {
         FuzzTarget::Lexer => {
-            let _ = lexer::lex(source, "fuzz_lexer.aic");
+            let _ = lexer::lex(source, "fuzz_lexer.liy");
         }
         FuzzTarget::Parser => {
-            let _ = parse_terminating(source, "fuzz_parser.aic");
+            let _ = parse_terminating(source, "fuzz_parser.liy");
         }
         FuzzTarget::Typecheck => {
-            let (program, _parse_diags) = parse_terminating(source, "fuzz_typecheck.aic");
+            let (program, _parse_diags) = parse_terminating(source, "fuzz_typecheck.liy");
             if let Some(program) = program {
                 let ir = ir_builder::build(&program);
-                let (resolution, _resolve_diags) = resolver::resolve(&ir, "fuzz_typecheck.aic");
-                let _ = typecheck::check(&ir, &resolution, "fuzz_typecheck.aic");
+                let (resolution, _resolve_diags) = resolver::resolve(&ir, "fuzz_typecheck.liy");
+                let _ = typecheck::check(&ir, &resolution, "fuzz_typecheck.liy");
             }
         }
         FuzzTarget::Formatter => {
-            let (program, _parse_diags) = parse_terminating(source, "fuzz_formatter.aic");
+            let (program, _parse_diags) = parse_terminating(source, "fuzz_formatter.liy");
             if let Some(program) = program {
                 let ir = ir_builder::build(&program);
                 let formatted = format_program(&ir);
                 let (reparsed, _reparse_diags) =
-                    parse_terminating(&formatted, "fuzz_formatter_roundtrip.aic");
+                    parse_terminating(&formatted, "fuzz_formatter_roundtrip.liy");
                 if let Some(reparsed) = reparsed {
                     let reparsed_ir = ir_builder::build(&reparsed);
                     let reformatted = format_program(&reparsed_ir);

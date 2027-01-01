@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
 
+import liyana_names
 from memory_limit import MemoryLimit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,34 +30,34 @@ TIMEOUT_SECONDS = 60
 # So long, `scratch_folder` waits for programs that still write in the folder.
 REMOVE_SECONDS = 15
 
-# Examples that do not pass `aic check`, on purpose.
+# Examples that do not pass `liyana check`, on purpose.
 CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
 
 # Programs that panic in `main`, on purpose. They clean up like all others.
 PANICKING = {
-    "examples/contracts_abs_fail.aic",
-    "examples/core/integer_division_by_zero.aic",
-    "examples/core/integer_overflow_trap.aic",
-    "examples/core/repeated_contract_clause_violation.aic",
-    "examples/e4/contracts_all_returns.aic",
-    "examples/e4/non_empty_string_ctor.aic",
-    "examples/e5/panic_line_map.aic",
-    "examples/ops/stack_trace/src/main.aic",
-    "examples/verify/contract_not_a_number.aic",
-    "examples/verify/extern_contract_violation.aic",
-    "examples/verify/method_contract_violation.aic",
-    "examples/verify/quantifier_violation.aic",
-    "examples/verify/tried_calls_invalid.aic",
+    "examples/contracts_abs_fail.liy",
+    "examples/core/integer_division_by_zero.liy",
+    "examples/core/integer_overflow_trap.liy",
+    "examples/core/repeated_contract_clause_violation.liy",
+    "examples/e4/contracts_all_returns.liy",
+    "examples/e4/non_empty_string_ctor.liy",
+    "examples/e5/panic_line_map.liy",
+    "examples/ops/stack_trace/src/main.liy",
+    "examples/verify/contract_not_a_number.liy",
+    "examples/verify/extern_contract_violation.liy",
+    "examples/verify/method_contract_violation.liy",
+    "examples/verify/quantifier_violation.liy",
+    "examples/verify/tried_calls_invalid.liy",
 }
 
 # Other programs that do not run to their end.
 NOT_FINISHING = {
-    "examples/pkg/ffi_zlib.aic": "needs zlib on the linker command line",
+    "examples/pkg/ffi_zlib.liy": "needs zlib on the linker command line",
 }
 
 # Programs that would only run into the timeout.
 SKIPPED = {
-    "examples/io/signal_shutdown.aic": "waits for a signal",
+    "examples/io/signal_shutdown.liy": "waits for a signal",
 }
 
 MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)
@@ -65,17 +66,17 @@ T = TypeVar("T")
 R = TypeVar("R")
 
 # The compiled runtime, for all programs that this gate builds.
-cache_folder = tempfile.TemporaryDirectory(prefix="aic-build-cache.")
+cache_folder = tempfile.TemporaryDirectory(prefix="liyana-build-cache.")
 # All programs of a gate link one object of the C runtime. Most programs are built once, so
 # their objects do not have to stay long.
-BUILD_CACHE = {"AIC_BUILD_CACHE": cache_folder.name, "AIC_BUILD_CACHE_MB": "100"}
+BUILD_CACHE = liyana_names.for_any_compiler({"BUILD_CACHE": cache_folder.name, "BUILD_CACHE_MB": "100"})
 
 # The compiler that this gate runs, see `compiler`.
-compiler_copy = tempfile.TemporaryDirectory(prefix="aic-compiler.")
+compiler_copy = tempfile.TemporaryDirectory(prefix="liyana-compiler.")
 
 # The gates run copies of the compiler. A copy counts as an installed compiler,
 # which would use the `std` in the home folder of the user, or write it there.
-os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+liyana_names.set_default("STD_ROOT", str(ROOT / "std"))
 
 # The process groups that run now.
 running: set[int] = set()
@@ -84,21 +85,20 @@ is_stopping = False
 
 
 def find_programs() -> list[str]:
-    files = sorted((ROOT / "examples").rglob("*.aic"))
     return [
         file.relative_to(ROOT).as_posix()
-        for file in files
+        for file in liyana_names.sources(ROOT / "examples")
         if MAIN.search(file.read_text(encoding="utf-8"))
     ]
 
 
-# `aic check` finds these errors when it runs functions, which a build does not do. E4003
+# `liyana check` finds these errors when it runs functions, which a build does not do. E4003
 # is a note.
 NOT_IN_A_BUILD = {"E4003", "E4026", "E4027", "E4028"}
 
 
 def read_check_failures() -> set[str]:
-    """The examples that do not build. The others that fail `aic check` still run."""
+    """The examples that do not build. The others that fail `liyana check` still run."""
     lines = CHECK_FAILURES.read_text(encoding="utf-8").splitlines()
     entries = [line.split() for line in lines if line.strip() and not line.startswith("#")]
     return {entry[0] for entry in entries if set(entry[1].split(",")) - NOT_IN_A_BUILD}
@@ -106,12 +106,12 @@ def read_check_failures() -> set[str]:
 
 def missing_files(gate: str, *lists: Iterable[str]) -> list[str]:
     """A failure for each listed program that does not exist any more."""
-    names = [name for names in lists for name in names if not (ROOT / name).is_file()]
-    return [f"{name}: listed in the {gate} gate, but the file is gone" for name in names]
+    gone = [name for listed in lists for name in listed if not (ROOT / name).is_file()]
+    return [f"{name}: listed in the {gate} gate, but the file is gone" for name in gone]
 
 
 def build_compiler() -> str:
-    command = ["cargo", "build", "--locked", "--bin", "aic", "--message-format=json"]
+    command = ["cargo", "build", "--locked", "--bin", "liyana", "--message-format=json"]
     result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         raise SystemExit("cargo build failed")
@@ -119,7 +119,7 @@ def build_compiler() -> str:
         message = json.loads(line)
         if message.get("reason") == "compiler-artifact" and message.get("executable"):
             return message["executable"]
-    raise SystemExit("cargo did not report the path of `aic`")
+    raise SystemExit("cargo did not report the path of `liyana`")
 
 
 def copy_compiler(target: Path) -> str:
@@ -140,28 +140,30 @@ def copy_compiler(target: Path) -> str:
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--aic", help="use this compiler instead of building one")
+    parser.add_argument(
+        "--liyana", "--aic", dest="aic", help="use this compiler instead of building one"
+    )
     # Several gates can run at the same time, as in `make -j ci`.
-    jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 2)
+    jobs = liyana_names.setting("GATE_JOBS") or min(8, os.cpu_count() or 2)
     parser.add_argument("--jobs", type=int, default=jobs)
 
 
 def compiler(options: argparse.Namespace) -> str:
     """The path of the compiler for this gate. It is a copy when the gate builds
     the compiler: every `cargo` command that runs at the same time, as in
-    `make -j ci`, puts a new file in the place of `target/debug/aic`, and a
+    `make -j ci`, puts a new file in the place of `target/debug/liyana`, and a
     program that starts in that moment fails with exit code 126.
     """
     if options.aic:
         return str(Path(options.aic).resolve())
-    return copy_compiler(Path(compiler_copy.name) / "aic")
+    return copy_compiler(Path(compiler_copy.name) / "liyana")
 
 
 def prepare_native_package(program: str, scratch: Path) -> Path | None:
     """Copies a package with C sources and compiles them next to the copy."""
     package = (ROOT / program).parent.parent
     sources = sorted((package / "native").glob("*.c"))
-    if not (package / "aic.toml").is_file() or not sources:
+    if not liyana_names.file_of(package, liyana_names.MANIFEST) or not sources:
         return None
     copy = scratch / package.name
     shutil.copytree(package, copy)
@@ -179,7 +181,7 @@ def scratch_folder(prefix: str) -> Iterator[Path]:
     """A folder for the temporary files of `run_aic`, which goes away at the end.
 
     After a time limit, other programs can still change it: a compiler that ends in this
-    moment, and the shell that removes the folders of a stopped `aic`. So this tries again
+    moment, and the shell that removes the folders of a stopped `liyana`. So this tries again
     for a while, and a folder that stays never hides the result of the run.
     """
     folder = Path(tempfile.mkdtemp(prefix=prefix))
@@ -197,8 +199,8 @@ def scratch_folder(prefix: str) -> Iterator[Path]:
 
 @contextmanager
 def example(program: str) -> Iterator[tuple[str, Path]]:
-    """The argument of `aic run` for `program`, and a directory for its runs."""
-    with scratch_folder("aic-example.") as scratch:
+    """The argument of `liyana run` for `program`, and a directory for its runs."""
+    with scratch_folder("liyana-example.") as scratch:
         yield str(prepare_native_package(program, scratch) or program), scratch
 
 
@@ -215,11 +217,11 @@ def run_aic(
     folder: Path | None = None,
     memory: int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Runs `aic` in `folder`, or in the repository, with its temporary files in
+    """Runs `liyana` in `folder`, or in the repository, with its temporary files in
     `scratch`. Raises `subprocess.TimeoutExpired` when it needs longer than
     `timeout` seconds, and `OutOfMemory` when it uses more than `memory` bytes.
 
-    `aic` and all programs that it starts are one process group, and the whole
+    `liyana` and all programs that it starts are one process group, and the whole
     group ends with the time limit or with the gate. If something kills the gate
     itself, the limit on processor time still ends a program that never stops.
     """

@@ -1,4 +1,4 @@
-//! The values that `aic check` passes to a function to see what it does.
+//! The values that `liyana check` passes to a function to see what it does.
 //!
 //! They are fixed lists without chance: each run on each computer tries the same calls.
 //! A shorter and smaller value comes first, so the first call that fails is easy to read.

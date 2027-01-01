@@ -1,6 +1,6 @@
 # Prove At Compile Time That A Program Does Not Stop: Study And Proposal
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: proposal of 2026-12-26, accepted on the same day with all [five decisions](#decisions-for-the-user) as proposed. Nothing here is implemented, unless it says "today". The steps 1 to 9 are #607 to #615, and [the execution plan](execution-plan.md#wave-7-programs-that-cannot-stop) has their order. The measurements ran with changed copies of the compiler of commit `da32ce3a`. Numbers such as `#565` are issues of this repository.
 
@@ -39,13 +39,13 @@ I recommend this:
 - **The default does not change.** A new list shows the open places.
 - **A package can choose the strict form** in `aic.toml`. Then an open place in its own code is an error, unless the code accepts it with a reason.
 - **`#[no_panic]` before a function** is the stronger promise. It counts everything that the function calls.
-- **`aic init` does not switch the strict form on yet.** The first idea was to do it when the numbers allow it. They do not yet: without help from the programmer there is still one open place for each 38 to 130 lines.
+- **`liyana init` does not switch the strict form on yet.** The first idea was to do it when the numbers allow it. They do not yet: without help from the programmer there is still one open place for each 38 to 130 lines.
 
 Before the first release I would only add missing `requires` clauses to `std` and fix the defects that this study found. All the rest adds something and breaks no program, so it can come later.
 
 ## Where a program can stop
 
-These are the places in the projects' own functions, without tests and without `std`. "Today" is what `aic build` proves with intervals. "All ways" is the engine of `total fn` as it is now, used for each function.
+These are the places in the projects' own functions, without tests and without `std`. "Today" is what `liyana build` proves with intervals. "All ways" is the engine of `total fn` as it is now, used for each function.
 
 | Code | Lines | Places | Proved today (overflow, index, division, shift) | Proved with "all ways" |
 |---|---|---|---|---|
@@ -98,7 +98,7 @@ Each column adds one step to the column before. All steps run without `z3` and g
 
 **A search for missing clauses gives little.** The compiler can look at all callers of a private function and guess a `requires` clause. With the work limit of today this proves 11 more places in the packages and 8 in the calculator. In the Postgres client it was 1, with an earlier version of the trial. It is slow, and a changed caller could break a proof far away. It is better as a tool that proposes a clause for the source code.
 
-**The cost of the check.** `aic check` of a program with a large part of the Postgres client needs 0.56 s of processor time. With the proofs for all functions it needs 5.99 s. For the package `http` it is 0.48 s and 0.90 s. The copy of the compiler was built with little optimization and also prints its results, so the real numbers are lower. Still, this is too much for each build. The proofs should run only when someone asks for the list or uses the strict form.
+**The cost of the check.** `liyana check` of a program with a large part of the Postgres client needs 0.56 s of processor time. With the proofs for all functions it needs 5.99 s. For the package `http` it is 0.48 s and 0.90 s. The copy of the compiler was built with little optimization and also prints its results, so the real numbers are lower. Still, this is too much for each build. The proofs should run only when someone asks for the list or uses the strict form.
 
 ## What is left, and what a programmer writes
 
@@ -137,7 +137,7 @@ I chose the part of the Postgres client because it has the most open places. The
 
 Of the 173 lines, 53 use a `saturating_` or `wrapping_` function, 31 are clauses, 4 use `get`, and 85 are other code, such as a tuple in place of a list of three numbers. Most of them replace a line. In total 190 lines went away.
 
-The tests of the calculator and of the packages `args`, `config`, `pool`, `retry` and `routing` pass with the changes. For `http` this is not shown: most of its tests need the network, which my test run did not allow, and 37 of 45 failed with and without the changes. The changed part of the Postgres client passes `aic check`; I did not run its tests.
+The tests of the calculator and of the packages `args`, `config`, `pool`, `retry` and `routing` pass with the changes. For `http` this is not shown: most of its tests need the network, which my test run did not allow, and 37 of 45 failed with and without the changes. The changed part of the Postgres client passes `liyana check`; I did not run its tests.
 
 The 24 places that stay open:
 
@@ -213,7 +213,7 @@ fn add_sent(total: Int, count: Int) -> Int { total + count }
 
 - The attribute names the kind and needs a reason. It covers one function, so the function should be small.
 - An attribute that covers nothing is a warning, so old ones go away.
-- The report lists each accepted place with its reason, and `aic diff --semantic` shows a new one.
+- The report lists each accepted place with its reason, and `liyana diff --semantic` shows a new one.
 - `panic("..")` and `unreachable("..")` are visible in the code and in the effect `panic`. The package form allows them and lists them. `#[no_panic]` does not.
 
 ### Is it usable?
@@ -243,7 +243,7 @@ The rule stays: the same source gives the same program with and without `z3`. I 
 | A complete proof from `z3` | needs a second checker for the rules of `z3` | yes, but it is a large part to trust and to maintain |
 | The missing step as a clause in the source code | proves the step itself | yes |
 
-I recommend the third way. When `z3` can prove a place and the compiler cannot, `aic check --solver` proposes a clause that closes the gap. The programmer reads it, and each build proves it again.
+I recommend the third way. When `z3` can prove a place and the compiler cannot, `liyana check --solver` proposes a clause that closes the gap. The programmer reads it, and each build proves it again.
 
 `z3` stays useful for **counterexamples**. "This place panics for `seconds = 9223372036854776`" convinces more than "not proved". The evaluator runs the example first, so it is always right *(read)*.
 
@@ -268,11 +268,11 @@ So "verify unsafe code" means: verify each call.
 
 - **Some of them panic without a clause.** `string.repeat("a", 0 - 1)` stops the program, and the signature does not say so. The formatting of a `Float` with a number of digits has the same gap *(read)*. In all of `std` only two functions, both in `std.testing`, have a `requires` clause.
 - **The proofs need facts about lengths.** In the trial I put them into a table in the compiler. The right place is an `ensures` clause in `std`, checked against the body where there is one, and tested with random values where the body is C.
-- **Less C is the real answer.** Each function that moves from C to AICore leaves the trusted part. The self-host plan goes this way. Until then, the runs with the sanitizers and the random programs are the evidence for the C part.
+- **Less C is the real answer.** Each function that moves from C to Liyana leaves the trusted part. The self-host plan goes this way. Until then, the runs with the sanitizers and the random programs are the evidence for the C part.
 
 ### The trust report
 
-`aic check --trust` (and `--json`) names what a program believes without a proof:
+`liyana check --trust` (and `--json`) names what a program believes without a proof:
 
 - each `extern` declaration, with its clauses, its effects and the places that call it
 - each `unsafe` block and each `unsafe fn`
@@ -325,17 +325,17 @@ Each step can be merged alone. They are sorted by gain. S is up to about two day
 
 **Acceptance criteria:**
 
-- **0a.** Each public `std` function that panics for some argument says so in a `requires` clause. A test calls each one with the argument that breaks the clause, and the message names the clause. `string.repeat("a", 0 - 1)` is an error of `aic check`.
+- **0a.** Each public `std` function that panics for some argument says so in a `requires` clause. A test calls each one with the argument that breaks the clause, and the message names the clause. `string.repeat("a", 0 - 1)` is an error of `liyana check`.
 - **0b.** `add_days` and `add_hours` have a clause or an error value for large numbers. The time of `from_utc_millis` does not depend on the year. No time in the configuration of `http` panics.
-- **1.** `aic check --show-checks` lists each open place with the missing condition. It proves at least 289 of the 451 calculations of the Postgres client. A normal build is not slower. This is proposal 4 of the [proposal about agent features](agent-features-proposal.md#4-the-compiler-lists-the-checks-that-it-left-to-run-time) with better proofs. The CI mode for proved places that panic is part of this step.
+- **1.** `liyana check --show-checks` lists each open place with the missing condition. It proves at least 289 of the 451 calculations of the Postgres client. A normal build is not slower. This is proposal 4 of the [proposal about agent features](agent-features-proposal.md#4-the-compiler-lists-the-checks-that-it-left-to-run-time) with better proofs. The CI mode for proved places that panic is part of this step.
 - **2.** `for i in 0..v.len()` with `v[i]` is proved for `Vec`, `String` and `Bytes`. At least 112 of the 209 places in the packages are proved.
-- **3.** The table in the compiler is empty. The clauses are visible in `aic doc`. A test with random values checks each clause of a function in C.
+- **3.** The table in the compiler is empty. The clauses are visible in `liyana doc`. A test with random values checks each clause of a function in C.
 - **4.** At least 125 places in the packages and 397 in the Postgres client are proved. A program with the size of the Postgres client needs less than two more seconds.
 - **5.** The packages of this project build with `panic = "deny"`. An accepted place without a reason, or without effect, is reported.
 - **6.** The report of an example with C code names each declaration and each call. The output is the same on each machine.
 - **7.** The tests of `#[no_alloc]` have a counterpart for generic functions, traits, closures, `std` and C.
 - **8.** A broken `requires` clause stops the program before the C function runs. A broken `ensures` clause stops it right after.
-- **9.** Each counterexample is confirmed by a run. Without `z3`, `aic check` accepts and refuses the same programs.
+- **9.** Each counterexample is confirmed by a run. Without `z3`, `liyana check` accepts and refuses the same programs.
 
 Not proposed: a search for clauses in each build, `z3` as a part of the build, a language for proofs written by hand, and proofs about `Float`.
 
@@ -344,7 +344,7 @@ Not proposed: a search for clauses in each build, `z3` as a part of the build, a
 The user accepted the recommendation for each of them on 2026-12-26.
 
 1. **The strict form:** both the setting for a package and `#[no_panic]`, as proposed? With only one of them, I would take the package.
-2. **New projects:** is it right that `aic init` does not switch it on yet?
+2. **New projects:** is it right that `liyana init` does not switch it on yet?
 3. **Accepted places:** an attribute with a reason for a whole function, as proposed, or a new form for a single expression? The second is more exact, but it is new grammar.
 4. **Counters:** may the compiler accept "needs more than 100 years" for a local counter, with its own words in the list?
 5. **Before the first release:** only 0a and 0b?

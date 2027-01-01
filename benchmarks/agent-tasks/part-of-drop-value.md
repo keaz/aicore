@@ -16,7 +16,7 @@ small ends with 1 rows
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -55,7 +55,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -87,7 +87,7 @@ batch 3 ends with 3 rows
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -118,7 +118,7 @@ fn rows_of(batch: Batch) -> Map[String, Int] {
 
 ## Mistake
 
-```aic E1327
+```liyana E1327
 import std.io;
 import std.map;
 

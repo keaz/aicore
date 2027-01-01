@@ -3,4 +3,4 @@
 
 pub mod trace;
 
-pub use aicore::cost::{events, llvm, model, runtime, summary};
+pub use liyana::cost::{events, llvm, model, runtime, summary};

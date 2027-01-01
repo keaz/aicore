@@ -1,0 +1,10 @@
+module shapes.sides;
+
+pub struct Sides {
+    pub width: Int,
+    pub height: Int,
+}
+
+pub fn equal(side: Int) -> Sides {
+    Sides {width: side, height: side}
+}

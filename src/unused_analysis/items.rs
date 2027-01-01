@@ -17,9 +17,10 @@ use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::lexer::{lex, tokens_in_template, TokenKind};
 use crate::machine_paths::canonical_machine_path_buf;
-use crate::package_loader::{resolve_entry_path, Sources};
+use crate::package_loader::{resolve_entry_path, Sources, ON_DISK};
 use crate::package_workflow::{collect_project_sources, workspace_build_plan};
 use crate::parser;
+use crate::project_files::ProjectFile;
 use crate::project_root::find_manifest_root;
 use crate::span::Span;
 use crate::type_names::is_std;
@@ -34,7 +35,7 @@ type Place = (String, usize);
 /// What the programs of a package, or of the packages of a workspace, declare and use.
 #[derive(Default)]
 pub struct PackageItems {
-    /// The folders with an `aic.toml`, and whether the main file there has a `main` function.
+    /// The folders with a `liyana.toml`, and whether the main file there has a `main` function.
     packages: BTreeMap<PathBuf, bool>,
     items: BTreeMap<Place, Item>,
     /// What something outside of the program can use.
@@ -484,7 +485,7 @@ fn payloads_of_variants<'a>(
 
 /// Whether the main file of the package in the folder `root` has a `main` function.
 fn has_main(root: &Path) -> bool {
-    let source = resolve_entry_path(root).ok();
+    let source = resolve_entry_path(root, &ON_DISK).ok();
     let source = source.and_then(|file| fs::read_to_string(file).ok());
     let program = source.and_then(|source| parser::parse(&source, "").0);
     program.is_some_and(|program| program.items.iter().any(is_main))
@@ -494,7 +495,7 @@ fn has_main(root: &Path) -> bool {
 fn folders_of_workspace(root: &Path) -> Vec<PathBuf> {
     let workspace = root
         .ancestors()
-        .find(|it| it.join("aic.workspace.toml").exists());
+        .find(|it| ProjectFile::Workspace.find(it).is_some());
     let Some(workspace) = workspace else {
         return vec![root.to_path_buf()];
     };

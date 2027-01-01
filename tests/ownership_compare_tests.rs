@@ -1,4 +1,4 @@
-//! `aic diff --ownership`: what got worse between two saved ownership reports.
+//! `liyana diff --ownership`: what got worse between two saved ownership reports.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ fn shop(edits: &[(&str, &str)]) -> String {
 }
 
 fn aic(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(folder)
         .output()
@@ -110,8 +110,8 @@ impl Reports {
     fn of(&self, name: &str, program: &str, args: &[&str]) -> String {
         let folder: PathBuf = self.folder.path().join(name);
         fs::create_dir_all(&folder).expect("make the folder");
-        fs::write(folder.join("main.aic"), program).expect("write the program");
-        let out = aic(&folder, &[&["check", "main.aic", "--json"], args].concat());
+        fs::write(folder.join("main.liy"), program).expect("write the program");
+        let out = aic(&folder, &[&["check", "main.liy", "--json"], args].concat());
         self.save(&format!("{name}.json"), &text(&out.stdout))
     }
 
@@ -611,7 +611,7 @@ fn reports_that_do_not_fit_are_an_error_and_never_clean() {
     let two = two.replace("\"one\"", "\"other\"");
     let (result, _) = reports.compare(&one, &reports.save("two", &two));
     assert_eq!(result["ok"], true, "{result:#}");
-    let two = two.replace("main.aic", "other.aic");
+    let two = two.replace("main.liy", "other.liy");
     let (result, _) = reports.compare(&one, &reports.save("two", &two));
     assert_eq!(result["error"]["code"], "scope_differs", "{result:#}");
     // 2.0 reports predate the optional drain hints of 2.1.
@@ -663,7 +663,7 @@ fn two_closures_on_one_line_are_two_functions() {
         let out = aic(reports.folder.path(), &[&args[..], &files].concat());
         assert_eq!(out.status.code(), Some(1));
         let shown = text(&out.stdout);
-        let first = "main.aic:5: main::closure#1: worse\n  more: copy, allocate: ";
+        let first = "main.liy:5: main::closure#1: worse\n  more: copy, allocate: ";
         assert!(shown.starts_with(first), "{shown}");
         assert!(shown.ends_with("ownership: 1 worse, 1 better, 1 equal\n"));
 
@@ -726,12 +726,12 @@ fn two_programs_can_each_have_a_main_without_a_module() {
             fs::write(folder.join(file), text).expect("write the file");
         };
         write(
-            "aic.toml",
-            "[package]\nname = \"two\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+            "liyana.toml",
+            "[package]\nname = \"two\"\nversion = \"0.1.0\"\nmain = \"src/main.liy\"\n",
         );
-        write("src/main.aic", "fn main() -> Int { 0 }\n");
+        write("src/main.liy", "fn main() -> Int { 0 }\n");
         write(
-            "src/tool.aic",
+            "src/tool.liy",
             &format!("import std.string;\n\nfn main() -> Int {{ {body} }}\n"),
         );
         let out = aic(&folder, &["check", ".", FULL, "--json"]);
@@ -742,7 +742,7 @@ fn two_programs_can_each_have_a_main_without_a_module() {
     let (result, code) = reports.compare(&before, &after);
     assert_eq!(summary(&result), [1, 0, 0, 0, 0, 1, 0], "{result:#}");
     let worse = entry(&result, "main");
-    assert_eq!((&worse["file"], code), (&json!("src/tool.aic"), Some(1)));
+    assert_eq!((&worse["file"], code), (&json!("src/tool.liy"), Some(1)));
 }
 
 #[test]
@@ -767,12 +767,12 @@ fn the_text_has_one_reason_for_each_function() {
     assert_eq!(
         text(&out.stdout),
         "\
-main.aic:26: shop.main::label: worse
-  more: detach, copy, allocate, reallocate, retain, release: list#1 main.aic:27:17
-  more: copy, allocate: call:string.join#1 main.aic:27:5
-main.aic:30: shop.main::line: worse
+main.liy:26: shop.main::label: worse
+  more: detach, copy, allocate, reallocate, retain, release: list#1 main.liy:27:17
+  more: copy, allocate: call:string.join#1 main.liy:27:5
+main.liy:30: shop.main::line: worse
   because of shop.main::label
-  new: detach, copy, allocate, reallocate, retain: call:label#1 main.aic:31:5 > list#1 main.aic:27:17
+  new: detach, copy, allocate, reallocate, retain: call:label#1 main.liy:31:5 > list#1 main.liy:27:17
 ownership: 2 worse, 7 equal
 "
     );
@@ -799,7 +799,7 @@ fn the_two_ways_to_compare_do_not_mix() {
         &["--ownership", "--before", "a.json"],
         &["--ownership", "a.json", "b.json"],
         &["--semantic", "--before", "a.json", "--after", "b.json"],
-        &["--semantic", "a.aic", "b.aic", "--fail-on-regression"],
+        &["--semantic", "a.liy", "b.liy", "--fail-on-regression"],
     ];
     for args in cases {
         let out = aic(folder.path(), &[&["diff"], args].concat());
@@ -944,7 +944,7 @@ const BROKEN: &[Broken] = &[
         name: "function_in_two_programs",
         edit: |it| {
             let mut other = it["programs"][0].clone();
-            other["input"] = json!("other.aic");
+            other["input"] = json!("other.liy");
             let programs = it["programs"].as_array_mut();
             programs.expect("the programs").push(other);
         },

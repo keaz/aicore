@@ -1,4 +1,4 @@
-//! `aic run --count-memory` and `aic build --count-memory` (#581): the exact numbers of
+//! `liyana run --count-memory` and `liyana build --count-memory` (#581): the exact numbers of
 //! memory operations, and what the report says when it cannot have them.
 #![cfg(unix)]
 
@@ -53,7 +53,7 @@ impl Counted {
 }
 
 fn write_program(folder: &Path, body: &str) -> PathBuf {
-    let file = folder.join("program.aic");
+    let file = folder.join("program.liy");
     let modules = "box char concurrent io map panic proc string time vec".split(' ');
     let imports = modules.map(|module| format!("import std.{module};\n"));
     let source = format!("module program;\n{}{body}\n", imports.collect::<String>());
@@ -160,7 +160,7 @@ fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Count
     let folder = tempdir().expect("a folder");
     let program = write_program(folder.path(), body);
     let path = folder.path().join("counts.json");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--propagate-exit-code", "--count-memory"])
         .arg("--count-memory-output")
         .arg(&path)
@@ -1010,10 +1010,10 @@ fn a_growth_belongs_to_its_place() {
 fn the_example_shows_a_growth_of_each_kind() {
     let folder = tempdir().expect("a folder");
     let path = folder.path().join("counts.json");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--count-memory", "--count-memory-output"])
         .arg(&path)
-        .arg("examples/core/vector_growth.aic")
+        .arg("examples/core/vector_growth.liy")
         .output()
         .expect("run aic");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "42");
@@ -1164,10 +1164,10 @@ fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
     let binary = folder
         .path()
         .join(format!("drains{}", std::env::consts::EXE_SUFFIX));
-    let build = Command::new(support::aic())
+    let build = Command::new(support::liyana())
         .args([
             "build",
-            "benchmarks/memory/candidates/drains.aic",
+            "benchmarks/memory/candidates/drains.liy",
             "--release",
             "--count-memory",
             "-o",
@@ -1185,7 +1185,7 @@ fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
         let path = folder.path().join(format!("{case}-{n}.json"));
         let output = Command::new(&binary)
             .args([&case, &n.to_string()])
-            .env("AIC_COUNT_MEMORY_OUTPUT", &path)
+            .env("LIYANA_COUNT_MEMORY_OUTPUT", &path)
             .output()
             .expect("run drains");
         assert!(output.status.success(), "{case} {n}: {output:?}");
@@ -1288,7 +1288,7 @@ fn a_panic_has_counts_of_its_own() {
     let mut places = caught.report["places"].as_array().expect("places").iter();
     let catch = places.find(|at| at["place"]["module"] == "std.panic");
     let catch = catch.expect("a place in `std.panic`");
-    assert_eq!(catch["place"]["file"], "std/panic.aic");
+    assert_eq!(catch["place"]["file"], "std/panic.liy");
     assert_eq!(catch["counts"]["allocate"]["count"], 2);
     assert_eq!(
         shown(&caught.report["counts_while_unwinding"]),
@@ -1353,7 +1353,7 @@ copy.count=1 detach.count=1 release.local=1 | \n\
             .filter(|at| at["place"]["module"] == "program");
         let lines = own.map(|at| {
             let place = &at["place"];
-            assert_eq!(place["file"], "program.aic");
+            assert_eq!(place["file"], "program.liy");
             // The lines of the program, without those of the imports.
             let line = place["line"].as_u64().expect("a line") - 11;
             let function = place["function"].as_str().expect("a function");
@@ -1377,17 +1377,17 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
                 fn main() -> Int { twice(\"a\").len() - 2 }\n";
     let files = [
         (
-            "app/aic.toml",
-            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n\
+            "app/liyana.toml",
+            "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n\
              [dependencies]\nutil = { path = \"../cache/files\" }\n",
         ),
-        ("app/src/main.aic", main),
+        ("app/src/main.liy", main),
         (
-            "cache/files/aic.toml",
-            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+            "cache/files/liyana.toml",
+            "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
         ),
         (
-            "cache/files/src/main.aic",
+            "cache/files/src/main.liy",
             "module util.main;\nimport std.string;\n\n\
              pub fn twice(text: String) -> String { text + text }\n",
         ),
@@ -1398,7 +1398,7 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
         fs::write(path, text).expect("write a file");
     }
     let path = folder.path().join("counts.json");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--propagate-exit-code", "--count-memory"])
         .arg("--count-memory-output")
         .args([&path, &folder.path().join("app")])
@@ -1410,7 +1410,7 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
     let places = report["places"].as_array().expect("places");
     let files = places.iter().map(|at| at["place"]["file"].as_str());
     let files = files.collect::<std::collections::BTreeSet<_>>();
-    assert!(files.contains(&Some("util/src/main.aic")), "{files:?}");
+    assert!(files.contains(&Some("util/src/main.liy")), "{files:?}");
     let mut names = files.iter().map(|file| file.expect("a file"));
     assert!(names.all(|name| !name.starts_with('/')), "{files:?}");
 }
@@ -1464,14 +1464,14 @@ fn a_report_says_when_it_is_not_complete() {
         assert_eq!(counted.report["incomplete_reasons"], json!([reason]));
         assert!(
             counted.stderr().ends_with(&format!(
-                "aic run: the memory counts in {path} are not complete: {reason}\n"
+                "liyana run: the memory counts in {path} are not complete: {reason}\n"
             )),
             "{}",
             counted.stderr()
         );
     };
 
-    let large = count_with(vector, &[], &[("AIC_TEST_COUNT_OVERFLOW", "1")]);
+    let large = count_with(vector, &[], &[("LIYANA_TEST_COUNT_OVERFLOW", "1")]);
     assert_eq!(large.stdout(), "2\n");
     problem(&large, "overflow");
     assert_eq!(large.number("allocate.bytes"), i64::MAX as u64);
@@ -1499,7 +1499,7 @@ fn a_report_says_when_it_is_not_complete() {
     // The program runs also when the report cannot be written.
     let folder = tempdir().expect("a folder");
     let program = write_program(folder.path(), vector);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--count-memory", "--count-memory-output"])
         .arg(folder.path().join("missing/counts.json"))
         .arg(&program)
@@ -1509,11 +1509,11 @@ fn a_report_says_when_it_is_not_complete() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n", "{stderr}");
     assert!(output.status.success());
     assert!(
-        stderr.contains("AICore runtime: cannot write `"),
+        stderr.contains("Liyana runtime: cannot write `"),
         "{stderr}"
     );
     assert!(
-        stderr.contains("aic run: there are no memory counts in "),
+        stderr.contains("liyana run: there are no memory counts in "),
         "{stderr}"
     );
 }
@@ -1525,7 +1525,7 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
     let body = r#"fn main() -> Int {
         let v = vec.vec_of(1);
         match run_program("/usr/bin/env", vec.new_vec()) {
-            Ok(result) => if result.stdout.contains("AIC_COUNT_MEMORY_OUTPUT") {
+            Ok(result) => if result.stdout.contains("LIYANA_COUNT_MEMORY_OUTPUT") {
                 println_str("inherited");
             } else {
                 println_str("removed");
@@ -1536,13 +1536,13 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
     }"#;
     let program = write_program(folder.path(), body);
     let build = |name: &str, options: &[&str]| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["build", "--release", "--output"])
             .arg(folder.path().join(name))
             .args(options)
             .arg(&program)
             .output()
-            .expect("run aic build");
+            .expect("run liyana build");
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{stdout}{stderr}");
@@ -1572,7 +1572,7 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
         let mut command = Command::new(folder.path().join("counting"));
         command.current_dir(folder.path());
         if let Some(path) = variable {
-            command.env("AIC_COUNT_MEMORY_OUTPUT", path);
+            command.env("LIYANA_COUNT_MEMORY_OUTPUT", path);
         }
         let output = command.output().expect("run the program");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "removed\n");
@@ -1608,7 +1608,7 @@ fn counting_needs_a_program_with_its_runtime() {
         ),
     ];
     for (options, message) in refused {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(options).arg("--count-memory").arg(&program);
         if options[0] == "run" {
             command.arg("--profile");
@@ -1737,7 +1737,7 @@ fn main() -> Int {{
     );
     let folder = tempdir().expect("a folder");
     let program = write_program(folder.path(), &plain);
-    let report = Command::new(support::aic())
+    let report = Command::new(support::liyana())
         .args(["check", "--report-ownership", "--json", "--function"])
         .args(["numbers"])
         .arg(&program)

@@ -28,6 +28,7 @@ use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::quantifiers::{EXISTS, FORALL};
+use crate::source_files::is_source;
 use crate::span::Span;
 use crate::std_policy;
 use crate::unstable;
@@ -181,7 +182,7 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         name: "test",
         snippet: "test]",
         detail: "attribute test marker on a function",
-        documentation: "Marks a function for `aic test` attribute-based discovery. Use `#[test]`.",
+        documentation: "Marks a function for `liyana test` attribute-based discovery. Use `#[test]`.",
     },
     AttributeCompletion {
         name: "should_panic",
@@ -193,7 +194,7 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         name: "property",
         snippet: "property(iterations = ${1:32})]",
         detail: "property test marker on a function",
-        documentation: "Marks a function that `aic test` calls with generated arguments. Use `#[property]` or `#[property(iterations = 32)]`.",
+        documentation: "Marks a function that `liyana test` calls with generated arguments. Use `#[property]` or `#[property(iterations = 32)]`.",
     },
     AttributeCompletion {
         name: "allocation_limit",
@@ -346,15 +347,16 @@ impl LspServer {
                                 "selectionRangeProvider": true
                             },
                             "serverInfo": {
-                                "name": "aic-lsp",
+                                "name": "liyana-lsp",
                                 "version": env!("CARGO_PKG_VERSION")
                             }
                         }
                     });
                     // Only a client that knows the option gets another answer than before.
                     if let Some(is_on) = hover_ownership {
+                        let options = json!({ "hover": { "ownership": is_on } });
                         response["result"]["capabilities"]["experimental"] =
-                            json!({ "aic": { "hover": { "ownership": is_on } } });
+                            json!({ "liyana": options, "aic": options });
                     }
                     outbound.push(response);
                 }
@@ -679,7 +681,7 @@ impl LspServer {
         let [first] = &found[..] else {
             return Ok(Value::Null);
         };
-        let mut markdown = format!("```aic\n{}\n```", first.signature);
+        let mut markdown = format!("```liyana\n{}\n```", first.signature);
         let has_parameters = first
             .signature
             .split_once('(')
@@ -1056,21 +1058,15 @@ impl LspServer {
     fn update_inlay_hint_settings(&mut self, message: &Value) {
         let settings = message
             .get("params")
-            .and_then(|params| params.get("settings"))
-            .and_then(|settings| settings.get("aic"))
-            .and_then(|aic| aic.get("inlayHints"));
-        let Some(settings) = settings else {
-            return;
-        };
-
-        if let Some(value) = settings.get("typeAnnotations").and_then(Value::as_bool) {
-            self.inlay_type_hints = value;
-        }
-        if let Some(value) = settings.get("effectAnnotations").and_then(Value::as_bool) {
-            self.inlay_effect_hints = value;
-        }
-        if let Some(value) = settings.get("contractAnnotations").and_then(Value::as_bool) {
-            self.inlay_contract_hints = value;
+            .and_then(|params| params.get("settings"));
+        for (name, is_on) in [
+            ("typeAnnotations", &mut self.inlay_type_hints),
+            ("effectAnnotations", &mut self.inlay_effect_hints),
+            ("contractAnnotations", &mut self.inlay_contract_hints),
+        ] {
+            if let Some(value) = switch(settings, "inlayHints", name) {
+                *is_on = value;
+            }
         }
     }
 
@@ -1401,7 +1397,7 @@ impl LspServer {
                     continue;
                 }
                 actions.push(json!({
-                    "title": format!("aic: {}", fix.message),
+                    "title": format!("liyana: {}", fix.message),
                     "kind": "quickfix",
                     "isPreferred": fix.confidence == crate::diagnostics::Confidence::Certain,
                     "diagnostics": [lsp_diag.clone()],
@@ -5006,6 +5002,12 @@ fn extract_doc_comment_lines_above(source: &str, decl_offset: usize) -> Option<V
     Some(docs_rev)
 }
 
+/// The setting `liyana.<group>.<name>` of a client. An older client has it under `aic`.
+fn switch(settings: Option<&Value>, group: &str, name: &str) -> Option<bool> {
+    let value = |language| settings?.get(language)?.get(group)?.get(name)?.as_bool();
+    value("liyana").or_else(|| value("aic"))
+}
+
 fn doc_summary_from_lines(lines: &[String]) -> Option<String> {
     let mut in_code = false;
     for line in lines {
@@ -5038,7 +5040,7 @@ fn doc_markdown_from_lines(lines: &[String]) -> Option<String> {
             if !in_code {
                 let lang = trimmed.trim_start_matches('`').trim();
                 if lang.is_empty() {
-                    rendered.push("```aic".to_string());
+                    rendered.push("```liyana".to_string());
                 } else {
                     rendered.push(trimmed.to_string());
                 }
@@ -5409,7 +5411,7 @@ fn attribute_name_at_position(source: &str, line: usize, character: usize) -> Op
 fn attribute_hover_markdown(name: &str) -> String {
     if name == unstable::UNSTABLE {
         return format!(
-            "```aic\n#[{name}]\n```\n\nMarks a part of `std`. {}",
+            "```liyana\n#[{name}]\n```\n\nMarks a part of `std`. {}",
             unstable::MEANING
         );
     }
@@ -5418,13 +5420,13 @@ fn attribute_hover_markdown(name: &str) -> String {
         .find(|completion| completion.name == name)
     {
         return format!(
-            "```aic\n#[{}]\n```\n\n{}",
+            "```liyana\n#[{}]\n```\n\n{}",
             completion.name, completion.documentation
         );
     }
 
     format!(
-        "```aic\n#[{}]\n```\n\nThe compiler does not know this attribute (`E1376`).",
+        "```liyana\n#[{}]\n```\n\nThe compiler does not know this attribute (`E1376`).",
         name
     )
 }
@@ -5698,8 +5700,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system time")
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("aic-lsp-{prefix}-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "liyana-lsp-{prefix}-{}-{nanos}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).expect("create temp workspace");
         dir
     }
@@ -5791,9 +5795,9 @@ mod tests {
     #[test]
     fn an_address_has_the_letters_of_the_path() {
         for (path, uri) in [
-            ("/a/b.aic", "file:///a/b.aic"),
-            ("/my files/ü.aic", "file:///my%20files/%C3%BC.aic"),
-            ("/100%/%20#?.aic", "file:///100%25/%2520%23%3F.aic"),
+            ("/a/b.liy", "file:///a/b.liy"),
+            ("/my files/ü.liy", "file:///my%20files/%C3%BC.liy"),
+            ("/100%/%20#?.liy", "file:///100%25/%2520%23%3F.liy"),
         ] {
             assert_eq!(path_to_uri(Path::new(path)), uri);
             assert_eq!(uri_to_path(uri), Some(PathBuf::from(path)));
@@ -5876,8 +5880,8 @@ mod tests {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let net_path = src_dir.join("net.aic");
+        let main_path = src_dir.join("main.liy");
+        let net_path = src_dir.join("net.liy");
 
         let main_source = r#"module sample.main;
 import std.io;
@@ -5948,8 +5952,8 @@ fn tcp_connect() -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let net_path = src_dir.join("net.aic");
+        let main_path = src_dir.join("main.liy");
+        let net_path = src_dir.join("net.liy");
 
         let main_source = r#"module sample.main;
 import std.io;
@@ -6015,7 +6019,7 @@ fn tcp_connect() -> Int {
         let workspace = temp_workspace("hover_completion_docs");
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
-        let main_path = src_dir.join("main.aic");
+        let main_path = src_dir.join("main.liy");
         let main_source = r#"module sample.docs;
 
 /// Connect to a TCP server at the given address.
@@ -6107,7 +6111,7 @@ fn main() -> Int {
             .as_str()
             .expect("hover markdown value");
         assert!(
-            hover_fn_value.contains("```aic\nfn tcp_connect"),
+            hover_fn_value.contains("```liyana\nfn tcp_connect"),
             "hover should include fenced signature block"
         );
         assert!(
@@ -6116,8 +6120,8 @@ fn main() -> Int {
         );
         assert!(
             hover_fn_value
-                .contains("```aic\nlet socket = tcp_connect(\"localhost:5432\", 250);\n```"),
-            "hover should rewrite doc examples as fenced aic code blocks"
+                .contains("```liyana\nlet socket = tcp_connect(\"localhost:5432\", 250);\n```"),
+            "hover should rewrite doc examples as fenced liyana code blocks"
         );
 
         let hover_variant_response = server
@@ -6228,8 +6232,8 @@ fn main() -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let worker_path = src_dir.join("worker.aic");
+        let main_path = src_dir.join("main.liy");
+        let worker_path = src_dir.join("worker.liy");
         let main_source = r#"module sample.main;
 import std.io;
 
@@ -6340,9 +6344,9 @@ fn worker_task() -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
-        let runner_path = src_dir.join("runner.aic");
-        let math_path = src_dir.join("math.aic");
+        let main_path = src_dir.join("main.liy");
+        let runner_path = src_dir.join("runner.liy");
+        let math_path = src_dir.join("math.liy");
 
         let main_source = r#"module sample.main;
 import std.io;
@@ -6527,7 +6531,7 @@ fn classify(x: Int) -> Int {
     }
 }
 "#;
-        let uri = "file:///folding_demo.aic".to_string();
+        let uri = "file:///folding_demo.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
 
@@ -6588,7 +6592,7 @@ fn compute(x: Int) -> Int {
     value
 }
 "#;
-        let uri = "file:///selection_demo.aic".to_string();
+        let uri = "file:///selection_demo.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
 
@@ -6660,7 +6664,7 @@ fn compute(x: Int) -> Int {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
+        let main_path = src_dir.join("main.liy");
         let source = r#"module sample.attrs;
 
 #[derive(
@@ -6837,7 +6841,7 @@ fn test_payload_panics() -> () {
         let src_dir = workspace.join("src");
         fs::create_dir_all(&src_dir).expect("create src directory");
 
-        let main_path = src_dir.join("main.aic");
+        let main_path = src_dir.join("main.liy");
         let main_source = r#"module sample.inlay;
 import std.io;
 
@@ -6915,7 +6919,7 @@ fn main() -> Int effects { io } {
                 "method": "workspace/didChangeConfiguration",
                 "params": {
                     "settings": {
-                        "aic": {
+                        "liyana": {
                             "inlayHints": {
                                 "contractAnnotations": true
                             }
@@ -6957,7 +6961,7 @@ fn main() -> Int effects { io } {
 
     /// The answer of a server that has only the file `source` open.
     fn answer(source: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
-        let uri = "file:///one_file.aic".to_string();
+        let uri = "file:///one_file.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
         let mut params = params;
@@ -7047,7 +7051,7 @@ fn main() -> Int effects { io, time } {
                 .map(|diag| format!("{} {}", diag.code, diag.message))
                 .collect::<Vec<_>>()
         );
-        let uri = "file:///semantic_tokens_demo.aic".to_string();
+        let uri = "file:///semantic_tokens_demo.liy".to_string();
         let mut server = LspServer::default();
         server.documents.insert(uri.clone(), source.to_string());
 

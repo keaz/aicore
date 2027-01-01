@@ -3674,7 +3674,7 @@ mod tests {
 
     fn checked(source: &str) -> FrontendOutput {
         let folder = tempfile::tempdir().expect("a folder");
-        let path = folder.path().join("main.aic");
+        let path = folder.path().join("main.liy");
         std::fs::write(&path, source).expect("write the program");
         let front = run_on_compiler_stack("ownership", || run_frontend(&path));
         let front = front.expect("a thread").expect("the front end");

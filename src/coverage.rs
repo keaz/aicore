@@ -1,17 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aicore::ast::Attribute;
-use aicore::attr_test_runner::run_attribute_tests_with_settings;
-use aicore::driver::{diagnostics_pretty, has_errors};
-use aicore::ir_builder;
-use aicore::package_workflow::{is_hidden, is_part_of_package};
-use aicore::parser;
-use aicore::project_root::{find_manifest_root, project_dir};
-use aicore::property_test_runner::run_property_tests_with_settings;
-use aicore::spec_files::is_spec_file;
-use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
-use aicore::test_program::{
+use liyana::ast::Attribute;
+use liyana::attr_test_runner::run_attribute_tests_with_settings;
+use liyana::driver::{diagnostics_pretty, has_errors};
+use liyana::ir_builder;
+use liyana::package_workflow::{is_hidden, is_part_of_package};
+use liyana::parser;
+use liyana::project_root::{find_manifest_root, project_dir};
+use liyana::property_test_runner::run_property_tests_with_settings;
+use liyana::source_files::{is_source, ENDINGS};
+use liyana::spec_files::is_spec_file;
+use liyana::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
+use liyana::test_program::{
     declared_functions, CallRecorder, FunctionId, FunctionIds, RunSettings,
 };
 use serde::{Deserialize, Serialize};
@@ -129,7 +130,7 @@ pub fn build_report(
     })
 }
 
-/// Runs what `aic test` runs in `root`, except the fixtures that run nothing.
+/// Runs what `liyana test` runs in `root`, except the fixtures that run nothing.
 fn run_tests(root: &Path, seed: u64, settings: &RunSettings) -> anyhow::Result<CoverageTests> {
     let golden = GoldenMode::Legacy;
     let reports = [
@@ -193,17 +194,21 @@ pub fn write_report(path: &Path, report: &CoverageReport) -> anyhow::Result<()> 
 fn collect_source_files(input: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     if input.is_dir() {
-        collect_aic_files_recursive(input, &mut files)?;
+        collect_sources_below(input, &mut files)?;
         files.retain(|file| !fs::read_to_string(file).is_ok_and(|text| is_spec_file(&text)));
-    } else if input.is_file() && is_aic_file(input) {
+    } else if input.is_file() && is_source(input) {
         files.push(input.to_path_buf());
     } else {
-        anyhow::bail!("'{}' is no .aic file and no folder", input.display());
+        anyhow::bail!(
+            "'{}' is no folder and no source file, which ends in `.{}`",
+            input.display(),
+            ENDINGS[0]
+        );
     }
     Ok(files)
 }
 
-fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+fn collect_sources_below(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|a| a.path());
 
@@ -217,22 +222,18 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
             if is_test_dir(&path) {
                 continue;
             }
-            collect_aic_files_recursive(&path, out)?;
-        } else if file_type.is_file() && is_aic_file(&path) {
+            collect_sources_below(&path, out)?;
+        } else if file_type.is_file() && is_source(&path) {
             out.push(path);
         }
     }
     Ok(())
 }
 
-/// A folder of tests or of the fixtures of `aic test`.
+/// A folder of tests or of the fixtures of `liyana test`.
 fn is_test_dir(path: &Path) -> bool {
     let name = path.file_name().and_then(|part| part.to_str());
     matches!(name, Some("tests" | "run-pass" | "compile-fail" | "golden"))
-}
-
-fn is_aic_file(path: &Path) -> bool {
-    path.extension().and_then(|part| part.to_str()) == Some("aic")
 }
 
 fn render_path(path: &Path) -> String {

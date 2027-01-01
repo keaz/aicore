@@ -1,4 +1,4 @@
-//! `aic check` runs functions without effects and reports those that fail (#586).
+//! `liyana check` runs functions without effects and reports those that fail (#586).
 
 use std::process::Command;
 
@@ -7,13 +7,13 @@ use tempfile::tempdir;
 
 mod support;
 
-/// The code and the output of `aic` with `args` and the file `main.aic` with `source`.
+/// The code and the output of `liyana` with `args` and the file `main.liy` with `source`.
 fn aic(args: &[&str], source: &str) -> (Option<i32>, String) {
     let dir = tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("main.aic"), source).expect("write source");
-    let output = Command::new(support::aic())
+    std::fs::write(dir.path().join("main.liy"), source).expect("write source");
+    let output = Command::new(support::liyana())
         .args(args)
-        .arg("main.aic")
+        .arg("main.liy")
         .current_dir(dir.path())
         .output()
         .expect("run aic");
@@ -22,7 +22,7 @@ fn aic(args: &[&str], source: &str) -> (Option<i32>, String) {
     (output.status.code(), text + &error)
 }
 
-/// The errors of `aic check --json`: code, message, the text at the first place, and the
+/// The errors of `liyana check --json`: code, message, the text at the first place, and the
 /// arguments.
 fn errors(source: &str) -> Vec<(String, String, String, String)> {
     let (_, text) = aic(&["check", "--json"], source);
@@ -119,14 +119,14 @@ fn a_program_that_always_fails_has_an_error_with_the_place_and_the_arguments() {
     assert_error(
         "import std.vec;\nfn sum(v: Vec[Int]) -> Int { let mut s = 0; for i in 0..=v.len() { s += v[i]; } s }\nfn main() -> Int { sum([1, 2]) }\n",
         "E4028",
-        "'sum' stops the program for each argument that `aic check` tried, such as `v = []`: the index is 0 and the `Vec` is empty",
+        "'sum' stops the program for each argument that `liyana check` tried, such as `v = []`: the index is 0 and the `Vec` is empty",
         "v[i]",
         "v=[]",
     );
     assert_error(
         "import std.vec;\nfn last(v: Vec[Int]) -> Int { v[v.len()] }\nfn main() -> Int { last([1, 2]) }\n",
         "E4028",
-        "'last' stops the program for each argument that `aic check` tried, such as `v = []`: the index is 0 and the `Vec` is empty",
+        "'last' stops the program for each argument that `liyana check` tried, such as `v = []`: the index is 0 and the `Vec` is empty",
         "v[v.len()]",
         "v=[]",
     );
@@ -229,12 +229,12 @@ fn main() -> Int effects { io } capabilities { io } { print_int(average(4, 2)); 
     assert_eq!(code, Some(0), "{text}");
     for part in [
         "panics: 2 functions ran, 3 did not",
-        "main.aic:2: 'average' stops in",
+        "main.liy:2: 'average' stops in",
         "calls, for `total = 0` and `count = 0`: it divides by zero",
-        "main.aic:3: 'flip' stops in none of 2 calls",
-        "main.aic:4: 'endless' did not run: the calls need too many steps",
-        "main.aic:5: 'first' did not run: it has type parameters",
-        "main.aic:6: 'main' did not run: it has effects: `io`",
+        "main.liy:3: 'flip' stops in none of 2 calls",
+        "main.liy:4: 'endless' did not run: the calls need too many steps",
+        "main.liy:5: 'first' did not run: it has type parameters",
+        "main.liy:6: 'main' did not run: it has effects: `io`",
         "can still stop for other arguments",
     ] {
         assert!(text.contains(part), "{part}\n{text}");
@@ -258,10 +258,10 @@ fn main() -> Int effects { io } capabilities { io } { print_int(average(4, 2)); 
 #[test]
 fn two_checks_have_the_same_output() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, REVERSED).expect("write source");
     let run = || {
-        let mut check = Command::new(support::aic());
+        let mut check = Command::new(support::liyana());
         check.args(["check", "--show-panics"]).arg(&file);
         check.output().expect("run aic")
     };
@@ -278,7 +278,7 @@ fn a_type_has_the_name_that_a_reader_knows() {
         env!("CARGO_MANIFEST_DIR"),
         "/examples/core/equal_type_names"
     );
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["check", "--show-panics", "--json", project])
         .output()
         .expect("aic");

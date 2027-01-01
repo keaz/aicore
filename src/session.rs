@@ -10,13 +10,14 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions};
 use crate::machine_paths;
 use crate::patch_protocol::{self, PatchDocument, PatchOperation, PatchedProject};
+use crate::project_files::{folder_of_user, SESSIONS};
+use crate::source_files::{main_file, with_former_ending};
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
 const SESSION_SCHEMA_VERSION: u32 = 1;
 const SESSION_PHASE: &str = "session";
-const SESSIONS_DIR_NAME: &str = ".aic-sessions";
 const STATE_FILE_NAME: &str = "state.json";
 const STATE_LOCK_NAME: &str = ".state.lock";
 const STATE_LOCK_SCHEMA_VERSION: u32 = 1;
@@ -49,6 +50,23 @@ pub struct SessionSymbol {
     pub span_end: Option<usize>,
     #[serde(default)]
     pub synthetic: bool,
+}
+
+impl SessionSymbol {
+    /// Whether both are one symbol. The key has the path of the file, and a lock also holds
+    /// after the file got the ending `.liy`.
+    fn is_same(&self, other: &Self) -> bool {
+        let key = self.former_key();
+        self.key == other.key || (key.is_some() && key == other.former_key())
+    }
+
+    /// The key with the file under its ending from before.
+    fn former_key(&self) -> Option<String> {
+        let file = self.file.as_deref()?;
+        let former = with_former_ending(Path::new(file));
+        let (start, end) = self.key.rsplit_once(file)?;
+        Some(format!("{start}{}{end}", former.display()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -345,7 +363,7 @@ pub fn acquire_lock(
         if let Some(index) = state
             .locks
             .iter()
-            .position(|lock| lock.target.key == target.key)
+            .position(|lock| lock.target.is_same(&target))
         {
             let existing = &state.locks[index];
             if !lock_is_expired(existing, now_ms) && existing.session_id != session_id {
@@ -422,7 +440,7 @@ pub fn release_lock(
         let Some(index) = state
             .locks
             .iter()
-            .position(|lock| lock.target.key == target.key)
+            .position(|lock| lock.target.is_same(&target))
         else {
             return Ok(SessionLockResponse {
                 protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -870,7 +888,7 @@ fn analyze_plan(
                 let maybe_lock = state
                     .locks
                     .iter()
-                    .find(|lock| lock.target.key == symbol.key && !lock_is_expired(lock, now_ms));
+                    .find(|lock| lock.target.is_same(symbol) && !lock_is_expired(lock, now_ms));
                 match maybe_lock {
                     Some(lock) if lock.session_id == operation.session_id => {}
                     Some(lock) => conflicts.push(SessionConflictEntry {
@@ -958,7 +976,7 @@ fn touched_symbols_for_document(
             None => None,
         };
         let file = (file.or_else(|| symbol.as_ref()?.file.clone()))
-            .unwrap_or_else(|| "src/main.aic".to_string());
+            .unwrap_or_else(|| main_file(project_root, Path::exists).to_string());
         let new_items: Vec<_> = (operation.new_items()?.into_iter())
             .map(|(kind, name)| pending_symbol(kind.as_str(), &name, &file))
             .collect();
@@ -1323,7 +1341,11 @@ fn acquire_state_lock_with_options(
                 if let Some(observation) = inspect_and_reclaim_state_lock(&path, stale_lock_ttl_ms)
                 {
                     if observation.summary.starts_with("reclaimed stale lock") {
-                        eprintln!("aic session: {} ({})", observation.summary, path.display());
+                        eprintln!(
+                            "liyana session: {} ({})",
+                            observation.summary,
+                            path.display()
+                        );
                         last_observation = Some(observation.summary);
                         continue;
                     }
@@ -1435,7 +1457,7 @@ fn read_lock_metadata(path: &Path) -> Result<StateLockMetadata, String> {
 }
 
 fn stale_lock_ttl_ms() -> u64 {
-    std::env::var("AIC_SESSION_LOCK_STALE_MS")
+    crate::settings::var("LIYANA_SESSION_LOCK_STALE_MS")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok())
         .filter(|value| *value > 0)
@@ -1507,7 +1529,7 @@ fn write_state(project_root: &Path, state: &SessionState) -> anyhow::Result<()> 
 }
 
 fn sessions_root(project_root: &Path) -> PathBuf {
-    project_root.join(SESSIONS_DIR_NAME)
+    folder_of_user(project_root, SESSIONS)
 }
 
 fn state_path(project_root: &Path) -> PathBuf {
@@ -1571,12 +1593,12 @@ mod tests {
     fn write_session_fixture(root: &Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"session_fixture\"\nmain = \"src/main.aic\"\n",
+            root.join("liyana.toml"),
+            "[package]\nname = \"session_fixture\"\nmain = \"src/main.liy\"\n",
         )
         .expect("write manifest");
         fs::write(
-            root.join("src/main.aic"),
+            root.join("src/main.liy"),
             concat!(
                 "module demo.session;\n",
                 "struct Config {\n",
@@ -1600,7 +1622,7 @@ mod tests {
     }
 
     fn write_state_lock_metadata(root: &Path, metadata: &StateLockMetadata) {
-        let sessions_root = root.join(SESSIONS_DIR_NAME);
+        let sessions_root = super::sessions_root(root);
         fs::create_dir_all(&sessions_root).expect("create sessions dir");
         let lock_path = sessions_root.join(STATE_LOCK_NAME);
         let encoded = serde_json::to_vec(metadata).expect("encode lock metadata");
@@ -1740,7 +1762,7 @@ mod tests {
                 "operations": [
                     {
                         "kind": "modify_match_arm",
-                        "target_file": "src/main.aic",
+                        "target_file": "src/main.liy",
                         "target_function": "handle_result",
                         "match_index": 0,
                         "arm_pattern": "Err(e)",
@@ -1757,7 +1779,7 @@ mod tests {
                 "operations": [
                     {
                         "kind": "modify_match_arm",
-                        "target_file": "src/main.aic",
+                        "target_file": "src/main.liy",
                         "target_function": "handle_result",
                         "match_index": 0,
                         "arm_pattern": "Err(e)",
@@ -1825,7 +1847,7 @@ mod tests {
         let root = dir.path();
         write_session_fixture(root);
         let mut document = json!({ "operations": [
-            { "kind": "add_item", "target_file": "src/main.aic", "source": "const LIMIT: Int = 1;" }
+            { "kind": "add_item", "target_file": "src/main.liy", "source": "const LIMIT: Int = 1;" }
         ] });
         let patch = root.join("patch.json");
         fs::write(&patch, document.to_string()).expect("write patch");
@@ -1835,7 +1857,7 @@ mod tests {
         let plan = write_plan(root, &[document]);
         let merge = || validate_merge(root, &plan, false, Some(100)).expect("merge validation");
         assert!(merge().valid);
-        let main = root.join("src/main.aic");
+        let main = root.join("src/main.liy");
         let text = fs::read_to_string(&main).expect("read main") + "\n// newer\n";
         fs::write(&main, text).expect("write main");
         let conflicts = detect_conflicts(root, &plan).expect("conflicts").conflicts;
@@ -1853,20 +1875,20 @@ mod tests {
         // A dependency outside of the project.
         let root = dir.path().join("app");
         write_session_fixture(&root);
-        let mut manifest = fs::read_to_string(root.join("aic.toml")).expect("read manifest");
+        let mut manifest = fs::read_to_string(root.join("liyana.toml")).expect("read manifest");
         manifest.push_str("\n[dependencies]\nutil = { path = \"../util\" }\n");
-        fs::write(root.join("aic.toml"), manifest).expect("write manifest");
+        fs::write(root.join("liyana.toml"), manifest).expect("write manifest");
         write_session_fixture(&dir.path().join("util"));
-        let manifest = "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n";
-        fs::write(dir.path().join("util/aic.toml"), manifest).expect("write manifest");
+        let manifest = "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n";
+        fs::write(dir.path().join("util/liyana.toml"), manifest).expect("write manifest");
         let util = "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n";
-        fs::write(dir.path().join("util/src/main.aic"), util).expect("write util");
+        fs::write(dir.path().join("util/src/main.liy"), util).expect("write util");
 
         let new_file = |name: &str| {
             json!([
                 {
                     "kind": "create_file",
-                    "target_file": format!("src/demo/{name}.aic"),
+                    "target_file": format!("src/demo/{name}.liy"),
                     "content": format!("module demo.{name};\nfn {name}() -> Int {{\n    1\n}}\n")
                 },
                 {
@@ -1876,7 +1898,7 @@ mod tests {
                 },
                 {
                     "kind": "add_import",
-                    "target_file": format!("src/demo/{name}.aic"),
+                    "target_file": format!("src/demo/{name}.liy"),
                     "module": "util.main"
                 },
                 { "kind": "add_import", "module": "std.vec" }
@@ -1886,7 +1908,7 @@ mod tests {
         let mut left = new_file("left");
         left.as_array_mut().expect("operations").push(json!({
             "kind": "create_file",
-            "target_file": "specs/left.aic",
+            "target_file": "specs/left.liy",
             "content": "spec fn left() -> Int {\n    ensures result > 0\n}\n"
         }));
         let plan = write_plan(&root, &[left, new_file("right")]);
@@ -1895,10 +1917,10 @@ mod tests {
         assert_eq!(
             response.merged_files,
             [
-                "specs/left.aic",
-                "src/demo/left.aic",
-                "src/demo/right.aic",
-                "src/main.aic"
+                "specs/left.liy",
+                "src/demo/left.liy",
+                "src/demo/right.liy",
+                "src/main.liy"
             ]
         );
         let keys: Vec<_> = (response.operations[0].symbols.iter())
@@ -1907,9 +1929,9 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "pending:file:specs/left.aic",
-                "pending:file:src/demo/left.aic",
-                "pending:function:src/demo/left.aic:left"
+                "pending:file:specs/left.liy",
+                "pending:file:src/demo/left.liy",
+                "pending:function:src/demo/left.liy:left"
             ]
         );
         assert!(!root.join("src/demo").exists());
@@ -1921,7 +1943,7 @@ mod tests {
         assert_eq!(conflict.kind, "symbol_overlap");
         assert!(conflict
             .message
-            .ends_with("pending:const:src/main.aic:LIMIT"));
+            .ends_with("pending:const:src/main.liy:LIMIT"));
     }
 
     #[test]
@@ -1930,7 +1952,7 @@ mod tests {
         let root = dir.path();
         write_session_fixture(root);
         let main = "module app.main;\nstruct P {\n    x: Int,\n}\nimpl P {\n    fn a(self) -> Int {\n        1\n    }\n    fn b(self) -> Int {\n        2\n    }\n}\nfn main() -> Int {\n    0\n}\n";
-        fs::write(root.join("src/main.aic"), main).expect("write main");
+        fs::write(root.join("src/main.liy"), main).expect("write main");
         let remove = |symbol: &str| json!([{ "kind": "remove_item", "symbol": symbol }]);
         let method = |name: &str| {
             json!([{

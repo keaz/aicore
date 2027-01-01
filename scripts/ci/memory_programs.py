@@ -1,4 +1,4 @@
-"""Random AICore programs for `memory-fuzz.py`.
+"""Random Liyana programs for `memory-fuzz.py`.
 
 A case is a few functions with their own seed. They move, share, borrow and
 change strings, vectors, tuples, structs, enums, closures, `dyn` values, maps
@@ -283,14 +283,14 @@ PANICS = {
     },
     "drops": {
         SAY_DROP: SAY_DROP
-        + 'if sl(self.name) % 3 == 0 { match env.get("AIC_FUZZ_PANIC") '
-        '{ Ok(_) => { let _ = env.remove("AIC_FUZZ_PANIC"); let _ = [0][1]; }, Err(_) => () } }; ',
+        + 'if sl(self.name) % 3 == 0 { match env.get("LIYANA_FUZZ_PANIC") '
+        '{ Ok(_) => { let _ = env.remove("LIYANA_FUZZ_PANIC"); let _ = [0][1]; }, Err(_) => () } }; ',
     },
 }
 
 # Runs a case in a task of its own, which is where a panic ends.
 GUARDED = '''fn guarded(work: Fn() -> () effects { io, env, concurrency }) -> () effects { io } capabilities { io } {
-let _ = env.set("AIC_FUZZ_PANIC", "1");
+let _ = env.set("LIYANA_FUZZ_PANIC", "1");
 match try_spawn(work) { Ok(task) => match join_value(task) { Ok(_) => (), Err(Panic) => println_str("panic"), Err(_) => println_str("no result") }, Err(_) => println_str("no task") }
 }
 '''

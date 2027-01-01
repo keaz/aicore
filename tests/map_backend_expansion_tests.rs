@@ -1,8 +1,8 @@
 use std::fs;
 use std::process::{Command, Stdio};
 
-use aicore::codegen::{compile_with_clang, emit_llvm};
-use aicore::driver::has_errors;
+use liyana::codegen::{compile_with_clang, emit_llvm};
+use liyana::driver::has_errors;
 use tempfile::tempdir;
 
 mod support;
@@ -11,7 +11,7 @@ use support::library::driver::run_frontend;
 
 fn compile_and_run(source: &str) -> (i32, String, String) {
     let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
+    let src = dir.path().join("main.liy");
     fs::write(&src, source).expect("write source");
 
     let front = run_frontend(&src).expect("frontend");

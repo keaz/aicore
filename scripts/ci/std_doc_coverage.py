@@ -22,6 +22,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import liyana_names
+
 
 MODULE_RE = re.compile(r"^(\s*)module\s+([A-Za-z0-9_.]+)\s*;")
 TYPE_RE = re.compile(
@@ -214,10 +216,7 @@ def main() -> int:
     args = parser.parse_args()
 
     std_dir = Path(args.std_dir)
-    files = sorted(std_dir.glob("*.aic"))
-    if not files:
-        print(f"std-doc-coverage: no .aic files under {std_dir}", file=sys.stderr)
-        return 2
+    files = liyana_names.sources(std_dir, "*")
 
     total = Coverage()
     all_missing: list[tuple[Path, Missing]] = []

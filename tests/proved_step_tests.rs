@@ -1,15 +1,15 @@
 //! The additions and subtractions without a check at run time: which ones they are, and that
-//! `aic check --show-checks` says the same as the code of the program.
+//! `liyana check --show-checks` says the same as the code of the program.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::checks::{program_checks, FunctionChecks, Reported};
-use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, LinkOptions};
-use aicore::driver::{FrontendOptions, FrontendOutput};
-use aicore::ir;
+use liyana::checks::{program_checks, FunctionChecks, Reported};
+use liyana::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, LinkOptions};
+use liyana::driver::{FrontendOptions, FrontendOutput};
+use liyana::ir;
 use tempfile::tempdir;
 
 mod support;
@@ -202,7 +202,7 @@ fn front_of(file: &Path) -> FrontendOutput {
     front
 }
 
-/// `aic check --show-checks=all` for the functions of the package.
+/// `liyana check --show-checks=all` for the functions of the package.
 fn report_of(front: &FrontendOutput) -> Vec<FunctionChecks> {
     program_checks(front, &root(), &mut Reported::default()).functions
 }
@@ -253,7 +253,7 @@ fn checks_in_code(
         }
     }
     let instances = code.instances.iter();
-    let of = |(name, it): (&String, &aicore::codegen::Instance)| {
+    let of = |(name, it): (&String, &liyana::codegen::Instance)| {
         let mut places = found.get(name.as_str()).cloned().unwrap_or_default();
         places.sort_unstable();
         (it.function, places)
@@ -330,7 +330,7 @@ fn compare(front: &FrontendOutput, with_code: BTreeSet<ir::SymbolId>, said: &Sai
 #[test]
 fn a_step_has_no_check_only_when_the_compiler_shows_it() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, STEPS).expect("write the program");
     let front = front_of(&file);
     let report = report_of(&front);
@@ -361,15 +361,15 @@ fn a_step_has_no_check_only_when_the_compiler_shows_it() {
 #[test]
 fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
     let folder = tempdir().expect("a folder");
-    let file = folder.path().join("main.aic");
+    let file = folder.path().join("main.liy");
     fs::write(&file, STEPS).expect("write the program");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let build = |name: &str, checks_proofs: &str| {
         let program = folder.path().join(name);
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(["build", "--release"]).arg(&file);
         command.arg("-o").arg(&program);
-        let out = command.env("AIC_CHECK_PROOFS", checks_proofs).output();
+        let out = command.env("LIYANA_CHECK_PROOFS", checks_proofs).output();
         let out = out.expect("run aic");
         assert!(out.status.success(), "{}", text(&out.stderr));
         program
@@ -379,7 +379,7 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
         let outputs = programs.each_ref().map(|program| {
             let mut command = Command::new(program);
             // A stack trace has the name of the program and addresses.
-            command.env("AIC_BACKTRACE", "0");
+            command.env("LIYANA_BACKTRACE", "0");
             let out = command.args(vec!["x"; arguments]).output().expect("run it");
             (out.status.code(), text(&out.stdout), text(&out.stderr))
         });
@@ -395,7 +395,7 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
         let (_, output, message) = run(index + 1);
         assert_eq!(output, "1\nthe end\n", "{name}");
         assert!(message.contains("integer_overflow{"), "{name}: {message}");
-        let at = format!("main.aic:{}:{}", place.line, place.column);
+        let at = format!("main.liy:{}:{}", place.line, place.column);
         assert!(message.contains(&at), "{name} at {at}: {message}");
     }
     let (code, output, _) = run(0);
@@ -409,9 +409,7 @@ fn the_list_of_checks_says_the_same_as_the_code() {
     let files = |folder: &str| {
         let files = fs::read_dir(root().join(folder)).expect("a folder");
         let files = files.map(|it| it.expect("a file").path());
-        let mut files: Vec<_> = files
-            .filter(|it| it.extension().is_some_and(|it| it == "aic"))
-            .collect();
+        let mut files: Vec<_> = files.filter(|it| support::corpus::is_source(it)).collect();
         files.sort();
         files
     };

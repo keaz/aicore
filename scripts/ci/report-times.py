@@ -2,17 +2,17 @@
 """Measures the commands that analyze ownership and costs, and compares compilers.
 
     report-times.py                              this compiler, both programs, 5 runs
-    report-times.py --aic old=a/aic --aic new=b/aic    two compilers in turn
+    report-times.py --liyana old=a/aic --liyana new=b/liyana    two compilers in turn
     report-times.py --input large --run full     only the full report of the large program
-    report-times.py --run review --state edited    `aic review` of the edited program
+    report-times.py --run review --state edited    `liyana review` of the edited program
     report-times.py --phases                     how long each phase takes, and how often it runs
     report-times.py --json times.json            writes all runs to a file
 
-Without `--run`, it measures `aic check` and the two ownership reports. `context`, `query` and
+Without `--run`, it measures `liyana check` and the two ownership reports. `context`, `query` and
 `review` are the requests of an agent, and the first two ask for `--ownership`.
 
-The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is
-written in AICore. The script changes copies of them. Each program is there with and without
+The small program is `benchmarks/speed/orders.liy`. The large one is the compiler that is
+written in Liyana. The script changes copies of them. Each program is there with and without
 a promise (`#[no_alloc]`), and `edited` changes a text in the body of a function before each
 run, as an agent does it.
 
@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import example_programs as examples
+import liyana_names
 
 RUNS = {
     "check": ["check", "PROGRAM"],
@@ -76,14 +77,14 @@ class Input:
 
 INPUTS = {
     "small": Input(
-        "benchmarks/speed", "orders.aic", "orders.aic", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
+        "benchmarks/speed", "orders.liy", "orders.liy", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
     ),
     "large": Input(
-        "compiler/aicc",
-        "tools/aicc",
-        "tools/aicc/src/main.aic",
-        "`aicc` does not have this command",
-        "`aicc` does not have this command {n}",
+        "compiler/liyanac",
+        "tools/liyanac",
+        "tools/liyanac/src/main.liy",
+        "`liyanac` does not have this command",
+        "`liyanac` does not have this command {n}",
         "unknown_command",
     ),
 }
@@ -100,8 +101,8 @@ class Compiler:
         name, _, path = text.rpartition("=")
         file = Path(path).resolve()
         std = file.parent / "std"
-        environment = {"AIC_STD_ROOT": str(std)} if std.is_dir() else {}
-        return Compiler(name or file.name, file, environment)
+        settings = {"STD_ROOT": str(std)} if std.is_dir() else {}
+        return Compiler(name or file.name, file, liyana_names.for_any_compiler(settings))
 
 
 def measured(compiler: Compiler, arguments: list[str], events: Path | None = None) -> dict:
@@ -109,7 +110,7 @@ def measured(compiler: Compiler, arguments: list[str], events: Path | None = Non
     environment = {**os.environ, **compiler.environment}
     if events:
         events.unlink(missing_ok=True)
-        environment["AIC_TELEMETRY_PATH"] = str(events)
+        environment |= liyana_names.for_any_compiler({"TELEMETRY_PATH": str(events)})
     command = [str(compiler.path), *arguments]
     if sys.platform == "darwin":
         command = ["/usr/bin/time", "-l", *command]
@@ -163,7 +164,7 @@ def commit(folder: Path) -> None:
 def measure(compilers: list[Compiler], name: str, options: argparse.Namespace) -> list[dict]:
     source = INPUTS[name]
     rows = []
-    with tempfile.TemporaryDirectory(prefix="aic-report-times.") as folder:
+    with tempfile.TemporaryDirectory(prefix="liyana-report-times.") as folder:
         scratch = Path(folder)
         copy = scratch / "source"
         if source.target == source.file:
@@ -171,7 +172,7 @@ def measure(compilers: list[Compiler], name: str, options: argparse.Namespace) -
             copy.mkdir()
             shutil.copy(examples.ROOT / source.folder / source.file, copy)
             manifest = f'[package]\nname = "{name}"\nmain = "{source.file}"\n'
-            (copy / "aic.toml").write_text(manifest, encoding="utf-8")
+            (copy / "liyana.toml").write_text(manifest, encoding="utf-8")
             target = str(copy)
         else:
             shutil.copytree(examples.ROOT / source.folder, copy)
@@ -235,7 +236,12 @@ def text_of(row: dict) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--aic", action="append", metavar="[NAME=]PATH", help="a compiler; without one, builds it"
+        "--liyana",
+        "--aic",
+        dest="aic",
+        action="append",
+        metavar="[NAME=]PATH",
+        help="a compiler; without one, builds it",
     )
     parser.add_argument("--input", action="append", choices=INPUTS)
     parser.add_argument("--run", action="append", choices=RUNS)
@@ -250,7 +256,7 @@ def main() -> int:
     else:
         compilers = [Compiler.of(examples.compiler(argparse.Namespace(aic=None)))]
     if len({compiler.name for compiler in compilers}) < len(compilers):
-        parser.error("give each compiler another name: --aic old=PATH")
+        parser.error("give each compiler another name: --liyana old=PATH")
     rows = []
     for name in options.input or INPUTS:
         rows += measure(compilers, name, options)

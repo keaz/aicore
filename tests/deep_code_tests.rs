@@ -56,22 +56,25 @@ fn finish(mut child: Child, what: &str) -> Ran {
 }
 
 fn aic(folder: &Path, args: &[&str]) -> Ran {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
-    command.env("AIC_STD_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/std"));
+    command.env(
+        "LIYANA_STD_ROOT",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/std"),
+    );
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     finish(command.spawn().expect("start aic"), &args.join(" "))
 }
 
-/// Runs `aic <args>` on a file `t.aic` with `source`.
+/// Runs `liyana <args>` on a file `t.liy` with `source`.
 fn on_source(source: &str, args: &[&str]) -> Ran {
     let folder = tempdir().expect("temporary folder");
-    fs::write(folder.path().join("t.aic"), source).expect("write the source");
+    fs::write(folder.path().join("t.liy"), source).expect("write the source");
     aic(folder.path(), args)
 }
 
-/// The number of errors in the output of `aic check`, and the text of the first.
+/// The number of errors in the output of `liyana check`, and the text of the first.
 fn first_error(output: &str) -> (usize, &str) {
     let mut errors = output.lines().filter(|line| line.starts_with("error["));
     let first = errors.next().unwrap_or_default();
@@ -154,12 +157,12 @@ const DEEP: &[Form] = &[
 #[test]
 fn deep_code_is_accepted_or_has_too_many_levels() {
     for (name, accepted, refused, form) in DEEP {
-        let checked = on_source(&form(*accepted), &["check", "t.aic"]);
+        let checked = on_source(&form(*accepted), &["check", "t.liy"]);
         let (_, first) = first_error(&checked.output);
         assert_eq!((checked.code, first), (Some(0), ""), "{accepted} {name}");
 
         // Nothing after the limit is read, so there is no other error.
-        let checked = on_source(&form(*refused), &["check", "t.aic"]);
+        let checked = on_source(&form(*refused), &["check", "t.liy"]);
         let (count, first) = first_error(&checked.output);
         assert!(
             first.starts_with("error[E1381]"),
@@ -177,16 +180,16 @@ fn deep_code_is_accepted_or_has_too_many_levels() {
 fn the_formatter_and_the_other_tools_have_the_same_limit() {
     for (name, accepted, refused, form) in DEEP {
         // `fmt --check` ends with 1 for code that it would write in another way.
-        let formatted = on_source(&form(*accepted), &["fmt", "--check", "t.aic"]);
+        let formatted = on_source(&form(*accepted), &["fmt", "--check", "t.liy"]);
         assert!(matches!(formatted.code, Some(0 | 1)), "{accepted} {name}");
         assert!(!formatted.output.contains("error["), "{accepted} {name}");
-        let formatted = on_source(&form(*refused), &["fmt", "--check", "t.aic"]);
+        let formatted = on_source(&form(*refused), &["fmt", "--check", "t.liy"]);
         assert_eq!(formatted.code, Some(1), "{refused} {name}");
         assert!(formatted.output.contains("E1381"), "{refused} {name}");
     }
     // Each level of the code is a level of the JSON, and once was an indentation of its own.
     let chain = body(&("a".to_string() + &" + 1".repeat(1_900)));
-    let json = on_source(&chain, &["ir", "t.aic", "--emit", "json"]);
+    let json = on_source(&chain, &["ir", "t.liy", "--emit", "json"]);
     assert_eq!(json.code, Some(0));
     assert!(
         json.output.len() < 20_000_000,
@@ -198,7 +201,7 @@ fn the_formatter_and_the_other_tools_have_the_same_limit() {
 #[test]
 fn the_syntax_tree_of_deep_code_is_indented_for_100_levels() {
     let chain = body(&["a"; 150].join(" + "));
-    let ast = on_source(&chain, &["ast", "t.aic", "--json"]);
+    let ast = on_source(&chain, &["ast", "t.liy", "--json"]);
     assert_eq!(ast.code, Some(0), "{}", ast.output);
     // The brackets give the level of each line. So only spaces are missing, and the value is
     // the one of a text with an indentation for all levels.
@@ -240,7 +243,7 @@ fn long_chains_run() {
         template = "{one}x".repeat(4_000),
         calls = ".next()".repeat(900),
     );
-    let ran = on_source(&source, &["run", "t.aic"]);
+    let ran = on_source(&source, &["run", "t.liy"]);
     assert_eq!(ran.output, "1900\n3800\n8000\n900\n3798\n");
     assert_eq!(ran.code, Some(0));
 }
@@ -256,7 +259,7 @@ fn a_chain_of_calls_is_checked_once() {
              fn f(p: P) -> Result[P, Int] {{ Ok(p{chain}) }}\nfn main() -> Int {{ 0 }}\n"
         )
     };
-    let checked = on_source(&source(600), &["check", "t.aic"]);
+    let checked = on_source(&source(600), &["check", "t.liy"]);
     assert_eq!(
         (checked.code, first_error(&checked.output)),
         (Some(0), (0, ""))
@@ -304,7 +307,7 @@ fn long_code_without_levels_is_accepted() {
         }),
     ];
     for (name, source) in sources {
-        let checked = on_source(&source, &["check", "t.aic"]);
+        let checked = on_source(&source, &["check", "t.liy"]);
         assert_eq!(
             (checked.code, first_error(&checked.output)),
             (Some(0), (0, "")),
@@ -345,12 +348,12 @@ fn a_type_that_grows_has_a_limit() {
     ];
     for (line, source) in sources {
         let start = &source[..source.len().min(80)];
-        let checked = on_source(&source, &["check", "t.aic"]);
+        let checked = on_source(&source, &["check", "t.liy"]);
         let (count, first) = first_error(&checked.output);
         assert!(first.starts_with("error[E1381]"), "{first}\n{start}");
         assert_eq!((checked.code, count), (Some(1), 1), "{first}\n{start}");
         let place = checked.output.lines().find(|line| line.contains("--> "));
-        let is_there = place.is_some_and(|place| place.contains(&format!("t.aic:{line}:")));
+        let is_there = place.is_some_and(|place| place.contains(&format!("t.liy:{line}:")));
         assert!(is_there, "line {line}, not {place:?}\n{start}");
     }
 }
@@ -370,7 +373,7 @@ fn loops_in_loops_are_compiled() {
         nest("for _ in 0..1 { ", " };"),
         nest("loop { ", " break; };"),
     ] {
-        let ran = on_source(&source, &["run", "t.aic"]);
+        let ran = on_source(&source, &["run", "t.liy"]);
         assert_eq!((ran.code, ran.output.as_str()), (Some(0), "1\n"));
     }
 }
@@ -386,16 +389,16 @@ fn a_test_with_deep_code_does_not_crash() {
     };
     let deep = "a".to_string() + &" + 1".repeat(1_900);
     write(
-        "compile-fail/deep.aic",
+        "compile-fail/deep.liy",
         body(&format!("let c: Bool = {deep};\n    a")),
     );
     write(
-        "compile-fail/too_deep.aic",
+        "compile-fail/too_deep.liy",
         body(&within("(", 5_000, "a", ")")),
     );
     let test = format!("#[test]\nfn deep() -> () {{ let a = 1; assert({deep} == 1901); }}");
     write(
-        "attributes.aic",
+        "attributes.liy",
         format!("module t;\n{test}\nfn main() -> Int {{ 0 }}\n"),
     );
     let tested = aic(folder.path(), &["test", "."]);
@@ -420,10 +423,10 @@ fn the_language_server_goes_on_after_deep_code() {
     let params = json!({"rootUri": uri(""), "capabilities": {}});
     send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}));
     let texts = [
-        ("deep.aic", body(&within("(", 1_900, "a", ")"))),
-        ("too_deep.aic", body(&within("(", 5_000, "a", ")"))),
-        ("open.aic", body(&"[ { ( ".repeat(5_000))),
-        ("wrong.aic", body("b")),
+        ("deep.liy", body(&within("(", 1_900, "a", ")"))),
+        ("too_deep.liy", body(&within("(", 5_000, "a", ")"))),
+        ("open.liy", body(&"[ { ( ".repeat(5_000))),
+        ("wrong.liy", body("b")),
     ];
     for (name, text) in &texts {
         fs::write(folder.path().join(name), text).expect("write the source");
@@ -440,9 +443,12 @@ fn the_language_server_goes_on_after_deep_code() {
     }
     send(json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null}));
 
-    let mut server = Command::new(support::aic());
+    let mut server = Command::new(support::liyana());
     server.arg("lsp").current_dir(folder.path());
-    server.env("AIC_STD_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/std"));
+    server.env(
+        "LIYANA_STD_ROOT",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/std"),
+    );
     server
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -464,5 +470,5 @@ fn the_language_server_goes_on_after_deep_code() {
     );
     // The answer for the last file and the one for `shutdown` came.
     assert!(ran.output.contains("\"id\":3"));
-    assert!(ran.output.contains("wrong.aic"));
+    assert!(ran.output.contains("wrong.liy"));
 }

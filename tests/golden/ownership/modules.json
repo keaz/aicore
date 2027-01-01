@@ -14,7 +14,7 @@
       "digest": "<hash>",
       "functions": [
         {
-          "file": "src/main.aic",
+          "file": "src/main.liy",
           "key": "shop.main::main",
           "line": 6,
           "possible": [
@@ -27,7 +27,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::Order::is_large",
           "line": 7,
           "parameters": [
@@ -42,7 +42,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::both",
           "line": 39,
           "possible": [
@@ -59,7 +59,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::first[Int]",
           "line": 24,
           "parameters": [
@@ -83,7 +83,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::first[String]",
           "line": 24,
           "parameters": [
@@ -108,7 +108,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::first_name",
           "line": 31,
           "parameters": [
@@ -127,7 +127,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::first_number",
           "line": 33,
           "parameters": [
@@ -145,7 +145,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::inner[Int]",
           "line": 35,
           "parameters": [
@@ -160,7 +160,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::inner[Vec[Int]]",
           "line": 35,
           "parameters": [
@@ -177,7 +177,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::label",
           "line": 14,
           "parameters": [
@@ -196,7 +196,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::nobody_uses",
           "line": 41,
           "parameters": [
@@ -214,7 +214,7 @@
           ]
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::order",
           "line": 10,
           "parameters": [
@@ -229,7 +229,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::outer[Int]",
           "line": 37,
           "parameters": [
@@ -244,7 +244,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::outer[Vec[Int]]",
           "line": 37,
           "parameters": [
@@ -261,7 +261,7 @@
           "unknown": []
         },
         {
-          "file": "src/orders.aic",
+          "file": "src/orders.liy",
           "key": "shop.orders::with",
           "line": 19,
           "parameters": [
@@ -290,7 +290,7 @@
           "unknown": []
         }
       ],
-      "input": "src/main.aic",
+      "input": "src/main.liy",
       "package": "shop"
     }
   ],

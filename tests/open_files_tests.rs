@@ -226,9 +226,9 @@ fn program() -> &'static Path {
     let (_, path) = BUILT.get_or_init(|| {
         support::corpus::for_all_tests("program", || {
             let dir = tempdir().expect("tempdir");
-            fs::write(dir.path().join("main.aic"), PROGRAM).expect("write the program");
-            let built = Command::new(support::aic())
-                .args(["build", "main.aic", "-o", "program"])
+            fs::write(dir.path().join("main.liy"), PROGRAM).expect("write the program");
+            let built = Command::new(support::liyana())
+                .args(["build", "main.liy", "-o", "program"])
                 .current_dir(dir.path())
                 .output()
                 .expect("run aic");

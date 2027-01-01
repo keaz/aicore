@@ -48,11 +48,11 @@ fn find_define_block<'a>(llvm: &'a str, symbol: &str) -> &'a str {
 #[test]
 fn emits_basic_llvm() {
     let src = "import std.io; fn main() -> Int effects { io } { print_int(1); 0 }";
-    let (program, d) = parse(src, "test.aic");
+    let (program, d) = parse(src, "test.liy");
     assert!(d.is_empty());
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "test.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "test.liy").expect("llvm");
     assert!(output.llvm_ir.contains("define i64 @aic_main()"));
     assert!(output
         .llvm_ir
@@ -70,11 +70,11 @@ impl C { fn get(self) -> Int { self.n } }
 fn apply(f: Fn(C) -> Int, c: C) -> Int { f(c) }
 fn main() -> Int { apply(C::get, C { n: 5 }) }
 "#;
-    let (program, d) = parse(src, "test.aic");
+    let (program, d) = parse(src, "test.liy");
     assert!(d.is_empty(), "{d:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "test.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "test.liy").expect("llvm");
     let adapter = find_define_block(&output.llvm_ir, "@__aic_fn_adapter_aic_C__get_");
     assert!(
         adapter.contains("(i8* %env, { i64 } %arg0)"),
@@ -96,11 +96,11 @@ impl C { fn bump(&mut self) -> Int { self.n = self.n + 1; self.n } }
 fn apply(f: Fn(C) -> Int, c: C) -> Int { f(c) }
 fn main() -> Int { apply(C::bump, C { n: 5 }) }
 "#;
-    let (program, d) = parse(src, "test.aic");
+    let (program, d) = parse(src, "test.liy");
     assert!(d.is_empty(), "{d:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let Err(diagnostics) = emit_llvm(&lowered, "test.aic") else {
+    let Err(diagnostics) = emit_llvm(&lowered, "test.liy") else {
         panic!("expected E5034 for a `&mut self` method value");
     };
     assert!(
@@ -130,11 +130,11 @@ fn main() -> Int {
     if cmp_u32(c, 1) { 1 } else { 0 }
 }
 "#;
-    let (program, diags) = parse(src, "fixed_width_ops.aic");
+    let (program, diags) = parse(src, "fixed_width_ops.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "fixed_width_ops.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "fixed_width_ops.liy").expect("llvm");
     assert!(output.llvm_ir.contains("define i8 @aic_add_i8(i8"));
     assert!(output.llvm_ir.contains("define i16 @aic_add_u16(i16"));
     assert!(output.llvm_ir.contains("define i32 @aic_div_u32(i32"));
@@ -153,11 +153,11 @@ extern "C" fn c_neg_i8(a: Int8) -> Int8 effects { };
 
 fn main() -> Int { 0 }
 "#;
-    let (program, diags) = parse(src, "extern_fixed_width.aic");
+    let (program, diags) = parse(src, "extern_fixed_width.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "extern_fixed_width.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "extern_fixed_width.liy").expect("llvm");
     assert!(output.llvm_ir.contains("declare i16 @c_add_u16(i16, i16)"));
     assert!(output.llvm_ir.contains("declare i8 @c_neg_i8(i8)"));
 }
@@ -167,11 +167,11 @@ fn entry_wrapper_casts_fixed_width_main_returns_to_i32() {
     let src = r#"
 fn main() -> UInt8 { 7 }
 "#;
-    let (program, diags) = parse(src, "main_u8_return.aic");
+    let (program, diags) = parse(src, "main_u8_return.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "main_u8_return.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "main_u8_return.liy").expect("llvm");
     assert!(output.llvm_ir.contains("define i8 @aic_main()"));
     assert!(output.llvm_ir.contains("zext i8"));
     assert!(output.llvm_ir.contains("ret i32"));
@@ -180,7 +180,7 @@ fn main() -> UInt8 { 7 }
 #[test]
 fn struct_literal_fields_provide_builtin_type_hints_without_outer_expected_layout() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("struct_holder.aic");
+    let file = dir.path().join("struct_holder.liy");
     fs::write(
         &file,
         r#"
@@ -224,10 +224,10 @@ fn main() -> Int {
 fn core_functions_exist_only_when_used() {
     let llvm = |body: &str| {
         let src = format!("struct P {{ x: Int, name: String }}\n\nfn main() -> Int {{ {body} }}\n");
-        let (program, diagnostics) = parse(&src, "core_functions.aic");
+        let (program, diagnostics) = parse(&src, "core_functions.liy");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let lowered = lower_runtime_asserts(&build(&program.expect("program")));
-        let output = emit_llvm(&lowered, "core_functions.aic").expect("llvm");
+        let output = emit_llvm(&lowered, "core_functions.liy").expect("llvm");
         output.llvm_ir
     };
     let unused = llvm("let p = P { x: 1, name: \"a\" }; if p.name == \"a\" { p.x } else { 0 }");
@@ -259,7 +259,7 @@ fn a_derived_hash_has_the_seed_of_the_maps() {
 /// The LLVM IR of `source` with the callees that the checker chose.
 fn checked_llvm(source: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     assert!(
@@ -268,7 +268,7 @@ fn checked_llvm(source: &str) -> String {
         front.diagnostics
     );
     let lowered = lower_runtime_asserts(&front.ir);
-    emit_llvm(&lowered, "main.aic").expect("llvm").llvm_ir
+    emit_llvm(&lowered, "main.liy").expect("llvm").llvm_ir
 }
 
 #[test]
@@ -376,7 +376,7 @@ fn measure(text: String) -> Int {
 fn main() -> Int { measure(f"text {1}") }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("borrowed.aic");
+    let file = dir.path().join("borrowed.liy");
     fs::write(&file, src).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     assert!(
@@ -384,7 +384,7 @@ fn main() -> Int { measure(f"text {1}") }
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let output = emit_llvm(&front.lowered(), "borrowed.aic").expect("llvm");
+    let output = emit_llvm(&front.lowered(), "borrowed.liy").expect("llvm");
     for name in ["@aic_text_size(", "@aic_count_down(", "@aic_measure("] {
         let block = find_define_block(&output.llvm_ir, name);
         assert!(
@@ -401,7 +401,7 @@ fn main() -> Int { measure(f"text {1}") }
     // The reference build of the memory gates counts every copy.
     let mut lowered = front.lowered();
     lowered.ownership.count_every_copy();
-    let output = emit_llvm(&lowered, "borrowed.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "borrowed.liy").expect("llvm");
     for name in ["@aic_text_size(", "@aic_count_down(", "@aic_measure("] {
         let block = find_define_block(&output.llvm_ir, name);
         assert!(
@@ -472,7 +472,7 @@ fn total(users: Vec[User]) -> Int {
 fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("loops.aic");
+    let file = dir.path().join("loops.liy");
     fs::write(&file, src).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     assert!(
@@ -480,7 +480,7 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let output = emit_llvm(&front.lowered(), "loops.aic").expect("llvm");
+    let output = emit_llvm(&front.lowered(), "loops.liy").expect("llvm");
     let total = find_define_block(&output.llvm_ir, "@aic_total(");
     assert!(
         !total.contains("retain") && !total.contains("release"),
@@ -612,14 +612,14 @@ fn main() -> Int {
     }
 }
 
-/// The code of a program that passes `aic check`.
+/// The code of a program that passes `liyana check`.
 fn emit_checked(src: &str) -> String {
     emit_checked_with(src, ALL_FUNCTIONS)
 }
 
 fn emit_checked_with(src: &str, options: CodegenOptions) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, src).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let errors = &front.diagnostics;
@@ -627,7 +627,7 @@ fn emit_checked_with(src: &str, options: CodegenOptions) -> String {
     // Debug information needs the lines of the file.
     let name = match options.debug_info {
         true => file.to_str().expect("path"),
-        false => "main.aic",
+        false => "main.liy",
     };
     let output = emit_llvm_with_options(&front.lowered(), name, options).expect("llvm");
     output.llvm_ir
@@ -635,7 +635,7 @@ fn emit_checked_with(src: &str, options: CodegenOptions) -> String {
 
 #[test]
 fn only_a_local_trait_receiver_used_once_can_borrow_its_box() {
-    let llvm = emit_checked(include_str!("../../tests/support/trait_receivers.aic"));
+    let llvm = emit_checked(include_str!("../../tests/support/trait_receivers.liy"));
     for name in ["immediate", "tail_receiver", "default_body"] {
         let body = function_body(&llvm, &format!("aic_{name}"));
         assert!(!body.contains("@aic_rt_box_alloc("), "{name}: {body}");
@@ -811,7 +811,7 @@ fn main() -> Int {
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("tree.aic");
+    let file = dir.path().join("tree.liy");
     fs::write(&file, src).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     assert!(
@@ -819,7 +819,7 @@ fn main() -> Int {
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let output = emit_llvm(&front.lowered(), "tree.aic").expect("llvm");
+    let output = emit_llvm(&front.lowered(), "tree.liy").expect("llvm");
     let total = find_define_block(&output.llvm_ir, "@aic_total(");
     assert!(total.contains("musttail call"), "{total}");
     let sum = find_define_block(&output.llvm_ir, "@aic_sum(");
@@ -846,11 +846,11 @@ fn main() -> Int {
 countdown(10)
 }
 "#;
-    let (program, diags) = parse(src, "tail_non_tail.aic");
+    let (program, diags) = parse(src, "tail_non_tail.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "tail_non_tail.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "tail_non_tail.liy").expect("llvm");
     assert!(
         !output
             .llvm_ir
@@ -1067,11 +1067,11 @@ fn main() -> Int {
 fold(Full(Pair { left: 20, right: 22 }))
 }
 "#;
-    let (program, diags) = parse(src, "layout.aic");
+    let (program, diags) = parse(src, "layout.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "layout.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "layout.liy").expect("llvm");
     assert!(output.llvm_ir.contains(" = type { i8, { i64, i64 } }\n"));
     assert!(output.llvm_ir.contains("switch i32"));
 }
@@ -1079,7 +1079,7 @@ fold(Full(Pair { left: 20, right: 22 }))
 #[test]
 fn monomorphized_generic_symbols_are_deduped_and_stable() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("generic.aic");
+    let file = dir.path().join("generic.liy");
     fs::write(
         &file,
         r#"
@@ -1127,7 +1127,7 @@ if c { a + b } else { 0 }
 #[test]
 fn deterministic_codegen_is_stable_across_100_iterations() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("determinism_100x.aic");
+    let file = dir.path().join("determinism_100x.liy");
     fs::write(
         &file,
         r#"
@@ -1225,7 +1225,7 @@ fn slots_of_type<'a>(function: &'a str, ty: &str) -> Vec<&'a str> {
 #[test]
 fn lexical_drop_releases_strings_in_reverse_lexical_order() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("lexical_drop_order.aic");
+    let file = dir.path().join("lexical_drop_order.liy");
     fs::write(
         &file,
         r#"
@@ -1317,14 +1317,14 @@ fn closed_handles(llvm: &str, body: &str) -> Vec<String> {
 fn frontend_with_probe(file: &std::path::Path) -> FrontendOutput {
     let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let std = std.canonicalize().expect("path of std");
-    let probe = include_str!("../../tests/support/probe.aic").to_string();
-    let sources = [(std.join("probe.aic"), probe)].into();
+    let probe = include_str!("../../tests/support/probe.liy").to_string();
+    let sources = [(std.join("probe.liy"), probe)].into();
     run_frontend_with_sources(file, Default::default(), &sources).expect("frontend")
 }
 
 fn llvm_of(src: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("handles.aic");
+    let file = dir.path().join("handles.liy");
     fs::write(&file, src).expect("write source");
     let front = frontend_with_probe(&file);
     assert!(
@@ -1569,7 +1569,7 @@ if map.id() + set_size(set) == 1 { 0 } else { 1 }
 #[test]
 fn trait_drop_releases_are_lifo_and_drop_runs_for_the_owner() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("trait_drop_lifo_and_moves.aic");
+    let file = dir.path().join("trait_drop_lifo_and_moves.liy");
     fs::write(
         &file,
         r#"
@@ -1674,7 +1674,7 @@ if first.id + second.id + third.id == 6 { 0 } else { 1 }
 #[test]
 fn trait_drop_runs_before_question_mark_error_return() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("trait_drop_try_return.aic");
+    let file = dir.path().join("trait_drop_try_return.liy");
     fs::write(
         &file,
         r#"
@@ -1746,7 +1746,7 @@ match helper() {
 #[test]
 fn async_fn_and_await_lower_to_future_handle_and_driver_calls() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("async_lowering_state_shape.aic");
+    let file = dir.path().join("async_lowering_state_shape.liy");
     fs::write(
         &file,
         r#"
@@ -1826,7 +1826,7 @@ value
 #[test]
 fn await_submit_bridge_lowers_to_reactor_poll_runtime_calls() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("await_submit_bridge_polling.aic");
+    let file = dir.path().join("await_submit_bridge_polling.liy");
     fs::write(
         &file,
         r#"
@@ -1901,7 +1901,7 @@ fn main() -> Int {
 #[test]
 fn await_submit_bridge_lowers_tls_result_polling_runtime_calls() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("await_submit_bridge_polling_tls.aic");
+    let file = dir.path().join("await_submit_bridge_polling_tls.liy");
     fs::write(
         &file,
         r#"
@@ -1986,7 +1986,7 @@ fn main() -> Int {
 #[test]
 fn await_submit_bridge_lowers_fs_submit_results_to_task_join_runtime_calls() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("await_submit_bridge_polling_fs.aic");
+    let file = dir.path().join("await_submit_bridge_polling_fs.liy");
     fs::write(
         &file,
         r#"
@@ -2053,7 +2053,7 @@ let _payload_score = match payload {
 #[test]
 fn fs_runtime_controls_lower_to_filesystem_runtime_symbols() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("fs_runtime_controls_lowering.aic");
+    let file = dir.path().join("fs_runtime_controls_lowering.liy");
     fs::write(
         &file,
         r#"
@@ -2112,7 +2112,7 @@ let _shutdown = async_shutdown();
 #[test]
 fn struct_init_tail_move_skips_map_close_on_moved_local() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("struct_tail_move_map.aic");
+    let file = dir.path().join("struct_tail_move_map.liy");
     fs::write(
         &file,
         r#"
@@ -2164,7 +2164,7 @@ if value.items.id() == 7 { 0 } else { 1 }
 #[test]
 fn emits_debug_metadata_and_panic_line_mapping() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("panic_line_map.aic");
+    let file = dir.path().join("panic_line_map.liy");
     let source = r#"fn main() -> Int effects { io } {
 panic("boom");
 0
@@ -2211,7 +2211,7 @@ panic("boom");
 #[test]
 fn wave5c_net_runtime_boundary_keeps_string_endpoint_and_i64_abi() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("wave5c_net_runtime_boundary.aic");
+    let file = dir.path().join("wave5c_net_runtime_boundary.liy");
     fs::write(
         &file,
         r#"
@@ -2282,7 +2282,7 @@ let _udp = udp_bind("127.0.0.1:4200");
 #[test]
 fn wave5c_typed_net_wrappers_lower_via_explicit_conversion_helpers() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("wave5c_typed_net_wrapper_lowering.aic");
+    let file = dir.path().join("wave5c_typed_net_wrapper_lowering.liy");
     fs::write(
         &file,
         r#"
@@ -2376,11 +2376,11 @@ panic("boom");
 0
 }
 "#;
-    let (program, diags) = parse(src, "release_mode.aic");
+    let (program, diags) = parse(src, "release_mode.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "release_mode.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "release_mode.liy").expect("llvm");
     assert!(!output.llvm_ir.contains("!DICompileUnit("));
     assert!(!output.llvm_ir.contains("!DILocation("));
 }
@@ -2388,11 +2388,11 @@ panic("boom");
 #[test]
 fn panic_runtime_and_ir_abi_match() {
     let src = r#"fn main() -> Int { 0 }"#;
-    let (program, diags) = parse(src, "abi_check.aic");
+    let (program, diags) = parse(src, "abi_check.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "abi_check.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "abi_check.liy").expect("llvm");
     assert!(output
         .llvm_ir
         .contains("declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)"));
@@ -2825,7 +2825,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains(
         "const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file"
     ));
-    assert!(runtime_c_source().contains("AIC_BACKTRACE"));
+    assert!(runtime_c_source().contains("LIYANA_BACKTRACE"));
     assert!(runtime_c_source().contains("void* aic_rt_heap_alloc(int64_t size)"));
     assert!(runtime_c_source().contains("memory_leak_detected"));
     assert!(runtime_c_source().contains("#ifdef AIC_RT_CHECK_LEAKS"));
@@ -2887,22 +2887,22 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_time_parse_iso8601("));
     assert!(runtime_c_source().contains("int64_t aic_rt_time_format_rfc3339("));
     assert!(runtime_c_source().contains("int64_t aic_rt_time_format_iso8601("));
-    assert!(runtime_c_source().contains("AIC_TEST_TIME_MS"));
-    assert!(runtime_c_source().contains("AIC_TEST_MODE"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_TIME_MS"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_MODE"));
     assert!(runtime_c_source().contains("int64_t aic_rt_signal_register(int64_t signal_code)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_signal_wait(int64_t* out_signal_code)"));
     assert!(runtime_c_source().contains("void aic_rt_rand_seed(int64_t seed)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_rand_next(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_rand_range(int64_t min_inclusive"));
-    assert!(runtime_c_source().contains("AIC_TEST_SEED"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_SEED"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_mock_io_set_stdin(const char* ptr, int64_t len, int64_t cap)"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_mock_io_take_stdout(char** out_ptr, int64_t* out_len)"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_mock_io_take_stderr(char** out_ptr, int64_t* out_len)"));
-    assert!(runtime_c_source().contains("AIC_TEST_NO_REAL_IO"));
-    assert!(runtime_c_source().contains("AIC_TEST_IO_CAPTURE"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_NO_REAL_IO"));
+    assert!(runtime_c_source().contains("LIYANA_TEST_IO_CAPTURE"));
     assert!(
         runtime_c_source().contains("int64_t aic_rt_conc_join(int64_t handle, int64_t* out_value)")
     );
@@ -3024,7 +3024,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_wait_string("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_shutdown(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_pressure("));
-    assert!(runtime_c_source().contains("\"AIC_RT_LIMIT_TLS_ASYNC_OPS\""));
+    assert!(runtime_c_source().contains("\"LIYANA_RT_LIMIT_TLS_ASYNC_OPS\""));
     assert!(
         runtime_c_source().contains("{.closed = 6, .timeout = 8, .not_found = 5, .invalid = 5}")
     );
@@ -3150,11 +3150,11 @@ fn small(a: Int8, b: Int8) -> Int8 { a / b }
 
 fn main() -> Int { 0 }
 "#;
-    let (program, diags) = parse(src, "division_guards.aic");
+    let (program, diags) = parse(src, "division_guards.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "division_guards.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "division_guards.liy").expect("llvm");
     let llvm = &output.llvm_ir;
     let guards = |name: &str| {
         let body = llvm_function_body(llvm, &format!("aic_{name}"));
@@ -3213,10 +3213,10 @@ fn integer_arithmetic_uses_overflow_intrinsics_on_every_width() {
         ));
     }
     src.push_str("fn neg(a: Int16) -> Int16 { -a }\nfn main() -> Int { 0 }\n");
-    let (program, diags) = parse(&src, "overflow_widths.aic");
+    let (program, diags) = parse(&src, "overflow_widths.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let lowered = lower_runtime_asserts(&build(&program.expect("program")));
-    let output = emit_llvm(&lowered, "overflow_widths.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "overflow_widths.liy").expect("llvm");
     let llvm = &output.llvm_ir;
     for (idx, (ty, llvm_ty, sign)) in widths.iter().enumerate() {
         for (op, noun) in [
@@ -3256,10 +3256,10 @@ fn untyped8() -> Int8 { -128 }
 fn neg_var(a: Int8) -> Int8 { -a }
 fn main() -> Int { 0 }
 "#;
-    let (program, diags) = parse(src, "negated_literals.aic");
+    let (program, diags) = parse(src, "negated_literals.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let lowered = lower_runtime_asserts(&build(&program.expect("program")));
-    let output = emit_llvm(&lowered, "negated_literals.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "negated_literals.liy").expect("llvm");
     let llvm = &output.llvm_ir;
     for (name, constant) in [
         ("aic_min8", "i8 -128"),
@@ -3336,12 +3336,12 @@ fn other(p: Port, n: Int) -> Int { 100 / (p - n) }
 fn main() -> Int { 0 }
 "#;
     let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("guards.aic");
+    let file = dir.path().join("guards.liy");
     std::fs::write(&file, src).expect("write source");
     let front = crate::driver::run_frontend(&file).expect("frontend");
     assert!(!front.diagnostics.iter().any(|it| it.is_error()));
     let lowered = lower_runtime_asserts(&front.ir);
-    let llvm = emit_llvm(&lowered, "guards.aic").expect("llvm").llvm_ir;
+    let llvm = emit_llvm(&lowered, "guards.liy").expect("llvm").llvm_ir;
     let has = |name: &str, part: &str| llvm_function_body(&llvm, name).contains(part);
     for (name, part, is_there) in [
         ("aic_share", "sdiv", true),
@@ -3410,10 +3410,10 @@ fn wide(a: Int128) -> Int128 requires a >= 0 && a <= 10 { a + 1 }
 
 fn main() -> Int { 0 }
 "#;
-    let (program, diags) = parse(src, "overflow_facts.aic");
+    let (program, diags) = parse(src, "overflow_facts.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let lowered = lower_runtime_asserts(&build(&program.expect("program")));
-    let output = emit_llvm(&lowered, "overflow_facts.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "overflow_facts.liy").expect("llvm");
     let llvm = &output.llvm_ir;
     let checks = |name: &str| {
         llvm_function_body(llvm, &format!("aic_{name}"))
@@ -3465,10 +3465,10 @@ fn compound(x: Int, n: Int) -> Int { let mut y = x; y <<= 1; y >>= n & 7; y >>>=
 
 fn main() -> Int { 0 }
 "#;
-    let (program, diags) = parse(src, "shift_facts.aic");
+    let (program, diags) = parse(src, "shift_facts.liy");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
     let lowered = lower_runtime_asserts(&build(&program.expect("program")));
-    let output = emit_llvm(&lowered, "shift_facts.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "shift_facts.liy").expect("llvm");
     let checks = |name: &str| {
         llvm_function_body(&output.llvm_ir, &format!("aic_{name}"))
             .matches("\nshift_out_of_range")
@@ -3548,7 +3548,7 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
 /// Capture names `collect_closure_captures_block` finds for each closure bound
 /// by a top-level `let` in `main` (marked callee candidates keep their mark).
 fn closure_captures_in_main(src: &str) -> Vec<(String, Vec<String>)> {
-    let (program, d) = parse(src, "test.aic");
+    let (program, d) = parse(src, "test.liy");
     assert!(d.is_empty(), "{d:#?}");
     let ir = build(&program.expect("program"));
     let main = ir
@@ -3627,10 +3627,10 @@ fn main() -> Int {
 }
 
 fn emit_unchecked(src: &str) -> Result<String, Vec<crate::diagnostics::Diagnostic>> {
-    let (program, d) = parse(src, "test.aic");
+    let (program, d) = parse(src, "test.liy");
     assert!(d.is_empty(), "{d:#?}");
     let ir = build(&program.expect("program"));
-    emit_llvm(&ir, "test.aic").map(|output| output.llvm_ir)
+    emit_llvm(&ir, "test.liy").map(|output| output.llvm_ir)
 }
 
 #[test]
@@ -3788,11 +3788,11 @@ fn main() -> Int {
     take(back) + s.n + t.1
 }
 "#;
-    let (program, d) = parse(src, "test.aic");
+    let (program, d) = parse(src, "test.liy");
     assert!(d.is_empty(), "{d:#?}");
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "test.aic").expect("llvm");
+    let output = emit_llvm(&lowered, "test.liy").expect("llvm");
     let llvm = &output.llvm_ir;
     assert!(llvm.contains("define i64 @aic_take(i8 %arg0)"), "{llvm}");
     assert!(llvm.contains("define void @aic_give(i8 %arg0)"), "{llvm}");
@@ -4745,11 +4745,11 @@ fn only_the_hashes_of_maps_have_the_seed_of_the_process() {
             "import std.map;\nimport std.traits;\n\nfn main() -> Int {{\n    let key = (\"a\", 1);\n    {body}\n    0\n}}\n"
         );
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("main.aic");
+        let file = dir.path().join("main.liy");
         fs::write(&file, source).expect("write source");
         let front = run_frontend(&file).expect("frontend");
         assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
-        let llvm = emit_llvm(&lower_runtime_asserts(&front.ir), "main.aic")
+        let llvm = emit_llvm(&lower_runtime_asserts(&front.ir), "main.liy")
             .expect("llvm")
             .llvm_ir;
         [

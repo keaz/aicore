@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+import liyana_names
 
 REPORT_FORMAT = 1
 
@@ -80,16 +81,16 @@ def about_this_run() -> dict:
 
 
 def clang_version() -> str | None:
-    return first_line(os.environ.get("AIC_CLANG") or "clang", "--version")
+    return first_line(liyana_names.setting("CLANG") or "clang", "--version")
 
 
 def set_environment(*kept: str) -> None:
-    """Removes the variables for AICore programs. They can change what a program does, and
+    """Removes the settings, except `CLANG` and `kept`. They can change what a program does, and
     also what the compiler says about it."""
     for name in list(os.environ):
-        if name.startswith("AIC_") and name not in ("AIC_CLANG", *kept):
+        if liyana_names.is_setting(name) and name.partition("_")[2] not in ("CLANG", *kept):
             del os.environ[name]
-    os.environ["AIC_STD_ROOT"] = str(examples.ROOT / "std")
+    os.environ["LIYANA_STD_ROOT"] = str(examples.ROOT / "std")
 
 
 def first_error(result: subprocess.CompletedProcess[bytes]) -> str:
@@ -143,7 +144,7 @@ class ReviewGate(NamedTuple):
     name: str
     # For the warnings on GitHub.
     title: str
-    # With `1` in this variable, everything but a complete comparison without a loss is an
+    # With `1` in this setting, everything but a complete comparison without a loss is an
     # error.
     required: str
     results: Path
@@ -160,7 +161,7 @@ class ReviewGate(NamedTuple):
         self.results.parent.mkdir(parents=True, exist_ok=True)
         self.results.unlink(missing_ok=True)
         report = about_this_run() | {"comparisons": []}
-        required = os.environ.get(self.required) == "1"
+        required = liyana_names.setting(self.required) == "1"
         is_error = False
         try:
             status, reason = judge(report)

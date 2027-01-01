@@ -1,6 +1,6 @@
 # AI Agent Implementation Guide (E4 + E5 + E6 + E7 + E8 + E9)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This document is implementation-oriented and intended for autonomous contributors working on compiler/runtime/package changes.
 
@@ -24,7 +24,7 @@ Each part of the compiler has its own page. Write about a change on the page of 
 | [Standard Library](implementation/std.md) | The modules of `std` and their documentation. |
 | [Packages](implementation/packages.md) | Manifests, lock files, git, workspaces and native libraries. |
 | [Commands And Tools](implementation/tools.md) | CLI, diagnostics, editor support and the commands for agents. |
-| [Checks And Releases](implementation/checks.md) | Gates, fuzzing, speed, releases and the port of the compiler to AICore. |
+| [Checks And Releases](implementation/checks.md) | Gates, fuzzing, speed, releases and the port of the compiler to Liyana. |
 
 ## Wave 5D Migration Markers (`#333`)
 
@@ -34,10 +34,10 @@ Each part of the compiler has its own page. Write about a change on the page of 
 - Docs/examples CI wiring guard reference: `tests/agent_recipe_tests.rs` (`wave5d_numeric_docs_examples_and_ci_policy_are_consistent`).
 
 ```bash
-cargo run --quiet --bin aic -- check examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin aic -- run examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin aic -- check examples/data/wave5_numeric_end_to_end.aic
-cargo run --quiet --bin aic -- run examples/data/wave5_numeric_end_to_end.aic
+cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.liy
+cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.liy
+cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.liy
 cargo test --locked --test unit_tests unit_wave5d_docs_examples_and_command_policy_markers_are_present
 cargo test --locked --test agent_recipe_tests wave5d_numeric_docs_examples_and_ci_policy_are_consistent
 ```
@@ -50,10 +50,10 @@ The rules of the language are in [the reference](../reference/syntax.md). For se
 - Build cache: `src/build_cache.rs` keeps the objects (checksum, size, rights) and never fails. `src/codegen/objects.rs` starts `clang` and makes the key of an object: the text that `clang` reads, the output of `clang -###`, the files of the compiler, and the variables in `VARIABLES_OF_CLANG`. The path of the work folder must not come into an object, because the next build has another one. So a new option for `clang` needs nothing, but a new input that is in neither of these (a file, a variable) must go into the key and gets a row in `tests/build_cache_tests.rs`. A release build joins the program with the C runtime (`Source::joined`, [how](../llvm-backend.md#optimization-across-the-c-runtime)): the key of its object has the key of the runtime in it. Only the functions of the runtime that the LLVM IR names come in, so a function that LLVM calls by itself, such as `__muloti4`, needs `__attribute__((used))`. Never add a list of dependencies between functions or modules.
 - Large programs: `src/codegen/parts.rs` divides the finished LLVM IR into modules ([design](../llvm-backend.md#large-programs-in-parts)). A build is fast after a small change only when the text of the other parts stays the same. So three things need care in the generator. A name with a number that counts through the program must be one that `number_in` finds. A runtime function that gets a line of the source must be in `PANICS`. A new kind of line in the module needs a branch in `Module::read`, or large programs are not divided any more. Such a mistake makes builds slower and not wrong. The table in `a_changed_program_in_parts_is_the_one_of_a_clean_build` (`tests/build_cache_tests.rs`) shows it, and `make cached-builds` compares programs in parts with whole ones. Two more files belong to this. `debug_nodes.rs` gives each part the metadata that it needs. `optimized_parts.rs` prepares the text that LLVM writes for a release program after the optimizer. A new version of LLVM can write something new there. Then `divide` gives nothing, `clang` makes the whole program in one piece, and `a_changed_release_program_in_parts_is_the_one_of_a_clean_build` fails.
 - Types in the code generator: `LType::Struct` and `LType::Enum` share their layout (`Rc`), and `llvm_type` can give a name instead of a text (`src/codegen/type_names.rs`). Do not read the text of a type without `type_names::text_of`. After `Rc::make_mut` on a layout, set `llvm` to its default, or the copy keeps the old LLVM type.
-- Temporary folders: `src/work_dir.rs`. Never build a path from `std::env::temp_dir()` for a command; create a `WorkDir` and keep it as long as the files are used. Dropping it removes the folder. For the case that a signal ends `aic`, a small shell in a process group of its own waits for the end of a pipe that only `aic` holds, and removes the folder then (not on Windows). `tests/work_dir_tests.rs` counts the folders that are left after `run`, `build`, `test` and interrupted commands.
+- Temporary folders: `src/work_dir.rs`. Never build a path from `std::env::temp_dir()` for a command; create a `WorkDir` and keep it as long as the files are used. Dropping it removes the folder. For the case that a signal ends `liyana`, a small shell in a process group of its own waits for the end of a pipe that only `liyana` holds, and removes the folder then (not on Windows). `tests/work_dir_tests.rs` counts the folders that are left after `run`, `build`, `test` and interrupted commands.
 - Package loading and imports: `src/package_loader.rs`
-- The programs that `aic check <folder>` checks for a package: `src/package_check.rs`. It calls the frontend for `main` and then for each file under `src` that no checked program has (`module_files`), files that others import last. `aic check`, `aic diag` and the daemon use it. Tests: `tests/check_package_tests.rs`
-- Searches for `.aic` files in a folder: each one asks `is_hidden` in `src/package_workflow.rs` for each entry and skips a name that begins with a point, also `src/build.rs`, which embeds `std`. The path that the user named is not asked. `is_part_of_package` is the rule for what a package has (checksum, publish, install, git). Tests: `tests/hidden_files_tests.rs`
+- The programs that `liyana check <folder>` checks for a package: `src/package_check.rs`. It calls the frontend for `main` and then for each file under `src` that no checked program has (`module_files`), files that others import last. `liyana check`, `liyana diag` and the daemon use it. Tests: `tests/check_package_tests.rs`
+- Searches for source files in a folder: each one asks `is_hidden` in `src/package_workflow.rs` for each entry and skips a name that begins with a point, also `src/build.rs`, which embeds `std`. The path that the user named is not asked. `is_part_of_package` is the rule for what a package has (checksum, publish, install, git). Tests: `tests/hidden_files_tests.rs`
 - Project root search for every path argument: `src/project_root.rs`
 - Manifest/lock/checksum/cache: `src/package_workflow.rs`; packages from git: `src/package_git.rs`
 - One name for each type: `src/type_names.rs` (see [Equal Type Names](implementation/types.md#equal-type-names))
@@ -73,8 +73,9 @@ The rules of the language are in [the reference](../reference/syntax.md). For se
 - Cross-target execution matrix runner: `src/execution_matrix.rs`
 - Performance budget runner: `src/perf_gate.rs`
 - CLI command surface: `src/main.rs`
+- The old name of the command: `src/bin/aic.rs` writes one line on standard error and starts the `liyana` in its own folder, on Unix with `exec`. When `aic` is a link, this is the folder of the file, not the one of the link. It does not use the library. `CLI_NAME` and `CLI_FORMER_NAMES` in `src/cli_contract.rs` are the names in `liyana contract --json`. Tests: `tests/command_name_tests.rs`, and `support::old_name` in `tests/support/mod.rs`
 - Compiler stack size: the front end and code generator recurse once per nested expression, and an unoptimized build needs about 64 KiB of stack per level of `Checker::check_expr_with_expected` (a 40-term `+` chain needs more than 2 MiB). Run the compiler through `driver::run_on_compiler_stack`, which uses a thread with `driver::COMPILER_THREAD_STACK_BYTES` (64 MiB). The CLI (`src/main.rs`) and the `run_frontend`/`emit_llvm_*` wrappers in `tests/execution_tests.rs` do this, so the execution tests need neither `RUST_MIN_STACK` nor `--test-threads=1`. New in-process test harnesses that compile large programs must do the same.
-- Source formatter (`aic fmt`, LSP formatting): `src/formatter.rs`
+- Source formatter (`liyana fmt`, LSP formatting): `src/formatter.rs`
 
 ## Safe Extension Checklist
 

@@ -19,7 +19,7 @@ ada leads
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -50,7 +50,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -98,7 +98,7 @@ c 5 pin
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -128,7 +128,7 @@ fn send_home(players: RefMut[Vec[Player]]) -> String {
 
 ## Mistake
 
-```aic E1332
+```liyana E1332
 import std.io;
 import std.vec;
 
@@ -156,7 +156,7 @@ fn send_home(players: RefMut[Vec[Player]]) -> String {
 }
 ```
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 import std.vec;
 

@@ -14,12 +14,12 @@
   "programs": [
     {
       "package": "",
-      "input": "map.aic",
+      "input": "map.liy",
       "digest": "a1292ab4003bbf35b14fae914f748a417654d49b8923ae799ee2512547b80482",
       "functions": [
         {
           "key": "main",
-          "file": "map.aic",
+          "file": "map.liy",
           "line": 8,
           "possible": ["allocate", "copy", "retain", "release", "free", "check_unique", "cross_thread", "bookkeeping"],
           "unknown": ["library"],
@@ -30,7 +30,7 @@
                 {
                   "function": "main",
                   "site": "call:map.new_map#1",
-                  "at": {"file": "map.aic", "line": 9, "column": 39},
+                  "at": {"file": "map.liy", "line": 9, "column": 39},
                   "in_loop": false
                 }
               ]
@@ -40,7 +40,7 @@
                 {
                   "function": "main",
                   "site": "call:map.new_map#1",
-                  "at": {"file": "map.aic", "line": 9, "column": 39},
+                  "at": {"file": "map.liy", "line": 9, "column": 39},
                   "in_loop": false
                 }
               ]
@@ -50,7 +50,7 @@
                 {
                   "function": "main",
                   "site": "call:map.insert#1",
-                  "at": {"file": "map.aic", "line": 16, "column": 17},
+                  "at": {"file": "map.liy", "line": 16, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -60,7 +60,7 @@
                 {
                   "function": "main",
                   "site": "template#1",
-                  "at": {"file": "map.aic", "line": 11, "column": 20},
+                  "at": {"file": "map.liy", "line": 11, "column": 20},
                   "in_loop": true
                 }
               ]
@@ -70,7 +70,7 @@
                 {
                   "function": "main",
                   "site": "call:map.insert#1",
-                  "at": {"file": "map.aic", "line": 16, "column": 17},
+                  "at": {"file": "map.liy", "line": 16, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -80,7 +80,7 @@
                 {
                   "function": "main",
                   "site": "call:map.new_map#1",
-                  "at": {"file": "map.aic", "line": 9, "column": 39},
+                  "at": {"file": "map.liy", "line": 9, "column": 39},
                   "in_loop": false
                 }
               ]
@@ -90,7 +90,7 @@
                 {
                   "function": "main",
                   "site": "call:map.insert#1",
-                  "at": {"file": "map.aic", "line": 16, "column": 17},
+                  "at": {"file": "map.liy", "line": 16, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -100,7 +100,7 @@
                 {
                   "function": "main",
                   "site": "call:map.get#1",
-                  "at": {"file": "map.aic", "line": 12, "column": 26},
+                  "at": {"file": "map.liy", "line": 12, "column": 26},
                   "in_loop": true
                 }
               ]
@@ -115,7 +115,7 @@
                   {
                     "function": "main",
                     "site": "call:print_int#1",
-                    "at": {"file": "map.aic", "line": 27, "column": 5},
+                    "at": {"file": "map.liy", "line": 27, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -129,7 +129,7 @@
                   {
                     "function": "main",
                     "site": "call:map.new_map#1",
-                    "at": {"file": "map.aic", "line": 9, "column": 39},
+                    "at": {"file": "map.liy", "line": 9, "column": 39},
                     "in_loop": false
                   }
                 ]

@@ -1,4 +1,4 @@
-//! `aic check --show-checks`: the places that can stop a program, and what is proved.
+//! `liyana check --show-checks`: the places that can stop a program, and what is proved.
 
 use std::fs;
 use std::path::Path;
@@ -68,13 +68,13 @@ fn write(root: &Path, file: &str, text: &str) {
 
 fn program(text: &str) -> TempDir {
     let folder = tempdir().expect("a folder");
-    write(folder.path(), "main.aic", text);
+    write(folder.path(), "main.liy", text);
     folder
 }
 
 fn check(folder: &Path, args: &[&str]) -> Output {
     // The answers need no other program.
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("check")
         .args(args)
         .current_dir(folder)
@@ -118,7 +118,7 @@ fn places(report: &Value, name: &str) -> Vec<(String, String, String)> {
 #[test]
 fn each_kind_has_a_proved_and_an_open_place() {
     let folder = program(KINDS);
-    let (report, code) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let (report, code) = report(folder.path(), &["main.liy", "--show-checks=all"]);
     assert_eq!(code, Some(0));
     for (name, kind, detail) in [
         ("overflow", "overflow", ""),
@@ -159,14 +159,14 @@ fn an_open_place_has_its_condition_and_what_is_known() {
         "import std.vec;\n\nfn at(v: Vec[Int], i: Int) -> Int {\n    if i > 2 { v[i] } else { 0 }\n}\n\n\
          fn main() -> Int { at([1], 0) }\n",
     );
-    let out = check(folder.path(), &["main.aic", "--show-checks"]);
+    let out = check(folder.path(), &["main.liy", "--show-checks"]);
     assert!(out.status.success(), "an open place is no error");
-    let expected = "main.aic:4:16: index (element): `v[i]` in at\n    \
+    let expected = "main.liy:4:16: index (element): `v[i]` in at\n    \
                     not proved: i < v.len()\n    \
                     known: i is 3 or more (a parameter); v.len() is from 0 to 72057594037927936\n\
                     checks: 1 place, 0 proved, 1 open\n  index     1 place, 0 proved, 1 open\n";
     assert_eq!(stdout(&out), expected);
-    let (report, _) = report(folder.path(), &["main.aic", "--show-checks"]);
+    let (report, _) = report(folder.path(), &["main.liy", "--show-checks"]);
     let program = &report["programs"][0];
     assert_eq!(
         program["functions"][0]["places"][0],
@@ -199,9 +199,9 @@ fn a_slow_counter_has_its_own_words() {
          fn field(v: Vec[Int]) -> Int {\n    let mut c = Cell { n: 0 };\n    for _x in v { c.n += 1; };\n    c.n\n}\n\n\
          fn main() -> Int { local([1]) + field([]) }\n",
     );
-    let out = check(folder.path(), &["main.aic", "--show-checks=all"]);
+    let out = check(folder.path(), &["main.liy", "--show-checks=all"]);
     let text = stdout(&out);
-    let line = "main.aic:7:29: overflow needs more than 100 years: `n += 1;` in local\n";
+    let line = "main.liy:7:29: overflow needs more than 100 years: `n += 1;` in local\n";
     assert!(text.contains(line), "{text}");
     assert!(
         text.contains("overflow open: `c.n += 1;` in field"),
@@ -209,7 +209,7 @@ fn a_slow_counter_has_its_own_words() {
     );
     let counts = "  overflow  3 places, 0 proved, 1 needs more than 100 years, 2 open\n";
     assert!(text.contains(counts), "{text}");
-    let open = stdout(&check(folder.path(), &["main.aic", "--show-checks"]));
+    let open = stdout(&check(folder.path(), &["main.liy", "--show-checks"]));
     assert!(!open.contains("in local"), "a counter is not open: {open}");
 }
 
@@ -360,7 +360,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn only_a_local_that_a_pass_changes_by_1_is_a_slow_counter() {
     let folder = program(COUNTERS);
-    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let (report, _) = report(folder.path(), &["main.liy", "--show-checks=all"]);
     let functions = report["programs"][0]["functions"].as_array();
     let mut seen = 0;
     for function in functions.expect("functions") {
@@ -381,9 +381,9 @@ fn only_a_local_that_a_pass_changes_by_1_is_a_slow_counter() {
 #[test]
 fn the_answers_need_no_solver_and_no_other_program() {
     let folder = program(KINDS);
-    let args = ["main.aic", "--show-checks=all", "--json"];
+    let args = ["main.liy", "--show-checks=all", "--json"];
     let normal = check(folder.path(), &args);
-    let without_programs = Command::new(support::aic())
+    let without_programs = Command::new(support::liyana())
         .arg("check")
         .args(args)
         .current_dir(folder.path())
@@ -398,37 +398,37 @@ fn the_answers_need_no_solver_and_no_other_program() {
 fn only_the_functions_of_the_package_are_in_the_list() {
     let folder = tempdir().expect("a folder");
     let root = folder.path();
-    write(root, "aic.toml", "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"util\" }\n");
-    write(root, "src/main.aic", "module shop.main;\n\nimport shop.stock;\nimport util.half;\n\nfn main() -> Int { stock.add(1, half.part(2, 1)) }\n\n#[test]\nfn it_adds() -> () { let _ = stock.add(1, 2); }\n");
+    write(root, "liyana.toml", "[package]\nname = \"shop\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"util\" }\n");
+    write(root, "src/main.liy", "module shop.main;\n\nimport shop.stock;\nimport util.half;\n\nfn main() -> Int { stock.add(1, half.part(2, 1)) }\n\n#[test]\nfn it_adds() -> () { let _ = stock.add(1, 2); }\n");
     write(
         root,
-        "src/stock.aic",
+        "src/stock.liy",
         "module shop.stock;\n\npub fn add(a: Int, b: Int) -> Int { a + b }\n",
     );
     write(
         root,
-        "util/aic.toml",
-        "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+        "util/liyana.toml",
+        "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n",
     );
     write(
         root,
-        "util/src/main.aic",
+        "util/src/main.liy",
         "module util.main;\n\nfn main() -> Int { 0 }\n",
     );
     write(
         root,
-        "util/src/half.aic",
+        "util/src/half.liy",
         "module util.half;\n\npub fn part(a: Int, b: Int) -> Int { a / b }\n",
     );
-    let locked = Command::new(support::aic())
+    let locked = Command::new(support::liyana())
         .args(["lock", "."])
         .current_dir(root)
         .output()
-        .expect("run aic lock");
+        .expect("run liyana lock");
     assert!(locked.status.success(), "{locked:?}");
     let text = stdout(&check(root, &[".", "--show-checks"]));
     assert!(
-        text.contains("src/stock.aic:3:37: overflow: `a + b` in shop.stock::add"),
+        text.contains("src/stock.liy:3:37: overflow: `a + b` in shop.stock::add"),
         "{text}"
     );
     assert!(!text.contains("part"), "a dependency: {text}");
@@ -460,7 +460,7 @@ fn main() -> Int { 0 }
 #[test]
 fn a_saturating_function_has_its_limits_as_its_result() {
     let folder = program(RESULTS_OF_METHODS);
-    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let (report, _) = report(folder.path(), &["main.liy", "--show-checks=all"]);
     let names = RESULTS_OF_METHODS.lines().filter_map(|line| {
         let (name, _) = line.strip_prefix("fn ")?.split_once('(')?;
         Some(name).filter(|name| *name != "main")
@@ -483,14 +483,14 @@ fn a_saturating_function_has_its_limits_as_its_result() {
 #[test]
 fn a_program_with_errors_has_no_list() {
     let folder = program("fn main() -> Int { missing(1) }\n");
-    let out = check(folder.path(), &["main.aic", "--show-checks"]);
+    let out = check(folder.path(), &["main.liy", "--show-checks"]);
     assert_eq!(out.status.code(), Some(1));
     let text = stdout(&out);
     assert!(
         text.contains("not computed, because the program has errors"),
         "{text}"
     );
-    let (report, code) = report(folder.path(), &["main.aic", "--show-checks"]);
+    let (report, code) = report(folder.path(), &["main.liy", "--show-checks"]);
     assert_eq!(
         (code, &report["programs"], &report["ok"]),
         (Some(1), &Value::Null, &json!(false))
@@ -506,7 +506,7 @@ fn the_list_does_not_go_with_other_reports() {
         "--report-shares",
         "--report-ownership",
     ] {
-        let out = check(folder.path(), &["main.aic", "--show-checks", other]);
+        let out = check(folder.path(), &["main.liy", "--show-checks", other]);
         assert_eq!(out.status.code(), Some(2), "{other}: {out:?}");
     }
 }
@@ -514,14 +514,14 @@ fn the_list_does_not_go_with_other_reports() {
 #[test]
 fn a_program_without_places_says_so() {
     let folder = program("fn main() -> Int { 0 }\n");
-    let text = stdout(&check(folder.path(), &["main.aic", "--show-checks"]));
+    let text = stdout(&check(folder.path(), &["main.liy", "--show-checks"]));
     assert_eq!(text, "checks: no place can stop the program\n");
 }
 
 #[test]
 fn a_check_without_the_option_is_as_before() {
     let folder = program(KINDS);
-    let text = stdout(&check(folder.path(), &["main.aic"]));
+    let text = stdout(&check(folder.path(), &["main.liy"]));
     assert!(!text.contains("not proved:"), "{text}");
     assert!(!text.contains("checks:"), "{text}");
 }
@@ -529,12 +529,12 @@ fn a_check_without_the_option_is_as_before() {
 #[test]
 fn the_reference_shows_the_real_output() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let example = "examples/verify/show_checks.aic";
+    let example = "examples/verify/show_checks.liy";
     let output = stdout(&check(root, &[example, "--show-checks"]));
     // The notes about the contracts come first.
-    let list = &output[output.find("show_checks.aic:17").expect("the list")..];
+    let list = &output[output.find("show_checks.liy:17").expect("the list")..];
     let page = fs::read_to_string(root.join("docs/reference/contracts.md")).expect("the page");
-    let shown = format!("$ aic check {example} --show-checks\n{list}```\n");
+    let shown = format!("$ liyana check {example} --show-checks\n{list}```\n");
     assert!(page.contains(&shown), "the page does not have:\n{shown}");
 }
 
@@ -552,7 +552,7 @@ fn a_function_with_a_clause_that_becomes_a_value_is_an_open_place() {
          fn result() -> Fn(Int) -> Int { needs }\n\
          fn main() -> Int { 0 }\n",
     );
-    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let (report, _) = report(folder.path(), &["main.liy", "--show-checks=all"]);
     let open = ["requires", "function value", "open"].map(str::to_string);
     let open: (String, String, String) = open.into();
     for name in ["local", "argument", "field", "result"] {
@@ -583,7 +583,7 @@ fn open_argument(depth: ThreadLocal[Int]) -> Int effects { concurrency } { concu
 fn main() -> Int { 0 }
 "#,
     );
-    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let (report, _) = report(folder.path(), &["main.liy", "--show-checks=all"]);
     for (name, answer) in [
         ("proved_here", "proved"),
         ("proved_in_a_task", "proved"),

@@ -1,6 +1,6 @@
 # Tail Call Optimization
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This runtime/compiler path enables automatic tail-call optimization (TCO) for eligible tail-position function calls.
 
@@ -32,7 +32,7 @@ A function with a large result, such as an enum with several payload types, pass
 
 ## Example
 
-See: `examples/core/tail_call_optimization.aic`
+See: `examples/core/tail_call_optimization.liy`
 
 This example validates:
 
@@ -45,6 +45,6 @@ This example validates:
 
 ```bash
 cargo test --locked --test execution_tests exec_tail_call_ -- --nocapture
-cargo run --quiet --bin aic -- check examples/core/tail_call_optimization.aic
-cargo run --quiet --bin aic -- run examples/core/tail_call_optimization.aic
+cargo run --quiet --bin liyana -- check examples/core/tail_call_optimization.liy
+cargo run --quiet --bin liyana -- run examples/core/tail_call_optimization.liy
 ```

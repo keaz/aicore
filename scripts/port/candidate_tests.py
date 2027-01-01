@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of `candidate.py` with a small repository and the compiler in `AIC`.
+"""Tests of `candidate.py` with a small repository and the compiler in `LIYANA`.
 `make port-rules-check` runs them first."""
 
 import contextlib
@@ -12,18 +12,18 @@ from pathlib import Path
 
 import candidate as tool
 
-AIC = os.environ["AIC"]
-MAIN = "compiler/aicc/tools/aicc/src/main.aic"
-SOURCE = """module aicc.main;
+LIYANA = os.environ["LIYANA"]
+MAIN = "compiler/liyanac/tools/liyanac/src/main.liy"
+SOURCE = """module liyanac.main;
 
 import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
-    println_str("aicc: no such command");
+    println_str("liyanac: no such command");
     0
 }
 """
-SAID = "aicc: no such command"
+SAID = "liyanac: no such command"
 
 
 def with_function(lines: int) -> str:
@@ -40,14 +40,14 @@ class Rules(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(os.path.realpath(folder.name))
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        self.put("compiler/aicc/aic.workspace.toml", '[workspace]\nmembers = ["tools/aicc"]\n')
-        manifest = '[package]\nname = "aicc"\nversion = "0.1.0"\nmain = "src/main.aic"\n'
-        self.put("compiler/aicc/tools/aicc/aic.toml", manifest)
+        self.put("compiler/liyanac/liyana.workspace.toml", '[workspace]\nmembers = ["tools/liyanac"]\n')
+        manifest = '[package]\nname = "liyanac"\nversion = "0.1.0"\nmain = "src/main.liy"\n'
+        self.put("compiler/liyanac/tools/liyanac/liyana.toml", manifest)
         self.put(MAIN, SOURCE)
         self.put("src/driver.rs", 'fn main() {\n    println!("the main entry {tea_house}");\n}\n')
-        self.put("examples/shop/aic.toml", '[package]\nname = "coffee_shop"\n')
-        self.put("examples/shop/src/main.aic", "module shop.counter;\n\nfn pour_tea() -> Int { 1 }\n")
-        self.put("tests/entry.aic", "fn entry() -> Int { 1 }\nfn tea_house() -> Int { 1 }\n")
+        self.put("examples/shop/liyana.toml", '[package]\nname = "coffee_shop"\n')
+        self.put("examples/shop/src/main.liy", "module shop.counter;\n\nfn pour_tea() -> Int { 1 }\n")
+        self.put("tests/entry.liy", "fn entry() -> Int { 1 }\nfn tea_house() -> Int { 1 }\n")
 
     def put(self, name: str, text: str) -> None:
         path = self.root / name
@@ -62,7 +62,7 @@ class Rules(unittest.TestCase):
 
     def assert_rules(self, source: str, *problems: str) -> None:
         self.put(MAIN, source)
-        code, out = self.run_tool("rules", "--aic", AIC)
+        code, out = self.run_tool("rules", "--liyana", LIYANA)
         self.assertEqual(code, 1 if problems else 0, out)
         for problem in problems:
             self.assertIn(problem, out)
@@ -93,9 +93,9 @@ class Rules(unittest.TestCase):
         self.assert_rules(with_function(lines), f"{MAIN}: `long` has {lines} lines")
 
     def test_a_text_names_nothing_of_the_repository(self) -> None:
-        self.assert_names('"see examples/shop/src/main.aic"', "`examples/shop/src/main.aic`")
-        self.assert_names('"see ./tests/entry.aic."', "`tests/entry.aic`")
-        self.assert_names('"see entry.aic"', "`entry.aic`, the name of a file")
+        self.assert_names('"see examples/shop/src/main.liy"', "`examples/shop/src/main.liy`")
+        self.assert_names('"see ./tests/entry.liy."', "`tests/entry.liy`")
+        self.assert_names('"see entry.liy"', "`entry.liy`, the name of a file")
         # This file is not there, but it shows that the compiler knows a folder.
         self.assert_names('"tests/other"', "`tests/other`, the name of a path")
         self.assert_names('"pour_tea"', "`pour_tea`, the name of a function")
@@ -119,7 +119,7 @@ class Rules(unittest.TestCase):
 
     def test_a_candidate_without_a_source_is_an_error(self) -> None:
         (self.root / MAIN).unlink()
-        for command in (["names"], ["rules", "--aic", AIC]):
+        for command in (["names"], ["rules", "--liyana", LIYANA]):
             code, out = self.run_tool(*command)
             self.assertEqual(code, 1)
             self.assertIn("there is no source", out)

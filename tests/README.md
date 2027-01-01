@@ -16,11 +16,11 @@ This directory groups the repository's executable checks by stable category rath
 
 ## Start the compiler in a test
 
-Write `mod support;` and `Command::new(support::aic())`. The function gives a copy of the compiler for this test program. On macOS each `cargo` command replaces `target/debug/aic`, so with `make -j ci` a test that starts that file sometimes does not find it. `repo_hygiene_tests` fails for a test file that uses the path of cargo.
+Write `mod support;` and `Command::new(support::liyana())`. The function gives a copy of the compiler for this test program. On macOS each `cargo` command replaces `target/debug/liyana`, so with `make -j ci` a test that starts that file sometimes does not find it. `repo_hygiene_tests` fails for a test file that uses the path of cargo.
 
 ## Compile a source in a test
 
-Use the functions of `support::library`, for example `support::library::driver::run_frontend`, and not those of `aicore`. Each source that a test compiles is an input of the comparison of two compilers. After a new or changed source, run `make port-corpus TEST=<file without .rs>` (`TEST=lib` for the unit tests in `src/`) and commit `tests/port/`. Without that, `make ci` fails. [The plan of the port](../docs/selfhost/port-plan.md#the-corpus) explains it.
+Use the functions of `support::library`, for example `support::library::driver::run_frontend`, and not those of `liyana`. Each source that a test compiles is an input of the comparison of two compilers. After a new or changed source, run `make port-corpus TEST=<file without .rs>` (`TEST=lib` for the unit tests in `src/`) and commit `tests/port/`. Without that, `make ci` fails. [The plan of the port](../docs/selfhost/port-plan.md#the-corpus) explains it.
 
 ## Run the right slice
 

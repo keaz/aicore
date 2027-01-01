@@ -1,6 +1,6 @@
 # Data/Text Cookbook
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This cookbook focuses on high-signal workflows that autonomous agents can implement without guessing runtime behavior.
 
@@ -10,7 +10,7 @@ Goal: accept raw text logs, validate shape, normalize timestamp, and emit a stru
 
 Reference implementation:
 
-- `examples/data/ingest_transform_emit.aic`
+- `examples/data/ingest_transform_emit.liy`
 
 Pattern:
 
@@ -24,8 +24,8 @@ Goal: decode config JSON and preserve deterministic failure modes.
 
 Reference implementations:
 
-- Positive path: `examples/data/config_json.aic`
-- Negative path: `examples/data/data_stack_negative_cases.aic`
+- Positive path: `examples/data/config_json.liy`
+- Negative path: `examples/data/data_stack_negative_cases.liy`
 
 Pattern:
 
@@ -42,9 +42,9 @@ Goal: keep model evolution deterministic and auditable.
 
 Reference implementations:
 
-- Positive ADT roundtrip: `examples/data/serde_models.aic`
-- Compatibility negatives: `examples/data/serde_negative_cases.aic`
-- Texts that are refused: `examples/data/json_checked_decoding.aic`
+- Positive ADT roundtrip: `examples/data/serde_models.liy`
+- Compatibility negatives: `examples/data/serde_negative_cases.liy`
+- Texts that are refused: `examples/data/json_checked_decoding.liy`
 
 Pattern:
 
@@ -57,7 +57,7 @@ Pattern:
 
 Goal: refuse a wrong address before the program uses the network.
 
-Reference implementation: `examples/data/address_parts.aic`
+Reference implementation: `examples/data/address_parts.liy`
 
 Pattern:
 
@@ -71,7 +71,7 @@ Goal: normalize mixed producer timestamps into one deterministic format.
 
 Reference implementation:
 
-- `examples/data/audit_timestamps.aic`
+- `examples/data/audit_timestamps.liy`
 
 Pattern:
 
@@ -82,7 +82,7 @@ Pattern:
 
 ## Reading characters in one pass
 
-Use `for letter in char.chars(text)` with `import std.char;` to visit Unicode scalar values in order. A direct loop reads only as far as the current item, so `break` can skip the rest of a large input. See [the first column example](../../examples/data/char_traversal.aic).
+Use `for letter in char.chars(text)` with `import std.char;` to visit Unicode scalar values in order. A direct loop reads only as far as the current item, so `break` can skip the rest of a large input. See [the first column example](../../examples/data/char_traversal.liy).
 
 Each `Char` is a scalar value. A combining accent counts separately and a four-byte emoji can be one scalar. Each malformed byte produces one replacement character, U+FFFD.
 

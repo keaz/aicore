@@ -1,6 +1,6 @@
 # Agent Cookbook (AG-T5)
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 This directory defines reproducible autonomous workflows for common development loops:
 

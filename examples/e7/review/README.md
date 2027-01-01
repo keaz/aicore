@@ -15,7 +15,7 @@ git init
 git add --all
 git commit --message "Version 0.1.0"
 cp -R <this folder>/candidate/. .
-aic review --base HEAD
+liyana review --base HEAD
 ```
 
-`review.txt` has the answer without the names of the commits and without the ids. The exit code is 1. [The guide](../../../docs/agent-tooling/commands/aic-review.md) explains the reasons.
+`review.txt` has the answer without the names of the commits and without the ids. The exit code is 1. [The guide](../../../docs/agent-tooling/commands/liyana-review.md) explains the reasons.

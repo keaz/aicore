@@ -2,14 +2,14 @@
 //! borrow ends at its last use, and no reference gets away from its place.
 //!
 //! The first tests check programs. The programs of the others run under
-//! `aic run --check-leaks`, which finds a value that is released too early,
+//! `liyana run --check-leaks`, which finds a value that is released too early,
 //! twice or never.
 
 use std::fs;
 use std::process::{Command, Output};
 use std::thread;
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 
 mod support;
 
@@ -48,7 +48,7 @@ fn call[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
 fn errors(source: &str) -> Vec<String> {
     let source = format!("{PRELUDE}{source}");
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     fs::write(&path, &source).expect("write source");
     let front = run_on_compiler_stack("references", move || run_frontend(&path))
         .expect("compiler thread")
@@ -544,7 +544,7 @@ fn the_help_for_a_parameter_names_what_works() {
     ];
     for (source, code, help) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("main.aic");
+        let path = dir.path().join("main.liy");
         fs::write(
             &path,
             format!("{PRELUDE}{source}\nfn main() -> Int {{ 0 }}\n"),
@@ -929,15 +929,15 @@ fn an_item_of_a_loop_is_not_a_place_that_changes() {
 
 fn aic_run(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     fs::write(&file, source).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
         .arg("--")
         .args(args)
-        .env("AIC_LEAK_STATS", "1")
+        .env("LIYANA_LEAK_STATS", "1")
         .output()
         .expect("run aic")
 }

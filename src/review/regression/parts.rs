@@ -389,7 +389,7 @@ fn test_plus() -> () effects { panic } { assert_eq(plus(), 1); }
     }
 
     fn source(text: &str) -> Source {
-        Source::new("src/calc.aic", text.to_string())
+        Source::new("src/calc.liy", text.to_string())
     }
 
     #[test]

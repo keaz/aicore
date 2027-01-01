@@ -153,7 +153,7 @@ impl<'a> Generator<'a> {
             debug.attach(&mut self.out);
         }
         let mut text = String::new();
-        text.push_str("; AICore LLVM IR (deterministic)\n");
+        text.push_str("; Liyana LLVM IR (deterministic)\n");
         if self.debug.is_some() {
             let source_file = escape_llvm_string(self.file);
             text.push_str(&format!("source_filename = \"{}\"\n", source_file));
@@ -8989,7 +8989,7 @@ mod specialization_tests {
     fn resolved_instances_use_the_index_regardless_of_definition_order() {
         crate::driver::run_on_compiler_stack("index", || {
             let folder = tempfile::tempdir().unwrap();
-            let input = folder.path().join("main.aic");
+            let input = folder.path().join("main.liy");
             let identity = "fn identity[T](x: T) -> T { x }\n";
             let filler = (0..256)
                 .map(|i| format!("fn f{i}() -> Int {{ {i} }}\n"))

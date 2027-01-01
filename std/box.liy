@@ -1,0 +1,50 @@
+/// A value on the heap, for types that contain themselves. The compiler has to know the size of
+/// each type, so such a type needs a `Box` or a `Vec` in between.
+///
+/// ## Example
+/// ```liyana
+/// enum List {
+///     Nil,
+///     Cons(Int, Box[List]),
+/// }
+/// fn sum(list: List) -> Int {
+///     match list {
+///         Nil => 0,
+///         Cons(head, tail) => head + sum(*tail),
+///     }
+/// }
+/// assert_eq(sum(Cons(1, box.new_box(Cons(2, box.new_box(Nil))))), 3);
+/// ```
+module std.box;
+
+/// One value of the type `T` on the heap.
+///
+/// `*b` is the value in the box `b`. It stays there while you only read it. `*b = v` and
+/// `(*b).field = v` change it, and other copies of the box keep the old value. A pattern looks
+/// through a box: `Cons(head, Cons(second, _))` matches a list with two items or more.
+///
+/// ## Example
+/// ```liyana
+/// let mut b = box.new_box(20);
+/// let before = b;
+/// *b = *b + 1;
+/// assert_eq(*b, 21);
+/// assert_eq(*before, 20);
+/// ```
+struct Box[T] {
+    aic_box_cell: Int,
+}
+
+/// The runtime part of `new_box`.
+intrinsic fn aic_box_new_intrinsic[T](value: T) -> Box[T];
+
+/// A new box with `value`, which it owns.
+///
+/// ## Example
+/// ```liyana
+/// let b = box.new_box("tea");
+/// assert_eq(*b, "tea");
+/// ```
+fn new_box[T](value: T) -> Box[T] {
+    aic_box_new_intrinsic(value)
+}

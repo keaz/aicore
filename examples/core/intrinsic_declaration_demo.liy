@@ -1,0 +1,11 @@
+module examples.core.intrinsic_declaration_demo;
+
+// Intrinsic declarations are signatures only. `liyana check` verifies that the
+// code generator lowers this name with this signature (E1315 otherwise).
+// Only std modules may call intrinsics (E2102); user code calls the public
+// std wrapper instead (`path.is_abs` from `std.path` for this one).
+intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool effects { fs };
+
+fn main() -> Int {
+    0
+}

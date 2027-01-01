@@ -3,23 +3,23 @@
     {
       "id": "syntax-module-import-match",
       "category": "syntax",
-      "path": "syntax/module_import_match.aic"
+      "path": "syntax/module_import_match.liy"
     },
     {
       "id": "typing-generics-inference",
       "category": "typing",
-      "path": "typing/generics_inference.aic"
+      "path": "typing/generics_inference.liy"
     },
     {
       "id": "diagnostics-missing-effect",
       "category": "diagnostics",
-      "path": "diagnostics/missing_effect.aic",
+      "path": "diagnostics/missing_effect.liy",
       "expect_error_codes": ["E2001"]
     },
     {
       "id": "codegen-option-like-enum",
       "category": "codegen",
-      "path": "codegen/enum_codegen.aic",
+      "path": "codegen/enum_codegen.liy",
       "expect_output": "42"
     }
   ]

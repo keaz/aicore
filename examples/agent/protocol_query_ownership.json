@@ -19,7 +19,7 @@
       "signature": "#[no_alloc] fn audit(before: Int, after: Int) -> Int",
       "module": "shop",
       "location": {
-        "file": "examples/e7/ownership_patch/src/main.aic",
+        "file": "examples/e7/ownership_patch/src/main.liy",
         "line": 16,
         "column": 1,
         "span_start": 445,

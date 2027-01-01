@@ -1,4 +1,4 @@
-{"files": {"aic.lock": "{\n  \"schema_version\": 2\n}\n", "aic.toml": "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n", "src/main.aic": "module demo.checkpoint;\nfn main() -> Int {\n    0\n}\n"}, "id": "1254a4a3bff23d496a09"}
-{"files": {"main.aic": "module demo.checkpoint;\nfn main() -> Int {\n    0\n}\n"}, "id": "5c847cd27485b96d7a99"}
-{"files": {"main.aic": "module demo.checkpoint;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n"}, "id": "5e02dfc7584383741e39"}
-{"files": {"aic.lock": "{\n  \"schema_version\": 3\n}\n", "aic.toml": "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n", "src/main.aic": "module demo.checkpoint;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n"}, "id": "c66e5e62c25beed7d468"}
+{"files": {"main.liy": "module demo.checkpoint;\nfn main() -> Int {\n    0\n}\n"}, "id": "3018f5b5c881ca602a1a"}
+{"files": {"liyana.lock": "{\n  \"schema_version\": 2\n}\n", "liyana.toml": "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.liy\"\n", "src/main.liy": "module demo.checkpoint;\nfn main() -> Int {\n    0\n}\n"}, "id": "844e731bf599db812e23"}
+{"files": {"main.liy": "module demo.checkpoint;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n"}, "id": "93c0d76f7dee2b4099ab"}
+{"files": {"liyana.lock": "{\n  \"schema_version\": 3\n}\n", "liyana.toml": "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.liy\"\n", "src/main.liy": "module demo.checkpoint;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n"}, "id": "cca30e19811b68ef252c"}

@@ -1,219 +1,218 @@
-{"files": {"main.aic": "module app.lib;\nfn one() -> Int {\n    1\n}\n"}, "id": "011d4c0018e1b84f779f"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        4 => 9,\n    }\n}\n"}, "id": "017d267d2d7b2fa18db3"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nm => 5\n}\n}\n"}, "id": "01aa01d96f2da258c2d1"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "027444aa738b47266bd2"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n}\n"}, "id": "02aa3bab56c192d899e3"}
-{"files": {"main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one()\n}\n"}, "id": "05672d131e3d7c604ec1"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "05b74f87fee51886ef2a"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\n4 => 9\n}\n}\n"}, "id": "05bf1c83bde08c6de0a6"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\n5 => 9\n}\n}\n"}, "id": "05f56ec735114b160d3e"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        6 => 9,\n    }\n}\n"}, "id": "079ca0145c50f19ae146"}
-{"files": {"main.aic": "fn f() -> () {\n    11\n}\n"}, "id": "0816cbff34a7ae37d7e6"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n"}, "id": "085fa62901c7f496984d"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "08a9abcba09543e73c77"}
-{"files": {"main.aic": "module a.b;\n/// One.\n///\n/// Two.\npub fn old() -> Int {\n    0\n}\nfn main() -> Int {\n    0\n}\n"}, "id": "095c2c9c7db479d85e35"}
-{"files": {"main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one() + 1\n}\n"}, "id": "09dbdcd92d6fc76ef40c"}
-{"files": {"main.aic": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\n\ntype Id = Int;\n\nfn main() -> Int {\n    A\n}\n"}, "id": "0ab7bb215dfd2e375070"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "0b3f8e3563af81d40478"}
-{"files": {"main.aic": "pub fn divide(k: Int) -> Int {\n    true\n}"}, "id": "0bec470c3c6faf532f89"}
-{"files": {"main.aic": "const A: Int = 1; // one\ntype Id = Int;\nfn main() -> Int {\n    A\n}\n"}, "id": "0d19c585375a2bf7cab7"}
-{"files": {"main.aic": "module a.b;\npub fn old() -> Int {\n    0\n}\nfn main() -> Int {\n    0\n}\n"}, "id": "0d41cc6a27538e3a4221"}
-{"files": {"main.aic": "// only a comment"}, "id": "0e948c39975dcfc3ca21"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        false => 9,\n    }\n}\n"}, "id": "0f113df660cc4ba927c7"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\nfn end_a() -> Int {\n    1\n}\n"}, "id": "11e034cddbc6eeae3e9d"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "16454c34cf598ad21251"}
-{"files": {"main.aic": "const A: Int = 1; // one\n\ntype Id = Int;\n\nfn main() -> Int {\n    A\n}\n"}, "id": "16570deebe7358c3efbb"}
-{"files": {"app/aic.toml": "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"../util\" }\n", "app/src/lib.aic": "module app.lib;\nfn one() -> Int {\n    missing()\n}\n", "app/src/main.aic": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n", "util/aic.toml": "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n", "util/src/main.aic": "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n"}, "id": "17c0d4116c84048e5399"}
-{"files": {"main.aic": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\ntype Id = Int;\n\nenum Key {\n    Digit { d: Int },\n    Clear,\n}\nfn main() -> Int {\n    A\n}\n"}, "id": "198e96110963fb718c57"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, n if n > 5 => 5, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "19bacdd494f77f2f4331"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "1b0b92c77e7b531254b1"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn last() -> Int {\n    0\n}\n"}, "id": "1b2080e5d509660bcea1"}
-{"files": {"main.aic": "fn first_a() -> Int {\n    1\n}\n"}, "id": "1c2555bea1bbfbf431f8"}
-{"files": {"main.aic": "module demo.patch;\n\nstruct Config {\n    port: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "1c45ec4db7461afe2291"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1 // yes\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "1cd22e152e513be83d14"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        n if n > 5 => 6,\n    }\n}\n"}, "id": "1cd8c81858d11955bbd3"}
-{"files": {"main.aic": "fn first() -> Int {\n    1\n}\n"}, "id": "1de37ad8d916f6dc0d07"}
-{"files": {"notes/more.aic": "module app.more;\n", "notes/other.aic": "fn", "src/app/lib.aic": "module app.lib;\npub fn one() -> Int {\n    1\n}\n", "src/app/new.aic": "module app.new;\n\nfn new() -> Int {\n    0\n}\n", "src/main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one() + 1\n}\n"}, "id": "20cd4577aea4ce847f7c"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "20e98ce90511e404ade1"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        m if m > 6 => m,\n    }\n}\n"}, "id": "2108d01316882ccc9333"}
-{"files": {"main.aic": "fn first_b() -> Int {\n    1\n}\n"}, "id": "240c5b70f063320fdcbf"}
-{"files": {"app/aic.toml": "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"../util\" }\n", "app/src/lib.aic": "module app.lib;\nfn one() -> Int {\n    2\n}\n", "app/src/main.aic": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n", "util/aic.toml": "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n", "util/src/main.aic": "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n"}, "id": "27e6a564305e2be996e2"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "28eefde72f2798c05a60"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, 2 => 9, 3 => 9, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "295791bd2ba379e52af6"}
-{"files": {"src/demo/keys.aic": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n", "src/main.aic": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        2 => divide(k),\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "2b18cf8f0a0b53efbc9e"}
-{"files": {"main.aic": "fn f() -> () {\none() + 1\n}\n"}, "id": "2cec940402e985bc1bbb"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        m => 5,\n    }\n}\n"}, "id": "2dd65117c8de37f3c435"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        2 => divide(k),\n    }\n}\n"}, "id": "2e74f479e49df1b7bda6"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "2ed532054de1b672333e"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        n if n > 5 => 5,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "30bef8bd0a19f2add328"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 2,\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "30f0bfbb3fff920d92a7"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "322cbddd27638f8184e4"}
-{"files": {"main.aic": "module a.b;\n\nimport std.vec;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "323bea12c8a4ea6747a0"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nfalse if x => 9\n}\n}\n"}, "id": "3286a7a7af196a10fb62"}
-{"files": {"main.aic": "enum Key {\n    Digit { d: Int },\n    Clear,\n}"}, "id": "32a8e676dcfe0995edcb"}
-{"files": {"main.aic": "module a.b;\n\npub fn old() -> Int {\n    0\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "35264e1fe55f82393248"}
-{"files": {"main.aic": "module app.lib;\n\nfn one() -> Int {\n    1\n}\n"}, "id": "3548c8c7c2093252b0ad"}
-{"files": {"main.aic": "fn first_a() -> Int {\n    1\n}"}, "id": "355a322c374b101e9af8"}
-{"files": {"src/demo/keys.aic": "module demo.keys;\n\n", "src/main.aic": "module demo.main;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "3582f2d7d1a04a5d0d65"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        2 => 9,\n    }\n}\n"}, "id": "3678927a47d72cd6fb8d"}
-{"files": {"main.aic": "module a.b;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "371b2c4f04734c77f8b5"}
-{"files": {"main.aic": "fn f() -> () {\n    22\n}\n"}, "id": "37baec5ec1e19b75da64"}
-{"files": {"main.aic": "fn one() -> Int {\n    1\n}\n"}, "id": "38258d20415ada9cf878"}
-{"files": {"main.aic": "fn end_a() -> Int {\n    1\n}"}, "id": "3864a089039bd6601827"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, n if n > 5 => 5, n if n > 3 => 3, n => n }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "3967ef6010874a86eeb8"}
-{"files": {"main.aic": "fn first_b() -> Int {\n    1\n}"}, "id": "3a558aea038c922932cf"}
-{"files": {"main.aic": "pub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}"}, "id": "3dabe95aae074f152468"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "3dedf5467252eb344edc"}
-{"files": {"main.aic": ""}, "id": "438ce4bb5d6a03d826a8"}
-{"files": {"main.aic": "fn end_a() -> Int {\n    1\n}\n"}, "id": "450b7c5a33ca1c9a8a89"}
-{"files": {"main.aic": "module app.other;\nfn other() -> Int {\n    0\n}\n"}, "id": "4554c0834290c0bfc8a8"}
-{"files": {"main.aic": "module demo.patch;\n\nstruct Config {\n    port: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(true))\n}\n"}, "id": "45b081e1e307a93d95ad"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\n6 => 9\n}\n}\n"}, "id": "463599485e8531dd8225"}
-{"files": {"main.aic": "struct Block {\n    x: Config,\n}\n"}, "id": "48dde9f0d607b0aced2b"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nfalse => 9\n}\n}\n"}, "id": "494e2271c75bf9227996"}
-{"files": {"main.aic": "fn f() -> () {\n    P {x: 1, y: 2}.y\n}\n"}, "id": "4ba2baa1e648f9d5d41d"}
-{"files": {"main.aic": "import std.vec;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "4bc4b8254ac70730c3c2"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n        false => 9,\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "4c077fcea903d8f0f1e0"}
-{"files": {"main.aic": "fn third() -> Int {\n    1\n}"}, "id": "4c952f88ace5ac0a5bcd"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        }\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "4d50955effc408cc84ce"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nn if n > 5 => 6\n}\n}\n"}, "id": "4d826754d3d0bacefe71"}
-{"files": {"main.aic": "trait Named {\n    fn name(self) -> String;\n}\nfn main() -> Int {\n    let text = r\"a\n  b\";\n\n    if text == \"\" {\n        1\n    } else {\n        0\n    }\n}\n"}, "id": "4db5e5ce7a541319845a"}
-{"files": {"main.aic": "pub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}\n"}, "id": "4f5fd67f4c46204de934"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "50767abe23e6abb5b79f"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "50a5285dc2d21afad42e"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 9,\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "51a1e36813b54fdd29c8"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nErr(e) => 0\n}\n}\n"}, "id": "51ae140a267bca5e952f"}
-{"files": {"main.aic": "trait Named {\n    fn name(self) -> String;\n}\nfn main() -> Int {\n    let x = 1;\n    x\n}\n"}, "id": "533e0a9d28e99ab1b0a6"}
-{"files": {"main.aic": "fn f() -> () {\n    let text = r\"a\n  b\";\n\n    if text == \"\" {\n        1\n    } else {\n        0\n    }\n}\n"}, "id": "53c75e1bcc1d4dc4a1f0"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        n => n,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "545b5c15befa3c303d2b"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        Err(e) => 0 - e,\n    }\n}\n"}, "id": "56e6ec13b3c12b265825"}
-{"files": {"main.aic": "module app.new;\n\nfn new() -> Int {\n    0\n}\n"}, "id": "5722881515c253fcb1f6"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "57e33816c19ccced87b3"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n    y: Int,\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n"}, "id": "58af943616d0efa1b5aa"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "5c5b9e3a726a7f5c8ff9"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn third() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\nfn end_a() -> Int {\n    1\n}\n\nfn end_b() -> Int {\n    1\n}\n"}, "id": "5c7540b24944103d033c"}
-{"files": {"main.aic": "import std.io; import std.vec;"}, "id": "5f2ca6a314f1b8247099"}
-{"files": {"main.aic": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\ntype Id = Int;\nfn main() -> Int {\n    A\n}\n"}, "id": "6048ab1fc9124075fdcd"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "62c8de7cb97b7a620803"}
-{"files": {"main.aic": "import ;"}, "id": "683a5b55bc53aaa346e4"}
-{"files": {"main.aic": "pub fn divide(k: Int) -> Int {\n    100 / k\n}"}, "id": "6983d7b38466fbb9407e"}
-{"files": {"main.aic": "import std.vec;\nimport std.io;\nfn main() -> Int {\n    0\n}\n"}, "id": "6bec591ae2eea0358652"}
-{"files": {"main.aic": "module demo.keys;\n"}, "id": "6f2cf573e22286b9f5c8"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n    y: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n"}, "id": "6ffb936f26b169a4e0c7"}
-{"files": {"main.aic": "fn f() -> () {\n11\n}\n"}, "id": "753eff271156ee261a1e"}
-{"files": {"main.aic": "fn f() -> Int {\n    1\n}"}, "id": "75af21d017dd3ec89743"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        4 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "76668485b089b9abfaa3"}
-{"files": {"main.aic": "struct Block {\n    x: Int,\n}\n"}, "id": "77a3af63cb170ef454ca"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        n if n > 3 => 1,\n    }\n}\n"}, "id": "79666c876284ea9b512d"}
-{"files": {"main.aic": "const B: Int = 2; // two"}, "id": "7a3c0476600bb69ac0ab"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 2\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "7a7a47b5240ceae3917e"}
-{"files": {"main.aic": "fn first() -> Int {\n    1\n}"}, "id": "7afa7afffc412ecf3981"}
-{"files": {"main.aic": "fn f() -> () {\n2\n}\n"}, "id": "7bcbd94e748bdf4dc146"}
-{"files": {"main.aic": "fn end_b() -> Int {\n    1\n}"}, "id": "7be2994c506da12506cd"}
-{"files": {"main.aic": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n"}, "id": "7ec8021b3caac2be24b3"}
-{"files": {"main.aic": "fn two() -> Int {\n    2\n}\n"}, "id": "828854f51c3a84e86b23"}
-{"files": {"notes/other.aic": "module app.other;\nfn other() -> Int {\n    0\n}\n", "src/app/lib.aic": "module app.lib;\n/// One.\npub fn one() -> Int {\n    1\n}\n", "src/main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one()\n}\n"}, "id": "86dcfe0dd583f352af7e"}
-{"files": {"main.aic": "module demo.keys;\n\n"}, "id": "87f982cfc86ac31e3534"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn third() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\nfn end_a() -> Int {\n    1\n}\n"}, "id": "87fb04863ffb75e8ca40"}
-{"files": {"main.aic": "module a.b;\n/// One.\n///\n/// Two.\npub fn old() -> Int {\n    0\n}\n/// One.\n///\n/// Two.\nfn main() -> Int {\n    0\n}\n"}, "id": "8a438e1e8de057bcebdc"}
-{"files": {"main.aic": "import std io;"}, "id": "8e553df85691ed3a4f87"}
-{"files": {"main.aic": "module demo.patch;\n\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "8f5e641b8bed8df732f7"}
-{"files": {"main.aic": "fn"}, "id": "909934959a9c12b27023"}
-{"files": {"main.aic": "fn f() -> () {\nlet text = r\"a\n  b\";\n\nif text == \"\" {\n    1\n} else {\n    0\n}\n\n}\n"}, "id": "9120b5a85aa6951e80f3"}
-{"files": {"main.aic": "fn broken() -> Int {\n    true\n}\n"}, "id": "91ecbc589161444ae26a"}
-{"files": {"main.aic": "fn end_b() -> Int {\n    1\n}\n"}, "id": "9211680ecd578433c3ef"}
-{"files": {"main.aic": "module app.lib;\n/// One.\npub fn one() -> Int {\n    1\n}\n"}, "id": "92da99a57e9890762031"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\n2 => divide(k)\n}\n}\n"}, "id": "94e8e51d9b1d8f5c2e4d"}
-{"files": {"main.aic": "fn other() -> Int {\n    1\n}"}, "id": "95e6310bbb7c30fb26f0"}
-{"files": {"main.aic": "module app.lib;\nfn one() -> Int {\n    2\n}\n"}, "id": "97b92498a221bfb13c2e"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\n3 => 9\n}\n}\n"}, "id": "97fd0fc271a8c4d0add1"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n\nfn f() -> Int {\n    1\n}\n"}, "id": "9838e53427e4e7190ec5"}
-{"files": {"src/demo/keys.aic": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n", "src/main.aic": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "98b9f51f9296284fe834"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n    y: Int,\n}\n\nfn f() -> Int {\n    1\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "998c95e310d9e74cd283"}
-{"files": {"main.aic": "module app.lib;\nfn one() -> Int {\n    missing()\n}\n"}, "id": "9a7970684cbf75214f3f"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        n if n > 1 => {\n            2\n        },\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "9c383e8fbf19d641b533"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        Err(e) => 0,\n    }\n}\n"}, "id": "9db72a227302f6ae8b06"}
-{"files": {"src/demo/keys.aic": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    100 / k\n}\n", "src/main.aic": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        2 => divide(k),\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "9f4febfdcc3fc479c5c8"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, n if n > 5 => 6, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "9fd9ce7a544ca4f22582"}
-{"files": {"main.aic": "module a.b;\n\nimport std.io; // out\n\nfn main() -> Int {\n    0\n}\n"}, "id": "a067861f1819b85acc8f"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        4 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "a3503e3ddda08e2554cd"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n    y: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "a5d9637052ae8059ebaa"}
-{"files": {"notes/other.aic": "module app.other;\nfn other() -> Int {\n    0\n}\n", "src/app/lib.aic": "module app.lib;\npub fn one() -> Int {\n    1\n}\n", "src/app/new.aic": "module app.new;\n\nfn new() -> Int {\n    0\n}\n", "src/main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one() + 1\n}\n"}, "id": "a6043efa1d1706c50950"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nm if m > 6 => m\n}\n}\n"}, "id": "ac00634a04f6a68ccec9"}
-{"files": {"main.aic": "module app.main;\n\nimport app.lib;\n\nfn main() -> Int {\n    2\n}\n"}, "id": "ad7bf724c617d0992974"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, m if m > 6 => m, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "ad85c77975a15878f1c1"}
-{"files": {"main.aic": "const A: Int = 2;"}, "id": "ae31bd0bdba7824c34f6"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 1 => 1, 2 => 9, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "ae583585402ff8d84780"}
-{"files": {"main.aic": "fn second() -> Int {\n    1\n}\n"}, "id": "b0e9b9d7774c20a59d36"}
-{"files": {"main.aic": "import std.io;"}, "id": "b153a7b3bae604ad1298"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "b183e85aa20a606c4745"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { 2 => 9, n => n }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "b2588dd69947be0e987e"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "b4a5ee817df203f9c036"}
-{"files": {"main.aic": "module app.lib;\n\npub fn one() -> Int {\n    1\n}\n"}, "id": "b6791d8792f2512eadd3"}
-{"files": {"main.aic": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        2 => divide(k),\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "b6f30bce9a9ec63efbb6"}
-{"files": {"main.aic": "fn f() -> () {\nmissing()\n}\n"}, "id": "b737cf2dfcd1bb35b41f"}
-{"files": {"main.aic": "fn third() -> Int {\n    1\n}\n"}, "id": "b73a8f9204ac3c3a2c21"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x { n => n }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "b7e0895e9e671e950f5e"}
-{"files": {"main.aic": "fn one() -> Int {\n    11\n}\n"}, "id": "b7fbce322ff88566b77b"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(true))\n}\n\nfn f() -> Int {\n    1\n}\n"}, "id": "b9302fd6643a401fd738"}
-{"files": {"main.aic": "import demo.keys;"}, "id": "b995e3d2539917752e70"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "b9b64b139c3a19508cbc"}
-{"files": {"main.aic": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\n\ntype Id = Int;\n\nenum Key {\n    Digit { d: Int },\n    Clear,\n}\n\nfn main() -> Int {\n    A\n}\n"}, "id": "ba5b9595f6cf8f435782"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(true))\n}\n"}, "id": "ba7415313605bc912e19"}
-{"files": {"main.aic": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "bd3c02f76454bc011760"}
-{"files": {"main.aic": "import std.vec;"}, "id": "bea47a3f531c12fd65a1"}
-{"files": {"main.aic": "fn f() -> () {\n    one() + 1\n}\n"}, "id": "bee76397e71a5101ba0c"}
-{"files": {"main.aic": "fn f() -> () {\nP { x: 1, y: 2 }.y\n}\n"}, "id": "bfeb5a306a291a06d6e7"}
-{"files": {"main.aic": "module app.new;\nfn new() -> Int {\n    0\n}\n"}, "id": "c052f65a58812cb53d01"}
-{"files": {"main.aic": "fn f() -> () {\n    2\n}\n"}, "id": "c26acbb7de465c4957e5"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        n if n > 1 => {\n            2\n        },\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "c29061518dac8a8f500f"}
-{"files": {"main.aic": "struct P {\n    x: Int\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n"}, "id": "c348e5f47f9290a6669b"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        n if n > 1 => {\n            2\n        }\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "c3bf840b6a7c5ea27b8c"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n    y: Int,\n}\nfn main() -> Int {\n    P {x: 1, y: 2}.y\n}\n"}, "id": "c3ccae2413e4b2aa5854"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        3 => 9,\n    }\n}\n"}, "id": "c40195e003c681e5e445"}
-{"files": {"main.aic": "module app.main;\n\nimport app.lib;\n\nfn main() -> Int {\n    one()\n}\n"}, "id": "c439ccbabc61c5f5a959"}
-{"files": {"main.aic": "fn f() -> () {\n22\n}\n"}, "id": "c48d1c79d1dcc433aedd"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "c4958004b83033855620"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "c4fd63f5904dd5e7a354"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n\nfn broken() -> Int {\n    true\n}\n"}, "id": "c513169302f5ab80fc45"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n    y: Int,\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "c52be8b9bb6d6c5c2063"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nErr(e) => 0 - e\n}\n}\n"}, "id": "c5970b5c8565ffd6bae5"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "c5de435aecde891755cf"}
-{"files": {"main.aic": "module app.lib;\npub fn one() -> Int {\n    1\n}\n"}, "id": "c685fab37c5020fc04aa"}
-{"files": {"main.aic": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    2\n}\n"}, "id": "c8a7ec43de6e7075a8b0"}
-{"files": {"main.aic": "fn f(x: Bool) -> Int {\n    match x {\n        false if x => 9,\n        true => 1,\n        false => 2\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "c92df521417e311c5738"}
-{"files": {"main.aic": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    100 / k\n}\n"}, "id": "cb1b65a5417e55978473"}
-{"files": {"main.aic": "struct P {\n    x: Int\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "cb78d85ec3f88083d020"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\n2 => 9\n}\n}\n"}, "id": "cd9dbad0fcd27cf61064"}
-{"files": {"main.aic": "trait Named {\n    fn name(self) -> String;\n}\n\nfn main() -> Int {\n    let x = 1;\n    x\n}\n"}, "id": "ce54acb06592a41b1c1d"}
-{"files": {"main.aic": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\n\nfn f() -> Int {\n    1\n}\ntype Id = Int;\n\nenum Key {\n    Digit { d: Int },\n    Clear,\n}\nfn main() -> Int {\n    A\n}\n"}, "id": "cfc8a9e823d0f19f15f2"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        6 => 9,\n        4 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "cfd38ded43d709d91b31"}
-{"files": {"src/demo/keys.aic": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n", "src/main.aic": "module demo.main;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "d23ae0e2f11de7f92328"}
-{"files": {"main.aic": "module a.b;\nfn main() -> Int {\n    0\n}\n"}, "id": "d24b63eb673b5cb6912d"}
-{"files": {"main.aic": "import std.;"}, "id": "d260124f3e3ef440487e"}
-{"files": {"main.aic": "struct {"}, "id": "d5e87bbaad55c50ff03f"}
-{"files": {"main.aic": "module demo.patch;\n\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "d735454aa032c1d8cea9"}
-{"files": {"main.aic": "fn second() -> Int {\n    1\n}"}, "id": "d74268964476570c6bfa"}
-{"files": {"main.aic": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "daf0422b0646a747c52e"}
-{"files": {"main.aic": "fn two() -> Int {\n    22\n}\n"}, "id": "db5e2f5cc4ddaa8a1b43"}
-{"files": {"main.aic": "fn other() -> Int {\n    1\n}\n"}, "id": "db6f2d95d16f5707ef77"}
-{"files": {"main.aic": "pub fn divide(k: Int) -> Int {\n    true\n}\n"}, "id": "dd5ae1b9545395ed517b"}
-{"files": {"app/aic.toml": "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"../util\" }\n", "app/src/lib.aic": "module app.lib;\nfn one() -> Int {\n    1\n}\n", "app/src/main.aic": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n", "util/aic.toml": "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n", "util/src/main.aic": "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n"}, "id": "df47d2ac13c00550f510"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        5 => 9,\n    }\n}\n"}, "id": "dff6393bafb8d8fe00e5"}
-{"files": {"main.aic": "fn f() -> () {\nmatch x {\nn if n > 3 => 1\n}\n}\n"}, "id": "e365c439e2e1ae0846f0"}
-{"files": {"main.aic": "fn three() -> Int {\n    3\n}\n"}, "id": "e548d9880aeee77c472e"}
-{"files": {"main.aic": "fn f() -> () {\n    missing()\n}\n"}, "id": "e63dee139c257c9aaf4c"}
-{"files": {"main.aic": "module a.b;\n\n/// One.\n///\n/// Two.\npub fn old() -> Int {\n    0\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "e6618a54501abdae8757"}
-{"files": {"main.aic": "module a.b;\n\nimport std.io; // out\nimport std.vec;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "e6c66a1f8212f9d59385"}
-{"files": {"main.aic": "struct P {\n    x: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "e6deb42705d728d7ff8c"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "e83cc3c8f6904944108f"}
-{"files": {"main.aic": "fn broken() -> Int {\n    true\n}"}, "id": "ec46570c63976f09f406"}
-{"files": {"main.aic": "module demo.patch;\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\n\npub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "ef6f74e7d2793930757f"}
-{"files": {"main.aic": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n"}, "id": "f1d2e14adee940b760a0"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "f2c7aad3105b473f325d"}
-{"files": {"main.aic": "const B: Int = 2; // two\n"}, "id": "f48d164271c3c27e3c50"}
-{"files": {"main.aic": "fn f() -> () {\n    match x {\n        false if x => 9,\n    }\n}\n"}, "id": "f636972384e096eb8c38"}
-{"files": {"main.aic": "pub fn divide(k: Int) -> Int {\n    100 / k\n}\n"}, "id": "f637152868387884c3cc"}
-{"files": {"main.aic": "module demo.main;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "f682262f79635410e630"}
-{"files": {"main.aic": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        n if n > 1 => {\n            2\n        }\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "fdabda83f4591fffdb6b"}
-{"files": {"main.aic": "enum Key {\n    Digit { d: Int },\n    Clear,\n}\n"}, "id": "fe82883e741952f65c70"}
+{"files": {"main.liy": "pub fn divide(k: Int) -> Int {\n    100 / k\n}"}, "id": "001f7dd80c77adf5f716"}
+{"files": {"main.liy": "module app.lib;\nfn one() -> Int {\n    missing()\n}\n"}, "id": "015d8ecba2338421c292"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\n5 => 9\n}\n}\n"}, "id": "01bd0bc8d90db4c4684f"}
+{"files": {"main.liy": "fn end_a() -> Int {\n    1\n}"}, "id": "0298ff3fe03f919fb80d"}
+{"files": {"main.liy": "module a.b;\n/// One.\n///\n/// Two.\npub fn old() -> Int {\n    0\n}\n/// One.\n///\n/// Two.\nfn main() -> Int {\n    0\n}\n"}, "id": "02c3f8a6145a324ce05a"}
+{"files": {"main.liy": "fn one() -> Int {\n    11\n}\n"}, "id": "04f70b18cf3d86914a15"}
+{"files": {"main.liy": "module a.b;\n\nimport std.vec;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "0964e41d58b02e031766"}
+{"files": {"main.liy": "struct P {\n    x: Int\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n"}, "id": "0b6fd41676276d095cc8"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        5 => 9,\n    }\n}\n"}, "id": "0b8d711896ea3ed7aa46"}
+{"files": {"main.liy": "module app.lib;\nfn one() -> Int {\n    1\n}\n"}, "id": "119b2c250cb33d26146c"}
+{"files": {"main.liy": "module a.b;\nfn main() -> Int {\n    0\n}\n"}, "id": "1683931beb2c518c6bdb"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n    y: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n"}, "id": "1751fc2e238f3ef198a1"}
+{"files": {"main.liy": "module a.b;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "1773cd6cf4b96a347eec"}
+{"files": {"main.liy": "fn end_b() -> Int {\n    1\n}\n"}, "id": "178e87b9baeb370cad29"}
+{"files": {"main.liy": "module demo.patch;\n\nstruct Config {\n    port: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(true))\n}\n"}, "id": "1a21d9ab0a3775f5a87d"}
+{"files": {"main.liy": "fn first_a() -> Int {\n    1\n}"}, "id": "1c0d2caa5ca9a35fdf17"}
+{"files": {"main.liy": "module app.lib;\npub fn one() -> Int {\n    1\n}\n"}, "id": "1e0fad4826205a1d5171"}
+{"files": {"notes/other.liy": "module app.other;\nfn other() -> Int {\n    0\n}\n", "src/app/lib.liy": "module app.lib;\npub fn one() -> Int {\n    1\n}\n", "src/app/new.liy": "module app.new;\n\nfn new() -> Int {\n    0\n}\n", "src/main.liy": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one() + 1\n}\n"}, "id": "218726483637355d1b76"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n    y: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "21e906a2a33c9fef7c8d"}
+{"files": {"main.liy": "fn f() -> () {\n    let text = r\"a\n  b\";\n\n    if text == \"\" {\n        1\n    } else {\n        0\n    }\n}\n"}, "id": "22b728ff89f4e51fcfb4"}
+{"files": {"main.liy": "fn third() -> Int {\n    1\n}"}, "id": "22e654d4c1f564f0d9db"}
+{"files": {"main.liy": "fn f() -> Int {\n    1\n}"}, "id": "25f87ee8dec26fddb947"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        4 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "260d0154ee1d90ff5636"}
+{"files": {"main.liy": "fn f() -> () {\nlet text = r\"a\n  b\";\n\nif text == \"\" {\n    1\n} else {\n    0\n}\n\n}\n"}, "id": "27008b8997518e5a06aa"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "27299bb85bc18edfdd2d"}
+{"files": {"main.liy": "fn two() -> Int {\n    2\n}\n"}, "id": "289f7e4823532bd2b1d9"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\n2 => divide(k)\n}\n}\n"}, "id": "28d173c10443621f93ce"}
+{"files": {"main.liy": "module a.b;\n\nimport std.io; // out\nimport std.vec;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "29feff2bae95bc68ca13"}
+{"files": {"main.liy": ""}, "id": "2a244c3d49c84ce916e1"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn last() -> Int {\n    0\n}\n"}, "id": "2becdf846d6ec8b3f892"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n    y: Int,\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n"}, "id": "2e01d0deea9a98ce833e"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nm => 5\n}\n}\n"}, "id": "2e1e72df75389728e11e"}
+{"files": {"src/demo/keys.liy": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n", "src/main.liy": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "2e2f76b8d805581ff777"}
+{"files": {"main.liy": "module demo.keys;\n\n"}, "id": "2f52f46da7163edb5b3c"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n"}, "id": "2f718396ed48c1d668b6"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "3078173c95c949671f96"}
+{"files": {"main.liy": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "311d30b770464fffc153"}
+{"files": {"main.liy": "fn f() -> () {\nP { x: 1, y: 2 }.y\n}\n"}, "id": "318879814e9bef9b5990"}
+{"files": {"main.liy": "module a.b;\n/// One.\n///\n/// Two.\npub fn old() -> Int {\n    0\n}\nfn main() -> Int {\n    0\n}\n"}, "id": "35deda7d703ec0a102da"}
+{"files": {"app/liyana.toml": "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"../util\" }\n", "app/src/lib.liy": "module app.lib;\nfn one() -> Int {\n    2\n}\n", "app/src/main.liy": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n", "util/liyana.toml": "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n", "util/src/main.liy": "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n"}, "id": "364d9eae913207aa70f2"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n    y: Int,\n}\nfn main() -> Int {\n    P {x: 1, y: 2}.y\n}\n"}, "id": "36d05c109fac2fd4cc96"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "37057414d3e7c6a8206f"}
+{"files": {"main.liy": "struct Block {\n    x: Config,\n}\n"}, "id": "374935f83fc5f4f793f9"}
+{"files": {"main.liy": "const A: Int = 1; // one\ntype Id = Int;\nfn main() -> Int {\n    A\n}\n"}, "id": "37d08e8224177d18e030"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        n if n > 1 => {\n            2\n        },\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "37d3765652d9a472a95f"}
+{"files": {"main.liy": "pub fn divide(k: Int) -> Int {\n    true\n}"}, "id": "386529997a4eda04bb7b"}
+{"files": {"main.liy": "fn broken() -> Int {\n    true\n}\n"}, "id": "3a3087055c02eda8d2b7"}
+{"files": {"src/demo/keys.liy": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n", "src/main.liy": "module demo.main;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "3ce9661a8a73154362f2"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\n3 => 9\n}\n}\n"}, "id": "3cf30e11e3a339145d04"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n}\n\nfn main() -> Int {\n    P {x: 1}.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "3d672b7e90780511996a"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "3d7577dc5b84936b792a"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "3e26938e05054367b5d6"}
+{"files": {"main.liy": "trait Named {\n    fn name(self) -> String;\n}\n\nfn main() -> Int {\n    let x = 1;\n    x\n}\n"}, "id": "3fa133ff4e9751c1fe02"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nfalse => 9\n}\n}\n"}, "id": "3faa3cfe43c2fd7e3366"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, n if n > 5 => 6, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "4011fb71614e0d6495b5"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        n if n > 1 => {\n            2\n        },\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "404eb48e39f591838393"}
+{"files": {"main.liy": "fn end_a() -> Int {\n    1\n}\n"}, "id": "41d67ea7f1ef87dba3d2"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, 2 => 9, 3 => 9, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "451c8e019c5e2ea52257"}
+{"files": {"main.liy": "fn three() -> Int {\n    3\n}\n"}, "id": "47a9b4a76e118670998f"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 9,\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "480cb8782c54225772af"}
+{"files": {"main.liy": "fn f() -> () {\nmissing()\n}\n"}, "id": "4a8bc9309fcbf314ebbc"}
+{"files": {"main.liy": "import std.io;"}, "id": "4b058ee9b889b0498c79"}
+{"files": {"main.liy": "enum Key {\n    Digit { d: Int },\n    Clear,\n}"}, "id": "4b2a183fb10120b70433"}
+{"files": {"main.liy": "fn end_b() -> Int {\n    1\n}"}, "id": "4dd34194b4711815936c"}
+{"files": {"main.liy": "module app.new;\n\nfn new() -> Int {\n    0\n}\n"}, "id": "4e0f2e02185c7cdd216b"}
+{"files": {"src/demo/keys.liy": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    100 / k\n}\n", "src/main.liy": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        2 => divide(k),\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "4e3cf363a9c08205fd3d"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        n if n > 1 => {\n            2\n        }\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "4e8624a60f0350d80f96"}
+{"files": {"src/demo/keys.liy": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n", "src/main.liy": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        2 => divide(k),\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "5011aebf2a100ac71d37"}
+{"files": {"main.liy": "module app.new;\nfn new() -> Int {\n    0\n}\n"}, "id": "527b2f7589dbe791e05f"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(true))\n}\n"}, "id": "53219100bbcbc057d39e"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "54f49c31774cb5e0aa3f"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "5749bc8ef93c4814a86f"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nn if n > 3 => 1\n}\n}\n"}, "id": "57b692370f87093f7a43"}
+{"files": {"main.liy": "fn first() -> Int {\n    1\n}\n"}, "id": "5816c58fc24613357d3b"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, 2 => 9, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "5b2517293791968ecfc2"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n    y: Int,\n}\n\nfn f() -> Int {\n    1\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "5b3d59dff2175602c1db"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "5d35efc65893c1cf63e2"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1 // yes\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "5d5ba84ee6546a6819bb"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, n if n > 5 => 5, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "5e5d9a57083fa860fe2b"}
+{"files": {"main.liy": "import std.vec;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "6130a9c3819ecbf4f661"}
+{"files": {"main.liy": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\ntype Id = Int;\nfn main() -> Int {\n    A\n}\n"}, "id": "622c5a5f1c2be8887b92"}
+{"files": {"main.liy": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    100 / k\n}\n"}, "id": "628a9a6f53d60b798d22"}
+{"files": {"main.liy": "import std.vec;\nimport std.io;\nfn main() -> Int {\n    0\n}\n"}, "id": "636b531f37bf2e88e510"}
+{"files": {"main.liy": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one()\n}\n"}, "id": "6705db4e466f11aaae3b"}
+{"files": {"main.liy": "fn third() -> Int {\n    1\n}\n"}, "id": "671c2358ebff545b207b"}
+{"files": {"main.liy": "module a.b;\n\nimport std.io; // out\n\nfn main() -> Int {\n    0\n}\n"}, "id": "681f551ac07af91c8779"}
+{"files": {"main.liy": "fn first_a() -> Int {\n    1\n}\n"}, "id": "6865e70c2030e1b9d836"}
+{"files": {"main.liy": "fn f() -> () {\n    P {x: 1, y: 2}.y\n}\n"}, "id": "694aef2b96f23190f5aa"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn third() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\nfn end_a() -> Int {\n    1\n}\n"}, "id": "6b0fd46362bae8147ec7"}
+{"files": {"main.liy": "trait Named {\n    fn name(self) -> String;\n}\nfn main() -> Int {\n    let text = r\"a\n  b\";\n\n    if text == \"\" {\n        1\n    } else {\n        0\n    }\n}\n"}, "id": "6b11df9372914c5e43b8"}
+{"files": {"main.liy": "fn other() -> Int {\n    1\n}"}, "id": "6b16d49fa2d5a70d0fa6"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        Err(e) => 0,\n    }\n}\n"}, "id": "6cfa17ebcf859da58ae4"}
+{"files": {"main.liy": "fn f() -> () {\n    missing()\n}\n"}, "id": "6e961db35867a678e307"}
+{"files": {"main.liy": "module app.main;\n\nimport app.lib;\n\nfn main() -> Int {\n    one()\n}\n"}, "id": "6fb571870c7705f65dd1"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        m if m > 6 => m,\n    }\n}\n"}, "id": "70931067e1aef1266e25"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nErr(e) => 0 - e\n}\n}\n"}, "id": "70c8c3e8be5ecaa4a234"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nErr(e) => 0\n}\n}\n"}, "id": "71a94e368cbd7b2da2bb"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\nfn end_a() -> Int {\n    1\n}\n"}, "id": "754a45a18073be0e51b8"}
+{"files": {"main.liy": "module a.b;\npub fn old() -> Int {\n    0\n}\nfn main() -> Int {\n    0\n}\n"}, "id": "7707fbae9442c5af302e"}
+{"files": {"main.liy": "fn second() -> Int {\n    1\n}"}, "id": "77cb0b1d106c242ee236"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        false if x => 9,\n    }\n}\n"}, "id": "78f378ac70210357321a"}
+{"files": {"main.liy": "import std.io; import std.vec;"}, "id": "796ac7baec93ec8a0871"}
+{"files": {"main.liy": "const B: Int = 2; // two"}, "id": "7976d757b9a7435882f3"}
+{"files": {"main.liy": "trait Named {\n    fn name(self) -> String;\n}\nfn main() -> Int {\n    let x = 1;\n    x\n}\n"}, "id": "7a9cca9d510deb1bab99"}
+{"files": {"main.liy": "module app.lib;\n\nfn one() -> Int {\n    1\n}\n"}, "id": "7aa582a7c8bb805b7b62"}
+{"files": {"main.liy": "const B: Int = 2; // two\n"}, "id": "7b685f369b94eae2068d"}
+{"files": {"main.liy": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\n\ntype Id = Int;\n\nfn main() -> Int {\n    A\n}\n"}, "id": "7fe4ddfdb4fed2e19fce"}
+{"files": {"main.liy": "fn two() -> Int {\n    22\n}\n"}, "id": "80fb88725a0bbde18c50"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        false if x => 9,\n        true => 1,\n        false => 2\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "828a1f54cb7d855a07b5"}
+{"files": {"main.liy": "const A: Int = 2;"}, "id": "83b90b72e39fba4f4799"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\n6 => 9\n}\n}\n"}, "id": "84d8e72baf44f1644609"}
+{"files": {"notes/more.liy": "module app.more;\n", "notes/other.liy": "fn", "src/app/lib.liy": "module app.lib;\npub fn one() -> Int {\n    1\n}\n", "src/app/new.liy": "module app.new;\n\nfn new() -> Int {\n    0\n}\n", "src/main.liy": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one() + 1\n}\n"}, "id": "89ab8c94eb61b0831386"}
+{"files": {"main.liy": "struct {"}, "id": "8a37b7e2d9fd428c6c68"}
+{"files": {"main.liy": "module app.lib;\n\npub fn one() -> Int {\n    1\n}\n"}, "id": "8a3dc05dfe828d29897d"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n        false => 9,\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "8e14fab164a408904062"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        m => 5,\n    }\n}\n"}, "id": "90044a4a21c2e4d530c5"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "90d47c4f4a42165c1a83"}
+{"files": {"main.liy": "fn other() -> Int {\n    1\n}\n"}, "id": "91d12963bb6540beca76"}
+{"files": {"main.liy": "struct P {\n    x: Int\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "91d5e303117b269ea229"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        n if n > 1 => {\n            2\n        }\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "9236cdfb25523947dc02"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 2,\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "93f683ebbcd44f85fe1f"}
+{"files": {"main.liy": "fn"}, "id": "95699cf89e6e62ae34c8"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        4 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "97455406d00dd641bf72"}
+{"files": {"main.liy": "module app.lib;\n/// One.\npub fn one() -> Int {\n    1\n}\n"}, "id": "97d4a785ad0054962264"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "99bb64e2453b2ceea336"}
+{"files": {"main.liy": "fn first() -> Int {\n    1\n}"}, "id": "9aabca09106ec55d380a"}
+{"files": {"notes/other.liy": "module app.other;\nfn other() -> Int {\n    0\n}\n", "src/app/lib.liy": "module app.lib;\n/// One.\npub fn one() -> Int {\n    1\n}\n", "src/main.liy": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one()\n}\n"}, "id": "9b72e27c8680daf49efc"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "9c28c901613eaf0c607f"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        4 => 9,\n    }\n}\n"}, "id": "9c6fc7cb53e50b83081d"}
+{"files": {"main.liy": "module app.main;\n\nimport app.lib;\n\nfn main() -> Int {\n    2\n}\n"}, "id": "9daaeb1d5803be132085"}
+{"files": {"main.liy": "import ;"}, "id": "9e2835e50ba887afa60c"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "9ea1722247f0e9e82a33"}
+{"files": {"main.liy": "module demo.main;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "a0c88aa76d3afe21255e"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        3 => 9,\n    }\n}\n"}, "id": "a2405f6cfb501dd1d678"}
+{"files": {"main.liy": "module demo.patch;\n\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "a2fda8cdfd80d790193f"}
+{"files": {"main.liy": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\n\nfn f() -> Int {\n    1\n}\ntype Id = Int;\n\nenum Key {\n    Digit { d: Int },\n    Clear,\n}\nfn main() -> Int {\n    A\n}\n"}, "id": "a34197a465e8b9c38d4a"}
+{"files": {"main.liy": "module app.lib;\nfn one() -> Int {\n    2\n}\n"}, "id": "a3e03e51b3daa319c675"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "a461831a0ed386923b18"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "a50e8f00dbd98088cbe3"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nfalse if x => 9\n}\n}\n"}, "id": "a54ccf80707965a93d3c"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\n4 => 9\n}\n}\n"}, "id": "a57184a106d7ae897912"}
+{"files": {"main.liy": "fn second() -> Int {\n    1\n}\n"}, "id": "aaf2fa497e630133e3f4"}
+{"files": {"main.liy": "fn first_b() -> Int {\n    1\n}"}, "id": "ab8da791e344144ef504"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        2 => divide(k),\n    }\n}\n"}, "id": "ab92e57278e34f654f87"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n\nfn f() -> Int {\n    1\n}\n"}, "id": "ae03001d119177744dfa"}
+{"files": {"main.liy": "fn f() -> () {\n    one() + 1\n}\n"}, "id": "b1bb14b7a3a519060291"}
+{"files": {"main.liy": "import std.;"}, "id": "b387ada5b1770b2720e8"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "b3a97f670ca0d233454e"}
+{"files": {"main.liy": "pub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}\n"}, "id": "b47c54c1063781c547ec"}
+{"files": {"main.liy": "module a.b;\n\n/// One.\n///\n/// Two.\npub fn old() -> Int {\n    0\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "b6bb3e4853946a528df3"}
+{"files": {"main.liy": "fn f() -> () {\none() + 1\n}\n"}, "id": "b85ee47ca519711aa756"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        2 => 9,\n    }\n}\n"}, "id": "b898b682bf9121ce405a"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, m if m > 6 => m, _ => 0 }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "b8e2e879648e94b6bb0c"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        n if n > 5 => 5,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "ba2c88bbf0fcb576124f"}
+{"files": {"main.liy": "module demo.patch;\n\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "ba352c71c52bcaa6fab3"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nn if n > 5 => 6\n}\n}\n"}, "id": "be6eeab4e3bdc0cb3b93"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "bf9ce5e3f7013efe24fe"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        Err(e) => 0 - e,\n    }\n}\n"}, "id": "c02d1897549aa1ba4475"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        },\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "c068ffe35fe2bdc80f99"}
+{"files": {"src/demo/keys.liy": "module demo.keys;\n\n", "src/main.liy": "module demo.main;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "c27a897feea961290ee9"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "c3ca35317347b633be5c"}
+{"files": {"main.liy": "import demo.keys;"}, "id": "c4474284adfc0181e988"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => 0 - e,\n    }\n}\n\npub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "c460345a4752b92bb653"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        n => n,\n    }\n}\n\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "c4f2bc7af0b0d31e64e8"}
+{"files": {"main.liy": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n"}, "id": "c527e4f63dabe70339b3"}
+{"files": {"main.liy": "fn broken() -> Int {\n    true\n}"}, "id": "c6260f1f57e4cac35182"}
+{"files": {"app/liyana.toml": "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"../util\" }\n", "app/src/lib.liy": "module app.lib;\nfn one() -> Int {\n    1\n}\n", "app/src/main.liy": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n", "util/liyana.toml": "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n", "util/src/main.liy": "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n"}, "id": "c79880ad8001efba612d"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "c7b14e93c5927cab5b4a"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n\nfn broken() -> Int {\n    true\n}\n"}, "id": "c87458dbf921a490915c"}
+{"files": {"main.liy": "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    true\n}\n"}, "id": "ca7b79ddbc412b306e07"}
+{"files": {"main.liy": "pub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}"}, "id": "ceb4702883dde5d9a193"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        6 => 9,\n    }\n}\n"}, "id": "d04a5ed65723208087e3"}
+{"files": {"main.liy": "fn one() -> Int {\n    1\n}\n"}, "id": "d1716f2371e14563f4cc"}
+{"files": {"main.liy": "fn f() -> () {\n11\n}\n"}, "id": "d27d907ec783dc453bd3"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(true))\n}\n\nfn f() -> Int {\n    1\n}\n"}, "id": "d2ebf59040443e3f84f8"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        false => 9,\n    }\n}\n"}, "id": "d303b6b1985bb82fe10a"}
+{"files": {"main.liy": "const A: Int = 1; // one\n\ntype Id = Int;\n\nfn main() -> Int {\n    A\n}\n"}, "id": "d60caf8e9ecf74750300"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn first_b() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn third() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\nfn end_a() -> Int {\n    1\n}\n\nfn end_b() -> Int {\n    1\n}\n"}, "id": "d6a62483916b81cfd259"}
+{"files": {"main.liy": "module demo.patch;\n\nstruct Config {\n    port: Int,\n}\n\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\n\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "d7b351709dd7ef4b410d"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 2\n    }\n}\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "d7fb1da9832f10505d7f"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "d9f12ba61d6db443a671"}
+{"files": {"main.liy": "struct P {\n    x: Int,\n    y: Int,\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n\nfn other() -> Int {\n    1\n}\n"}, "id": "db3dc14f422fd515e135"}
+{"files": {"main.liy": "module a.b;\n\npub fn old() -> Int {\n    0\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "dc39c9f93b9a3a185a6c"}
+{"files": {"main.liy": "pub fn divide(k: Int) -> Int {\n    100 / k\n}\n"}, "id": "dd325d7957f99118c8a2"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "dd459f063e8fed606daa"}
+{"files": {"main.liy": "module demo.keys;\n"}, "id": "dd77143234971ca9ccbf"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { n => n }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "df07cf86de32ed3a539d"}
+{"files": {"main.liy": "import std.vec;"}, "id": "df8c1fc58f053569efbd"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        n if n > 3 => 1,\n    }\n}\n"}, "id": "e1425aa8fe4e96e4f11d"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 1 => 1, n if n > 5 => 5, n if n > 3 => 3, n => n }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "e1ca3d88f5c60a530e9b"}
+{"files": {"main.liy": "fn f() -> () {\n    match x {\n        n if n > 5 => 6,\n    }\n}\n"}, "id": "e65a5a849713b92c1621"}
+{"files": {"main.liy": "fn f(x: Bool) -> Int {\n    match x {\n        true => 1, // yes\n    }\n}\n\nfn main() -> Int {\n    f(true)\n}\n"}, "id": "e751a9cbd49b6bc71df2"}
+{"files": {"main.liy": "fn f() -> () {\n    22\n}\n"}, "id": "e97c5902d218d701b8e5"}
+{"files": {"main.liy": "module app.other;\nfn other() -> Int {\n    0\n}\n"}, "id": "e9f657cfc7db6cbc71c6"}
+{"files": {"main.liy": "fn f() -> () {\n    11\n}\n"}, "id": "ea09b7a7d2652e67f8ed"}
+{"files": {"main.liy": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    2\n}\n"}, "id": "ebd7b8cca26ca60bf326"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x { 2 => 9, n => n }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "ec0e57a2a73c1548d465"}
+{"files": {"main.liy": "// only a comment"}, "id": "f15eb2c24c82e4772aab"}
+{"files": {"main.liy": "struct Block {\n    x: Int,\n}\n"}, "id": "f1630fc6c3a9bd78f177"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\n2 => 9\n}\n}\n"}, "id": "f313139355955d6b6e6b"}
+{"files": {"main.liy": "fn f() -> () {\n    2\n}\n"}, "id": "f315ee344496a0a8a07e"}
+{"files": {"main.liy": "enum Key {\n    Digit { d: Int },\n    Clear,\n}\n"}, "id": "f3360cc20aaac68d7d98"}
+{"files": {"app/liyana.toml": "[package]\nname = \"app\"\nmain = \"src/main.liy\"\n\n[dependencies]\nutil = { path = \"../util\" }\n", "app/src/lib.liy": "module app.lib;\nfn one() -> Int {\n    missing()\n}\n", "app/src/main.liy": "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n", "util/liyana.toml": "[package]\nname = \"util\"\nmain = \"src/main.liy\"\n", "util/src/main.liy": "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n"}, "id": "f367236e42bbe35d8006"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a() -> Int {\n    1\n}\n\nfn second() -> Int {\n    1\n}\n\nfn last() -> Int {\n    0\n}\n"}, "id": "f379d07fbb170b2d02dc"}
+{"files": {"main.liy": "pub fn divide(k: Int) -> Int {\n    true\n}\n"}, "id": "f4d8ada4e1c6585bfac6"}
+{"files": {"main.liy": "fn f() -> () {\n2\n}\n"}, "id": "f5dcef06f8f559b530dc"}
+{"files": {"main.liy": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\ntype Id = Int;\n\nenum Key {\n    Digit { d: Int },\n    Clear,\n}\nfn main() -> Int {\n    A\n}\n"}, "id": "f79a94dee25c365a52e0"}
+{"files": {"main.liy": "fn first_b() -> Int {\n    1\n}\n"}, "id": "f8182a3eab72c66dd40f"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        n if n > 1 => {\n            2\n        }\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "f83eb2b3b34fd9ebe913"}
+{"files": {"main.liy": "fn f() -> () {\nmatch x {\nm if m > 6 => m\n}\n}\n"}, "id": "f892bde203e188fe17ee"}
+{"files": {"main.liy": "import std io;"}, "id": "fa824993ee9bba1d6f8f"}
+{"files": {"main.liy": "fn f(x: Int) -> Int {\n    match x {\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        6 => 9,\n        4 => 9,\n        n if n > 1 => {\n            2\n        },\n        3 => 9,\n        _ => 0\n    }\n}\nfn main() -> Int {\n    f(1)\n}\n"}, "id": "faa503203fec09ecaa14"}
+{"files": {"main.liy": "module demo.patch;\nstruct Config {\n    port: Int,\n    timeout: Int,\n}\nfn handle_result(x: Result[Int, Int]) -> Int {\n    match x {\n        Ok(v) => v,\n        Err(e) => e,\n    }\n}\nfn main() -> Int {\n    handle_result(Ok(1))\n}\n"}, "id": "fbc8e96f32e329359a6b"}
+{"files": {"main.liy": "module demo.main;\n\nimport demo.keys;\n\nfn key(k: Int) -> Int {\n    match k {\n        1 => 10,\n        2 => divide(k),\n        _ => 0,\n    }\n}\n\nfn main() -> Int {\n    key(1)\n}\n"}, "id": "fd7fd7a1c2e49f18ee53"}
+{"files": {"main.liy": "fn main() -> Int {\n    0\n} // the end\n\nfn last() -> Int {\n    0\n}\n\n\n"}, "id": "fe1932709be57121965b"}
+{"files": {"main.liy": "fn f() -> () {\n22\n}\n"}, "id": "fea2e62935aa04e8c6fa"}
+{"files": {"main.liy": "const A: Int = 1; // one\n\nconst B: Int = 2; // two\n\ntype Id = Int;\n\nenum Key {\n    Digit { d: Int },\n    Clear,\n}\n\nfn main() -> Int {\n    A\n}\n"}, "id": "ffb70d306faf52336b98"}
+{"files": {"main.liy": "module app.main;\nimport app.lib;\nfn main() -> Int {\n    one() + 1\n}\n"}, "id": "ffeb531a48650ac36c59"}

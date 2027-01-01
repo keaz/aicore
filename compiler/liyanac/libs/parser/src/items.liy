@@ -1,0 +1,349 @@
+/// A file and its items.
+module parser.items;
+
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.attribute_rules;
+import parser.attributes;
+import parser.functions;
+import parser.impl_heads;
+import parser.levels;
+import parser.state;
+import parser.structs;
+import parser.traits;
+import source.span;
+import std.option;
+import std.vec;
+
+/// What stands before the first item of a file.
+pub struct Declarations {
+    pub module_decl: Option[ModuleDecl],
+    pub imports: Vec[ImportDecl],
+}
+
+impl Parser {
+    pub(crate) fn parse_program(&mut self) -> Option[Program] {
+        let program = self.parse_items();
+        let Some(too_deep) = self.levels.too_deep else {
+            return program;
+        };
+        // What follows this error comes from the text that the parser did not read.
+        self.diagnostics = self.diagnostics.slice(0, too_deep.diagnostics);
+        self.report(too_deep.error(self.file));
+        None
+    }
+
+    /// The `module` and the `import` lines at the start of a file.
+    pub(crate) fn parse_declarations(&mut self) -> Option[Declarations] {
+        let mut module_decl = None;
+        if self.takes(KwModule) {
+            let (path, span) = self.parse_path()?;
+            self.expect(Semi, "E1001", "expected ';' after module declaration")?;
+            self.is_std = path[0] == "std";
+            module_decl = Some(ModuleDecl {path: path, span: span});
+        };
+        let mut imports = [];
+        while self.at(KwImport) {
+            let import_start = self.current_span().start;
+            self.bump();
+            let (path, span) = self.parse_path()?;
+            self.expect(Semi, "E1002", "expected ';' after import declaration")?;
+            imports = imports.push(ImportDecl {
+                path: path,
+                span: Span::new(import_start, span.end),
+            });
+        };
+        Some(Declarations {module_decl: module_decl, imports: imports})
+    }
+
+    fn parse_items(&mut self) -> Option[Program] {
+        let start = self.current_span().start;
+        let declared = self.parse_declarations()?;
+
+        let mut items: Vec[Item] = [];
+        while !self.at(Eof) {
+            let first = self.index;
+            if let Some(item) = self.parse_item() {
+                items = vec.append(items.push(item), self.pending_items);
+                self.pending_items = [];
+                let range = Span::new(self.tokens[first].span.start, self.previous_span().end);
+                while self.item_ranges.len() < items.len() {
+                    self.item_ranges = self.item_ranges.push(range);
+                }
+            } else if !self.at(Eof) {
+                // An item that took no token would come again and again.
+                if self.index == first {
+                    self.bump();
+                };
+                self.recover_item();
+            }
+        };
+
+        items = decide_in_file(items);
+        self.validate_unstable_members(items);
+        let end = self.current_span().end;
+        Some(
+            Program {
+                module_decl: declared.module_decl,
+                imports: declared.imports,
+                items: items,
+                span: Span::new(start, end),
+            },
+        )
+    }
+
+    fn parse_path(&mut self) -> Option[(Vec[String], Span)] {
+        let (first, first_span) = self.expect_ident("E1049", "expected path segment")?;
+        let mut path = [first];
+        let mut end = first_span.end;
+        while self.takes(Dot) {
+            let (segment, span) = self.expect_ident("E1050", "expected path segment")?;
+            path = path.push(segment);
+            end = span.end;
+        };
+        Some((path, Span::new(first_span.start, end)))
+    }
+
+    fn parse_item(&mut self) -> Option[Item] {
+        let attrs = self.parse_attributes();
+        let visibility = self.parse_visibility_modifier();
+        let total = self.parse_total_modifier("function");
+        match self.kind() {
+            KwFn | KwAsync | KwUnsafe => {
+                return self.parse_function_item(attrs, visibility, total);
+            },
+            KwExtern => {
+                self.validate_attributes(attrs, ExternFunction);
+                return Some(Item::Function(self.parse_extern_function(attrs, visibility)?));
+            },
+            KwIntrinsic => {
+                self.validate_attributes(attrs, IntrinsicFunction);
+                return Some(Item::Function(self.parse_intrinsic_function(attrs, visibility)?));
+            },
+            KwType => {
+                self.refuse_visibility_of_item(visibility, "`type` declarations", "`type`");
+                return self.parse_type_item(attrs);
+            },
+            KwConst => {
+                self.validate_attributes(attrs, AttributeTarget::Const);
+                self.refuse_visibility_of_item(visibility, "`const` items", "`const` item");
+                return Some(Item::Function(self.parse_const_item(attrs)?));
+            },
+            KwStruct => {
+                self.validate_attributes(attrs, AttributeTarget::Struct);
+                return Some(Item::Struct(self.parse_struct(attrs, visibility)?));
+            },
+            KwEnum => {
+                self.validate_attributes(attrs, AttributeTarget::Enum);
+                return Some(Item::Enum(self.parse_enum(attrs, visibility)?));
+            },
+            KwTrait => {
+                self.validate_attributes(attrs, AttributeTarget::Trait);
+                return Some(Item::Trait(self.parse_trait(attrs, visibility)?));
+            },
+            KwImpl => {
+                self.validate_attributes(attrs, AttributeTarget::Impl);
+                return Some(Item::Impl(self.parse_impl(attrs, visibility)?));
+            },
+            _ => {
+            },
+        };
+        if self.at_effect_declaration() {
+            self.validate_attributes(attrs, AttributeTarget::Effect);
+            return Some(Item::Effect(self.parse_effect_declaration(visibility)?));
+        };
+        if self.at_newtype_declaration() {
+            self.validate_attributes(attrs, AttributeTarget::Struct);
+            return Some(Item::Struct(self.parse_newtype(attrs, visibility)?));
+        };
+        if self.at_function_spec() {
+            self.report_function_spec();
+            return None;
+        };
+        let place = self.current_span();
+        self.refuse(
+            "E1003",
+            "expected item declaration (`fn`, `async fn`, `unsafe fn`, `extern \"C\" fn`, `intrinsic fn`, `type`, `const`, `struct`, `enum`, `trait`, `impl`, `newtype`, `effect`)",
+            "define functions or types at module scope",
+            place,
+        );
+        None
+    }
+
+    /// `fn`, `async fn` or `unsafe fn`. `total` is the place of the word before it.
+    fn parse_function_item(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+        total: Option[Span],
+    ) -> Option[Item] {
+        let here = self.current_span().start;
+        let mut head = FunctionHead {
+            attrs: attrs,
+            visibility: visibility,
+            is_async: self.takes(KwAsync),
+            is_unsafe: false,
+            is_method: false,
+            start: here,
+        };
+        if !head.is_async {
+            head.is_unsafe = self.takes(KwUnsafe);
+            head.start = total.map(|it| it.start).unwrap_or(here);
+        };
+        if !self.at(KwFn) {
+            let place = self.current_span();
+            if head.is_async {
+                self.error("E1052", "expected `fn` after `async`", place);
+            } else {
+                self.error("E1068", "expected `fn` after `unsafe` item modifier", place);
+            };
+            return None;
+        };
+        self.validate_attributes(attrs, if head.is_async {
+            AsyncFunction
+        } else {
+            AttributeTarget::Function
+        });
+        let mut func = self.parse_function(head)?;
+        func.is_total = !func.is_async && total.is_some();
+        Some(Item::Function(func))
+    }
+
+    fn refuse_visibility_of_item(
+        &mut self,
+        visibility: Visibility,
+        items: String,
+        item: String,
+    ) -> () {
+        if visibility != Visibility::Private {
+            let place = self.current_span();
+            self.refuse(
+                "E1091",
+                f"visibility modifiers are not supported on {items}",
+                f"remove the visibility modifier from this {item}",
+                place,
+            );
+        }
+    }
+
+    pub(crate) fn parse_visibility_modifier(&mut self) -> Visibility {
+        if self.takes(KwPriv) || !self.takes(KwPub) {
+            return Visibility::Private;
+        };
+        let marker = self.current_span();
+        if !self.takes(LParen) {
+            return Visibility::Public;
+        };
+        let is_crate = self.takes(KwCrate);
+        if !is_crate {
+            self.refuse(
+                "E1090",
+                "expected `crate` in visibility modifier `pub(crate)`",
+                "use `pub` or `pub(crate)`",
+                marker,
+            );
+            while !self.at_one_of([RParen, Eof]) {
+                self.bump();
+            }
+        };
+        let _ = self.expect(RParen, "E1090", "expected ')' after visibility modifier");
+        if is_crate {
+            Visibility::Crate
+        } else {
+            Visibility::Public
+        }
+    }
+
+    /// `total` is a word of the language only before a function, so it stays usable as a name.
+    pub(crate) fn at_total_modifier(&mut self) -> Bool {
+        let is_function = match self.kind_after(1) {
+            KwFn | KwUnsafe | KwAsync | KwExtern | KwIntrinsic => true,
+            _ => false,
+        };
+        self.at_word("total") && is_function
+    }
+
+    /// Goes over `total` before a function or method, and gives its place when the function can
+    /// have it. `what` is `function` or `method`.
+    pub(crate) fn parse_total_modifier(&mut self, what: String) -> Option[Span] {
+        if !self.at_total_modifier() {
+            return None;
+        };
+        let span = self.current_span();
+        self.bump();
+        let reason = match self.kind() {
+            KwAsync => "an async function can wait forever on `await`",
+            KwExtern => "the compiler cannot see whether foreign code returns",
+            KwIntrinsic => "the compiler cannot see whether a runtime intrinsic returns",
+            _ => {
+                return Some(span);
+            },
+        };
+        let end = self.current_span().start;
+        let message = f"`total` cannot mark this {what}: {reason}";
+        self.report(
+            Diagnostic::error("E1371", message, self.file, span)
+                .with_help("`total` applies to `fn` and `unsafe fn` declarations; remove it here")
+                .with_fix(certain_fix("remove `total`", "", span.start, end)),
+        );
+        None
+    }
+
+    fn at_function_spec(&mut self) -> Bool {
+        self.at_word("spec") && self.kind_after(1) == KwFn
+    }
+
+    /// Reports a `spec fn`, which only `synthesize` reads, and goes over all of it.
+    fn report_function_spec(&mut self) -> () {
+        let name = match self.kind_after(2) {
+            TokenKind::Ident(name) => name,
+            _ => "<name>",
+        };
+        let place = self.current_span();
+        self.refuse(
+            "E1003",
+            f"`spec fn {name}` describes a function, and is no part of a program",
+            f"`liyana synthesize --from spec {name}` writes the function and its tests from it",
+            place,
+        );
+        let mut depth = 0;
+        while !self.at(Eof) {
+            let kind = self.kind();
+            self.bump();
+            if kind == LBrace {
+                depth += 1;
+            } else if kind == RBrace {
+                if depth <= 1 {
+                    break;
+                };
+                depth -= 1;
+            }
+        }
+    }
+
+    /// Goes to the next item after an error.
+    fn recover_item(&mut self) -> () {
+        // An attribute belongs to the next item.
+        let starts = [
+            KwAsync,
+            KwFn,
+            KwType,
+            KwConst,
+            KwExtern,
+            KwUnsafe,
+            KwStruct,
+            KwEnum,
+            KwTrait,
+            KwImpl,
+            Hash,
+            Eof,
+        ];
+        while !self.at_one_of(starts)
+            && !self.at_newtype_declaration()
+            && !self.at_function_spec()
+        {
+            self.bump();
+        }
+    }
+}

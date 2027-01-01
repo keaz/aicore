@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
+use liyana::contracts::check_with_solver;
 use tempfile::tempdir;
 
 const CASES: usize = 300;
@@ -597,7 +597,7 @@ impl Verdicts {
             functions.collect::<String>()
         );
         let dir = tempdir().expect("tempdir");
-        let file = dir.path().join("conditions.aic");
+        let file = dir.path().join("conditions.liy");
         std::fs::write(&file, &source).expect("write source");
         let mut front = run_frontend(&file).expect("frontend");
         if with_solver {
@@ -649,9 +649,9 @@ fn runs(cases: &[&Case], wrong: &mut Vec<String>) -> BTreeMap<String, Runs> {
     source.extend(cases.iter().map(|it| format!("    all_{}();\n", it.name)));
     source += "    0\n}\n";
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("runs.aic");
+    let file = dir.path().join("runs.liy");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

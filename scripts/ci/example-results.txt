@@ -2,652 +2,652 @@
 #
 # Format: <path> <kind> [<text>]
 #
-#   prints <text>  `aic run` ends without an error, and this is the last line of the output
+#   prints <text>  `liyana run` ends without an error, and this is the last line of the output
 #   exits <code>   the program ends with this exit code
-#   stops <text>   `aic run` fails, and its output has this text (a pattern of `grep`)
-#   runs           `aic run` ends without an error
-#   check          `aic check` passes. A file needs this only when no line above names it:
+#   stops <text>   `liyana run` fails, and its output has this text (a pattern of `grep`)
+#   runs           `liyana run` ends without an error
+#   check          `liyana check` passes. A file needs this only when no line above names it:
 #                  `examples-check-all.py` checks each file, but it does not miss a deleted one
-#   fails          `aic check` fails for this project. A file has its line, with the codes,
+#   fails          `liyana check` fails for this project. A file has its line, with the codes,
 #                  in example-check-failures.txt
-#   fmt            `aic fmt` keeps the comments, and a second run changes nothing
-#   formatted      the file has the layout of `aic fmt`
+#   fmt            `liyana fmt` keeps the comments, and a second run changes nothing
+#   formatted      the file has the layout of `liyana fmt`
 #
 # Put a new line at its place in the order of `LC_ALL=C sort`, and not at the end. Two
 # changes that add an example then rarely touch the same place.
 
 examples/agent/incremental_demo/app prints 42
 examples/agent/lsp_workspace check
-examples/contracts_abs_fail.aic stops ensures failed
-examples/contracts_abs_ok.aic prints 7
-examples/core/associated_constants.aic fmt
-examples/core/associated_constants.aic formatted
-examples/core/associated_constants.aic prints 42
-examples/core/associated_constants_invalid.aic formatted
-examples/core/associated_type_owners.aic fmt
-examples/core/associated_type_owners.aic formatted
-examples/core/associated_type_owners.aic prints 42
-examples/core/associated_types.aic fmt
-examples/core/associated_types.aic formatted
-examples/core/associated_types.aic prints 42
-examples/core/associated_types_invalid.aic formatted
-examples/core/async_ping.aic prints 42
-examples/core/async_trait_methods.aic prints 42
-examples/core/await_in_expressions.aic prints 42
-examples/core/batch_size.aic prints 0
-examples/core/block_expressions.aic fmt
-examples/core/block_expressions.aic prints 42
-examples/core/borrow_call_move_reinit.aic prints 42
-examples/core/borrow_checker_completeness.aic prints 2
-examples/core/borrow_move_join_reinit.aic prints 42
-examples/core/borrowed_parameters.aic prints 42
-examples/core/borrowing_loops.aic prints 42
-examples/core/bound_trait_methods.aic fmt
-examples/core/bound_trait_methods.aic prints 42
-examples/core/bounded_type_parameters.aic fmt
-examples/core/bounded_type_parameters.aic prints 42
-examples/core/box_expression_ast.aic fmt
-examples/core/box_expression_ast.aic prints 42
-examples/core/box_list.aic fmt
-examples/core/box_list.aic prints 10
-examples/core/box_map_in_place.aic fmt
-examples/core/box_map_in_place.aic prints 7 keys, then 8
-examples/core/box_tree.aic fmt
-examples/core/box_tree.aic prints 4
-examples/core/branch_integer_types.aic prints first over 192 1000
-examples/core/capability_clause.aic fmt
-examples/core/capability_clause.aic prints 42
-examples/core/catch_many_panics.aic fmt
-examples/core/catch_many_panics.aic prints 10000
-examples/core/catch_panic.aic fmt
-examples/core/catch_panic.aic prints 42
-examples/core/change_behind_reference.aic fmt
-examples/core/change_behind_reference.aic prints 42
-examples/core/changed_maps.aic fmt
-examples/core/changed_maps.aic prints 42
-examples/core/changed_parameter.aic fmt
-examples/core/changed_parameter.aic prints 42
-examples/core/char_and_byte_ranges.aic fmt
-examples/core/char_and_byte_ranges.aic prints 42
-examples/core/check_build_parity.aic prints 42
-examples/core/checked_arithmetic.aic fmt
-examples/core/checked_arithmetic.aic prints 42
-examples/core/closure_capture_by_value.aic prints 100
-examples/core/closure_context_inference.aic prints 42
-examples/core/closure_fn_values.aic prints 23
-examples/core/closure_inference.aic fmt
-examples/core/closure_inference.aic prints 42
-examples/core/closure_pattern_bindings.aic prints 42
-examples/core/const_evaluation.aic prints 66706
-examples/core/constant_memory.aic fmt
-examples/core/constant_memory.aic prints 200000
-examples/core/constant_patterns.aic fmt
-examples/core/constant_patterns.aic formatted
-examples/core/constant_patterns.aic prints 42
-examples/core/constant_patterns_invalid.aic formatted
-examples/core/contracts_with_references.aic fmt
-examples/core/contracts_with_references.aic prints 42
-examples/core/core_language_tour.aic prints 42
-examples/core/core_traits.aic fmt
-examples/core/core_traits.aic prints 42
-examples/core/cost_promises.aic fmt
-examples/core/cost_promises.aic prints 42
+examples/contracts_abs_fail.liy stops ensures failed
+examples/contracts_abs_ok.liy prints 7
+examples/core/associated_constants.liy fmt
+examples/core/associated_constants.liy formatted
+examples/core/associated_constants.liy prints 42
+examples/core/associated_constants_invalid.liy formatted
+examples/core/associated_type_owners.liy fmt
+examples/core/associated_type_owners.liy formatted
+examples/core/associated_type_owners.liy prints 42
+examples/core/associated_types.liy fmt
+examples/core/associated_types.liy formatted
+examples/core/associated_types.liy prints 42
+examples/core/associated_types_invalid.liy formatted
+examples/core/async_ping.liy prints 42
+examples/core/async_trait_methods.liy prints 42
+examples/core/await_in_expressions.liy prints 42
+examples/core/batch_size.liy prints 0
+examples/core/block_expressions.liy fmt
+examples/core/block_expressions.liy prints 42
+examples/core/borrow_call_move_reinit.liy prints 42
+examples/core/borrow_checker_completeness.liy prints 2
+examples/core/borrow_move_join_reinit.liy prints 42
+examples/core/borrowed_parameters.liy prints 42
+examples/core/borrowing_loops.liy prints 42
+examples/core/bound_trait_methods.liy fmt
+examples/core/bound_trait_methods.liy prints 42
+examples/core/bounded_type_parameters.liy fmt
+examples/core/bounded_type_parameters.liy prints 42
+examples/core/box_expression_ast.liy fmt
+examples/core/box_expression_ast.liy prints 42
+examples/core/box_list.liy fmt
+examples/core/box_list.liy prints 10
+examples/core/box_map_in_place.liy fmt
+examples/core/box_map_in_place.liy prints 7 keys, then 8
+examples/core/box_tree.liy fmt
+examples/core/box_tree.liy prints 4
+examples/core/branch_integer_types.liy prints first over 192 1000
+examples/core/capability_clause.liy fmt
+examples/core/capability_clause.liy prints 42
+examples/core/catch_many_panics.liy fmt
+examples/core/catch_many_panics.liy prints 10000
+examples/core/catch_panic.liy fmt
+examples/core/catch_panic.liy prints 42
+examples/core/change_behind_reference.liy fmt
+examples/core/change_behind_reference.liy prints 42
+examples/core/changed_maps.liy fmt
+examples/core/changed_maps.liy prints 42
+examples/core/changed_parameter.liy fmt
+examples/core/changed_parameter.liy prints 42
+examples/core/char_and_byte_ranges.liy fmt
+examples/core/char_and_byte_ranges.liy prints 42
+examples/core/check_build_parity.liy prints 42
+examples/core/checked_arithmetic.liy fmt
+examples/core/checked_arithmetic.liy prints 42
+examples/core/closure_capture_by_value.liy prints 100
+examples/core/closure_context_inference.liy prints 42
+examples/core/closure_fn_values.liy prints 23
+examples/core/closure_inference.liy fmt
+examples/core/closure_inference.liy prints 42
+examples/core/closure_pattern_bindings.liy prints 42
+examples/core/const_evaluation.liy prints 66706
+examples/core/constant_memory.liy fmt
+examples/core/constant_memory.liy prints 200000
+examples/core/constant_patterns.liy fmt
+examples/core/constant_patterns.liy formatted
+examples/core/constant_patterns.liy prints 42
+examples/core/constant_patterns_invalid.liy formatted
+examples/core/contracts_with_references.liy fmt
+examples/core/contracts_with_references.liy prints 42
+examples/core/core_language_tour.liy prints 42
+examples/core/core_traits.liy fmt
+examples/core/core_traits.liy prints 42
+examples/core/cost_promises.liy fmt
+examples/core/cost_promises.liy prints 42
 examples/core/costs_of_calls prints 42
-examples/core/costs_of_calls/src/main.aic fmt
-examples/core/costs_of_calls/src/text/label.aic fmt
-examples/core/cross_compile_targets.aic prints 42
-examples/core/deep_recursion.aic fmt
-examples/core/deep_recursion.aic prints 42
-examples/core/derive.aic fmt
-examples/core/derive.aic formatted
-examples/core/derive.aic prints 42
-examples/core/derive_invalid.aic formatted
-examples/core/discard_bindings.aic fmt
-examples/core/discard_bindings.aic prints close 1
-examples/core/drop_effects.aic fmt
-examples/core/drop_effects.aic prints 42
-examples/core/drop_on_panic.aic fmt
-examples/core/drop_on_panic.aic prints 42
-examples/core/drop_single_owner.aic fmt
-examples/core/drop_single_owner.aic prints 42
-examples/core/dyn_trait_objects.aic check
-examples/core/early_return_and_diverging.aic prints 8
-examples/core/effect_polymorphism.aic fmt
-examples/core/effect_polymorphism.aic prints 42
-examples/core/effects_capabilities_patterns_tour.aic prints 42
-examples/core/element_references.aic fmt
-examples/core/element_references.aic prints 42
-examples/core/empty_place_after_panic.aic fmt
-examples/core/empty_place_after_panic.aic prints total 10
-examples/core/enum_methods_option_result.aic prints 42
-examples/core/enum_without_variants.aic prints port 8080
+examples/core/costs_of_calls/src/main.liy fmt
+examples/core/costs_of_calls/src/text/label.liy fmt
+examples/core/cross_compile_targets.liy prints 42
+examples/core/deep_recursion.liy fmt
+examples/core/deep_recursion.liy prints 42
+examples/core/derive.liy fmt
+examples/core/derive.liy formatted
+examples/core/derive.liy prints 42
+examples/core/derive_invalid.liy formatted
+examples/core/discard_bindings.liy fmt
+examples/core/discard_bindings.liy prints close 1
+examples/core/drop_effects.liy fmt
+examples/core/drop_effects.liy prints 42
+examples/core/drop_on_panic.liy fmt
+examples/core/drop_on_panic.liy prints 42
+examples/core/drop_single_owner.liy fmt
+examples/core/drop_single_owner.liy prints 42
+examples/core/dyn_trait_objects.liy check
+examples/core/early_return_and_diverging.liy prints 8
+examples/core/effect_polymorphism.liy fmt
+examples/core/effect_polymorphism.liy prints 42
+examples/core/effects_capabilities_patterns_tour.liy prints 42
+examples/core/element_references.liy fmt
+examples/core/element_references.liy prints 42
+examples/core/empty_place_after_panic.liy fmt
+examples/core/empty_place_after_panic.liy prints total 10
+examples/core/enum_methods_option_result.liy prints 42
+examples/core/enum_without_variants.liy prints port 8080
 examples/core/equal_method_names prints new order cup
-examples/core/equal_method_names/src/audit/log.aic fmt
-examples/core/equal_method_names/src/main.aic fmt
-examples/core/equal_method_names/src/screen/view.aic fmt
+examples/core/equal_method_names/src/audit/log.liy fmt
+examples/core/equal_method_names/src/main.liy fmt
+examples/core/equal_method_names/src/screen/view.liy fmt
 examples/core/equal_type_names prints cup: 750 cents, 901 grams, large: false
-examples/core/equal_type_names/src/main.aic fmt
-examples/core/equal_type_names/src/post/parcel.aic fmt
-examples/core/equal_type_names/src/shop/order.aic fmt
-examples/core/error_conversion.aic fmt
-examples/core/error_conversion.aic formatted
-examples/core/error_conversion.aic prints 42
-examples/core/error_conversion_invalid.aic formatted
-examples/core/explicit_type_arguments.aic fmt
-examples/core/explicit_type_arguments.aic prints 42
-examples/core/extern_effects.aic formatted
-examples/core/extern_effects.aic prints 42
-examples/core/for_in_loop.aic fmt
-examples/core/for_in_loop.aic prints 35
-examples/core/formatter_comments.aic fmt
-examples/core/formatter_comments.aic formatted
-examples/core/formatter_comments.aic prints 42
-examples/core/forms_before_a_bracket.aic fmt
-examples/core/forms_before_a_bracket.aic prints 42
-examples/core/fstring_expressions.aic fmt
-examples/core/fstring_expressions.aic prints C:\a\b 2 one
-examples/core/fstring_without_imports.aic exits 42
-examples/core/generic_argument_inference.aic prints 42
-examples/core/generic_impls.aic fmt
-examples/core/generic_impls.aic formatted
-examples/core/generic_impls.aic prints 42
-examples/core/generic_impls_invalid.aic formatted
-examples/core/generic_iterators.aic fmt
-examples/core/generic_iterators.aic formatted
-examples/core/generic_iterators.aic prints 42
-examples/core/generic_iterators_invalid.aic formatted
-examples/core/generic_names_with_underscores.aic prints 42
-examples/core/growing_text.aic fmt
-examples/core/growing_text.aic prints 4
-examples/core/handle_ownership.aic fmt
-examples/core/handle_ownership.aic prints 42
-examples/core/heads_indexes_and_pub_fields.aic fmt
-examples/core/heads_indexes_and_pub_fields.aic prints 42
-examples/core/hidden_copies.aic fmt
-examples/core/hidden_copies.aic prints 17
+examples/core/equal_type_names/src/main.liy fmt
+examples/core/equal_type_names/src/post/parcel.liy fmt
+examples/core/equal_type_names/src/shop/order.liy fmt
+examples/core/error_conversion.liy fmt
+examples/core/error_conversion.liy formatted
+examples/core/error_conversion.liy prints 42
+examples/core/error_conversion_invalid.liy formatted
+examples/core/explicit_type_arguments.liy fmt
+examples/core/explicit_type_arguments.liy prints 42
+examples/core/extern_effects.liy formatted
+examples/core/extern_effects.liy prints 42
+examples/core/for_in_loop.liy fmt
+examples/core/for_in_loop.liy prints 35
+examples/core/formatter_comments.liy fmt
+examples/core/formatter_comments.liy formatted
+examples/core/formatter_comments.liy prints 42
+examples/core/forms_before_a_bracket.liy fmt
+examples/core/forms_before_a_bracket.liy prints 42
+examples/core/fstring_expressions.liy fmt
+examples/core/fstring_expressions.liy prints C:\a\b 2 one
+examples/core/fstring_without_imports.liy exits 42
+examples/core/generic_argument_inference.liy prints 42
+examples/core/generic_impls.liy fmt
+examples/core/generic_impls.liy formatted
+examples/core/generic_impls.liy prints 42
+examples/core/generic_impls_invalid.liy formatted
+examples/core/generic_iterators.liy fmt
+examples/core/generic_iterators.liy formatted
+examples/core/generic_iterators.liy prints 42
+examples/core/generic_iterators_invalid.liy formatted
+examples/core/generic_names_with_underscores.liy prints 42
+examples/core/growing_text.liy fmt
+examples/core/growing_text.liy prints 4
+examples/core/handle_ownership.liy fmt
+examples/core/handle_ownership.liy prints 42
+examples/core/heads_indexes_and_pub_fields.liy fmt
+examples/core/heads_indexes_and_pub_fields.liy prints 42
+examples/core/hidden_copies.liy fmt
+examples/core/hidden_copies.liy prints 17
 examples/core/imports_per_module prints 42
-examples/core/imports_per_module/src/main.aic fmt
-examples/core/indexing.aic fmt
-examples/core/indexing.aic prints 42
-examples/core/integer_division_by_zero.aic check
-examples/core/integer_division_by_zero.aic stops division_by_zero{op:div,type:Int}
-examples/core/integer_division_semantics.aic prints -1
-examples/core/integer_literal_limits.aic fmt
-examples/core/integer_literal_limits.aic prints 18446744073709551615 -9223372036854775808
-examples/core/integer_overflow_trap.aic check
-examples/core/integer_overflow_trap.aic stops integer_overflow{op:add,type:UInt8}: UInt8 addition overflows
-examples/core/integer_width_type_arguments.aic prints 42
-examples/core/intrinsic_declaration_demo.aic check
-examples/core/intrinsic_std_wrapper_migration.aic check
-examples/core/iterator_trait_pipeline.aic prints 42
-examples/core/leak_check_closure_capture.aic prints 42
-examples/core/let_typed_by_later_use.aic prints 42
-examples/core/line_layout.aic formatted
-examples/core/line_layout.aic prints 4199
-examples/core/literal_text_and_width.aic prints 42
-examples/core/loop_control.aic prints 42
-examples/core/loop_labels.aic fmt
-examples/core/loop_labels.aic prints 42
-examples/core/loop_over_parts.aic fmt
-examples/core/loop_over_parts.aic prints tea milk sugar 6
-examples/core/map_string_workload.aic prints 42
-examples/core/match_arm_block_constructors.aic prints 42
-examples/core/match_exhaustiveness.aic prints 213
-examples/core/match_guard_assigns.aic prints 42
-examples/core/memory_counts.aic fmt
-examples/core/memory_counts.aic prints 42
-examples/core/method_values.aic prints 42
-examples/core/mut_vec.aic prints 2
-examples/core/named_function_arguments.aic prints 42
-examples/core/names_and_result_types.aic prints 42
-examples/core/names_keep_their_value.aic prints 42
-examples/core/no_alloc.aic fmt
-examples/core/no_alloc.aic prints 42
-examples/core/no_share.aic fmt
-examples/core/no_share.aic prints 42
-examples/core/number_literal_out_of_range_invalid.aic formatted
-examples/core/number_literal_types.aic prints retry after 400 ms
-examples/core/number_literals.aic fmt
-examples/core/number_literals.aic prints 42
-examples/core/numeric_conversions.aic fmt
-examples/core/numeric_conversions.aic prints 42
-examples/core/opt_levels_demo.aic prints 42
-examples/core/option_combinators.aic fmt
-examples/core/option_combinators.aic prints 42
-examples/core/ownership_report.aic fmt
-examples/core/ownership_report.aic prints tea: 4, milk: 6, total: 10
-examples/core/ownership_shares.aic fmt
-examples/core/ownership_shares.aic prints 3
-examples/core/pattern_extended_match.aic exits 34
-examples/core/pattern_guard_check.aic prints 42
-examples/core/pattern_lets.aic fmt
-examples/core/pattern_lets.aic prints 42
-examples/core/pattern_or.aic prints 42
-examples/core/place_assignment.aic fmt
-examples/core/place_assignment.aic prints 42
+examples/core/imports_per_module/src/main.liy fmt
+examples/core/indexing.liy fmt
+examples/core/indexing.liy prints 42
+examples/core/integer_division_by_zero.liy check
+examples/core/integer_division_by_zero.liy stops division_by_zero{op:div,type:Int}
+examples/core/integer_division_semantics.liy prints -1
+examples/core/integer_literal_limits.liy fmt
+examples/core/integer_literal_limits.liy prints 18446744073709551615 -9223372036854775808
+examples/core/integer_overflow_trap.liy check
+examples/core/integer_overflow_trap.liy stops integer_overflow{op:add,type:UInt8}: UInt8 addition overflows
+examples/core/integer_width_type_arguments.liy prints 42
+examples/core/intrinsic_declaration_demo.liy check
+examples/core/intrinsic_std_wrapper_migration.liy check
+examples/core/iterator_trait_pipeline.liy prints 42
+examples/core/leak_check_closure_capture.liy prints 42
+examples/core/let_typed_by_later_use.liy prints 42
+examples/core/line_layout.liy formatted
+examples/core/line_layout.liy prints 4199
+examples/core/literal_text_and_width.liy prints 42
+examples/core/loop_control.liy prints 42
+examples/core/loop_labels.liy fmt
+examples/core/loop_labels.liy prints 42
+examples/core/loop_over_parts.liy fmt
+examples/core/loop_over_parts.liy prints tea milk sugar 6
+examples/core/map_string_workload.liy prints 42
+examples/core/match_arm_block_constructors.liy prints 42
+examples/core/match_exhaustiveness.liy prints 213
+examples/core/match_guard_assigns.liy prints 42
+examples/core/memory_counts.liy fmt
+examples/core/memory_counts.liy prints 42
+examples/core/method_values.liy prints 42
+examples/core/mut_vec.liy prints 2
+examples/core/named_function_arguments.liy prints 42
+examples/core/names_and_result_types.liy prints 42
+examples/core/names_keep_their_value.liy prints 42
+examples/core/no_alloc.liy fmt
+examples/core/no_alloc.liy prints 42
+examples/core/no_share.liy fmt
+examples/core/no_share.liy prints 42
+examples/core/number_literal_out_of_range_invalid.liy formatted
+examples/core/number_literal_types.liy prints retry after 400 ms
+examples/core/number_literals.liy fmt
+examples/core/number_literals.liy prints 42
+examples/core/numeric_conversions.liy fmt
+examples/core/numeric_conversions.liy prints 42
+examples/core/opt_levels_demo.liy prints 42
+examples/core/option_combinators.liy fmt
+examples/core/option_combinators.liy prints 42
+examples/core/ownership_report.liy fmt
+examples/core/ownership_report.liy prints tea: 4, milk: 6, total: 10
+examples/core/ownership_shares.liy fmt
+examples/core/ownership_shares.liy prints 3
+examples/core/pattern_extended_match.liy exits 34
+examples/core/pattern_guard_check.liy prints 42
+examples/core/pattern_lets.liy fmt
+examples/core/pattern_lets.liy prints 42
+examples/core/pattern_or.liy prints 42
+examples/core/place_assignment.liy fmt
+examples/core/place_assignment.liy prints 42
 examples/core/private_items prints 42
-examples/core/private_items/src/account.aic fmt
-examples/core/private_items/src/main.aic fmt
+examples/core/private_items/src/account.liy fmt
+examples/core/private_items/src/main.liy fmt
 examples/core/pub_crate_boundary/app prints 42
 examples/core/pub_crate_boundary/app_invalid fails
-examples/core/ranges_and_patterns.aic fmt
-examples/core/ranges_and_patterns.aic prints 42
-examples/core/references.aic fmt
-examples/core/references.aic prints 46
+examples/core/ranges_and_patterns.liy fmt
+examples/core/ranges_and_patterns.liy prints 42
+examples/core/references.liy fmt
+examples/core/references.liy prints 46
 examples/core/relative_entry_paths check
-examples/core/relative_entry_paths/lib/area.aic fmt
-examples/core/relative_entry_paths/src/main.aic fmt
-examples/core/repeated_contract_clause_violation.aic check
-examples/core/repeated_contract_clause_violation.aic formatted
-examples/core/repeated_contract_clause_violation.aic stops AICore panic at repeated_contract_clause_violation.aic:11:14: contract_violation{kind:requires,owner:percent}
-examples/core/repeated_contract_clauses.aic formatted
-examples/core/repeated_contract_clauses.aic prints 7
-examples/core/reserve_before_loop.aic fmt
-examples/core/reserve_before_loop.aic prints true
-examples/core/result_propagation.aic prints 42
+examples/core/relative_entry_paths/lib/area.liy fmt
+examples/core/relative_entry_paths/src/main.liy fmt
+examples/core/repeated_contract_clause_violation.liy check
+examples/core/repeated_contract_clause_violation.liy formatted
+examples/core/repeated_contract_clause_violation.liy stops Liyana panic at repeated_contract_clause_violation.liy:11:14: contract_violation{kind:requires,owner:percent}
+examples/core/repeated_contract_clauses.liy formatted
+examples/core/repeated_contract_clauses.liy prints 7
+examples/core/reserve_before_loop.liy fmt
+examples/core/reserve_before_loop.liy prints true
+examples/core/result_propagation.liy prints 42
 examples/core/shared_import_tails prints 42
-examples/core/shared_import_tails/src/main.aic fmt
-examples/core/shared_import_tails/src/report.aic fmt
-examples/core/shift_amounts.aic fmt
-examples/core/shift_amounts.aic prints 42
-examples/core/short_circuit.aic prints 42
-examples/core/small_fields.aic fmt
-examples/core/small_fields.aic prints 42
-examples/core/std_name_shadowing.aic prints 738
-examples/core/std_type_with_import.aic prints 2
-examples/core/string_ergonomics.aic fmt
-examples/core/string_ergonomics.aic prints 42
-examples/core/struct_defaults.aic fmt
-examples/core/struct_defaults.aic prints 9094
-examples/core/struct_methods.aic prints 42
-examples/core/supertraits.aic fmt
-examples/core/supertraits.aic formatted
-examples/core/supertraits.aic prints 42
-examples/core/supertraits_invalid.aic formatted
-examples/core/tail_call_optimization.aic prints 42
-examples/core/take_from_vec.aic prints 42
-examples/core/total_drop_invalid.aic formatted
-examples/core/total_functions.aic formatted
-examples/core/total_functions.aic prints 42
-examples/core/total_functions_invalid.aic formatted
-examples/core/trait_default_methods.aic fmt
-examples/core/trait_default_methods.aic formatted
-examples/core/trait_default_methods.aic prints end of lease 2
-examples/core/trait_default_methods_invalid.aic formatted
-examples/core/trait_method_types.aic fmt
-examples/core/trait_method_types.aic formatted
-examples/core/trait_method_types.aic prints 42
-examples/core/trait_method_types_invalid.aic formatted
-examples/core/trait_methods.aic prints 42
-examples/core/trait_sort.aic prints 42
-examples/core/traits_and_dispatch_tour.aic prints 42
-examples/core/try_error_type_widening_invalid.aic formatted
-examples/core/try_error_types.aic formatted
-examples/core/try_error_types.aic prints 42
-examples/core/try_reserve.aic prints 42
-examples/core/tuple_structs.aic fmt
-examples/core/tuple_structs.aic prints 42
-examples/core/tuple_types.aic fmt
-examples/core/tuple_types.aic prints 42
-examples/core/type_aliases.aic fmt
-examples/core/type_aliases.aic formatted
-examples/core/type_aliases.aic prints 42
-examples/core/type_argument_arity.aic prints 42
-examples/core/unit_values.aic formatted
-examples/core/unit_values.aic prints 42
-examples/core/unit_variants.aic fmt
-examples/core/unit_variants.aic prints 42
-examples/core/unreachable_arms.aic formatted
-examples/core/unreachable_arms.aic prints 42
-examples/core/unused_result.aic prints 6 numbers, 2 lines
-examples/core/unused_result_invalid.aic formatted
-examples/core/update_element.aic fmt
-examples/core/update_element.aic prints 42
+examples/core/shared_import_tails/src/main.liy fmt
+examples/core/shared_import_tails/src/report.liy fmt
+examples/core/shift_amounts.liy fmt
+examples/core/shift_amounts.liy prints 42
+examples/core/short_circuit.liy prints 42
+examples/core/small_fields.liy fmt
+examples/core/small_fields.liy prints 42
+examples/core/std_name_shadowing.liy prints 738
+examples/core/std_type_with_import.liy prints 2
+examples/core/string_ergonomics.liy fmt
+examples/core/string_ergonomics.liy prints 42
+examples/core/struct_defaults.liy fmt
+examples/core/struct_defaults.liy prints 9094
+examples/core/struct_methods.liy prints 42
+examples/core/supertraits.liy fmt
+examples/core/supertraits.liy formatted
+examples/core/supertraits.liy prints 42
+examples/core/supertraits_invalid.liy formatted
+examples/core/tail_call_optimization.liy prints 42
+examples/core/take_from_vec.liy prints 42
+examples/core/total_drop_invalid.liy formatted
+examples/core/total_functions.liy formatted
+examples/core/total_functions.liy prints 42
+examples/core/total_functions_invalid.liy formatted
+examples/core/trait_default_methods.liy fmt
+examples/core/trait_default_methods.liy formatted
+examples/core/trait_default_methods.liy prints end of lease 2
+examples/core/trait_default_methods_invalid.liy formatted
+examples/core/trait_method_types.liy fmt
+examples/core/trait_method_types.liy formatted
+examples/core/trait_method_types.liy prints 42
+examples/core/trait_method_types_invalid.liy formatted
+examples/core/trait_methods.liy prints 42
+examples/core/trait_sort.liy prints 42
+examples/core/traits_and_dispatch_tour.liy prints 42
+examples/core/try_error_type_widening_invalid.liy formatted
+examples/core/try_error_types.liy formatted
+examples/core/try_error_types.liy prints 42
+examples/core/try_reserve.liy prints 42
+examples/core/tuple_structs.liy fmt
+examples/core/tuple_structs.liy prints 42
+examples/core/tuple_types.liy fmt
+examples/core/tuple_types.liy prints 42
+examples/core/type_aliases.liy fmt
+examples/core/type_aliases.liy formatted
+examples/core/type_aliases.liy prints 42
+examples/core/type_argument_arity.liy prints 42
+examples/core/unit_values.liy formatted
+examples/core/unit_values.liy prints 42
+examples/core/unit_variants.liy fmt
+examples/core/unit_variants.liy prints 42
+examples/core/unreachable_arms.liy formatted
+examples/core/unreachable_arms.liy prints 42
+examples/core/unused_result.liy prints 6 numbers, 2 lines
+examples/core/unused_result_invalid.liy formatted
+examples/core/update_element.liy fmt
+examples/core/update_element.liy prints 42
 examples/core/user_effects formatted
 examples/core/user_effects prints 42
-examples/core/user_effects/src/audit.aic fmt
-examples/core/user_effects/src/main.aic fmt
-examples/core/user_effects/src/storage.aic fmt
-examples/core/variant_fields.aic fmt
-examples/core/variant_fields.aic prints 42
-examples/core/vec_capacity.aic prints 42
-examples/core/vec_value_semantics.aic prints 1
-examples/core/vector_growth.aic fmt
-examples/core/vector_growth.aic prints 42
+examples/core/user_effects/src/audit.liy fmt
+examples/core/user_effects/src/main.liy fmt
+examples/core/user_effects/src/storage.liy fmt
+examples/core/variant_fields.liy fmt
+examples/core/variant_fields.liy prints 42
+examples/core/vec_capacity.liy prints 42
+examples/core/vec_value_semantics.liy prints 1
+examples/core/vector_growth.liy fmt
+examples/core/vector_growth.liy prints 42
 examples/core/visibility_modifiers_demo prints 42
-examples/core/visibility_modifiers_demo/src/api.aic fmt
-examples/core/written_type_arguments.aic prints 42
-examples/crypto/pg_scram_auth.aic check
-examples/crypto/secure_token.aic prints secure token ok
-examples/data/address_parts.aic prints 42
-examples/data/audit_timestamps.aic prints 42
-examples/data/binary_protocol.aic check
-examples/data/bitwise_protocol.aic check
-examples/data/broken_text.aic prints 42
-examples/data/buffer_untyped_literals.aic prints 42
-examples/data/bytes_random_access.aic check
-examples/data/char_ops.aic check
-examples/data/char_traversal.aic prints 7
-examples/data/config_json.aic prints 42
-examples/data/data_stack_negative_cases.aic prints 42
-examples/data/deque_workloads.aic prints 42
-examples/data/float_digits.aic prints 42
-examples/data/float_ops.aic prints 42
-examples/data/float_text.aic prints 42
-examples/data/generic_map_keys.aic prints 42
-examples/data/ingest_transform_emit.aic prints 42
-examples/data/join_module_qualification.aic prints 42
-examples/data/json_checked_decoding.aic formatted
-examples/data/json_checked_decoding.aic prints 42
-examples/data/json_derive.aic formatted
-examples/data/json_derive.aic prints 42
-examples/data/json_derive_invalid.aic formatted
-examples/data/json_dynamic_fields.aic formatted
-examples/data/json_dynamic_fields.aic prints 42
-examples/data/json_field_names.aic formatted
-examples/data/json_field_names.aic prints 42
-examples/data/json_handles_invalid.aic formatted
-examples/data/log_parse_regex.aic prints 42
-examples/data/map_bool_values.aic check
-examples/data/map_bytes_and_u64_keys_values.aic prints 42
-examples/data/map_headers.aic prints 42
-examples/data/map_u64_values.aic prints 42
-examples/data/map_update.aic formatted
-examples/data/map_update.aic prints 42
-examples/data/maps_in_maps.aic formatted
-examples/data/maps_in_maps.aic prints new front door closes
-examples/data/maps_in_maps_invalid.aic formatted
-examples/data/math_functions.aic prints 42
-examples/data/math_ops.aic prints 42
-examples/data/net_typed_endpoint_u16.aic check
-examples/data/read_values_in_a_map.aic prints station 3: 1
-examples/data/serde_models.aic prints 42
-examples/data/serde_negative_cases.aic prints 42
-examples/data/string_comparison_eq_ne.aic check
-examples/data/string_ops.aic prints 42
-examples/data/string_unicode_case_trim.aic prints 42
-examples/data/template_literals.aic fmt
-examples/data/template_literals.aic prints 42
-examples/data/wave5_migration_buffer_u32.aic prints 42
-examples/data/wave5_numeric_end_to_end.aic prints 42
-examples/data/word_count.aic prints 7
-examples/e1/syntax_showcase.aic fmt
-examples/e1/syntax_showcase.aic prints 42
-examples/e2/explicit_imports.aic prints 42
-examples/e2/multi_file_app/src/main.aic prints 42
-examples/e3/generic_id.aic check
-examples/e3/generic_option_map.aic check
-examples/e3/infer_let.aic check
-examples/e3/match_exhaustive.aic check
-examples/e3/option_only_absence.aic check
-examples/e3/result_payloads.aic check
-examples/e4/contracts_all_returns.aic stops ensures failed
-examples/e4/effect_decl.aic check
-examples/e4/non_empty_string_ctor.aic stops contract_violation{kind:invariant,owner:NonEmptyString}
-examples/e4/verified_abs.aic prints 7
-examples/e5/enum_match.aic prints 42
-examples/e5/generic_pair.aic prints 42
-examples/e5/hello_int.aic prints 42
-examples/e5/library_from_c.aic check
-examples/e5/object_link_main.aic check
-examples/e5/panic_line_map.aic check
-examples/e5/panic_line_map.aic stops AICore panic at panic_line_map.aic:4:11:
-examples/e5/string_len.aic prints 5
-examples/e6/deprecated_api_use.aic check
-examples/e6/deps_checksum.aic prints 42
-examples/e6/doc_sample.aic check
+examples/core/visibility_modifiers_demo/src/api.liy fmt
+examples/core/written_type_arguments.liy prints 42
+examples/crypto/pg_scram_auth.liy check
+examples/crypto/secure_token.liy prints secure token ok
+examples/data/address_parts.liy prints 42
+examples/data/audit_timestamps.liy prints 42
+examples/data/binary_protocol.liy check
+examples/data/bitwise_protocol.liy check
+examples/data/broken_text.liy prints 42
+examples/data/buffer_untyped_literals.liy prints 42
+examples/data/bytes_random_access.liy check
+examples/data/char_ops.liy check
+examples/data/char_traversal.liy prints 7
+examples/data/config_json.liy prints 42
+examples/data/data_stack_negative_cases.liy prints 42
+examples/data/deque_workloads.liy prints 42
+examples/data/float_digits.liy prints 42
+examples/data/float_ops.liy prints 42
+examples/data/float_text.liy prints 42
+examples/data/generic_map_keys.liy prints 42
+examples/data/ingest_transform_emit.liy prints 42
+examples/data/join_module_qualification.liy prints 42
+examples/data/json_checked_decoding.liy formatted
+examples/data/json_checked_decoding.liy prints 42
+examples/data/json_derive.liy formatted
+examples/data/json_derive.liy prints 42
+examples/data/json_derive_invalid.liy formatted
+examples/data/json_dynamic_fields.liy formatted
+examples/data/json_dynamic_fields.liy prints 42
+examples/data/json_field_names.liy formatted
+examples/data/json_field_names.liy prints 42
+examples/data/json_handles_invalid.liy formatted
+examples/data/log_parse_regex.liy prints 42
+examples/data/map_bool_values.liy check
+examples/data/map_bytes_and_u64_keys_values.liy prints 42
+examples/data/map_headers.liy prints 42
+examples/data/map_u64_values.liy prints 42
+examples/data/map_update.liy formatted
+examples/data/map_update.liy prints 42
+examples/data/maps_in_maps.liy formatted
+examples/data/maps_in_maps.liy prints new front door closes
+examples/data/maps_in_maps_invalid.liy formatted
+examples/data/math_functions.liy prints 42
+examples/data/math_ops.liy prints 42
+examples/data/net_typed_endpoint_u16.liy check
+examples/data/read_values_in_a_map.liy prints station 3: 1
+examples/data/serde_models.liy prints 42
+examples/data/serde_negative_cases.liy prints 42
+examples/data/string_comparison_eq_ne.liy check
+examples/data/string_ops.liy prints 42
+examples/data/string_unicode_case_trim.liy prints 42
+examples/data/template_literals.liy fmt
+examples/data/template_literals.liy prints 42
+examples/data/wave5_migration_buffer_u32.liy prints 42
+examples/data/wave5_numeric_end_to_end.liy prints 42
+examples/data/word_count.liy prints 7
+examples/e1/syntax_showcase.liy fmt
+examples/e1/syntax_showcase.liy prints 42
+examples/e2/explicit_imports.liy prints 42
+examples/e2/multi_file_app/src/main.liy prints 42
+examples/e3/generic_id.liy check
+examples/e3/generic_option_map.liy check
+examples/e3/infer_let.liy check
+examples/e3/match_exhaustive.liy check
+examples/e3/option_only_absence.liy check
+examples/e3/result_payloads.liy check
+examples/e4/contracts_all_returns.liy stops ensures failed
+examples/e4/effect_decl.liy check
+examples/e4/non_empty_string_ctor.liy stops contract_violation{kind:invariant,owner:NonEmptyString}
+examples/e4/verified_abs.liy prints 7
+examples/e5/enum_match.liy prints 42
+examples/e5/generic_pair.liy prints 42
+examples/e5/hello_int.liy prints 42
+examples/e5/library_from_c.liy check
+examples/e5/object_link_main.liy check
+examples/e5/panic_line_map.liy check
+examples/e5/panic_line_map.liy stops Liyana panic at panic_line_map.liy:4:11:
+examples/e5/string_len.liy prints 5
+examples/e6/deprecated_api_use.liy check
+examples/e6/deps_checksum.liy prints 42
+examples/e6/doc_sample.liy check
 examples/e6/pkg_app prints 42
-examples/e6/std_docs_walkthrough.aic check
-examples/e6/std_smoke.aic prints 1
+examples/e6/std_docs_walkthrough.liy check
+examples/e6/std_smoke.liy prints 1
 examples/e7/agent_commands prints 42
-examples/e7/behavior_diff_v1.aic fmt
-examples/e7/behavior_diff_v1.aic prints 7
-examples/e7/behavior_diff_v2.aic fmt
-examples/e7/behavior_diff_v2.aic prints 7
+examples/e7/behavior_diff_v1.liy fmt
+examples/e7/behavior_diff_v1.liy prints 7
+examples/e7/behavior_diff_v2.liy fmt
+examples/e7/behavior_diff_v2.liy prints 7
 examples/e7/bug_fix/base check
-examples/e7/bug_fix/base/src/eval.aic fmt
-examples/e7/bug_fix/base/src/main.aic fmt
-examples/e7/bug_fix/base/tests/eval_tests.aic fmt
+examples/e7/bug_fix/base/src/eval.liy fmt
+examples/e7/bug_fix/base/src/main.liy fmt
+examples/e7/bug_fix/base/tests/eval_tests.liy fmt
 examples/e7/bug_fix/candidate check
-examples/e7/bug_fix/candidate/src/eval.aic fmt
-examples/e7/bug_fix/candidate/src/main.aic fmt
-examples/e7/bug_fix/candidate/tests/eval_tests.aic fmt
-examples/e7/cli_smoke.aic prints 42
+examples/e7/bug_fix/candidate/src/eval.liy fmt
+examples/e7/bug_fix/candidate/src/main.liy fmt
+examples/e7/bug_fix/candidate/tests/eval_tests.liy fmt
+examples/e7/cli_smoke.liy prints 42
 examples/e7/context_query check
 examples/e7/lsp_project check
-examples/e7/ownership_diff_closures_v1.aic fmt
-examples/e7/ownership_diff_closures_v1.aic prints 4004
-examples/e7/ownership_diff_closures_v2.aic fmt
-examples/e7/ownership_diff_closures_v2.aic prints 4004
-examples/e7/ownership_diff_v1.aic fmt
-examples/e7/ownership_diff_v1.aic prints tea: 3 sold, 7 letters
-examples/e7/ownership_diff_v2.aic fmt
-examples/e7/ownership_diff_v2.aic prints tea: 3 sold, 7 letters
+examples/e7/ownership_diff_closures_v1.liy fmt
+examples/e7/ownership_diff_closures_v1.liy prints 4004
+examples/e7/ownership_diff_closures_v2.liy fmt
+examples/e7/ownership_diff_closures_v2.liy prints 4004
+examples/e7/ownership_diff_v1.liy fmt
+examples/e7/ownership_diff_v1.liy prints tea: 3 sold, 7 letters
+examples/e7/ownership_diff_v2.liy fmt
+examples/e7/ownership_diff_v2.liy prints tea: 3 sold, 7 letters
 examples/e7/ownership_patch check
-examples/e7/ownership_patch/src/main.aic prints 3 sold
+examples/e7/ownership_patch/src/main.liy prints 3 sold
 examples/e7/patch_protocol prints 42
 examples/e7/review/base check
-examples/e7/review/base/src/main.aic fmt
-examples/e7/review/base/src/main.aic prints 150
-examples/e7/review/base/src/price.aic fmt
-examples/e7/review/base/tests/price_tests.aic fmt
+examples/e7/review/base/src/main.liy fmt
+examples/e7/review/base/src/main.liy prints 150
+examples/e7/review/base/src/price.liy fmt
+examples/e7/review/base/tests/price_tests.liy fmt
 examples/e7/review/candidate check
-examples/e7/review/candidate/src/main.aic fmt
-examples/e7/review/candidate/src/main.aic prints 150
-examples/e7/review/candidate/src/price.aic fmt
-examples/e7/review/candidate/tests/price_tests.aic fmt
+examples/e7/review/candidate/src/main.liy fmt
+examples/e7/review/candidate/src/main.liy prints 150
+examples/e7/review/candidate/src/price.liy fmt
+examples/e7/review/candidate/tests/price_tests.liy fmt
 examples/e7/scaffold_examples prints 42
-examples/e7/semantic_diff_v1.aic check
-examples/e7/semantic_diff_v2.aic check
+examples/e7/semantic_diff_v1.liy check
+examples/e7/semantic_diff_v2.liy check
 examples/e7/spec_first prints 70
-examples/e7/suggest_contracts_demo.aic formatted
-examples/e7/suggest_contracts_demo.aic prints 42
+examples/e7/suggest_contracts_demo.liy formatted
+examples/e7/suggest_contracts_demo.liy prints 42
 examples/e7/symbol_query check
-examples/e7/test_harness_sample.aic check
-examples/e7/typed_holes.aic fmt
+examples/e7/test_harness_sample.liy check
+examples/e7/typed_holes.liy fmt
 examples/e7/unused_items prints 220
-examples/e8/conformance_pack/codegen/enum_codegen.aic prints 42
-examples/e8/conformance_pack/syntax/module_import_match.aic check
-examples/e8/conformance_pack/typing/generics_inference.aic check
-examples/e8/large_project_bench/bench01_math.aic check
-examples/e8/large_project_bench/bench02_adt.aic check
-examples/e8/large_project_bench/bench03_effects_contracts.aic prints 42
-examples/e8/matrix_program.aic prints 42
-examples/e8/roundtrip_random_seed.aic prints 42
-examples/e9/sandbox_smoke.aic prints 42
-examples/interop/wasm_hello_world.aic check
-examples/io/arc_mutex_shared_ownership.aic prints 42
-examples/io/async_await_submit_bridge.aic prints 42
-examples/io/async_lifecycle_controls.aic check
-examples/io/async_nested_futures.aic prints 42
-examples/io/async_net_event_loop.aic prints 42
-examples/io/async_net_worker_pool.aic prints 42
-examples/io/async_ops_end_themselves.aic prints 4004 0 7
-examples/io/async_ready_set.aic prints 3 answers for 50 connections
-examples/io/async_runtime_pressure_gating.aic prints 42
-examples/io/atomic_counter_vs_mutex.aic prints 42
-examples/io/channel_slot_reuse.aic prints 42
-examples/io/channels_close_themselves.aic prints 200 1 6000
-examples/io/cli_file_pipeline.aic prints 42
-examples/io/drop_trait_cleanup.aic prints 42
-examples/io/env_config.aic prints 42
-examples/io/error_context_chain.aic prints 42
-examples/io/error_handling.aic prints 42
-examples/io/exact_reads.aic fmt
-examples/io/exact_reads.aic prints the connection ended
-examples/io/exit_codes.aic formatted
+examples/e8/conformance_pack/codegen/enum_codegen.liy prints 42
+examples/e8/conformance_pack/syntax/module_import_match.liy check
+examples/e8/conformance_pack/typing/generics_inference.liy check
+examples/e8/large_project_bench/bench01_math.liy check
+examples/e8/large_project_bench/bench02_adt.liy check
+examples/e8/large_project_bench/bench03_effects_contracts.liy prints 42
+examples/e8/matrix_program.liy prints 42
+examples/e8/roundtrip_random_seed.liy prints 42
+examples/e9/sandbox_smoke.liy prints 42
+examples/interop/wasm_hello_world.liy check
+examples/io/arc_mutex_shared_ownership.liy prints 42
+examples/io/async_await_submit_bridge.liy prints 42
+examples/io/async_lifecycle_controls.liy check
+examples/io/async_nested_futures.liy prints 42
+examples/io/async_net_event_loop.liy prints 42
+examples/io/async_net_worker_pool.liy prints 42
+examples/io/async_ops_end_themselves.liy prints 4004 0 7
+examples/io/async_ready_set.liy prints 3 answers for 50 connections
+examples/io/async_runtime_pressure_gating.liy prints 42
+examples/io/atomic_counter_vs_mutex.liy prints 42
+examples/io/channel_slot_reuse.liy prints 42
+examples/io/channels_close_themselves.liy prints 200 1 6000
+examples/io/cli_file_pipeline.liy prints 42
+examples/io/drop_trait_cleanup.liy prints 42
+examples/io/env_config.liy prints 42
+examples/io/error_context_chain.liy prints 42
+examples/io/error_handling.liy prints 42
+examples/io/exact_reads.liy fmt
+examples/io/exact_reads.liy prints the connection ended
+examples/io/exit_codes.liy formatted
 examples/io/ffi_string_view_return_demo check
-examples/io/file_flush.aic prints 42
-examples/io/file_pages.aic prints 42
-examples/io/file_processor.aic prints 42
-examples/io/fs_all_ops.aic prints 42
-examples/io/fs_async_await_bridge.aic check
-examples/io/fs_async_runtime_controls.aic check
-examples/io/fs_async_tasks.aic prints 42
-examples/io/fs_backup.aic prints 42
-examples/io/generic_channel_types.aic prints 42
-examples/io/http_exchange.aic prints served 2
-examples/io/interactive_cli.aic check
-examples/io/interactive_greeter.aic check
-examples/io/log_tee.aic prints 42
-examples/io/many_senders_and_receivers.aic prints 4000 sent, 4000 received, sum 7998000
-examples/io/maps_between_threads.aic prints 500 500 1000 500
-examples/io/maps_in_threads.aic prints 2042000
-examples/io/mutex_rwlock_shared_state.aic prints 42
-examples/io/postgres_tls_scram_reference.aic check
-examples/io/process_pipeline.aic exits 42
-examples/io/prod_t1_intrinsics_runtime_smoke.aic prints 42
-examples/io/raii_file_cleanup.aic prints 42
-examples/io/replace_file_safely.aic prints 1
-examples/io/run_program.aic prints name: converting photo.png; echo INJECTED (status 0)
-examples/io/scoped_directory.aic fmt
-examples/io/scoped_directory.aic prints 42
-examples/io/select_many_receivers.aic prints 1024
-examples/io/select_multi_channel.aic prints 42
-examples/io/shared_connection.aic prints 3
-examples/io/shared_listener.aic prints 1
-examples/io/shared_values.aic prints 130 52188 400
-examples/io/signal_shutdown.aic check
-examples/io/sockets_close_themselves.aic prints hello ada, hello bob, 18, closed
-examples/io/stderr_logging.aic check
-examples/io/stream_copy.aic prints 42
-examples/io/structured_concurrency.aic prints 42
-examples/io/subprocess_pipeline.aic prints 42
-examples/io/tasks_end_by_themselves.aic prints 12750 20 3
-examples/io/tcp_echo.aic prints 42
-examples/io/tcp_echo_client.aic prints 42
-examples/io/tcp_socket_tuning.aic prints 42
-examples/io/terminal_prompt.aic fmt
-examples/io/terminal_prompt.aic prints 0
-examples/io/thread_local_isolation.aic prints 42
-examples/io/tls_async_submit_wait.aic prints 42
-examples/io/tls_certificate_text.aic fmt
-examples/io/tls_certificate_text.aic prints 42
-examples/io/tls_connect.aic prints 42
-examples/io/tls_metadata_pinning_scaffold.aic prints 42
-examples/io/tls_policy_defaults.aic check
-examples/io/tls_server.aic fmt
-examples/io/tls_server.aic prints the silent client is out
-examples/io/unix_socket.aic prints the server stops
-examples/io/worker_pool.aic prints 42
-examples/non_empty_string.aic check
-examples/ops/observability_demo/main.aic prints 42
-examples/ops/sandbox_profiles/c_code_refused.aic check
-examples/ops/sandbox_profiles/fs_blocked_demo.aic check
-examples/ops/sandbox_profiles/net_blocked_demo.aic check
-examples/ops/sandbox_profiles/proc_blocked_demo.aic check
-examples/ops/sandbox_profiles/time_blocked_demo.aic check
-examples/ops/stack_trace/src/main.aic check
-examples/option_match.aic prints 42
-examples/pkg/ffi_zlib.aic check
+examples/io/file_flush.liy prints 42
+examples/io/file_pages.liy prints 42
+examples/io/file_processor.liy prints 42
+examples/io/fs_all_ops.liy prints 42
+examples/io/fs_async_await_bridge.liy check
+examples/io/fs_async_runtime_controls.liy check
+examples/io/fs_async_tasks.liy prints 42
+examples/io/fs_backup.liy prints 42
+examples/io/generic_channel_types.liy prints 42
+examples/io/http_exchange.liy prints served 2
+examples/io/interactive_cli.liy check
+examples/io/interactive_greeter.liy check
+examples/io/log_tee.liy prints 42
+examples/io/many_senders_and_receivers.liy prints 4000 sent, 4000 received, sum 7998000
+examples/io/maps_between_threads.liy prints 500 500 1000 500
+examples/io/maps_in_threads.liy prints 2042000
+examples/io/mutex_rwlock_shared_state.liy prints 42
+examples/io/postgres_tls_scram_reference.liy check
+examples/io/process_pipeline.liy exits 42
+examples/io/prod_t1_intrinsics_runtime_smoke.liy prints 42
+examples/io/raii_file_cleanup.liy prints 42
+examples/io/replace_file_safely.liy prints 1
+examples/io/run_program.liy prints name: converting photo.png; echo INJECTED (status 0)
+examples/io/scoped_directory.liy fmt
+examples/io/scoped_directory.liy prints 42
+examples/io/select_many_receivers.liy prints 1024
+examples/io/select_multi_channel.liy prints 42
+examples/io/shared_connection.liy prints 3
+examples/io/shared_listener.liy prints 1
+examples/io/shared_values.liy prints 130 52188 400
+examples/io/signal_shutdown.liy check
+examples/io/sockets_close_themselves.liy prints hello ada, hello bob, 18, closed
+examples/io/stderr_logging.liy check
+examples/io/stream_copy.liy prints 42
+examples/io/structured_concurrency.liy prints 42
+examples/io/subprocess_pipeline.liy prints 42
+examples/io/tasks_end_by_themselves.liy prints 12750 20 3
+examples/io/tcp_echo.liy prints 42
+examples/io/tcp_echo_client.liy prints 42
+examples/io/tcp_socket_tuning.liy prints 42
+examples/io/terminal_prompt.liy fmt
+examples/io/terminal_prompt.liy prints 0
+examples/io/thread_local_isolation.liy prints 42
+examples/io/tls_async_submit_wait.liy prints 42
+examples/io/tls_certificate_text.liy fmt
+examples/io/tls_certificate_text.liy prints 42
+examples/io/tls_connect.liy prints 42
+examples/io/tls_metadata_pinning_scaffold.liy prints 42
+examples/io/tls_policy_defaults.liy check
+examples/io/tls_server.liy fmt
+examples/io/tls_server.liy prints the silent client is out
+examples/io/unix_socket.liy prints the server stops
+examples/io/worker_pool.liy prints 42
+examples/non_empty_string.liy check
+examples/ops/observability_demo/main.liy prints 42
+examples/ops/sandbox_profiles/c_code_refused.liy check
+examples/ops/sandbox_profiles/fs_blocked_demo.liy check
+examples/ops/sandbox_profiles/net_blocked_demo.liy check
+examples/ops/sandbox_profiles/proc_blocked_demo.liy check
+examples/ops/sandbox_profiles/time_blocked_demo.liy check
+examples/ops/stack_trace/src/main.liy check
+examples/option_match.liy prints 42
+examples/pkg/ffi_zlib.liy check
 examples/pkg/library_package check
 examples/pkg/policy_enforced_project check
 examples/pkg/workspace_demo check
-examples/selfhost/driver_basic.aic check
+examples/selfhost/driver_basic.liy check
 examples/selfhost/driver_package check
-examples/test/allocation_limit.aic check
-examples/test/allocation_limit.aic formatted
-examples/test/allocation_limit_exceeded.aic check
-examples/test/allocation_limit_exceeded.aic formatted
-examples/test/condition_values.aic formatted
-examples/test/derived_generators.aic formatted
-examples/test/derived_generators_invalid.aic formatted
-examples/test/edge_values.aic formatted
-examples/test/one_process_for_each_test.aic formatted
-examples/test/program_with_tests.aic formatted
-examples/types/bigint_factorial.aic prints 42
-examples/types/decimal_invoice_total.aic prints 42
-examples/types/float32_float64_precision.aic runs
-examples/types/float_ffi_contract.aic runs
-examples/types/int128_counter.aic prints 42
-examples/types/u128_id_roundtrip.aic prints 42
-examples/types/uint_counter_policy.aic runs
-examples/types/usize_indexing.aic runs
-examples/types/wide_enum.aic runs
-examples/verify/batch_size_progress.aic prints 3
-examples/verify/capability_protocol_ok.aic check
-examples/verify/checked_calls.aic check
-examples/verify/checked_calls.aic formatted
-examples/verify/checked_calls_invalid.aic formatted
-examples/verify/conn_protocol_invalid.aic formatted
-examples/verify/conn_states.aic check
-examples/verify/conn_states.aic formatted
-examples/verify/conn_states_invalid.aic formatted
-examples/verify/contract_not_a_number.aic check
-examples/verify/contract_not_a_number.aic stops contract_violation{kind:requires,owner:half}
-examples/verify/extern_contract_violation.aic check
-examples/verify/extern_contract_violation.aic formatted
-examples/verify/extern_contract_violation.aic stops extern_contract_violation.aic:13:9: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function
-examples/verify/extern_contracts.aic formatted
-examples/verify/extern_contracts.aic prints 6
-examples/verify/file_protocol.aic check
-examples/verify/forged_handles_invalid.aic formatted
-examples/verify/fs_protocol_ok.aic check
+examples/test/allocation_limit.liy check
+examples/test/allocation_limit.liy formatted
+examples/test/allocation_limit_exceeded.liy check
+examples/test/allocation_limit_exceeded.liy formatted
+examples/test/condition_values.liy formatted
+examples/test/derived_generators.liy formatted
+examples/test/derived_generators_invalid.liy formatted
+examples/test/edge_values.liy formatted
+examples/test/one_process_for_each_test.liy formatted
+examples/test/program_with_tests.liy formatted
+examples/types/bigint_factorial.liy prints 42
+examples/types/decimal_invoice_total.liy prints 42
+examples/types/float32_float64_precision.liy runs
+examples/types/float_ffi_contract.liy runs
+examples/types/int128_counter.liy prints 42
+examples/types/u128_id_roundtrip.liy prints 42
+examples/types/uint_counter_policy.liy runs
+examples/types/usize_indexing.liy runs
+examples/types/wide_enum.liy runs
+examples/verify/batch_size_progress.liy prints 3
+examples/verify/capability_protocol_ok.liy check
+examples/verify/checked_calls.liy check
+examples/verify/checked_calls.liy formatted
+examples/verify/checked_calls_invalid.liy formatted
+examples/verify/conn_protocol_invalid.liy formatted
+examples/verify/conn_states.liy check
+examples/verify/conn_states.liy formatted
+examples/verify/conn_states_invalid.liy formatted
+examples/verify/contract_not_a_number.liy check
+examples/verify/contract_not_a_number.liy stops contract_violation{kind:requires,owner:half}
+examples/verify/extern_contract_violation.liy check
+examples/verify/extern_contract_violation.liy formatted
+examples/verify/extern_contract_violation.liy stops extern_contract_violation.liy:13:9: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function
+examples/verify/extern_contracts.liy formatted
+examples/verify/extern_contracts.liy prints 6
+examples/verify/file_protocol.liy check
+examples/verify/forged_handles_invalid.liy formatted
+examples/verify/fs_protocol_ok.liy check
 examples/verify/generated_tests prints 6
-examples/verify/generic_channel_protocol_ok.aic check
-examples/verify/known_lengths.aic prints 2
-examples/verify/known_limits.aic prints 33
-examples/verify/loops_and_recursion.aic check
-examples/verify/loops_and_recursion.aic formatted
-examples/verify/loops_and_recursion_invalid.aic formatted
-examples/verify/method_contract_violation.aic check
-examples/verify/method_contract_violation.aic stops contract_violation{kind:requires,owner:Account::withdraw}
-examples/verify/method_contracts.aic prints 44
-examples/verify/must_end.aic check
-examples/verify/must_end.aic formatted
-examples/verify/must_end_invalid.aic formatted
-examples/verify/must_end_list_invalid.aic formatted
-examples/verify/net_proc_protocol_ok.aic check
-examples/verify/newtypes.aic formatted
-examples/verify/newtypes.aic prints [1,3]
-examples/verify/newtypes_invalid.aic formatted
-examples/verify/no_panic.aic prints 42
-examples/verify/old_and_quantifiers.aic check
-examples/verify/old_and_quantifiers.aic formatted
-examples/verify/old_and_quantifiers_invalid.aic formatted
-examples/verify/quantifier_violation.aic check
-examples/verify/quantifier_violation.aic formatted
-examples/verify/quantifier_violation.aic stops requires failed in total for `price` = -4
-examples/verify/queue.aic prints 24
-examples/verify/qv_contract_proof_fixed.aic prints 7
-examples/verify/range_proofs.aic prints 5
-examples/verify/refinement_facts.aic formatted
-examples/verify/refinement_facts.aic prints 43
-examples/verify/refinement_types.aic formatted
-examples/verify/refinement_types.aic prints a value breaks its condition
-examples/verify/refinement_types_invalid.aic formatted
-examples/verify/refinement_values_invalid.aic formatted
-examples/verify/says_nothing.aic check
-examples/verify/show_checks.aic prints 2
-examples/verify/solver_counterexamples.aic check
-examples/verify/solver_counterexamples.aic formatted
-examples/verify/solver_operations.aic formatted
-examples/verify/solver_operations.aic prints 75
-examples/verify/solver_proofs.aic check
-examples/verify/solver_proofs.aic formatted
-examples/verify/std_clauses.aic check
-examples/verify/std_clauses.aic formatted
-examples/verify/std_clauses_invalid.aic formatted
+examples/verify/generic_channel_protocol_ok.liy check
+examples/verify/known_lengths.liy prints 2
+examples/verify/known_limits.liy prints 33
+examples/verify/loops_and_recursion.liy check
+examples/verify/loops_and_recursion.liy formatted
+examples/verify/loops_and_recursion_invalid.liy formatted
+examples/verify/method_contract_violation.liy check
+examples/verify/method_contract_violation.liy stops contract_violation{kind:requires,owner:Account::withdraw}
+examples/verify/method_contracts.liy prints 44
+examples/verify/must_end.liy check
+examples/verify/must_end.liy formatted
+examples/verify/must_end_invalid.liy formatted
+examples/verify/must_end_list_invalid.liy formatted
+examples/verify/net_proc_protocol_ok.liy check
+examples/verify/newtypes.liy formatted
+examples/verify/newtypes.liy prints [1,3]
+examples/verify/newtypes_invalid.liy formatted
+examples/verify/no_panic.liy prints 42
+examples/verify/old_and_quantifiers.liy check
+examples/verify/old_and_quantifiers.liy formatted
+examples/verify/old_and_quantifiers_invalid.liy formatted
+examples/verify/quantifier_violation.liy check
+examples/verify/quantifier_violation.liy formatted
+examples/verify/quantifier_violation.liy stops requires failed in total for `price` = -4
+examples/verify/queue.liy prints 24
+examples/verify/qv_contract_proof_fixed.liy prints 7
+examples/verify/range_proofs.liy prints 5
+examples/verify/refinement_facts.liy formatted
+examples/verify/refinement_facts.liy prints 43
+examples/verify/refinement_types.liy formatted
+examples/verify/refinement_types.liy prints a value breaks its condition
+examples/verify/refinement_types_invalid.liy formatted
+examples/verify/refinement_values_invalid.liy formatted
+examples/verify/says_nothing.liy check
+examples/verify/show_checks.liy prints 2
+examples/verify/solver_counterexamples.liy check
+examples/verify/solver_counterexamples.liy formatted
+examples/verify/solver_operations.liy formatted
+examples/verify/solver_operations.liy prints 75
+examples/verify/solver_proofs.liy check
+examples/verify/solver_proofs.liy formatted
+examples/verify/std_clauses.liy check
+examples/verify/std_clauses.liy formatted
+examples/verify/std_clauses_invalid.liy formatted
 examples/verify/strict_package prints 2
-examples/verify/trait_contracts.aic prints 14
-examples/verify/tried_calls.aic check
-examples/verify/tried_calls.aic formatted
-examples/verify/tried_calls_invalid.aic formatted
-examples/verify/trust_report.aic prints 65
-examples/verify/used_up_values.aic check
-examples/verify/used_up_values.aic formatted
-examples/verify/used_up_values_invalid.aic formatted
+examples/verify/trait_contracts.liy prints 14
+examples/verify/tried_calls.liy check
+examples/verify/tried_calls.liy formatted
+examples/verify/tried_calls_invalid.liy formatted
+examples/verify/trust_report.liy prints 65
+examples/verify/used_up_values.liy check
+examples/verify/used_up_values.liy formatted
+examples/verify/used_up_values_invalid.liy formatted
 examples/vscode/auto_import_workspace prints 42
-examples/vscode/call_hierarchy_showcase.aic prints 42
-examples/vscode/debugger_launch_demo.aic prints 42
-examples/vscode/doc_hover_completion_showcase.aic prints 42
-examples/vscode/extension_test_suite_demo.aic prints 42
-examples/vscode/folding_selection_showcase.aic prints 42
-examples/vscode/inlay_hints_demo.aic prints 42
-examples/vscode/marketplace_packaging_demo.aic prints 42
-examples/vscode/semantic_highlighting_showcase.aic prints 42
-examples/vscode/snippets_showcase.aic prints 42
-examples/vscode/status_bar_demo.aic prints 42
-examples/vscode/symbol_outline.aic prints 42
-std/box.aic fmt
-std/vec.aic fmt
+examples/vscode/call_hierarchy_showcase.liy prints 42
+examples/vscode/debugger_launch_demo.liy prints 42
+examples/vscode/doc_hover_completion_showcase.liy prints 42
+examples/vscode/extension_test_suite_demo.liy prints 42
+examples/vscode/folding_selection_showcase.liy prints 42
+examples/vscode/inlay_hints_demo.liy prints 42
+examples/vscode/marketplace_packaging_demo.liy prints 42
+examples/vscode/semantic_highlighting_showcase.liy prints 42
+examples/vscode/snippets_showcase.liy prints 42
+examples/vscode/status_bar_demo.liy prints 42
+examples/vscode/symbol_outline.liy prints 42
+std/box.liy fmt
+std/vec.liy fmt

@@ -1,4 +1,4 @@
-//! What `aic check --solver` says about operations that can stop a program (#615).
+//! What `liyana check --solver` says about operations that can stop a program (#615).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
@@ -90,7 +90,7 @@ fn path_without_z3(dir: &Path) -> OsString {
 }
 
 fn aic(args: &[&str], file: &Path) -> Command {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.arg(args[0]).arg(file).args(&args[1..]);
     command
 }
@@ -99,10 +99,10 @@ fn output(command: &mut Command) -> Output {
     command.output().expect("run aic")
 }
 
-/// The diagnostics of `aic check --json` for `source`.
+/// The diagnostics of `liyana check --json` for `source`.
 fn check(source: &str, args: &[&str]) -> Vec<Value> {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("operations.aic");
+    let file = dir.path().join("operations.liy");
     fs::write(&file, source).expect("write source");
     let args = [&["check", "--json"], args].concat();
     let output = output(&mut aic(&args, &file));
@@ -139,7 +139,7 @@ fn a_program_stops_for_each_reported_input() {
         let arguments = arguments.collect::<Vec<_>>().join(", ");
         let function = text(&call["function"]);
         let main = format!("fn main() -> Int {{ let _found = {function}({arguments}); 0 }}\n");
-        let file = dir.path().join(format!("{function}.aic"));
+        let file = dir.path().join(format!("{function}.liy"));
         fs::write(&file, format!("{BREAKING}{main}")).expect("write source");
         let run = output(&mut aic(&["run"], &file));
         let stderr = String::from_utf8_lossy(&run.stderr);
@@ -147,7 +147,7 @@ fn a_program_stops_for_each_reported_input() {
         // The program names the place of the note.
         let start = note["spans"][0]["start"].as_u64().expect("start") as usize;
         let line = 1 + BREAKING[..start].matches('\n').count();
-        let place = format!("{function}.aic:{line}:");
+        let place = format!("{function}.liy:{line}:");
         assert!(stderr.contains(&place), "{main}{stderr}");
     }
 }
@@ -167,7 +167,7 @@ fn the_compiler_proves_a_place_with_the_proposed_clause() {
     let mut fixes = Vec::new();
     for note in &notes {
         for fix in note["suggested_fixes"].as_array().expect("fixes") {
-            // `aic diag apply-fixes` leaves it to the programmer.
+            // `liyana diag apply-fixes` leaves it to the programmer.
             assert_eq!(fix["confidence"], "guess", "{fix}");
             let start = fix["start"].as_u64().expect("start") as usize;
             fixes.push((start, text(&fix["replacement"]).to_string()));
@@ -185,7 +185,7 @@ fn the_compiler_proves_a_place_with_the_proposed_clause() {
 
     // The compiler alone, with a `z3` that does not work.
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("changed.aic");
+    let file = dir.path().join("changed.liy");
     fs::write(&file, &changed).expect("write source");
     let mut command = aic(&["check", "--show-checks"], &file);
     let checks = output(command.env("PATH", path_without_z3(dir.path())));
@@ -248,7 +248,7 @@ fn a_check_and_a_program_are_the_same_with_and_without_z3() {
     let without = path_without_z3(dir.path());
     let refused = "fn f(n: Int) -> Int ensures result > 5 { 3 }\n";
     for (index, source) in [BREAKING, MISSING, refused].into_iter().enumerate() {
-        let file = dir.path().join("same.aic");
+        let file = dir.path().join("same.liy");
         fs::write(&file, format!("{source}{MAIN}")).expect("write source");
         let with_z3 = output(&mut aic(&["check"], &file));
         let mut command = aic(&["check"], &file);
@@ -275,13 +275,16 @@ fn a_check_and_a_program_are_the_same_with_and_without_z3() {
         assert!(programs[0] == programs[1], "the programs differ: {source}");
     }
     let started = dir.path().join("started");
-    assert!(!started.exists(), "only `aic check --solver` starts `z3`");
+    assert!(
+        !started.exists(),
+        "only `liyana check --solver` starts `z3`"
+    );
 }
 
 #[test]
 fn without_z3_there_is_one_clear_error() {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("none.aic");
+    let file = dir.path().join("none.liy");
     fs::write(&file, format!("{BREAKING}{MAIN}")).expect("write source");
     let mut command = aic(&["check", "--json", "--solver"], &file);
     let checked = output(command.env("PATH", path_without_z3(dir.path())));

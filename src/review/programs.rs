@@ -25,8 +25,10 @@ use crate::machine_paths::canonical_machine_path;
 use crate::ownership::visit_block;
 use crate::package_check::{check_package, packages_of};
 use crate::package_loader::ON_DISK;
+use crate::project_files::ProjectFile;
 use crate::semantic_diff::project::Project;
 use crate::semantic_diff::SemanticChange;
+use crate::source_files::{is_source, names_of, MAIN_FILES};
 
 /// The longest text of a clause in the report.
 const MAX_SOURCE: usize = 200;
@@ -162,10 +164,13 @@ pub(super) fn check(
     let root = new.root();
     let mut checked = BTreeSet::new();
     let has = |name: &str| root.join(name).exists();
-    if ["aic.toml", "aic.workspace.toml", "src/main.aic", "main.aic"]
+    let manifests = [ProjectFile::Manifest, ProjectFile::Workspace];
+    let mut manifests = manifests.iter().filter_map(|kind| kind.find(&root));
+    let mains = names_of("main");
+    let mut mains = MAIN_FILES
         .into_iter()
-        .any(has)
-    {
+        .chain(mains.iter().map(String::as_str));
+    if manifests.next().is_some() || mains.any(has) {
         let mut check = |path: &Path| {
             let files = review.add(path, true, &mut state, found)?;
             checked.extend(files.values().map(|file| new.short(file)));
@@ -216,11 +221,13 @@ impl Review<'_> {
             .collect();
         let is_manifest = |path: &str| {
             let name = path.rsplit('/').next().unwrap_or(path);
-            name.starts_with("aic.") && (name.ends_with(".toml") || name.ends_with(".lock"))
+            ProjectFile::of(name).is_some_and(|kind| kind != ProjectFile::Registry)
         };
         let files = old.files.checksums.keys().chain(new.files.checksums.keys());
         let reaches_all = files
-            .filter(|path| is_manifest(path) || path.ends_with(".aic") && !new.is_in_project(path))
+            .filter(|path| {
+                is_manifest(path) || is_source(Path::new(path)) && !new.is_in_project(path)
+            })
             .any(|path| old.files.checksums.get(path) != new.files.checksums.get(path));
         // The names are the last parts of the modules, because the file that imports one can
         // leave out the start. So a name can stand for too many modules, and for none less.

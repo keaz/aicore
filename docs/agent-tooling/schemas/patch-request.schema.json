@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://aicore.dev/schemas/agent/patch-request-1.0.schema.json",
-  "title": "AIC Agent Patch Request v1.0",
+  "title": "Liyana Agent Patch Request v1.0",
   "type": "object",
   "additionalProperties": false,
   "required": ["operations"],
@@ -34,7 +34,7 @@
       "required": ["kind", "target_file", "content"],
       "properties": {
         "kind": { "const": "create_file" },
-        "target_file": { "type": "string", "pattern": "\\.aic$" },
+        "target_file": { "type": "string", "pattern": "\\.(liy|aic)$" },
         "content": { "type": "string" }
       }
     },

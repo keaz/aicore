@@ -9,7 +9,7 @@
 //! For the runnable modes (`check`, `warn-unused`, `build`) the trigger and
 //! fix cells are single-file programs that `tests/diagnostic_catalog_tests.rs`
 //! runs. The other modes describe in prose how the code is produced and
-//! resolved. The catalog is compiled into the binary, so `aic explain` reads
+//! resolved. The catalog is compiled into the binary, so `liyana explain` reads
 //! the same text that the catalog test verifies.
 
 use std::collections::BTreeMap;

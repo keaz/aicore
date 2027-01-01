@@ -1,8 +1,8 @@
 # Capacity of nested vectors
 
-For a rectangular table whose dimensions are known and bounded, reserve the **number of rows** in the outer vector and the **number of cells** in each new row. The table in [grid](../../comparison/programs/grid.aic) includes the initial row and column for the empty strings.
+For a rectangular table whose dimensions are known and bounded, reserve the **number of rows** in the outer vector and the **number of cells** in each new row. The table in [grid](../../comparison/programs/grid.liy) includes the initial row and column for the empty strings.
 
-```aic fragment
+```liyana fragment
 let mut table: Vec[Vec[Int]] = vec.new_vec_with_capacity(a.len + 1);
 for i in 0..=a.len {
     let mut row: Vec[Int] = vec.new_vec_with_capacity(b.len + 1);
@@ -19,7 +19,7 @@ This is an explicit choice. A reservation changes `vec.vec_cap` and can fail bef
 
 When every interior cell starts at zero, build one zero row of the right width beside the first row. For each remaining row the first write makes a private copy. The initial row stays unchanged. The [runner](measure.py) generates the complete functions for both languages.
 
-```aic fragment
+```liyana fragment
 for i in 1..=a.len {
     let mut row = empty;
     row[0] = i;
@@ -50,19 +50,19 @@ Use the compiler built from the same source tree, Python 3.10 or later, clang an
 
 ```sh
 python3 benchmarks/memory/grid/test_measure.py
-python3 benchmarks/memory/grid/measure.py target/release/aic target/grid --prepare
-python3 benchmarks/memory/grid/measure.py target/release/aic target/grid --timing
+python3 benchmarks/memory/grid/measure.py target/release/liyana target/grid --prepare
+python3 benchmarks/memory/grid/measure.py target/release/liyana target/grid --timing
 ```
 
 - `--prepare` builds the original AICore and Rust programs unchanged. A second pair changes only the capacity at construction. A third reuses a zero row with copy-on-write in AICore and `Vec::clone` in Rust. Rust already collects the two input matrices from iterators with exact lengths. The generated programs stay in the output directory.
 - Each phase runs in its own process. Matrix construction builds two 300 × 300 inputs and sums their entries. Product includes input construction, multiplication and the trace. The distance phase builds all 2,001 rows for prefixes of the same second string. The nine widths span the 8 and 16 KiB boundaries with and without the AICore header. The phases overlap and their peaks and times do not add up.
-- The runner checks `2025000.0 1760` on each full run. Both languages report every cell for five small examples including empty inputs. A separate rolling row provides the final answers for the width sweep. [shared_rows.aic](shared_rows.aic) checks aliases, overwrites, empty rows, a failed reservation and cleanup under both the forced-copy and release leak checks.
-- `--timing` runs uninstrumented release programs built at O3. AICore checks integer overflow and Rust wraps. Each case gets one warmup (round 0) and 11 measured rounds with rotating order. `samples.json` retains user and system CPU in microseconds, peak resident bytes from `wait4`, answers and load. A small parent process avoids inheriting Python’s memory peak on Linux. `summary.json` gives medians and ranges, pairing total CPU within each round for every ratio. The flat control alternates order. Both flat entries run the identical [push](../speed/push.aic) binary to show timing noise without changing growth.
+- The runner checks `2025000.0 1760` on each full run. Both languages report every cell for five small examples including empty inputs. A separate rolling row provides the final answers for the width sweep. [shared_rows.liy](shared_rows.liy) checks aliases, overwrites, empty rows, a failed reservation and cleanup under both the forced-copy and release leak checks.
+- `--timing` runs uninstrumented release programs built at O3. AICore checks integer overflow and Rust wraps. Each case gets one warmup (round 0) and 11 measured rounds with rotating order. `samples.json` retains user and system CPU in microseconds, peak resident bytes from `wait4`, answers and load. A small parent process avoids inheriting Python’s memory peak on Linux. `summary.json` gives medians and ranges, pairing total CPU within each round for every ratio. The flat control alternates order. Both flat entries run the identical [push](../speed/push.liy) binary to show timing noise without changing growth.
 
 ## Read the storage measurements
 
 `storage.json` holds two independent probes, excluded from timings.
 
-- `counts` and `vector_growth` come from `aic build --count-memory`. In particular, `transfer.copied_bytes` counts bytes moved by the runtime while growing a unique vector. `shared_copy` counts copies triggered by sharing. Internal copies by the system allocator are unknown. Rust has no equivalent counters here. Files named for individual AICore cases retain the full source-level reports.
+- `counts` and `vector_growth` come from `liyana build --count-memory`. In particular, `transfer.copied_bytes` counts bytes moved by the runtime while growing a unique vector. `shared_copy` counts copies triggered by sharing. Internal copies by the system allocator are unknown. Rust has no equivalent counters here. Files named for individual AICore cases retain the full source-level reports.
 - `drops` samples each dense matrix or table immediately before it is released. The C probe reads the outer vector and each numeric row at the last release. The Rust probe reads the corresponding capacities and pointers from live vectors. `logical` counts 24 bytes per row descriptor and 8 per live number. `capacity` includes spare slots. `requested` adds the 16-byte AICore header per allocation. `usable` sums the allocator sizes returned for the outer allocation and each row, including rounding. A pooled block uses its own size class.
 - `rss_before` and `rss_after` are process resident bytes around a single drop. `used_*` and `reserved_*` are allocator-wide bytes in use and bytes held. On macOS these use Mach task info and malloc zone statistics. Linux uses `/proc/self/statm` and, on glibc 2.33 or later, `mallinfo2` with mapped blocks included in both totals. Allocator data include unrelated objects and metadata. Space retained for reuse can remain resident after a successful free. An unavailable measurement is `null`.

@@ -1,8 +1,8 @@
-//! The text of `aic.toml` and `aic.workspace.toml`.
+//! The text of `liyana.toml` and `liyana.workspace.toml`.
 //!
-//! Both are TOML with one value on each line; only a list can have several. A key or a section that `aic` does
-//! not know is a warning, because `aic` works without it. Each other line that
-//! `aic` cannot use is an error: without its value the program can be another one.
+//! Both are TOML with one value on each line; only a list can have several. A key or a section that `liyana` does
+//! not know is a warning, because `liyana` works without it. Each other line that
+//! `liyana` cannot use is an error: without its value the program can be another one.
 
 use std::path::Path;
 
@@ -17,12 +17,14 @@ use crate::panic_setting::PanicSetting;
 use crate::span::Span;
 use crate::suggest::closest_name;
 
-/// The sections of `aic.toml` with their keys. `[dependencies]` has the names of
+/// The sections of a manifest with their keys. `[dependencies]` has the names of
 /// packages as keys.
 const SECTIONS: [(&str, &[&str]); 5] = [
     (
         "package",
-        &["name", "version", "main", "aic", "language", "unstable"],
+        &[
+            "name", "version", "main", "liyana", "aic", "language", "unstable",
+        ],
     ),
     ("dependencies", &[]),
     ("checks", &["panic"]),
@@ -38,6 +40,9 @@ const SECTIONS: [(&str, &[&str]); 5] = [
         ],
     ),
 ];
+
+/// The keys for the version of `liyana` that a package needs, the present one first.
+pub(crate) const TOOL_KEYS: [&str; 2] = ["liyana", "aic"];
 
 const DEPENDENCY_KEYS: [&str; 6] = [
     "path",
@@ -213,12 +218,12 @@ fn in_repository(name: &str, address: &str) -> String {
     format!("write `{name} = {{ git = \"{address}\", tag = \"v0.1.0\" }}` for a package in a git repository")
 }
 
-/// Parses `aic.toml`; diagnostics print `shown` for its path.
+/// Parses a manifest; diagnostics print `shown` for its path.
 pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Manifest, Diagnostic> {
     parse_manifest_for(language::AIC, text, path, shown)
 }
 
-/// Parses `aic.toml` with the rules of the version `aic` of the compiler for `language`.
+/// Parses a manifest with the rules of the version `aic` of the compiler for `language`.
 fn parse_manifest_for(
     aic: &str,
     text: &str,
@@ -230,8 +235,18 @@ fn parse_manifest_for(
         warnings: Vec::new(),
     };
     // A manifest for another version can have more that this one cannot read.
-    if let Some(needed) = value_of(text, "package", "aic") {
-        reader.check_version(needed)?;
+    let versions = TOOL_KEYS.map(|key| value_of(text, "package", key));
+    if let [Some(_), Some(old)] = versions {
+        return Err(reader.error(
+            old,
+            "`liyana` and `aic` in `[package]` are two names for one version",
+            "remove the line with `aic`: `liyana` is the present name",
+        ));
+    }
+    for (key, needed) in TOOL_KEYS.into_iter().zip(versions) {
+        if let Some(needed) = needed {
+            reader.check_version(key, needed)?;
+        }
     }
     let folder = path.parent().and_then(|folder| folder.file_name());
     let folder = folder.and_then(|name| name.to_str()).unwrap_or("package");
@@ -281,7 +296,7 @@ fn parse_manifest_for(
             ("package", "name") => package_name = Some(reader.string(value)?),
             ("package", "main") => main = Some(reader.string(value)?),
             ("package", "version") => version = Some(reader.string(value)?),
-            ("package", "aic" | "language") => {}
+            ("package", "liyana" | "aic" | "language") => {}
             ("package", "unstable") => unstable = reader.strings_with_places(value)?,
             ("dependencies", name) => dependencies.push(reader.dependency(name, value)?),
             ("checks", "panic") => panic = Some((reader.panic_setting(value)?, value.span())),
@@ -310,7 +325,7 @@ fn parse_manifest_for(
     Ok(Manifest {
         package_name: package_name.unwrap_or_else(|| folder.to_string()),
         version,
-        main: main.unwrap_or_else(|| "src/main.aic".to_string()),
+        main,
         dependencies,
         native,
         metrics,
@@ -321,7 +336,7 @@ fn parse_manifest_for(
     })
 }
 
-/// Parses `aic.workspace.toml`; diagnostics print `shown` for its path.
+/// Parses the file of a workspace; diagnostics print `shown` for its path.
 pub(super) fn parse_workspace_manifest(
     text: &str,
     shown: &str,
@@ -409,13 +424,13 @@ impl Reader<'_> {
         })
     }
 
-    fn check_version(&self, value: Text) -> Result<(), Diagnostic> {
+    fn check_version(&self, key: &str, value: Text) -> Result<(), Diagnostic> {
         let needed = self.string(value)?;
         let requirement = VersionReq::parse(&needed).map_err(|message| {
             self.error(
                 value,
                 message,
-                "a version has three numbers: write `aic = \">=0.1.0\"`, or `aic = \">=0.1.0,<0.3.0\"`",
+                format!("a version has three numbers: write `{key} = \">=0.1.0\"`, or `{key} = \">=0.1.0,<0.3.0\"`"),
             )
         })?;
         let this = env!("CARGO_PKG_VERSION");
@@ -429,28 +444,28 @@ impl Reader<'_> {
         }
         Err(Diagnostic::error(
             "E2130",
-            format!("this package needs `aic` in version `{needed}`, and this is `aic` {this}"),
+            format!("this package needs `liyana` in version `{needed}`, and this is `liyana` {this}"),
             self.file,
             value.span(),
         )
-        .with_help(
-            "use an `aic` with this version, or change `aic` in `[package]` when the package works with this one",
-        ))
+        .with_help(format!(
+            "use a `liyana` with this version, or change `{key}` in `[package]` when the package works with this one"
+        )))
     }
 
-    /// The number of `language = 1`. The language of a newer `aic` is one clear error, before
-    /// this `aic` reads anything that it does not know.
+    /// The number of `language = 1`. The language of a newer `liyana` is one clear error, before
+    /// this `liyana` reads anything that it does not know.
     fn language(&self, value: Text, package: &str, aic: &str) -> Result<u32, Diagnostic> {
         let newest = language::NEWEST;
         match value.text.parse::<u32>() {
             Ok(number) if (1..=newest).contains(&number) => Ok(number),
             Ok(number) if number > newest => {
                 let message = format!(
-                    "the package `{package}` is written in language {number}, and this `aic` {aic} \
+                    "the package `{package}` is written in language {number}, and this `liyana` {aic} \
                      knows only the languages up to {newest}"
                 );
                 Err(Diagnostic::error("E2135", message, self.file, value.span())
-                    .with_help("use a newer version of `aic`"))
+                    .with_help("use a newer version of `liyana`"))
             }
             _ => Err(self.error(
                 value,
@@ -561,7 +576,7 @@ impl Reader<'_> {
                         value,
                         format!("the dependency `{name}` has no `path` and no `git`"),
                         format!(
-                            "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, `{name} = {{ git = \"...\", tag = \"v0.1.0\" }}` with its repository, or run `aic pkg install {name}`, which gets it from a registry and writes this line"
+                            "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, `{name} = {{ git = \"...\", tag = \"v0.1.0\" }}` with its repository, or run `liyana pkg install {name}`, which gets it from a registry and writes this line"
                         ),
                     ),
                 })
@@ -637,7 +652,7 @@ impl Reader<'_> {
     fn unknown_section(&mut self, name: Text) {
         let help = match name.text.split_once('.') {
             _ if name.text == "workspace" => {
-                "a workspace has its members in `aic.workspace.toml`".to_string()
+                "a workspace has its members in `liyana.workspace.toml`".to_string()
             }
             Some(("dependencies", dependency)) => {
                 format!("write `{dependency} = {{ path = \"...\" }}` in `[dependencies]`")
@@ -694,7 +709,7 @@ mod tests {
     use super::*;
 
     fn parse_for(aic: &str, text: &str) -> Result<Manifest, Diagnostic> {
-        parse_manifest_for(aic, text, Path::new("demo/aic.toml"), "aic.toml")
+        parse_manifest_for(aic, text, Path::new("demo/liyana.toml"), "liyana.toml")
     }
 
     #[test]
@@ -737,18 +752,40 @@ mod tests {
         assert_eq!(error.code, "E2135");
         assert_eq!(
             error.message,
-            "the package `tools` is written in language 2, and this `aic` 1.4.0 knows only the \
+            "the package `tools` is written in language 2, and this `liyana` 1.4.0 knows only the \
              languages up to 1"
         );
         let error = parse_for("1.4.0", "[package]\nlanguage = 9\n").expect_err("no name");
         assert!(error.message.contains("`demo`"), "{}", error.message);
-        // `aic` says more: which version has the language.
+        // `liyana` says more: which version has the language.
         let both = "[package]\nlanguage = 2\naic = \">=9.0.0\"\n";
         assert_eq!(parse_for("1.4.0", both).expect_err("newer").code, "E2130");
         for wrong in ["0", "-1", "\"1\"", "1.0", "new", ""] {
             let text = format!("[package]\nlanguage = {wrong}\n");
             let error = parse_for("1.4.0", &text).expect_err(wrong);
             assert_eq!(error.code, "E2128", "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_needed_version_has_two_names() {
+        for key in TOOL_KEYS {
+            let text = |needed: &str| format!("[package]\n{key} = \"{needed}\"\n");
+            let manifest = parse_for("0.9.0", &text(">=0.1.0")).expect("manifest");
+            assert_eq!(manifest.warnings, [], "{key}");
+            let error = parse_for("0.9.0", &text(">=9.0.0")).expect_err("a newer version");
+            assert_eq!(error.code, "E2130");
+            let help = error.help.concat();
+            assert!(help.contains(&format!("change `{key}`")), "{help}");
+        }
+        for text in [
+            "[package]\nliyana = \"*\"\naic = \"*\"\n",
+            "[package]\naic = \"*\"\nliyana = \"*\"\n",
+        ] {
+            let error = parse_for("0.9.0", text).expect_err("two names");
+            assert_eq!(error.code, "E2128");
+            assert!(error.message.contains("two names"), "{}", error.message);
+            assert_eq!(error.spans[0].start, text.find("aic = ").expect("aic") + 6);
         }
     }
 
@@ -770,9 +807,10 @@ mod tests {
         assert_eq!(name.text, "\"a = #[1], b\"");
         assert_eq!(&text[name.start..name.end()], name.text);
 
-        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        let manifest =
+            parse_manifest(text, Path::new("liyana.toml"), "liyana.toml").expect("manifest");
         assert_eq!(manifest.package_name, "a = #[1], b");
-        assert_eq!(manifest.main, " x ");
+        assert_eq!(manifest.main.as_deref(), Some(" x "));
         assert!(manifest.warnings.is_empty(), "{:?}", manifest.warnings);
         assert!(value_of(text, "native", "name").is_none());
     }
@@ -781,7 +819,8 @@ mod tests {
     fn a_list_and_a_dependency_can_have_commas_in_their_strings() {
         let text = "[native]\nlibs = [\"a,b\", \"c\",]\nobjects = []\n[dependencies]\n\
                     \"corp/x\" = { path = \"deps/a, b\", resolved_version = \"1.0.0\" }\n";
-        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        let manifest =
+            parse_manifest(text, Path::new("liyana.toml"), "liyana.toml").expect("manifest");
         assert_eq!(manifest.native.libs, ["a,b", "c"]);
         assert!(manifest.native.objects.is_empty());
         let dependency = &manifest.dependencies[0];
@@ -798,14 +837,16 @@ mod tests {
         let text = "[tool.x]\nmap = [\n  [\"]\", 1], # ]\n]\n[native]\nlibs = [ # first ]\n  \
                     # \"no\",\n  \"a#b\", # \"no\"\r\n\n  \"c]\"\n  # last\n]  # end\n\
                     objects = [\"o\",\n\"p\"]\n[package]\nname = \"app\"";
-        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        let manifest =
+            parse_manifest(text, Path::new("liyana.toml"), "liyana.toml").expect("manifest");
         assert_eq!(manifest.native.libs, ["a#b", "c]"]);
         assert_eq!(manifest.native.objects, ["o", "p"]);
         assert_eq!(manifest.package_name, "app");
         assert_eq!(manifest.warnings.len(), 1);
 
         let members = "[workspace]\nmembers = [\n  \"b\",\n  \"a\",\n]\n";
-        let workspace = parse_workspace_manifest(members, "aic.workspace.toml").expect("members");
+        let workspace =
+            parse_workspace_manifest(members, "liyana.workspace.toml").expect("members");
         assert_eq!(workspace.members, ["a", "b"]);
 
         // No end, more after the end, no comma, and a value that is no list.
@@ -817,7 +858,8 @@ mod tests {
             "{\n}",
         ] {
             let text = format!("[native]\nlibs = {value}\n");
-            let error = parse_manifest(&text, Path::new("aic.toml"), "aic.toml").expect_err(value);
+            let error =
+                parse_manifest(&text, Path::new("liyana.toml"), "liyana.toml").expect_err(value);
             assert_eq!(error.code, "E2128", "{value}");
             assert_eq!(text[..error.spans[0].start].lines().count(), 2, "{value}");
         }

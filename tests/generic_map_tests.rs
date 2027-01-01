@@ -2,12 +2,12 @@
 //! values (TRAIT-T7, #483): the order of the entries, who owns them, and the
 //! diagnostics of types that cannot be stored.
 //!
-//! The programs run under `aic run --check-leaks`, which reports a key or value
+//! The programs run under `liyana run --check-leaks`, which reports a key or value
 //! that is never released and stops at one that is released twice.
 
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -41,13 +41,13 @@ fn tile(x: Int) -> Tile { Tile { x: x, name: f"tile {x}" } }
 
 fn run(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }
@@ -67,7 +67,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
 /// The errors of a program as `CODE message (help)`, without repeats.
 fn errors(source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("main.aic");
+    let path = dir.path().join("main.liy");
     std::fs::write(&path, format!("{PRELUDE}{source}")).expect("write source");
     let front = run_on_compiler_stack("generic maps", move || run_frontend(&path))
         .expect("compiler thread")
@@ -195,9 +195,9 @@ fn the_order_is_the_same_in_each_run_and_for_each_hash() {
     let other_hash = PRELUDE.replace("(self.x % 3).hash()", "(self.x * 31, 7).hash()");
     assert_ne!(other_hash, PRELUDE);
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
+    let file = dir.path().join("main.liy");
     std::fs::write(&file, format!("{other_hash}{ORDER}")).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

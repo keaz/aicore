@@ -4,7 +4,7 @@ See also: [Core Traits and Derive](./core-traits.md), [Types](./types.md), [`std
 
 `std.json` writes a value of any plain type as JSON and reads it back. The form follows the parts of the type. An `impl` of `Serialize` and `Deserialize` gives a type another form. The rules are in `src/typecheck/core_traits.rs` and `src/typecheck/json_types.rs`; `src/codegen/generator_json_write.rs`, `generator_json_read.rs` and `generator_json_schema.rs` make the functions, and `generator_json_path.rs` the path of an error.
 
-```aic
+```liyana
 import std.io;
 import std.json;
 import std.map;
@@ -49,7 +49,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 
 Use `object_get` for one lookup and `object_set` for one change. Both check the whole object for repeated keys. Each `object_set` also writes a new object. When the next step needs many keys, use a `Map[String, JsonValue]` to read the object once.
 
-```aic
+```liyana
 import std.json;
 import std.map;
 
@@ -69,7 +69,7 @@ fn update(doc: JsonValue) -> Result[JsonValue, JsonError] {
 - For matching bytes, use values without spaces around their JSON tokens. A map writes the raw value as supplied. A later `object_set` reads the previous value back without those outer spaces.
 - A map stores the decoded keys and the values for later lookups. If you only need to visit every value once in the order of the text, use `object_values`.
 
-[Count events whose names come from the input](../../examples/data/json_dynamic_fields.aic) shows repeated lookups and changes in one map.
+[Count events whose names come from the input](../../examples/data/json_dynamic_fields.liy) shows repeated lookups and changes in one map.
 
 ## The forms
 
@@ -100,7 +100,7 @@ fn update(doc: JsonValue) -> Result[JsonValue, JsonError] {
 
 `#[name("userId")]` before a field gives it another name in written data. `Serialize`, `Deserialize`, `encode`, `decode_with` and `schema` use this name, and the program uses the name of the source.
 
-```aic
+```liyana
 import std.io;
 import std.json;
 
@@ -136,7 +136,7 @@ fn main() -> Int effects { io } capabilities { io } {
 | `InvalidType(path)` | The JSON has another kind, or the number does not fit into the type. |
 | `InvalidNumber(path)` | An integer has a fraction or is too large for 64 bits (128 for `Int128` and `UInt128`), or a float is out of range. |
 | `UnknownVariant(path, text)` | No variant has the name. The text names it and the variants: `unknown variant 'Cirle', expected 'Circle' or 'Square'`. |
-| `InvalidInput(path)` | The `invariant` of a struct or the condition of a type is false, a key is in an object twice, or the value is nested deeper than 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`). |
+| `InvalidInput(path)` | The `invariant` of a struct or the condition of a type is false, a key is in an object twice, or the value is nested deeper than 128 levels (`LIYANA_RT_LIMIT_JSON_DEPTH`). |
 
 - **The path says where the error is.** It has the names of the text:
 
@@ -160,7 +160,7 @@ Values that are nested too deep are `Err(InvalidInput(path))` for `encode` and `
 
 ## An `impl` for a form of its own
 
-```aic
+```liyana
 import std.io;
 import std.json;
 
@@ -206,4 +206,4 @@ fn main() -> Int effects { io } capabilities { io } {
 | `E1351` | The trait is derived and has an `impl`. |
 | `E1228`, `E1218`, `E1258` | `to_json`, `from_json` or a bound with a type that has no such trait. The help shows the derive and the `impl`. |
 
-Examples: [`json_derive.aic`](../../examples/data/json_derive.aic), [`json_derive_invalid.aic`](../../examples/data/json_derive_invalid.aic), [`json_checked_decoding.aic`](../../examples/data/json_checked_decoding.aic), [`json_field_names.aic`](../../examples/data/json_field_names.aic), [`json_field_names_invalid.aic`](../../examples/data/json_field_names_invalid.aic).
+Examples: [`json_derive.liy`](../../examples/data/json_derive.liy), [`json_derive_invalid.liy`](../../examples/data/json_derive_invalid.liy), [`json_checked_decoding.liy`](../../examples/data/json_checked_decoding.liy), [`json_field_names.liy`](../../examples/data/json_field_names.liy), [`json_field_names_invalid.liy`](../../examples/data/json_field_names_invalid.liy).

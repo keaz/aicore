@@ -9,16 +9,16 @@ profitability test and native timing on that architecture too.
 
 ## Reproduce
 
-Use a release `aic` with matching `std`, Python 3.10 or later, Clang, LLVM
+Use a release `liyana` with matching `std`, Python 3.10 or later, Clang, LLVM
 tools and Rust with the arm64 and x86-64 targets for the host OS. Run on a
 64-bit Mac or Linux machine. From the repository root, for example on macOS,
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-cargo build --locked --release --bin aic
+cargo build --locked --release --bin liyana
 dir=benchmarks/comparison/reductions
 python3 -B "$dir/test_reductions.py"
-python3 -B "$dir/reductions.py" target/release/aic target/reductions \
+python3 -B "$dir/reductions.py" target/release/liyana target/reductions \
   --llvm-bin "$(brew --prefix llvm)/bin"
 ```
 
@@ -39,7 +39,7 @@ the median and range of both nanoseconds per call and same-round ratios.
 
 [reductions.py](reductions.py) generates only sums over an immutable vector
 reference with a local accumulator. All three AICore programs use the same
-checked addition in `reduce.aic`. The candidates read a complete block only
+checked addition in `reduce.liy`. The candidates read a complete block only
 when `n - base >= 16`. Starting at zero and advancing by 16 keeps `base`
 in `[0, n]` and `base + 16` representable whenever it is evaluated. There
 are no user calls, observable actions or writes to the input in these loops.
@@ -64,7 +64,7 @@ checked scalar tails. Checking just the final result would miss the first
 overflow in `[MAX, 1, -1]`.
 
 There is no source rewrite, compiler option or generic inference of purity.
-[boundaries.aic](boundaries.aic) exercises early exit, writes through one
+[boundaries.liy](boundaries.liy) exercises early exit, writes through one
 of two vector copies, a failing index and output before overflow. Each must
 keep its ordinary control flow, alias behavior and panic site. Floating point,
 128-bit operations, arbitrary indexing, mutations and effectful loops are

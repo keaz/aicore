@@ -1,6 +1,6 @@
 # Self-Host Compiler Scope Decision
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: Replaced on 2026-12-26 by [The Way To A Self-Hosted Compiler](port-decision.md) (`#563`)
 

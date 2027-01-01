@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure an idle_streams.aic release build over real loopback TCP and TLS sockets."""
+"""Measure an idle_streams.liy release build over real loopback TCP and TLS sockets."""
 
 import argparse
 import ctypes

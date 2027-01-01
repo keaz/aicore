@@ -26,10 +26,8 @@ impl LspServer {
         let open = self.open_files();
         // A new file that the editor has not saved yet.
         let folder = machine_paths::canonical_machine_path_buf(&root);
-        let is_new = |file: &&PathBuf| {
-            let is_source = file.extension().is_some_and(|it| it == "aic");
-            is_source && file.starts_with(&folder) && !file.exists()
-        };
+        let is_new =
+            |file: &&PathBuf| is_source(file) && file.starts_with(&folder) && !file.exists();
         files.extend(open.keys().filter(is_new).cloned());
 
         let uses = self.names_for(&path, &word).0.uses(&path, start, &files);

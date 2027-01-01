@@ -4,13 +4,13 @@
 
 See also: [Contributing](./contributing.md), [Syntax Reference](./reference/syntax.md), [Type Reference](./reference/types.md)
 
-This document describes the current AICore compiler/runtime architecture as implemented in `src/`.
+This document describes the current Liyana compiler/runtime architecture as implemented in `src/`.
 
 ## Repository Layers
 
 - CLI orchestration: `src/main.rs`, `src/cli_contract.rs`, `src/coverage.rs`, `src/impact.rs`, `src/profile.rs`
 - Frontend pipeline: `src/package_loader.rs`, `src/parser.rs`, `src/ir_builder.rs`, `src/resolver.rs`, `src/typecheck.rs`, `src/effects.rs`, `src/contracts.rs`, `src/driver.rs`
-- Backend/code generation: `src/codegen/` (runtime C in `src/codegen/runtime/`). The compiler in `compiler/aicc/` is the port to AICore, and the CLI does not use it ([plan](selfhost/port-plan.md)).
+- Backend/code generation: `src/codegen/` (runtime C in `src/codegen/runtime/`). The compiler in `compiler/liyanac/` is the port to Liyana, and the CLI does not use it ([plan](selfhost/port-plan.md)).
 - Tooling surfaces: `src/lsp.rs`, `src/daemon.rs`, `src/docgen.rs`, `src/diag_fixes.rs`
 - Package/workspace workflows: `src/package_workflow.rs`, `src/package_registry.rs`
 - Verification and test harness support: `src/conformance.rs`, `src/differential.rs`, `src/fuzzing.rs`, `src/execution_matrix.rs`, `src/perf_gate.rs`, `src/test_harness.rs`
@@ -62,18 +62,18 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 
 ## Command-to-Module Flow
 
-- `aic check` / `aic diag`: frontend diagnostics, optional JSON/SARIF output (`src/sarif.rs`)
-- `aic impact`: frontend + typecheck call graph + test/contract cross-reference (`src/impact.rs`)
-- `aic coverage`: runs the tests and reports the functions that they call (`src/coverage.rs`); `src/test_program.rs` compiles the test programs and, only for this command, lets each function report its first call
-- `aic fmt`: parse + IR format with comment trivia from `lexer::lex_with_comments`, then re-parse self-check (`src/formatter.rs::format_source`; line breaks: `src/formatter/layout.rs`; files and folders: `src/format_files.rs`; see [`aic fmt` guide](agent-tooling/commands/aic-fmt.md))
-- `aic ir`: frontend + IR emit
-- `aic build`: frontend + contract lowering + codegen + clang
-- `aic run`: build pipeline + sandboxed process execution (`src/sandbox.rs`)
-- `aic run --profile`: profiled build/execute pipeline with deterministic profile report JSON (`src/profile.rs`)
-- `aic doc`: frontend + doc rendering (`src/docgen.rs`)
-- `aic test`: fixture harness (`src/test_harness.rs`), `#[test]` and `#[property]` functions (`src/attr_test_runner.rs`, `src/property_test_runner.rs`); `src/test_suite.rs` makes one program for the tests of a file, and `src/test_jobs.rs` has the threads
-- `aic lsp`: language server endpoint (`src/lsp.rs`)
-- `aic daemon`: incremental daemon endpoint (`src/daemon.rs`)
+- `liyana check` / `liyana diag`: frontend diagnostics, optional JSON/SARIF output (`src/sarif.rs`)
+- `liyana impact`: frontend + typecheck call graph + test/contract cross-reference (`src/impact.rs`)
+- `liyana coverage`: runs the tests and reports the functions that they call (`src/coverage.rs`); `src/test_program.rs` compiles the test programs and, only for this command, lets each function report its first call
+- `liyana fmt`: parse + IR format with comment trivia from `lexer::lex_with_comments`, then re-parse self-check (`src/formatter.rs::format_source`; line breaks: `src/formatter/layout.rs`; files and folders: `src/format_files.rs`; see [`liyana fmt` guide](agent-tooling/commands/liyana-fmt.md))
+- `liyana ir`: frontend + IR emit
+- `liyana build`: frontend + contract lowering + codegen + clang
+- `liyana run`: build pipeline + sandboxed process execution (`src/sandbox.rs`)
+- `liyana run --profile`: profiled build/execute pipeline with deterministic profile report JSON (`src/profile.rs`)
+- `liyana doc`: frontend + doc rendering (`src/docgen.rs`)
+- `liyana test`: fixture harness (`src/test_harness.rs`), `#[test]` and `#[property]` functions (`src/attr_test_runner.rs`, `src/property_test_runner.rs`); `src/test_suite.rs` makes one program for the tests of a file, and `src/test_jobs.rs` has the threads
+- `liyana lsp`: language server endpoint (`src/lsp.rs`)
+- `liyana daemon`: incremental daemon endpoint (`src/daemon.rs`)
 
 ## Extension Points
 
@@ -89,7 +89,7 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 
 ### 3) Backend lowering and runtime ABI
 - Edit: `src/codegen/`
-- Keep behavior aligned with std APIs in `std/*.aic`
+- Keep behavior aligned with std APIs in `std/*.liy`
 - Validate with: `tests/execution_tests.rs`, `tests/e8_matrix_tests.rs`
 
 ### 4) Package/workspace and registry behavior

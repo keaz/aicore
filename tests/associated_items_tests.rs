@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -15,11 +15,11 @@ use support::library::driver::{run_frontend, run_on_compiler_stack};
 /// the module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    let manifest = "[package]\nname = \"items\"\nmain = \"src/main.aic\"\n";
-    std::fs::write(dir.path().join("aic.toml"), manifest).expect("write aic.toml");
+    let manifest = "[package]\nname = \"items\"\nmain = \"src/main.liy\"\n";
+    std::fs::write(dir.path().join("liyana.toml"), manifest).expect("write liyana.toml");
     let source_dir = dir.path().join("src");
     for (module, source) in files {
-        let file = source_dir.join(format!("{}.aic", module.replace('.', "/")));
+        let file = source_dir.join(format!("{}.liy", module.replace('.', "/")));
         std::fs::create_dir_all(file.parent().expect("parent")).expect("create folder");
         let name = match *module {
             "main" => "items.main",
@@ -27,15 +27,15 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
         };
         std::fs::write(file, format!("module {name};\n{source}")).expect("write source");
     }
-    let entry = source_dir.join("main.aic");
+    let entry = source_dir.join("main.liy");
     (dir, entry)
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(path)
-        .env("AIC_LEAK_TRACE", "1")
+        .env("LIYANA_LEAK_TRACE", "1")
         .output()
         .expect("run aic")
 }
@@ -584,7 +584,7 @@ fn the_tools_know_constants() {
     assert!(aic(&["fmt", "--check"], &entry).status.success());
 
     let run = |args: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         let output = command.args(args).current_dir(dir.path()).output();
         let output = output.expect("run aic");
         assert!(output.status.success(), "{output:?}");
@@ -594,7 +594,7 @@ fn the_tools_know_constants() {
     let head = "trait Packet[T] { const SIZE: Int; const LIMIT: Int; }";
     assert!(symbols.contains(head), "{symbols}");
     let docs = dir.path().join("api");
-    run(&["doc", "src/main.aic", "--output", &docs.to_string_lossy()]);
+    run(&["doc", "src/main.liy", "--output", &docs.to_string_lossy()]);
     let docs = std::fs::read_to_string(docs.join("api.json")).expect("read the documentation");
     for head in [
         "trait Packet[T] { const SIZE: Int; const LIMIT: Int = ..; }",
@@ -602,8 +602,8 @@ fn the_tools_know_constants() {
     ] {
         assert!(docs.contains(head));
     }
-    let coverage = run(&["coverage", "src/main.aic"]);
+    let coverage = run(&["coverage", "src/main.liy"]);
     assert!(coverage.contains("\"functions_total\": 1"), "{coverage}");
-    let metrics = run(&["metrics", "src/main.aic"]);
+    let metrics = run(&["metrics", "src/main.liy"]);
     assert!(!metrics.contains("SIZE"), "{metrics}");
 }
