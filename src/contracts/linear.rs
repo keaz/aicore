@@ -394,9 +394,18 @@ fn seen_bit(hash: u64) -> u64 {
     1 << (hash & 63)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Entries read by a walk on this thread. The proof budget counts sums, not list visits.
+    pub(super) static FACT_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
 impl Facts {
     fn entries(&self) -> impl Iterator<Item = &Entry> + Clone {
-        std::iter::successors(self.last.as_deref(), |entry| entry.before.as_deref())
+        let entries = std::iter::successors(self.last.as_deref(), |entry| entry.before.as_deref());
+        #[cfg(test)]
+        let entries = entries.inspect(|_| FACT_VISITS.set(FACT_VISITS.get() + 1));
+        entries
     }
 
     /// The sums that are at least 0.
@@ -415,23 +424,57 @@ impl Facts {
     }
 
     fn insert(&mut self, sum: Sum, is_not_zero: bool) {
+        if let Some((fact, hash)) = self.new_fact(sum, is_not_zero) {
+            self.push(fact, hash);
+        }
+    }
+
+    fn new_fact(&self, sum: Sum, is_not_zero: bool) -> Option<(Fact, u64)> {
         let hash = QuickHash::default().hash_one(&sum);
         let bit = seen_bit(hash);
         let seen = self.last.as_ref().map_or(0, |last| last.seen);
         let fact = Fact { sum, is_not_zero };
         let is_known = |entry: &Entry| entry.hash == hash && entry.fact == fact;
-        if seen & bit != 0 && self.entries().any(is_known) {
-            return;
-        }
+        (seen & bit == 0 || !self.entries().any(is_known)).then_some((fact, hash))
+    }
+
+    fn push(&mut self, fact: Fact, hash: u64) {
+        let seen = self.last.as_ref().map_or(0, |last| last.seen);
         self.last = Some(Rc::new(Entry {
             fact,
             hash,
-            seen: seen | bit,
+            seen: seen | seen_bit(hash),
             count: self.count() + 1,
             before: self.last.take(),
             has_conflict: Cell::new(None),
             witness: OnceCell::new(),
         }));
+    }
+
+    /// Add `atom + low >= 0` and `high - atom >= 0` for the given constants.
+    /// Each atom occurs once, and its two bounds have opposite factors. A bound can
+    /// therefore occur only in the original facts. Looking through the new bounds too
+    /// would make a sum with many independent atoms take quadratic work.
+    pub(super) fn with_atom_bounds(
+        &self,
+        atoms: &Atoms,
+        constants: impl Fn(Atom) -> [Option<i128>; 2],
+    ) -> Self {
+        let mut facts = self.clone();
+        for atom in atoms.iter() {
+            for (bound, factor) in constants(atom).into_iter().zip([1, -1]) {
+                if let Some(number) = bound {
+                    let sum = Sum {
+                        factors: Factors::One([(atom, factor)]),
+                        number,
+                    };
+                    if let Some((fact, hash)) = self.new_fact(sum, false) {
+                        facts.push(fact, hash);
+                    }
+                }
+            }
+        }
+        facts
     }
 
     /// `sum >= 0`.
@@ -961,7 +1004,7 @@ impl OpenFacts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Effort, Facts, Sum};
+    use super::{Effort, Facts, Sum, FACT_VISITS};
 
     /// `a * x0 + b * x1 + c`.
     fn sum(a: i128, b: i128, c: i128) -> Sum {
@@ -972,6 +1015,47 @@ mod tests {
 
     fn effort() -> Effort {
         Effort::new(10_000)
+    }
+
+    #[test]
+    fn atom_bounds_keep_the_order_and_only_skip_exact_duplicates() {
+        let mut original = Facts::default();
+        original.add(Sum::atom(0));
+        original.add_not_zero(Sum::atom(1));
+        let atoms = original.connected([4, 3, 2, 1, 0, 1]);
+        let constants = |atom| match atom {
+            2 => [None, None],
+            3 => [Some(0), None],
+            4 => [None, Some(i128::MAX)],
+            _ => [Some(0), Some(255)],
+        };
+        let mut expected = original.clone();
+        for atom in atoms.iter() {
+            let value = Sum::atom(atom);
+            let [low, high] = constants(atom);
+            expected.add_all([
+                low.and_then(|n| value.plus(1, &Sum::number(n))),
+                high.and_then(|n| Sum::number(n).plus(-1, &value)),
+            ]);
+        }
+        let typed = original.with_atom_bounds(&atoms, constants);
+        assert_eq!(typed.since(&original), expected.since(&original));
+        assert_eq!(typed.count(), 7);
+        assert_eq!(original.count(), 2);
+    }
+
+    #[test]
+    fn adding_bounds_does_not_rescan_the_bounds_just_added() {
+        let mut original = Facts::default();
+        original.add(Sum::atom(0));
+        // Include an existing lower bound and enough distinct bounds to fill the
+        // 64-bit hash filter. Each lookup needs at most the one original fact.
+        let atoms = original.connected(0..256);
+        FACT_VISITS.set(0);
+        let typed = original.with_atom_bounds(&atoms, |_| [Some(0), Some(255)]);
+        let visits = FACT_VISITS.get();
+        assert_eq!(typed.count(), 2 * atoms.count);
+        assert!(visits <= 2 * atoms.count as u64, "{visits} visits");
     }
 
     #[test]
