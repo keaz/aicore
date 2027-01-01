@@ -112,8 +112,10 @@ Contention is modeled as a normal `result` payload with `ok: false`, `denied_by`
 ## `session.conflicts` request
 
 ```json
-{"jsonrpc":"2.0","id":12,"method":"session.conflicts","params":{"project":"examples/e7/session_protocol","plan":"examples/e7/session_protocol/plans/valid_plan.json"}}
+{"jsonrpc":"2.0","id":12,"method":"session.conflicts","params":{"project":"examples/e7/session_protocol","plan":"examples/e7/session_protocol/plans/valid_plan.json","now_ms":1001}}
 ```
+
+Use the same clock for acquisition, preflight and merge. Omit `now_ms` to use real time. For exploratory work set `"overlap_only":true` on `session.conflicts`. This explicitly selects the 1.2 response and skips ownership checks. A successful exploration grants no permission to write.
 
 Returns deterministic `operations[]` plus structured `conflicts[]` for unknown sessions, unresolved symbols, overlapping edits, and lock ownership problems.
 

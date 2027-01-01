@@ -640,8 +640,16 @@ impl DaemonState {
     fn handle_session_conflicts(&mut self, params: &Value) -> anyhow::Result<Value> {
         let project = request_project_path(params);
         let plan = request_path(params, "plan")?;
-        Ok(serde_json::to_value(session::detect_conflicts(
-            &project, &plan,
+        let overlap_only = match params.get("overlap_only") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            _ => anyhow::bail!("parameter 'overlap_only' must be a boolean"),
+        };
+        Ok(serde_json::to_value(session::check_plan(
+            &project,
+            &plan,
+            overlap_only,
+            optional_u64(params, "now_ms")?,
         )?)?)
     }
 

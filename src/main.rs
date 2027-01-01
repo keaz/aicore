@@ -1030,6 +1030,11 @@ enum SessionSubcommand {
         plan: PathBuf,
         #[arg(long, default_value = ".")]
         project: PathBuf,
+        /// Explore overlaps before acquiring leases. This cannot authorize a write.
+        #[arg(long)]
+        overlap_only: bool,
+        #[arg(long, value_name = "N")]
+        now_ms: Option<u64>,
     },
     Merge {
         plan: PathBuf,
@@ -3791,9 +3796,14 @@ fn run_cli() -> anyhow::Result<i32> {
                         }
                     }
                 },
-                SessionSubcommand::Conflicts { plan, project } => {
-                    let project_root = project;
-                    let response = match session::detect_conflicts(&project_root, &plan) {
+                SessionSubcommand::Conflicts {
+                    plan,
+                    project,
+                    overlap_only,
+                    now_ms,
+                } => {
+                    let response = match session::check_plan(&project, &plan, overlap_only, now_ms)
+                    {
                         Ok(response) => response,
                         Err(err) => {
                             eprintln!("session: {err}");

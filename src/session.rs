@@ -120,6 +120,8 @@ pub struct SessionConflictEntry {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SessionConflictResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap_only: Option<bool>,
     pub protocol_version: String,
     pub phase: String,
     pub command: String,
@@ -542,10 +544,25 @@ pub fn detect_conflicts(
     project_root: &Path,
     plan_path: &Path,
 ) -> anyhow::Result<SessionConflictResponse> {
+    check_plan(project_root, plan_path, false, None)
+}
+
+pub fn check_plan(
+    project_root: &Path,
+    plan_path: &Path,
+    overlap_only: bool,
+    now_ms: Option<u64>,
+) -> anyhow::Result<SessionConflictResponse> {
     let project_root = session_root(project_root)?;
-    let plan = analyze_plan(&project_root, plan_path, false, None)?;
+    let plan = analyze_plan(&project_root, plan_path, !overlap_only, now_ms)?;
     Ok(SessionConflictResponse {
-        protocol_version: CLI_CONTRACT_VERSION.to_string(),
+        overlap_only: overlap_only.then_some(true),
+        protocol_version: if overlap_only {
+            "1.2"
+        } else {
+            CLI_CONTRACT_VERSION
+        }
+        .to_owned(),
         phase: SESSION_PHASE.to_string(),
         command: "conflicts".to_string(),
         plan: display_path(plan_path),
@@ -719,6 +736,9 @@ pub fn format_conflicts_text(response: &SessionConflictResponse) -> String {
         "session conflicts: {}",
         if response.ok { "none" } else { "detected" }
     ));
+    if response.overlap_only == Some(true) {
+        lines.push("overlap only (ownership unchecked, cannot authorize apply)".into());
+    }
     lines.push(format!("operations: {}", response.operations.len()));
     if response.conflicts.is_empty() {
         lines.push("conflicts: none".to_string());
@@ -867,12 +887,8 @@ fn analyze_plan(
         });
     }
 
-    operations.sort_by(|lhs, rhs| {
-        lhs.session_id
-            .cmp(&rhs.session_id)
-            .then(lhs.operation_id.cmp(&rhs.operation_id))
-            .then(lhs.patch_display.cmp(&rhs.patch_display))
-    });
+    // This vector drives the overlay, so preserve submission order. Only the
+    // independent conflict summaries below have a presentation sort.
 
     let mut by_symbol = BTreeMap::<String, Vec<&PlannedOperation>>::new();
     for operation in &operations {
@@ -932,8 +948,21 @@ fn analyze_plan(
                 let maybe_lock = state
                     .locks
                     .iter()
-                    .find(|lock| lock.target.key == symbol.key && !lock_is_expired(lock, now_ms));
+                    .find(|lock| lock.target.key == symbol.key);
                 match maybe_lock {
+                    Some(lock) if lock_is_expired(lock, now_ms) => {
+                        conflicts.push(SessionConflictEntry {
+                            kind: "lock_expired".to_string(),
+                            symbol: Some(symbol.clone()),
+                            sessions: vec![operation.session_id.clone(), lock.session_id.clone()],
+                            operation_ids: vec![operation.operation_id.clone()],
+                            patches: vec![operation.patch_display.clone()],
+                            message: format!(
+                                "lease on {} expired at {}. Acquire again before review",
+                                symbol.key, lock.expires_ms
+                            ),
+                        })
+                    }
                     Some(lock) if lock.session_id == operation.session_id => {}
                     Some(lock) => conflicts.push(SessionConflictEntry {
                         kind: "lock_ownership".to_string(),
@@ -2066,7 +2095,9 @@ mod tests {
         };
         let conflicts = |left: &serde_json::Value, right: &serde_json::Value| {
             let plan = write_plan(root, &[left.clone(), right.clone()]);
-            let found = detect_conflicts(root, &plan).expect("conflicts").conflicts;
+            let found = check_plan(root, &plan, true, None)
+                .expect("conflicts")
+                .conflicts;
             found
                 .iter()
                 .map(|it| it.kind.clone())

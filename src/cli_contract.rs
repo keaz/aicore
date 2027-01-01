@@ -450,6 +450,8 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "lock release --project",
             "lock release --now-ms",
             "conflicts --project",
+            "conflicts --now-ms",
+            "conflicts --overlap-only",
             "merge --project",
             "merge --offline",
             "merge --now-ms",
@@ -707,6 +709,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
 
 /// The schemas of the versions after 1.0, by phase.
 pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[
+    (
+        "session",
+        "1.2",
+        "docs/agent-tooling/schemas/session-response-1.2.schema.json",
+    ),
     (
         "context",
         "1.1",

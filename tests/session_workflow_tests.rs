@@ -473,3 +473,147 @@ fn eight_processes_have_one_winner_before_and_after_an_offset_change() {
         }
     }
 }
+
+fn schema(payload: &Value) {
+    let version = match payload["protocol_version"].as_str().unwrap() {
+        "1.0" => "",
+        "1.2" => "-1.2",
+        other => panic!("unexpected session version {other}"),
+    };
+    let schema = read_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "docs/agent-tooling/schemas/session-response{version}.schema.json"
+    )));
+    let compiled = jsonschema::JSONSchema::compile(&schema).unwrap();
+    let result = compiled.validate(payload);
+    if let Err(errors) = result {
+        panic!(
+            "{}: {payload}",
+            errors
+                .map(|err| err.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+}
+
+#[test]
+fn preflight_and_merge_share_the_clock_and_never_write() {
+    let dir = fixture();
+    let root = dir.path();
+    let foreign = create(root);
+    let owner = create(root);
+    let mut daemon = Daemon::start(root);
+    let check = |daemon: &mut Daemon, now: u64, kind: Option<&str>| {
+        let before = fs::read(root.join(STATE)).unwrap();
+        let source = fs::read(root.join(ENTRY)).unwrap();
+        let mut previous = None;
+        for command in ["conflicts", "merge"] {
+            let cli = session(
+                root,
+                &[command, PLAN, "--now-ms", &now.to_string()],
+                i32::from(kind.is_some()),
+            );
+            let rpc = daemon.rpc(
+                &format!("session.{command}"),
+                json!({"plan":PLAN,"now_ms":now}),
+            );
+            assert_eq!(cli, rpc);
+            schema(&cli);
+            if let Some(kind) = kind {
+                let cause = &cli["conflicts"][0];
+                assert_eq!(cause["kind"], kind);
+                assert_eq!(cause["operation_ids"][0], "op-valid-modify");
+                assert_eq!(cause["symbol"]["name"], "handle_result");
+                assert_eq!(cause["sessions"][0], owner);
+            } else {
+                assert_eq!(cli["conflicts"], json!([]));
+            }
+            if let Some(prior) = previous {
+                assert_eq!(cli["conflicts"], prior);
+            }
+            previous = Some(cli["conflicts"].clone());
+        }
+        assert_eq!(fs::read(root.join(STATE)).unwrap(), before);
+        assert_eq!(fs::read(root.join(ENTRY)).unwrap(), source);
+    };
+    check(&mut daemon, 100, Some("lock_missing"));
+    let overlap = session(root, &["conflicts", PLAN, "--overlap-only"], 0);
+    assert_eq!(overlap["overlap_only"], true);
+    assert!(overlap.get("receipt").is_none());
+    schema(&overlap);
+    assert_eq!(
+        overlap,
+        daemon.rpc(
+            "session.conflicts",
+            json!({"plan":PLAN,"overlap_only":true})
+        )
+    );
+    lock(root, &foreign, "handle_result", 100, 0);
+    check(&mut daemon, 101, Some("lock_ownership"));
+    check(&mut daemon, 30_100, Some("lock_expired"));
+    let grant = lock(root, &owner, "handle_result", 30_100, 0);
+    assert_eq!(grant["reclaimed_from"], foreign);
+    check(&mut daemon, 60_099, None);
+    check(&mut daemon, 60_100, Some("lock_expired"));
+}
+
+#[test]
+fn plan_order_is_independent_of_assignments_and_filenames() {
+    for swap in [false, true] {
+        let dir = fixture();
+        let root = dir.path();
+        let first = create(root);
+        let second = create(root);
+        let (adder, modifier) = if swap {
+            (&second, &first)
+        } else {
+            (&first, &second)
+        };
+        let src = fs::read(root.join(ENTRY)).unwrap();
+        let mut daemon = Daemon::start(root);
+        lock(root, modifier, "handle_result", 1, 0);
+        let mut plan = read_json(&root.join(PLAN));
+        plan["operations"][0]["session_id"] = json!(adder);
+        plan["operations"][1]["session_id"] = json!(modifier);
+        for (n, name) in ["z-last", "a-first"].iter().enumerate() {
+            let path = format!("patches/{name}.json");
+            fs::rename(
+                root.join(plan["operations"][n]["patch"].as_str().unwrap()),
+                root.join(&path),
+            )
+            .unwrap();
+            plan["operations"][n]["patch"] = json!(path);
+            plan["operations"][n]["operation_id"] = json!(name);
+        }
+        write_json(&root.join(PLAN), &plan);
+        let check = |daemon: &mut Daemon, code| {
+            let result = session(root, &["merge", PLAN, "--now-ms", "3"], code);
+            assert_eq!(
+                result,
+                session(root, &["merge", PLAN, "--now-ms", "3"], code)
+            );
+            assert_eq!(
+                result,
+                daemon.rpc("session.merge", json!({"now_ms":3,"plan":PLAN}))
+            );
+            assert_eq!(fs::read(root.join(ENTRY)).unwrap(), src);
+            result
+        };
+        let result = check(&mut daemon, 0);
+        assert_eq!(result["operations"][0]["operation_id"], "z-last");
+        assert_eq!(result["operations"][1]["operation_id"], "a-first");
+        plan["operations"].as_array_mut().unwrap().reverse();
+        write_json(&root.join(PLAN), &plan);
+        let err = &check(&mut daemon, 1)["conflicts"][0];
+        assert_eq!(err["operation_ids"][0], "a-first");
+        assert!(
+            err["message"].as_str().unwrap().contains("abs_error"),
+            "{err}"
+        );
+        fs::write(root.join("patches/z-last.json"), "{}").unwrap();
+        assert_eq!(
+            check(&mut daemon, 1)["conflicts"][0]["kind"],
+            "patch_document"
+        );
+    }
+}
