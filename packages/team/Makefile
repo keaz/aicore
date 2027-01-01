@@ -2,7 +2,7 @@ ROOT := $(abspath ../..)
 LIYANA ?= $(ROOT)/target/debug/liyana
 BIN ?= $(ROOT)/target/debug/liyana-team
 
-.PHONY: all check managed-check load
+.PHONY: all check managed-check load installed-check
 all: $(BIN)
 
 managed-check: export TEAM_REQUIRE_ISOLATION=1
@@ -22,3 +22,14 @@ check: $(BIN)
 
 load: $(BIN)
 	LIYANA="$(LIYANA)" TEAM="$(BIN)" TEAM_REQUIRE_ISOLATION=1 python3 -B tests/load.py $(LOAD_ARGS)
+
+# Opt in locally on a Mac with both pinned CLIs. No provider accounts.
+installed-check: $(BIN)
+	@set -eu; \
+	    export LIYANA="$(LIYANA)" TEAM="$(BIN)" TEAM_REQUIRE_ISOLATION=1; \
+	    mkdir -p "$(ROOT)/target/tmp"; \
+	    reports="$$(mktemp -d "$(ROOT)/target/tmp/team-offline.XXXXXX")"; \
+	    printf 'Offline trial directory %s\n' "$$reports"; \
+	    python3 -B tests/installed_clients.py --rounds 3 > "$$reports/groups.jsonl"; \
+	    python3 -B tests/installed_restart.py > "$$reports/restarts.jsonl"; \
+	    "$(BIN)" verify-offline "$$reports/groups.jsonl" "$$reports/restarts.jsonl"

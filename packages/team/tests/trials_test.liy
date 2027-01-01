@@ -1,0 +1,19 @@
+module team.trials_test;
+
+import std.json;
+import std.vec;
+import team.trials;
+import team.wire;
+
+#[test]
+fn a_partial_report_cannot_pass() -> () {
+    assert(verify_trials([], []).is_err());
+    let mut reports: Vec[JsonValue] = [];
+    let mut i = 0;
+    while i < 15 {
+        reports = vec.push(reports, json.object_empty());
+        i = i + 1;
+    };
+    assert(verify_trials(reports, []).is_err());
+    assert(verify_trials(reports, [json.object_empty(), json.object_empty()]).is_err());
+}

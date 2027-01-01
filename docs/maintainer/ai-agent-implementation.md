@@ -25,6 +25,14 @@ report and enrollment off the participant socket. Test new tool descriptors
 with `make team-managed-check` and the [contention schedules](../agent-tooling/managed-checkout-load.md).
 Update the profile upgrade test when the catalog changes.
 
+The [qualification record](../agent-tooling/managed-checkout-qualification.md)
+links the saved offline groups and restart reports. `trials.liy` checks
+their structure and consistency against the pinned versions and catalog.
+When changing the fixture, client pins or public tool contract, rerun
+`make -C packages/team installed-check` on a qualified Mac. Review the
+two sanitized JSONL files and their new digests together. Keep raw client
+transcripts and account-backed checks out of the repository and CI.
+
 Each part of the compiler has its own page. Write about a change on the page of the part that it changes, below the section that it belongs to and not at the end: then two changes seldom meet.
 
 | Page | Content |

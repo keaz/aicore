@@ -18,7 +18,7 @@ import team.shield;
 import team.storage;
 import team.wire;
 
-fn expected_version(provider: String) -> String {
+pub fn expected_version(provider: String) -> String {
     if provider == "codex" { "codex-cli 0.180.0" } else { "2.1.358 (Claude Code)" }
 }
 

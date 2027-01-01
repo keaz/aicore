@@ -12,9 +12,11 @@ import team.client;
 import team.codex;
 import team.setup;
 import team.overview;
+import team.trials;
 
 fn main() -> Int effects { env, fs, proc, io, rand, net, time } capabilities { env, fs, proc, io, rand, net, time } {
     let command = env.arg_at(1).unwrap_or("");
+    if command == "verify-offline" { return trial_command(); };
     if command == "setup" || command == "remove" { return setup_command(); };
     if command == "inspect" { return inspect_command(); };
     if command == "serve" { return start_server(); };
@@ -27,7 +29,7 @@ fn main() -> Int effects { env, fs, proc, io, rand, net, time } capabilities { e
     if command == "doctor" { return doctor(); };
     let mode = env.arg_at(2).unwrap_or("managed");
     if command != "status" || (mode != "managed" && mode != "cooperative") || env.arg_count() > 3 {
-        io.eprint_str("Usage: liyana-team setup|remove|inspect|status|doctor|serve|ctl|run|mcp|tool|relay|client [arguments]");
+        io.eprint_str("Usage: liyana-team setup|remove|inspect|status|doctor|serve|ctl|run|mcp|tool|relay|client|verify-offline [arguments]");
         return 2;
     };
     let view = status(mode == "managed", false, "ready", "");

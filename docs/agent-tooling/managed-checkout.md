@@ -10,6 +10,8 @@ clients using the protocol.
 Start with [the executable setup and recovery tutorial](managed-checkout-setup.md).
 It exercises clean and dirty checkouts with offline adapters. Use
 `liyana-team inspect PROJECT` for the running host's operator report.
+See the [qualification record](managed-checkout-qualification.md) for
+tested versions, platform limits and the live release checks.
 
 ## Run the boundary example
 

@@ -1,0 +1,1 @@
+- The experimental [Liyana team companion](../docs/agent-tooling/managed-checkout-setup.md) lets workers edit private drafts in one checkout, share them over MCP and publish a reviewed change with a separate decision for Git.

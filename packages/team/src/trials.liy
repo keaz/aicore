@@ -1,0 +1,156 @@
+module team.trials;
+
+import std.crypto;
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.string;
+import std.vec;
+import team.catalog;
+import team.client;
+import team.proposals;
+import team.wire;
+
+// Check the saved, redacted outputs of the installed CLI fixture. Never
+// treat coverage of the local scripted gateway as a live model result.
+fn assignment(index: Int) -> Vec[String] {
+    match index {
+        0 => ["codex", "codex"],
+        1 => ["claude", "claude"],
+        2 => ["codex", "claude"],
+        3 => ["claude", "codex"],
+        4 => ["codex", "claude", "codex", "claude"],
+        _ => [],
+    }
+}
+
+fn read_trials(file: String, count: Int) -> Result[Vec[JsonValue], String] effects { fs } capabilities { fs } {
+    let Ok(meta) = fs.metadata(file) else { return Err("missing_report"); };
+    if meta.size <= 0 || meta.size > 262144 { return Err("report_size"); };
+    let Ok(raw) = fs.read_text(file) else { return Err("unreadable_report"); };
+    let mut rows: Vec[JsonValue] = [];
+    for line in string.split(string.trim(raw), "\n") {
+        if rows.len >= count || string.byte_count(line) > 8192 { return Err("unexpected_record"); };
+        let Ok(record) = json.parse(line) else { return Err("invalid_record"); };
+        rows = vec.push(rows, record);
+    };
+    if rows.len != count { return Err("missing_record"); };
+    Ok(rows)
+}
+
+fn common(row: JsonValue, catalog: String) -> Bool {
+    let compiler = text(row, "build");
+    let library = text(row, "library");
+    number(row, "account_calls") == 0 && text(row, "conflict") == "lock_ownership" && number(row, "worktrees") == 1
+        && digest_id(compiler) && digest_id(library) && text(row, "catalog") == catalog
+        && catalog == catalog_digest(compiler, library)
+}
+
+fn group(row: JsonValue, index: Int) -> Result[String, String] {
+    if !only(row, ["account_calls", "build", "library", "catalog", "case", "clients", "concurrent", "conflict",
+                   "denied_writes", "expected", "git_tree", "grants", "kind", "providers", "round", "staged",
+                   "tests", "tree", "worktrees", "managed", "declarations", "publications", "commits", "untracked"])
+        || text(row, "kind") != "installed-clients-offline" { return Err("unexpected_record"); };
+    let wanted = assignment(index);
+    let providers = string_list(field(row, "providers"));
+    let clients = string_list(field(row, "clients"));
+    if wanted.len == 0 || providers.len != wanted.len || clients.len != wanted.len { return Err("bad_assignment"); };
+    let mut i = 0;
+    for provider in wanted {
+        if providers[i] != provider || clients[i] != expected_version(provider) { return Err("wrong_client"); };
+        i = i + 1;
+    };
+    for key in ["concurrent", "grants", "denied_writes"] {
+        if number(row, key) != wanted.len { return Err("missing_participant"); };
+    };
+    if !flag(row, "managed") || number(row, "declarations") != 4 || number(row, "publications") != 1
+        || number(row, "commits") != 1 || text(row, "staged") != "preserved" || text(row, "untracked") != "preserved"
+        || text(row, "tests") != "cart_total" { return Err("incomplete_verification"); };
+    // The fixture defines the four source deltas and one note per worker.
+    let expected = if wanted.len == 4 { "f6643eb5c8444f7426fa48e6249b853b26fa9d6c2529a817a82e1021c46c1135" }
+        else { "5a51fa643ca33a7900ca0d082890a13a36d853c228dc93c624eaec36ef2a36d1" };
+    let tree = text(row, "tree");
+    let git = text(row, "git_tree");
+    if text(row, "expected") != expected || !digest_id(tree) || !vec.contains([40, 64], string.len(git))
+        || crypto.hex_decode(git).is_err() { return Err("unexpected_tree"); };
+    Ok(git)
+}
+
+fn resumed(row: JsonValue) -> Result[String, String] {
+    if !only(row, ["account_calls", "build", "library", "catalog", "client", "conflict", "deliveries_recovered",
+                   "denied_targets", "draft_sha256", "grants_rotated", "host_restart", "live_formatter", "mode",
+                   "phases", "private_formatter", "provider", "unchanged_index", "worktrees"])
+        || text(row, "mode") != "installed-clients-offline" { return Err("unexpected_record"); };
+    let provider = text(row, "provider");
+    if !vec.contains(["codex", "claude"], provider) || text(row, "client") != expected_version(provider)
+        || !flag(row, "grants_rotated") || !flag(row, "host_restart") || !flag(row, "unchanged_index")
+        || number(row, "phases") != 2 || number(row, "deliveries_recovered") != 1 || number(row, "denied_targets") != 6
+        || text(row, "live_formatter") != "denied" || text(row, "private_formatter") != "passed"
+        || !digest_id(text(row, "draft_sha256")) { return Err("incomplete_restart"); };
+    Ok(provider)
+}
+
+pub fn verify_trials(rows: Vec[JsonValue], restarts: Vec[JsonValue]) -> Result[JsonValue, String] {
+    if rows.len != 15 || restarts.len != 2 { return Err("missing_record"); };
+    let reference = rows[0];
+    let catalog = text(reference, "catalog");
+    let mut seen: Vec[String] = [];
+    let mut pair = "";
+    let mut four = "";
+    let mut trees = json.object_empty();
+    let mut launches = 0;
+    for row in rows {
+        if !common(row, catalog) { return Err("inconsistent_input"); };
+        let index = number(row, "case");
+        let round = number(row, "round");
+        let key = f"{index}/{round}";
+        if round < 1 || round > 3 || vec.contains(seen, key) { return Err("invalid_round"); };
+        let output = group(row, index)?;
+        // File modes can differ between native editors. Compare every
+        // byte and mode within an assignment, then compare the Git tree
+        // across all pairs irrespective of who created each new note.
+        let name = f"{index}";
+        let tree = text(row, "tree");
+        if text(trees, name) == "" { trees = label(trees, name, tree); };
+        if text(trees, name) != tree { return Err("inconsistent_tree"); };
+        if index == 4 {
+            if four == "" { four = output; };
+            if output != four { return Err("inconsistent_tree"); };
+        } else {
+            if pair == "" { pair = output; };
+            if output != pair { return Err("inconsistent_tree"); };
+        };
+        seen = vec.push(seen, key);
+        launches = launches + number(row, "concurrent");
+    };
+    let digest = text(restarts[0], "draft_sha256");
+    for row in restarts {
+        if !common(row, catalog) { return Err("inconsistent_input"); };
+        let provider = resumed(row)?;
+        if vec.contains(seen, provider) || digest != text(row, "draft_sha256") { return Err("inconsistent_restart"); };
+        seen = vec.push(seen, provider);
+    };
+    let report = label(label(label(success(), "scope", "installed-clients-offline"), "pair", pair), "four", four);
+    let counts = count_field(count_field(count_field(report, "groups", rows.len), "group_launches", launches),
+                             "restart_launches", restarts.len * 2);
+    let summary = label(label(counts, "build", text(reference, "build")), "library", text(reference, "library"));
+    Ok(put(label(label(summary, "catalog", catalog), "restart_draft", digest), "managed_trees", trees))
+}
+
+fn reports() -> Result[JsonValue, String] effects { fs, env } capabilities { fs, env } {
+    let rows = read_trials(env.arg_at(2).unwrap_or(""), 15)?;
+    let restarts = read_trials(env.arg_at(3).unwrap_or(""), 2)?;
+    verify_trials(rows, restarts)
+}
+
+pub fn trial_command() -> Int effects { fs, env, io } capabilities { fs, env, io } {
+    if env.arg_count() != 4 {
+        io.eprint_str("Usage: liyana-team verify-offline GROUPS.jsonl RESTARTS.jsonl");
+        return 2;
+    };
+    match reports() {
+        Ok(result) => { io.println_str(one_line(result)); 0 },
+        Err(reason) => { io.println_str(one_line(refusal(reason, "repeat_offline_checks"))); 1 },
+    }
+}

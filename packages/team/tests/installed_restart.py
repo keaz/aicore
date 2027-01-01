@@ -100,11 +100,12 @@ def trial(provider):
         second = Restart(case.root, provider, 0, [])
         stack.callback(second.stop)
         second.check(case, blocked, first.config["participant"])
-        for key in ("workspace", "participant", "tools", "client", "compiler", "catalog"):
+        for key in ("workspace", "participant", "tools", "client", "compiler", "library", "catalog"):
             assert first.config[key] == second.config[key]
         assert (second.work / SAMPLE).read_bytes() == saved
         assert not (case.store / "approval.json").exists() and sibling.read_text() == case.original
         return dict(provider=provider, client=first.config["client"], mode="installed-clients-offline",
+                    build=first.config["compiler"], library=first.config["library"], catalog=first.config["catalog"],
                     host_restart=True, deliveries_recovered=1, conflict="lock_ownership", grants_rotated=True,
                     denied_targets=len(blocked), phases=2, private_formatter="passed", live_formatter="denied",
                     draft_sha256=hashlib.sha256(saved).hexdigest(), unchanged_index=True, worktrees=1, account_calls=0)

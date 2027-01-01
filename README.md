@@ -725,6 +725,7 @@ For agent-first usage guidance (feature selection, command strategy, and workflo
 - [Docs index](docs/index.md)
 - [Agent tooling docs index](docs/agent-tooling/README.md)
 - [Managed checkout setup and recovery](docs/agent-tooling/managed-checkout-setup.md), [MCP and review workflow](docs/agent-tooling/managed-checkout.md) and [contention tests](docs/agent-tooling/managed-checkout-load.md)
+- [Codex and Claude Code qualification results and limits](docs/agent-tooling/managed-checkout-qualification.md)
 - [Examples docs index](docs/examples/README.md)
 - [Language feature playbook](docs/agent-tooling/language-feature-playbook.md)
 - [CLI command playbook](docs/agent-tooling/liyana-command-playbook.md)
