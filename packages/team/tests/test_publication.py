@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ from mcp_client import Pipe, ticket_file
 from shop import TEAM, git_state, shop
 from test_validation import managed, wait_result
 from test_views import get, read, save, MATH
-from test_proposals import propose
+from test_proposals import CART, propose
 
 
 def settled(member, key, timeout=90):
@@ -188,6 +189,52 @@ class Publications(Project):
         self.assertEqual(self.publish(approval)["reason"], "plan_changed")
         self.assertEqual((self.root / MATH).read_text(), self.original)
         self.assertEqual(self.initial, git_state(self.root))
+
+    def test_publish_code_test_guide_manifest_and_refreshed_lock_together(self):
+        manifest = (self.root / "liyana.toml").read_text() + 'version = "1.0.0"\n'
+        # Use the real compiler to refresh an empty dependency graph away from the checkout.
+        source = self.parent / "package"
+        source.mkdir()
+        (source / "liyana.toml").write_text(manifest)
+        subprocess.run([os.environ["LIYANA"], "lock"], cwd=source, timeout=30, check=True, capture_output=True)
+        changes = {"liyana.toml": manifest, "liyana.lock": (source / "liyana.lock").read_text(),
+                   CART: (self.root / CART).read_text().replace("total(2), 6", "total(2), 8"),
+                   "docs/guide.md": "Prices include sales tax.\r\n"}
+        math = self.original.replace("2 * units", "3 * units")
+        report = self.prepare(body=math, extra=changes)
+        expected = {**changes, MATH: math}
+        self.assertEqual({row["path"]: row["after"]["content"] for row in report["diff"]}, expected)
+        self.assertEqual(report["validation"]["options"], ["--offline"])
+        self.assertEqual(report["validation"]["commands"], ["check", "build", "test"])
+        self.assertFalse((self.root / "liyana.lock").exists())
+        self.assertEqual((self.root / MATH).read_text(), self.original)
+        result = self.publish(self.approve(report))
+        self.assertEqual(result["state"], "published", result)
+        for path, text in expected.items():
+            self.assertEqual((self.root / path).read_bytes(), text.encode())
+        self.assertEqual(git_state(self.root), self.initial)
+
+    def test_dependency_change_needs_a_current_offline_lock(self):
+        name = "liyana.toml"
+        original = (self.root / name).read_text()
+        body = original + '\n[dependencies]\nutil = { path = "deps/util" }\n'
+        view = save(self.a, get(self.a, "view"), name, body)
+        draft = propose(self.a, view)
+        run = call(self.a, "validate", proposals=[draft["proposal"]], required=["cart_total"])
+        self.assertEqual(run["error"]["kind"], "lock_required")
+        stale = json.dumps(dict(schema_version=2, package="shop", dependencies=[])) + "\n"
+        view = save(self.a, view, "liyana.lock", stale)
+        updated = propose(self.a, view)
+        self.assertNotEqual(draft["proposal"], updated["proposal"])
+        job = wait_result(self.a, get(self.a, "validate", proposals=[updated["proposal"]], required=["cart_total"]))
+        self.assertEqual(job["options"], ["--offline"])
+        self.assertEqual(job["state"], "failed")
+        report = get(self.reviewer, "review", run=job["run"])
+        refusal = call(self.reviewer, "approve", run=job["run"], review=report["review"], acknowledge=True)
+        self.assertEqual(refusal["error"]["kind"], "checks_required")
+        self.assertEqual((self.root / name).read_text(), original)
+        self.assertFalse((self.root / "liyana.lock").exists())
+        self.assertEqual(git_state(self.root), self.initial)
 
     def test_file_only_create_move_delete(self):
         (self.root / "remove.md").write_text("delete\n")

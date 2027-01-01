@@ -384,7 +384,13 @@ Run `python3 -B packages/team/tests/test_proposals.py` to exercise
 independent changes in the same file, including a real Session 1.2
 plan and apply control in both orders. Run
 `python3 -B packages/team/tests/test_paths.py` for the mixed source,
-test, guide, manifest and lockfile preview.
+test, guide, manifest and lockfile preview. The publication tests take
+that combination through approval and installation. They refresh a
+dependency-free lock in a separate directory and compare all five
+files byte for byte. For a dependency change, include a current lock
+and all inputs needed for offline validation. A missing lock blocks
+the run. A stale one cannot authorize publication. Nested packages
+require separate coordination and cannot be edited in one batch.
 
 ## Validate the exact revision
 
