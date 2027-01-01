@@ -11,6 +11,11 @@ Wave 5 numeric adoption planning artifacts:
 
 ## The Parts
 
+The [managed checkout companion](../agent-tooling/managed-checkout.md)
+lives in `packages/team`. Run `make -C packages/team check` after building
+the compiler. Keep the protocol, client policies and supervisor outside
+the compiler and its standard library.
+
 Each part of the compiler has its own page. Write about a change on the page of the part that it changes, below the section that it belongs to and not at the end: then two changes seldom meet.
 
 | Page | Content |

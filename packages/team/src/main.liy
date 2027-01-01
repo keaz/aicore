@@ -1,0 +1,19 @@
+module team.main;
+
+import std.env;
+import std.io;
+import team.status;
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let command = env.arg_at(1).unwrap_or("");
+    let mode = env.arg_at(2).unwrap_or("managed");
+    if command != "status" || (mode != "managed" && mode != "cooperative") || env.arg_count() > 3 {
+        io.eprint_str("Usage: liyana-team status [managed|cooperative]");
+        return 2;
+    };
+    let view = status(mode == "managed", false, "ready", "");
+    let message = report(view);
+    if message == "" { return 2; };
+    io.println_str(message);
+    if view.ready { 0 } else { 1 }
+}

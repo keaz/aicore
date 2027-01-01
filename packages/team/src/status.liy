@@ -1,0 +1,39 @@
+module team.status;
+
+import std.json;
+
+pub struct Status {
+    protocol: String,
+    mode: String,
+    state: String,
+    isolated: Bool,
+    pub ready: Bool,
+    reason: String,
+}
+
+// Only the supervisor can supply the result of a successful isolation probe.
+// Keep the requested mode even on failure. No automatic downgrade.
+pub fn status(managed: Bool, verified: Bool, phase: String, blocker: String) -> Status {
+    let isolated = managed && verified;
+    let waiting = phase == "paused" || phase == "recovering";
+    let phase_ok = phase == "ready" || waiting;
+    let reason = if blocker != "" { blocker }
+        else if !phase_ok { "unknown_state" }
+        else if managed && !verified { "isolation_unverified" }
+        else { "" };
+    let state = if waiting { phase } else if reason != "" { "degraded" } else { "ready" };
+    Status {
+        protocol: "liyana-team/1",
+        mode: if managed { "managed" } else { "cooperative" },
+        state: state, isolated: isolated,
+        ready: state == "ready" && reason == "",
+        reason: reason,
+    }
+}
+
+pub fn report(value: Status) -> String {
+    match json.encode(value) {
+        Ok(encoded) => json.stringify(encoded).unwrap_or(""),
+        Err(_) => "",
+    }
+}
