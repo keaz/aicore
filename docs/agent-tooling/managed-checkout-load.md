@@ -133,3 +133,25 @@ Re-measure before applying those limits to another host. Operational
 errors, incorrect bytes, retries or stale reviews fail this workload even
 when the timing thresholds are disabled. A slower run cannot waive a
 correctness check.
+
+## Recheck with the validation watcher
+
+The [recorded batches](../../packages/team/tests/reports/load.jsonl)
+use companion `2cde5581`, compiler sources `d4653e25` and the same Mac.
+The five rounds produced one output digest across all 160 changes.
+There were no retries, stale reviews or retained scratch bytes.
+All budgets above passed. Concurrent CI activity varied between runs,
+so the timing difference cannot be attributed to the watcher alone.
+
+| Workers | Changes/min | Queue p99, ms | Publish p99, ms | Peak RSS, MiB | RSS after 2 s, MiB | Peak scratch, MiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 57.98 | 159 | 1,450 | 298.58 | 67.97 | 2.63 |
+| 2 | 51.09 | 181 | 1,483 | 297.28 | 67.97 | 2.63 |
+| 4 | 40.31 | 161 | 1,905 | 302.92 | 68.09 | 2.64 |
+| 8 | 28.93 | 158 | 1,643 | 300.97 | 68.22 | 2.66 |
+
+The sampler took 1,340 observations. With five batches per width,
+the observed p99 is the largest observation at that width. The
+median isolated launch took 804 ms against 2 ms for a bare command.
+Run `python3 -B packages/team/tests/test_load.py` to verify all
+widths, inputs and outputs and recompute the saved summary.

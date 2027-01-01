@@ -1,10 +1,25 @@
 """Check aggregation and regression decisions without depending on wall time."""
+import json
+from pathlib import Path
 import unittest
 
 from load import summary, regressions
 
 
 class Budgets(unittest.TestCase):
+    def test_recorded_batches_reproduce_the_measured_summary(self):
+        sample = Path(__file__).with_name("reports") / "load.jsonl"
+        rows = [json.loads(line) for line in sample.read_text().splitlines()]
+        report = rows.pop()
+        self.assertCountEqual(((row["round"], row["workers"]) for row in rows),
+                              ((r, w) for r in range(1, 6) for w in [1, 2, 4, 8]))
+        self.assertTrue(all(row["changes"] == 8 and row["samples"] > 0 for row in rows))
+        self.assertEqual(len({row["inputs"] for row in rows}), 1)
+        self.assertEqual(len({row["output"] for row in rows}), 1)
+        self.assertNotEqual(rows[0]["inputs"], rows[0]["output"])
+        self.assertEqual(summary(rows), report["summary"])
+        self.assertEqual(regressions(report), [])
+
     def test_report_and_required_widths(self):
         rows = []
         for width in [1, 2, 4, 8]:
