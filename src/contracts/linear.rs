@@ -1004,7 +1004,7 @@ impl OpenFacts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Effort, Facts, Sum};
+    use super::{Effort, Facts, Sum, FACT_VISITS};
 
     /// `a * x0 + b * x1 + c`.
     fn sum(a: i128, b: i128, c: i128) -> Sum {
@@ -1042,6 +1042,20 @@ mod tests {
         assert_eq!(typed.since(&original), expected.since(&original));
         assert_eq!(typed.count(), 7);
         assert_eq!(original.count(), 2);
+    }
+
+    #[test]
+    fn adding_bounds_does_not_rescan_the_bounds_just_added() {
+        let mut original = Facts::default();
+        original.add(Sum::atom(0));
+        // Include an existing lower bound and enough distinct bounds to fill the
+        // 64-bit hash filter. Each lookup needs at most the one original fact.
+        let atoms = original.connected(0..256);
+        FACT_VISITS.set(0);
+        let typed = original.with_atom_bounds(&atoms, |_| [Some(0), Some(255)]);
+        let visits = FACT_VISITS.get();
+        assert_eq!(typed.count(), 2 * atoms.count);
+        assert!(visits <= 2 * atoms.count as u64, "{visits} visits");
     }
 
     #[test]
