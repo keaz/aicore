@@ -13,17 +13,155 @@
 //!   result has this variant, so the call does not split the way. It does split the way when
 //!   one of these conditions does, such as `a || b`.
 //!
+//! `start < 0 || vec_len(result) == end - start` says nothing about the result where
+//! `start < 0`, and most programs never ask that after the call. Where many ways go through the
+//! call, two for each would soon be too many. So the walk goes on with one then, and the
+//! clause waits ([`Waiting`]): when a place or a limit of a loop stays open and has to do with a
+//! number in the clause, the walk reads the clause again with all that it knows there.
+//!
 //! The functions of `std` that are written in C have such clauses. They are claims about C
 //! code: no proof stands behind them, and `tests/std_clause_tests.rs` checks each one with
 //! many arguments.
 
-use super::{Atom, Known, Sum, Walk, Way};
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use super::types::Arguments;
+use super::{names_in, Atom, Known, Locals, Sum, Walk, Way};
+use crate::ast::BinOp;
 use crate::ir;
 
 /// More than the number of each value.
 const NO_VALUE: Atom = Atom::MAX;
 
+/// So many ways a loop makes of each way that comes to it. A clause can split ways while the
+/// walk still follows all of them after one loop. With too many, it would forget on which one
+/// an index is inside.
+const WAYS_OF_A_LOOP: usize = 4;
+/// The most work for reading the waiting clauses for one place.
+const MAX_EFFORT_FOR_WAITING: usize = 20_000;
+/// All places together get this part of the work for a function, on top of it. So a function
+/// with many calls loses no other proof.
+pub(super) const PART_FOR_WAITING: usize = 4;
+
+/// A clause of a call that the walk did not follow on ways of its own. The values of the call
+/// never change, so the clause stays true on each way that comes from it. It says nothing about
+/// other ways, also when they have the same arguments.
+pub(super) struct Waiting<'p> {
+    clause: &'p ir::Expr,
+    /// The arguments and the result of the call.
+    locals: Locals,
+    /// The numbers that the clause is about: those of the result, and others that it can say
+    /// something about, such as `at` in `at < 0 || at < vec_len(v) && result == at`.
+    about: Vec<Atom>,
+    arguments: Arguments,
+}
+
 impl<'p> Walk<'p, '_> {
+    /// The ways after a call whose result fulfills `clause`. The numbers of the result are
+    /// `own` or higher.
+    pub(super) fn ways_after_clause(
+        &mut self,
+        ways: Vec<Way>,
+        clause: &'p ir::Expr,
+        own: Atom,
+    ) -> Vec<Way> {
+        if self.talk.is_none() || !is_silent_on_one_side(clause) {
+            return self.promised_ways(ways, clause, own);
+        }
+        let value = if ways.len() == 1 { own } else { NO_VALUE };
+        let mut all_ends = Vec::new();
+        for way in ways {
+            let ends = self.promised_ways(vec![way.clone()], clause, value);
+            all_ends.extend(self.with_few_ends(&way, ends, clause, own));
+        }
+        self.joined_ways(all_ends)
+    }
+
+    /// `ends`, the ways after `way` on which `clause` is true, or one way instead of them when
+    /// there are many.
+    fn with_few_ends(
+        &mut self,
+        way: &Way,
+        ends: Vec<Way>,
+        clause: &'p ir::Expr,
+        own: Atom,
+    ) -> Vec<Way> {
+        let all = self.beside.saturating_mul(ends.len());
+        // Two ways are never too many for a walk that follows only a few.
+        let is_few = all <= 2 || all.saturating_mul(WAYS_OF_A_LOOP) <= self.most_ways;
+        if ends.len() < 2 || is_few {
+            return ends;
+        }
+        let facts = ends.iter().flat_map(|end| end.facts.since(&way.facts));
+        let atoms = facts.flat_map(|fact| fact.atoms().collect::<Vec<_>>());
+        let about = atoms.collect::<BTreeSet<_>>();
+        if about.last().is_none_or(|atom| *atom < own) {
+            // The result has no number, so the clause could not say later which one it was.
+            return ends;
+        }
+        self.has_joined = true;
+        let mut ends = self.joined_twins(ends);
+        for end in &mut ends {
+            end.facts.note(self.waiting.len());
+        }
+        self.waiting.push(Rc::new(Waiting {
+            clause,
+            locals: way.locals.clone(),
+            about: about.into_iter().collect(),
+            arguments: self.arguments.clone(),
+        }));
+        ends
+    }
+
+    /// The ways of `way` on which the waiting clauses are true that have to do with `atoms`,
+    /// when there are some.
+    pub(super) fn ways_after_waiting(&mut self, way: &Way, atoms: &[Atom]) -> Option<Vec<Way>> {
+        let left = self.effort_for_waiting.as_ref();
+        let has_work_left = left.is_some_and(|it| !it.is_used_up()) && !self.is_brief();
+        if way.facts.noted().is_empty() || atoms.is_empty() || !has_work_left {
+            return None;
+        }
+        let near = way.facts.connected(atoms.iter().copied());
+        let waiting = way.facts.noted().iter().map(|it| &self.waiting[*it]);
+        let waiting = waiting.filter(|it| it.about.iter().any(|atom| near.contains(*atom)));
+        let waiting = waiting.cloned().collect::<Vec<_>>();
+        if waiting.is_empty() {
+            return None;
+        }
+        let effort = self.effort_for_waiting.take()?;
+        let outer = std::mem::replace(&mut self.effort, effort);
+        let part = self.effort.part(MAX_EFFORT_FOR_WAITING);
+        // The places in a clause are not those of the function.
+        self.silent += 1;
+        let mut ways = vec![way.clone()];
+        for it in waiting {
+            if self.effort.is_used_up() {
+                break;
+            }
+            let arguments = std::mem::replace(&mut self.arguments, it.arguments.clone());
+            ways.iter_mut()
+                .for_each(|way| way.locals = it.locals.clone());
+            ways = self.when(ways, it.clause, true);
+            self.keep_possible(&mut ways);
+            self.arguments = arguments;
+        }
+        self.silent -= 1;
+        let (_, was_enough) = self.effort.end(part);
+        self.effort_for_waiting = Some(std::mem::replace(&mut self.effort, outer));
+        was_enough.then_some(ways)
+    }
+
+    /// Whether `sum` is at least 0 on `way`, also with the waiting clauses.
+    pub(super) fn proves(&mut self, way: &Way, sum: &Sum) -> bool {
+        if way.facts.prove(sum, &self.effort) {
+            return true;
+        }
+        let atoms = sum.atoms().collect::<Vec<_>>();
+        let ways = self.ways_after_waiting(way, &atoms);
+        ways.is_some_and(|ways| ways.iter().all(|it| it.facts.prove(sum, &self.effort)))
+    }
+
     /// The ways on which `clause` is true. It says something about a new value, whose number
     /// and the numbers of its parts are `own` or higher.
     ///
@@ -214,4 +352,22 @@ impl<'p> Walk<'p, '_> {
             false => vec![way],
         })
     }
+}
+
+/// Whether `clause` is `a || b`, and one side says nothing about the result.
+fn is_silent_on_one_side(clause: &ir::Expr) -> bool {
+    let ir::ExprKind::Binary {
+        op: BinOp::Or,
+        lhs,
+        rhs,
+    } = &clause.kind
+    else {
+        return false;
+    };
+    let is_silent = |side: &ir::Expr| {
+        let mut names = BTreeSet::new();
+        names_in(side, &mut names);
+        !names.contains("result")
+    };
+    is_silent(lhs) || is_silent(rhs)
 }
