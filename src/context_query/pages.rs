@@ -11,7 +11,7 @@ use anyhow::bail;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::machine_paths::canonical_machine_path;
+use crate::machine_paths::{canonical_machine_path_buf, normalize_separators_path};
 use crate::symbol_query::SymbolIndexWarning;
 
 /// How many characters of a digest a cursor has.
@@ -181,9 +181,15 @@ pub(super) fn digest(value: &impl Serialize) -> String {
 /// The digest of the names and the texts of `files`.
 pub(super) fn revision_of(files: BTreeSet<PathBuf>) -> String {
     let mut all = Sha256::new();
-    for file in files {
-        let text = fs::read(&file).ok().map(|bytes| Sha256::digest(bytes));
-        all.update(canonical_machine_path(&file));
+    // Discovery may return a relative path while the resolver returns the
+    // same input as an absolute path. Canonicalize before sorting and dedup.
+    let canonical: BTreeSet<_> = files
+        .iter()
+        .map(|p| canonical_machine_path_buf(p))
+        .collect();
+    for file in canonical {
+        let text = fs::read(&file).ok().map(Sha256::digest);
+        all.update(normalize_separators_path(&file));
         all.update([0, u8::from(text.is_some())]);
         all.update(text.unwrap_or_default());
     }

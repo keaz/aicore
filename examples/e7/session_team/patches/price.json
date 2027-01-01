@@ -1,0 +1,10 @@
+{
+  "operations": [
+    {
+      "kind": "replace_function_body",
+      "target_file": "src/math.liy",
+      "target_function": "price",
+      "new_body": "3 * units"
+    }
+  ]
+}

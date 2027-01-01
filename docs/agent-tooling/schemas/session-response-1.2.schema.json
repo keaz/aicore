@@ -1,0 +1,508 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/session-response-1.2.schema.json",
+  "title": "Session response 1.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol_version", "phase", "command"],
+  "properties": {
+    "protocol_version": {"const": "1.2"},
+    "phase": {"const": "session"},
+    "command": {
+      "type": "string",
+      "enum": [
+        "create",
+        "list",
+        "lock",
+        "conflicts",
+        "merge",
+        "error",
+        "close",
+        "acquire_many",
+        "plan",
+        "apply",
+        "recover",
+        "activity",
+        "handover"
+      ]
+    },
+    "action": {"type": "string", "enum": ["acquire", "release", "renew"]},
+    "session": {"$ref": "#/$defs/session_summary"},
+    "sessions": {"type": "array", "items": {"$ref": "#/$defs/session_summary"}},
+    "locks": {"type": "array", "items": {"$ref": "#/$defs/lock"}},
+    "ok": {"type": "boolean"},
+    "session_id": {"type": "string"},
+    "target": {"$ref": "#/$defs/symbol"},
+    "lock": {"$ref": "#/$defs/lock"},
+    "denied_by": {"type": "string"},
+    "reclaimed_from": {"type": "string"},
+    "message": {"type": "string"},
+    "overlap_only": {"type": "boolean"},
+    "plan": {"type": "string"},
+    "operations": {"type": "array", "items": {"$ref": "#/$defs/operation"}},
+    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}},
+    "valid": {"type": "boolean"},
+    "entry": {"type": "string"},
+    "merged_files": {"type": "array", "items": {"type": "string"}},
+    "diagnostics": {"type": "array", "items": {"type": "object"}},
+    "index": {"$ref": "#/$defs/index"},
+    "error": {"$ref": "#/$defs/problem"},
+    "closed_ms": {"type": "integer", "minimum": 0},
+    "already_closed": {"type": "boolean"},
+    "released": {"type": "integer", "minimum": 0},
+    "blockers": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
+    "revision": {"type": "string"},
+    "receipt": {"$ref": "#/$defs/receipt"},
+    "edits": {"type": "array", "items": {"$ref": "#/$defs/reviewed_edit"}},
+    "context_revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "request_id": {"type": "string"},
+    "published": {"type": "array", "items": {"type": "string"}},
+    "applied_ms": {"type": "integer", "minimum": 0},
+    "completed_operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+    "outcome": {"enum": ["clean", "rolled_back", "committed"]},
+    "impact": {"$ref": "#/$defs/impact"},
+    "suggestions": {"$ref": "#/$defs/suggestions"},
+    "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+    "gap": {"type": "boolean"},
+    "has_more": {"type": "boolean"},
+    "next_cursor": {"type": "integer", "minimum": 0},
+    "earliest": {"type": "integer", "minimum": 0},
+    "latest": {"type": "integer", "minimum": 0},
+    "retention": {"type": "integer", "minimum": 0},
+    "review_status": {"enum": ["none", "unverified", "published", "validated", "stale"]},
+    "reviewed_revision": {"type": ["string", "null"]},
+    "current_revision": {"type": ["string", "null"]},
+    "request_status": {"enum": ["unspecified", "published", "unrecorded"]},
+    "completed": {"type": "array", "items": {"$ref": "#/$defs/publication"}},
+    "tasks": {"type": "array", "items": {"$ref": "#/$defs/handover_task"}},
+    "remaining": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+    "closed_sessions": {"type": "array", "items": {"type": "string"}}
+  },
+  "oneOf": [
+    {"required": ["session"], "properties": {"command": {"const": "create"}}},
+    {"required": ["sessions", "locks"], "properties": {"command": {"const": "list"}}},
+    {
+      "required": ["action", "ok", "session_id", "target", "message"],
+      "properties": {"command": {"const": "lock"}}
+    },
+    {
+      "required": ["plan", "ok", "operations", "conflicts"],
+      "properties": {"command": {"const": "conflicts"}}
+    },
+    {
+      "required": ["plan", "ok", "valid", "entry", "merged_files", "operations", "conflicts", "diagnostics"],
+      "properties": {"command": {"const": "merge"}}
+    },
+    {"properties": {"command": {"const": "error"}}, "required": ["error", "ok"]},
+    {
+      "properties": {"command": {"const": "close"}},
+      "required": ["ok", "session_id", "closed_ms", "released", "already_closed"]
+    },
+    {
+      "properties": {"command": {"const": "acquire_many"}},
+      "required": ["ok", "session_id", "index", "locks", "revision", "blockers"]
+    },
+    {
+      "properties": {"command": {"const": "plan"}},
+      "required": [
+        "plan",
+        "ok",
+        "valid",
+        "revision",
+        "context_revision",
+        "edits",
+        "operations",
+        "conflicts",
+        "merged_files",
+        "diagnostics",
+        "index"
+      ],
+      "oneOf": [
+        {
+          "properties": {"valid": {"const": true}, "ok": {"const": true}},
+          "required": ["receipt"]
+        },
+        {
+          "properties": {"valid": {"const": false}, "ok": {"const": false}},
+          "not": {"required": ["receipt"]}
+        }
+      ]
+    },
+    {
+      "properties": {"command": {"const": "apply"}},
+      "required": ["ok", "request_id", "revision", "published", "completed_operations", "applied_ms"]
+    },
+    {"properties": {"command": {"const": "recover"}}, "required": ["ok", "outcome"]},
+    {
+      "properties": {"command": {"const": "activity"}},
+      "required": ["ok", "events", "gap", "next_cursor", "earliest", "latest", "has_more", "retention"]
+    },
+    {
+      "properties": {"command": {"const": "handover"}},
+      "required": [
+        "ok",
+        "latest",
+        "review_status",
+        "reviewed_revision",
+        "current_revision",
+        "request_status",
+        "completed",
+        "tasks",
+        "remaining",
+        "locks",
+        "closed_sessions",
+        "blockers"
+      ]
+    }
+  ],
+  "$defs": {
+    "session_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "created_ms", "active_locks"],
+      "properties": {
+        "id": {"type": "string"},
+        "label": {"type": "string"},
+        "created_ms": {"type": "integer", "minimum": 0},
+        "active_locks": {"type": "integer", "minimum": 0},
+        "closed_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "kind", "name", "synthetic"],
+      "properties": {
+        "key": {"type": "string"},
+        "kind": {"type": "string"},
+        "name": {"type": "string"},
+        "module": {"type": "string"},
+        "file": {"type": "string"},
+        "span_start": {"type": "integer", "minimum": 0},
+        "span_end": {"type": "integer", "minimum": 0},
+        "synthetic": {"type": "boolean"}
+      }
+    },
+    "lock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "acquired_ms", "expires_ms", "expired", "target", "handle", "generation"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "operation_id": {"type": "string"},
+        "acquired_ms": {"type": "integer", "minimum": 0},
+        "expires_ms": {"type": "integer", "minimum": 0},
+        "expired": {"type": "boolean"},
+        "target": {"$ref": "#/$defs/symbol"},
+        "handle": {"type": "string"},
+        "generation": {"type": "integer", "minimum": 0}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "operation_id", "patch", "symbols", "fingerprint", "depends_on"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "operation_id": {"type": "string"},
+        "patch": {"type": "string"},
+        "symbols": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
+        "fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}}
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sessions", "operation_ids", "patches", "message", "cause"],
+      "properties": {
+        "kind": {"type": "string"},
+        "symbol": {"$ref": "#/$defs/symbol"},
+        "sessions": {"type": "array", "items": {"type": "string"}},
+        "operation_ids": {"type": "array", "items": {"type": "string"}},
+        "patches": {"type": "array", "items": {"type": "string"}},
+        "message": {"type": "string"},
+        "cause": {"$ref": "#/$defs/problem"}
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "error_count", "code_count", "codes", "summary"],
+      "properties": {
+        "file": {"type": "string"},
+        "error_count": {"type": "integer", "minimum": 0},
+        "code_count": {"type": "integer", "minimum": 0},
+        "codes": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"}
+      }
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete", "skipped_files"],
+      "properties": {
+        "complete": {"type": "boolean"},
+        "skipped_files": {"type": "array", "items": {"$ref": "#/$defs/warning"}}
+      }
+    },
+    "problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "message", "recovery", "details"],
+      "properties": {
+        "kind": {"type": "string"},
+        "message": {"type": "string"},
+        "recovery": {"type": "string"},
+        "details": {"type": "object"}
+      }
+    },
+    "operation_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "operation_id"],
+      "properties": {"session_id": {"type": "string"}, "operation_id": {"type": "string"}}
+    },
+    "reviewed_edit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "file", "start", "end", "before", "after", "message", "operation_index"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "file": {"type": "string"},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 0},
+        "before": {"type": "string"},
+        "after": {"type": "string"},
+        "message": {"type": "string"},
+        "operation_index": {"type": "integer", "minimum": 0}
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "selector", "handle", "generation", "expires_ms"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "selector": {"type": "string"},
+        "handle": {"type": "string"},
+        "generation": {"type": "integer", "minimum": 0},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "bound_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "fingerprint", "depends_on"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol_version",
+        "compiler",
+        "project_root",
+        "offline",
+        "context_revision",
+        "operations",
+        "leases",
+        "inputs",
+        "outputs",
+        "edits",
+        "impact"
+      ],
+      "properties": {
+        "protocol_version": {"const": "1.2"},
+        "compiler": {"type": "string"},
+        "project_root": {"type": "string"},
+        "offline": {"type": "boolean"},
+        "context_revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "operations": {"type": "array", "items": {"$ref": "#/$defs/bound_operation"}},
+        "leases": {"type": "array", "items": {"$ref": "#/$defs/grant"}},
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {"oneOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}]}
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "edits": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "impact": {"type": "boolean"}
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selector", "file", "evidence", "reason", "distance", "in_base", "in_candidate"],
+      "properties": {
+        "selector": {"type": "string"},
+        "file": {"type": "string"},
+        "evidence": {"enum": ["direct", "inferred"]},
+        "reason": {
+          "enum": ["transitive_caller", "calls_changed_function", "test_name_match", "changed_test"]
+        },
+        "distance": {"type": "integer", "minimum": 0},
+        "in_base": {"type": "boolean"},
+        "in_candidate": {"type": "boolean"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "selector",
+        "file",
+        "kinds",
+        "public_interface",
+        "signature_changed",
+        "contract_changed",
+        "effects_changed",
+        "implementation_only",
+        "callers",
+        "tests",
+        "test_coverage"
+      ],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "selector": {"type": "string"},
+        "file": {"type": "string"},
+        "kinds": {"type": "array", "items": {"type": "string"}},
+        "public_interface": {"type": "boolean"},
+        "signature_changed": {"type": "boolean"},
+        "contract_changed": {"type": "boolean"},
+        "effects_changed": {"type": "boolean"},
+        "implementation_only": {"type": "boolean"},
+        "callers": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "tests": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "test_coverage": {"enum": ["unknown", "recommended"]}
+      }
+    },
+    "unknown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "location"],
+      "properties": {"kind": {"type": "string"}, "location": {"type": "string"}}
+    },
+    "impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "complete", "truncated", "unknowns", "findings"],
+      "properties": {
+        "revision": {"type": "string"},
+        "complete": {"type": "boolean"},
+        "truncated": {"type": "boolean"},
+        "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+      }
+    },
+    "preparation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "depends_on", "selectors"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+        "selectors": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "status", "tasks"],
+      "properties": {
+        "stage": {"type": "integer", "minimum": 0},
+        "status": {"enum": ["ready", "later"]},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/preparation"}}
+      }
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operations", "selectors", "details"],
+      "properties": {
+        "kind": {"type": "string"},
+        "operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+        "selectors": {"type": "array", "items": {"type": "string"}},
+        "details": {"type": "object"}
+      }
+    },
+    "suggestions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "complete", "groups", "blockers", "coordination", "unknowns"],
+      "properties": {
+        "revision": {"type": "string"},
+        "complete": {"type": "boolean"},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}},
+        "blockers": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "coordination": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}}
+      }
+    },
+    "event_grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handle", "generation", "expires_ms"],
+      "properties": {
+        "handle": {"type": "string"},
+        "generation": {"type": "integer", "minimum": 0},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sequence", "kind", "time_ms", "sessions", "selectors", "operation_refs", "revision"],
+      "properties": {
+        "sequence": {"type": "integer", "minimum": 0},
+        "kind": {"enum": ["create", "acquire", "renew", "release", "reclaim", "close", "apply"]},
+        "time_ms": {"type": "integer", "minimum": 0},
+        "sessions": {"type": "array", "items": {"type": "string"}},
+        "selectors": {"type": "array", "items": {"type": "string"}},
+        "operation_refs": {"type": "array", "items": {"type": "string"}},
+        "revision": {"type": "string"},
+        "grant": {"$ref": "#/$defs/event_grant"},
+        "request_ref": {"type": "string"}
+      }
+    },
+    "published_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "operation_ref"],
+      "properties": {"key": {"$ref": "#/$defs/operation_key"}, "operation_ref": {"type": "string"}}
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_ref", "operations", "files", "revision", "applied_ms", "outputs_match"],
+      "properties": {
+        "request_ref": {"type": "string"},
+        "operations": {"type": "array", "items": {"$ref": "#/$defs/published_key"}},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "revision": {"type": "string"},
+        "applied_ms": {"type": "integer", "minimum": 0},
+        "outputs_match": {"type": ["boolean", "null"]}
+      }
+    },
+    "handover_task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "operation_ref", "depends_on", "status", "next_action", "published_revision"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "operation_ref": {"type": "string"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+        "status": {"enum": ["applied", "recorded", "abandoned", "proposed", "validated", "key_reused"]},
+        "next_action": {"type": "string"},
+        "published_revision": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

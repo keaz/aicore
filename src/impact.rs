@@ -168,6 +168,10 @@ pub(crate) struct FunctionNode {
 }
 
 impl FunctionNode {
+    pub(crate) fn may_have_unlisted_callers(&self) -> bool {
+        self.runs_without_name || !self.value_users.is_empty()
+    }
+
     fn short_name(&self) -> &str {
         self.name.rsplit("::").next().unwrap_or(&self.name)
     }

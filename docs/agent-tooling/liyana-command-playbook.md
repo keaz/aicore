@@ -15,7 +15,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 5. Need a spec-first implementation preview: use `liyana synthesize --from spec <name> --project . --json`.
 6. Need deterministic harness fixtures from contracts/types/effects: use `liyana testgen --strategy <strategy> --for <selector> --project . --json`.
 7. Need a reversible workspace snapshot before or after edits: use `liyana checkpoint create --project . --json`, then `liyana checkpoint diff`/`restore`.
-8. Need multi-agent lock ownership or merge validation before applying queued patches: use `liyana session lock ...`, `liyana session conflicts <plan.json> --project . --json`, or `liyana session merge <plan.json> --project . --json`.
+8. For collaboration run `python3 examples/e7/session_protocol/walkthrough.py` from the repository root. [Follow the two returned session IDs](protocol-v1.md#collaboration-session-workflow-ag-t8) through locking, preflight, in-memory validation and release. Use one integrator for a shared Git index. Use independent worktrees for unrelated writes.
 9. Need structured symbol-aware edits: use `liyana patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `liyana fmt` and `liyana ir --emit json`.
 11. Need executable artifact: use `liyana build` (or `liyana run` for compile+execute).
@@ -121,7 +121,8 @@ Reasoning metadata notes:
 | `liyana synthesize --from spec <name> [--emit-dir <dir>] [--json]` | Spec-first function, and tests that check the function of the project against the spec | Text/JSON artifact bundle |
 | `liyana testgen --strategy <strategy> --for <selector> [--emit-dir <dir>] [--json]` | Deterministic harness fixture generation from contracts/types/effects | Text/JSON artifact bundle |
 | `liyana checkpoint create/list/restore/diff ...` | Deterministic workspace snapshot, diff, and rollback protocol | Text/JSON checkpoint responses |
-| `liyana session create/list/lock/conflicts/merge ...` | Collaboration session registry, symbol lock leasing, overlap detection, and validation-only merge protocol | Text/JSON session responses |
+| `liyana session create/list/lock/close/conflicts/merge ...` | Manage leases, check ownership and validate a merged program in memory | Text or JSON responses |
+| `liyana session plan/apply/recover/activity/handover ...` | [Review and publish changes together](sessions.md), reconcile an interruption or inspect remaining work | Session 1.2 responses |
 | `liyana patch --preview|--apply <patch.json>` | Structured edits by symbol intent: add, replace and remove items, change signatures and bodies; request schema lives in `docs/agent-tooling/patch-authoring.md` | Text/JSON patch response |
 | `liyana metrics <input> [--check]` | Complexity/perf guardrails in CI | JSON metrics/check status |
 | `liyana ir-migrate <ir.json>` | Upgrading legacy IR snapshots | Migrated IR JSON |

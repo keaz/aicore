@@ -1,0 +1,8 @@
+module shop.cart_test;
+
+import shop.main;
+
+#[test]
+fn cart_total() -> () {
+    assert_eq(total(2), 6);
+}

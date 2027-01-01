@@ -1,0 +1,9 @@
+module shop.math;
+
+pub fn price(units: Int) -> Int {
+    2 * units
+}
+
+pub fn tax(units: Int) -> Int {
+    units
+}

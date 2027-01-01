@@ -174,9 +174,46 @@ impl Diagnostic {
             diagnostic.code,
             diagnostic.message,
             diagnostic.help,
-            diagnostic.suggested_fixes.map_vec(|fix: SuggestedFix| fix.replacement),
+            diagnostic.applicable_replacements(),
         );
         diagnostic
+    }
+
+    /// A parser recovery may refer to a probe, or suggest different edits at
+    /// the same position. Neither is a repair an agent can apply automatically.
+    fn applicable_replacements(self: Diagnostic) -> Vec[Option[String]] {
+        if self.suggested_fixes.is_empty() || self.spans.is_empty() {
+            return [];
+        };
+        let file = self.spans[0].file;
+        if string.is_empty(file) || string.starts_with(file, "<") {
+            return [];
+        };
+        let mut accepted: Vec[(Int, Int, String)] = [];
+        for fix in self.suggested_fixes {
+            let Some(start) = fix.start else {
+                continue;
+            };
+            let Some(end) = fix.end else {
+                continue;
+            };
+            let Some(text) = fix.replacement else {
+                continue;
+            };
+            let edit = (start, end, text);
+            if fix.confidence != Certain || start < 0 || end < start || accepted.contains(edit) {
+                continue;
+            };
+            for prior in accepted {
+                let (left, right, _) = prior;
+                // Two insertions at the same byte conflict too.
+                if start == left || (start < right && left < end) {
+                    return [];
+                };
+            };
+            accepted = accepted.push(edit);
+        };
+        accepted.map_vec(|edit: (Int, Int, String)| Some(edit.2))
     }
 
     pub fn is_error(self: Diagnostic) -> Bool {
@@ -258,6 +295,48 @@ fn test_the_reasoning_counts_the_fixes() -> () effects { panic } {
     assert(reasoning.next_actions.contains("look here"));
     assert(reasoning.hypotheses.map_vec(|it: DiagnosticHypothesis| it.confidence) == [98, 63]);
     assert(sample("a", 0).reasoning.is_none());
+}
+
+#[test]
+fn test_only_applicable_source_edits_offer_automatic_repair() -> () effects { panic } {
+    let advice = "Review the attached edit with `liyana diag apply-fixes <file> --dry-run --json` before applying it.";
+    let source = Diagnostic::error("E1033", "expected ';'", "here.liy", Span::new(1, 1));
+    let probe = Diagnostic::error("E1033", "expected ';'", "<probe>", Span::new(1, 1));
+    let fix = SuggestedFix {
+        message: "insert ';'",
+        replacement: Some(";"),
+        start: Some(1),
+        end: Some(1),
+        confidence: Certain,
+    };
+    let mut guess = fix;
+    guess.confidence = Guess;
+    let mut invalid = fix;
+    invalid.end = Some(0);
+    let mut different = fix;
+    different.replacement = Some(",");
+    let mut no_span = source;
+    no_span.spans = [];
+    for diagnostic in [
+        source,
+        probe.with_fix(fix),
+        no_span.with_fix(fix),
+        source.with_fix(guess),
+        source.with_fix(invalid),
+        source.with_fix(fix).with_fix(different),
+    ] {
+        let Some(reasoning) = diagnostic.reasoning else {
+            panic("a manual repair still needs guidance");
+            return;
+        };
+        assert(!reasoning.next_actions.contains(advice));
+    };
+    let Some(review) = source.with_fix(fix).with_fix(fix).reasoning else {
+        panic("missing repair advice");
+        return;
+    };
+    assert(review.next_actions.contains(advice));
+    assert(review.evidence.contains("Machine-applicable fixes attached: 1"));
 }
 
 #[test]

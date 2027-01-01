@@ -29,6 +29,11 @@ use crate::toolchain::default_std_root_for_tools;
 
 mod pages;
 
+/// Use the same path, absence and content encoding as a context cursor.
+pub(crate) fn revision_of(files: BTreeSet<PathBuf>) -> String {
+    pages::revision_of(files)
+}
+
 pub use pages::{ContextPages, Cursor, Page, Section};
 use pages::{Cutter, Reach};
 
@@ -1413,7 +1418,7 @@ fn collect_related_tests(
     tests
 }
 
-fn is_test_symbol(symbol: &SymbolRecord) -> bool {
+pub(crate) fn is_test_symbol(symbol: &SymbolRecord) -> bool {
     if symbol.name.starts_with("test_") || symbol.name.ends_with("_test") {
         return true;
     }

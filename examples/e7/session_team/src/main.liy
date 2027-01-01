@@ -1,0 +1,11 @@
+module shop.main;
+
+import shop.math;
+
+pub fn total(units: Int) -> Int {
+    price(units) + tax(units)
+}
+
+fn main() -> Int {
+    total(0)
+}

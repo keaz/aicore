@@ -192,6 +192,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - coverage includes functions, structs, enums, traits, and enum variants
 - Diagnostics parity:
   - LSP diagnostics are built from frontend diagnostics and filtered by file.
+  - Keep catalog examples separate from live repair advice. `diagnostic_reasoning` consults the same safe edit planner as the dry run. A hypothetical call has no editable occurrence, so `validate_call` clears probe edits before reporting them. Run the reasoning and `agent_protocol_tests` suites when this logic changes. The diagnostics library in `compiler/liyanac` handles parser error E1033. Its `applicable_replacements` filters probes, uncertain and incomplete ranges, duplicate edits and conflicting insertions. Test it with `liyana test compiler/liyanac/libs/diagnostics`.
   - JSON diagnostic transports may include optional `reasoning` metadata for supported high-frequency codes; absence is the stable fallback for unsupported families.
 - Autofix integration:
   - code actions are emitted from diagnostic `suggested_fixes` with deterministic quick-fix edits
@@ -402,3 +403,35 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - A cursor is `<section>.<offset>.<query>.<state>`. `query` is a digest of the entry file, the target and the depth. `state` is a digest of the version of `liyana`, of `revision`, and of the entries of the section in their order. The entries are in it because a file can change between the analysis and `revision_of`. A new option that changes the entries has to go into `query`.
 - `CallGraph::reach` finds what a list of functions leaves out: functions one call farther than the depth, and modules that the symbol index of the project does not have.
 - `ContextReport` always has the pages, and the text output shows them. `without_pages` gives the answer of version 1.0.
+
+### Local session coordination
+
+- `src/session/client.rs` is the shared command dispatch for CLI and daemon.
+  Keep protocol 1.0 field sets intact and update the 1.2 schema when changing
+  extended results. See [the workflow](../../agent-tooling/sessions.md).
+- Normalize the submitted documents before consulting mutable project state.
+  `session/plan.rs` deduplicates typed operations and orders dependencies.
+  `check_ordered` resolves selectors and checks leases. `validate_overlay` is
+  the only document loop for merge and combined review. The checked paths
+  from `PatchedProject` include inputs that the final program may no longer use.
+- `session/preview.rs` binds those inputs and the net outputs to a receipt.
+  `session/publish.rs` recognizes completed requests before revalidation.
+  Under the project writer and then the registry guard, `session/journal.rs`
+  stages, syncs and installs files. The atomic registry replacement determines
+  which side of a crash to recover. Only apply and recover may enter a
+  pending transaction. Never unlink the project lock to recover a stale PID.
+- The process and schema regressions live in `tests/session_workflow_tests.rs`.
+  The interruption harness in `src/session/journal/tests.rs` exits a real child
+  unit-test process before and after commit. Fault injection is compiled only
+  into that test binary.
+
+- Compiler and package discovery must agree on accepted source names. Normalize
+  a migrated source suffix only in the opaque declaration identity. Keep
+  filenames in receipt inputs, output digests and navigation literal. Resolve
+  both the writer lock and state from `sessions_root`. The [integration
+  checks](../../agent-tooling/session-verification.md) cover these boundaries.
+- `session/impact.rs` joins original and candidate call graphs with the changes
+  from each document. `session/groups.rs` suggests preparation stages without
+  changing execution order. `session/activity.rs` derives lease events from
+  committed state changes and joins the publication ledger to saved reviews.
+  Keep failed attempts and retries out of the committed activity stream.

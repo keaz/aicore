@@ -1,0 +1,32 @@
+{
+  "operations": [
+    {
+      "kind": "replace_signature",
+      "target_file": "src/math.liy",
+      "target_function": "price",
+      "params": [
+        {
+          "name": "units",
+          "ty": "Int"
+        },
+        {
+          "name": "rate",
+          "ty": "Int"
+        }
+      ],
+      "requires": "rate >= 0"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "price",
+      "target_file": "src/math.liy",
+      "new_body": "units * rate"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "total",
+      "target_file": "src/main.liy",
+      "new_body": "price(units, 2) + tax(units)"
+    }
+  ]
+}

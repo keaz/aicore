@@ -85,6 +85,65 @@ pub fn project_dir(root: &Path) -> &Path {
     }
 }
 
+/// Serialize cooperating local publishers. The lock file stays in place across
+/// transactions. Removing it would allow another process to lock a different
+/// inode. Closing the descriptor (including on process exit) releases the lock.
+pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
+    let guard = publisher_guard(root)?;
+    crate::session::require_clean(root)?;
+    Ok(guard)
+}
+
+/// Only publication and explicit recovery may enter an interrupted transaction.
+pub(crate) fn publisher_guard(root: &Path) -> anyhow::Result<fs::File> {
+    let folder = crate::session::sessions_root(root);
+    anyhow::ensure!(
+        !folder.is_symlink() && !folder.join(".writer.lock").is_symlink(),
+        "the session registry and its lock must be local to the project"
+    );
+    fs::create_dir_all(&folder)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(folder.join(".writer.lock"))?;
+    lock_session_file(file, false)
+}
+
+/// Preview must not create even an empty registry. Once there is a writer
+/// lock file, hold a shared lock throughout a consistent read.
+pub(crate) fn session_reader(root: &Path) -> anyhow::Result<Option<fs::File>> {
+    let guard = match fs::File::open(crate::session::sessions_root(root).join(".writer.lock")) {
+        Ok(file) => Some(lock_session_file(file, true)?),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    crate::session::require_clean(root)?;
+    Ok(guard)
+}
+
+fn lock_session_file(file: fs::File, shared: bool) -> anyhow::Result<fs::File> {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    loop {
+        match if shared {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        } {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(30) => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(fs::TryLockError::WouldBlock) => anyhow::bail!(
+                "project writer is busy. Retry after the current transaction completes"
+            ),
+            Err(fs::TryLockError::Error(err)) => return Err(err.into()),
+        }
+    }
+}
+
 /// Creates `dir` for files that the compiler can make again. The `.gitignore` in it
 /// hides them from git, also in a project that has no rule for them.
 pub fn create_ignored_dir(dir: &Path) -> io::Result<()> {
@@ -128,7 +187,7 @@ pub fn path_in_project(path: &Path) -> io::Result<String> {
     Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
-fn has_manifest(dir: &Path) -> bool {
+pub(crate) fn has_manifest(dir: &Path) -> bool {
     ProjectFile::Manifest.find(dir).is_some()
 }
 

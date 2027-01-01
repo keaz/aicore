@@ -20,13 +20,13 @@ Negotiation rules:
 - no compatible match => `protocol.compatible=false` and exit status `1`
 - no requested version => version `1.0`
 
-An answer has the negotiated version only when the call asks for it with `--protocol <version>`. Without this flag, each command answers in version `1.0`, so older clients see no change. `schemas.<phase>.newer_versions` in the contract has the schemas of the later versions.
+Ask for a version with `--protocol <version>`. Existing requests keep their version `1.0` default. New session commands and options select 1.2 by default. `schemas.<phase>.newer_versions` in the contract has the schemas of the later versions.
 
 | Version | What it adds |
 | --- | --- |
-| `1.0` | All commands |
+| `1.0` | Original commands and session operations |
 | `1.1` | `liyana patch`: the preview gives a `receipt`, and the apply needs it ([guide](patch-authoring.md#apply-only-what-you-previewed))<br>`liyana context`: the answer says how much of each section it has, and gives cursors for the rest ([reference](../cli-contract.md#pages-of-liyana-context)) |
-| `1.2` | `liyana context` and `liyana query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-liyana-context-and-liyana-query)) |
+| `1.2` | `liyana context` and `liyana query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-liyana-context-and-liyana-query))<br>[Session plans](sessions.md) with guarded publication, lease generations, impact, groups and handover |
 
 ## Published schemas
 
@@ -42,7 +42,7 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - Build response: `docs/agent-tooling/schemas/build-response.schema.json`
 - Fix response: `docs/agent-tooling/schemas/fix-response.schema.json`
 - Testgen response: `docs/agent-tooling/schemas/testgen-response.schema.json`
-- Session response: `docs/agent-tooling/schemas/session-response.schema.json`
+- Session [1.0 response](schemas/session-response.schema.json), [1.2 response](schemas/session-response-1.2.schema.json) and [plan](schemas/session-plan-1.2.schema.json)
 - Patch response: `docs/agent-tooling/schemas/patch-response.schema.json`, version 1.1: `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
 - Validate-call response: `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - Validate-type response: `docs/agent-tooling/schemas/validate-type-response.schema.json`
@@ -83,6 +83,8 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
   - `liyana testgen --json`
 - `docs/agent-tooling/schemas/session-response.schema.json`
+- `docs/agent-tooling/schemas/session-response-1.2.schema.json`
+- `docs/agent-tooling/schemas/session-plan-1.2.schema.json`
   - `liyana session ... --json`
 - `docs/agent-tooling/schemas/patch-response.schema.json`
   - `liyana patch --json`
@@ -200,6 +202,7 @@ liyana diag apply-fixes examples/agent/fixable_imports.liy --dry-run --json
 
 Behavior:
 
+- `explain` illustrates a code with a catalog example. A diagnostic's `reasoning.next_actions` recommends previewing a repair only for a certain, applicable edit on that input. A hypothetical `validate-call` has no call site to rewrite. Check `applied_count` and conflicts in a dry run before writing.
 - only diagnostic codes on the safe list are auto-applied (`SAFE_FIX_CODES` in `src/diag_fixes.rs`, for example `E1024`, `E1033`, `E1034`, `E1041`, `E1062`)
 - edits are ordered deterministically by file/start/end/message
 - overlapping edits become `conflicts[]` and are never applied in write mode
@@ -226,7 +229,7 @@ Includes unknown-method error response examples for client fallback handling.
 See `docs/agent-tooling/incremental-daemon.md` for:
 
 - daemon methods (`parse`, `check`, `build`, `stats`, `shutdown`)
-- session methods (`session.create`, `session.list`, `session.lock.acquire`, `session.lock.release`, `session.conflicts`, `session.merge`)
+- session methods (`session.create`, `session.list`, `session.lock.acquire`, `session.lock.release`, `session.conflicts`, `session.merge`) and [1.2 methods for lifecycle, planning, publication and handover](incremental-daemon.md#supported-methods)
 - stable daemon JSON-RPC error taxonomy via `error.data.kind`
 - cache invalidation rules based on content hashes
 - warm/cold parity verification via `output_sha256`
@@ -234,22 +237,17 @@ See `docs/agent-tooling/incremental-daemon.md` for:
 
 ## Collaboration session workflow (AG-T8)
 
-Reference commands:
+From the repository root, put the compiler on PATH or set `LIYANA` to its absolute path. Run this command with Python 3.
 
 ```bash
-liyana session create --project examples/e7/session_protocol --label alpha --json
-liyana session lock acquire sess-0002 --for function handle_result --operation-id op-valid-modify --project examples/e7/session_protocol --json
-liyana session conflicts examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
-liyana session merge examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
+python3 examples/e7/session_protocol/walkthrough.py
 ```
 
-Behavior:
+The [walkthrough](../../examples/e7/session_protocol/walkthrough.py) copies the project to a temporary directory, runs there with `--project .`, and repeats with existing sessions. It creates a helper author and a caller editor, takes both IDs from `session create --json`, and writes them into a local copy of the plan. The plan argument is relative to the working directory. The patch entries, including `patches/valid_modify.json`, are relative to the project root.
 
-- `create` persists deterministic session ids under `.liyana-sessions/state.json`
-- `lock acquire` enforces exclusive symbol ownership with reclaimable expiry leases and stale crashed-owner state-lock recovery
-- `conflicts` reports overlap and ownership problems as structured `conflicts[]`, not transport errors
-- `merge` applies a plan in memory, rejects individually invalid patch documents as structured `conflicts[]`, and rejects type/effect-invalid combined state as structured `diagnostics[]`
-- state-lock timeout errors include lock metadata and remediation guidance for deterministic operator recovery
+The caller editor leases `function handle_result`. The author attempts the same lease and checks exit 1 and `denied_by`. Both `session conflicts` and `session merge` must succeed. Merge validates the documents and the combined program in memory. The script compares the source bytes and explicitly releases the lease. Each line reports the two returned IDs and the result.
+
+Use [combined review and guarded apply](sessions.md#publish-and-recover) to publish a team plan. Serialize integration in a shared checkout. Sessions do not isolate the Git index. Use separate worktrees for independent writers and review again after integration. For a standalone write use [patch protocol 1.1](patch-authoring.md#apply-only-what-you-previewed). Preview the document, review it, attach the exact receipt and apply with `--protocol 1.1`. On `files_changed` or `preview_again`, read the changed files, reconcile with their owners, and preview and review again. A standalone receipt conveys no lease ownership.
 
 ## Structured patch workflow (AG-T7)
 

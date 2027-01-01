@@ -197,7 +197,7 @@ fn runnable_strategy(code: &str, mode: &str, wrong: &str, right: &str) -> Vec<St
     }
     if applies_fixes_for(code) {
         strategy.push(
-            "Run `liyana diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic."
+            "For an occurrence with a certain edit, preview it with `liyana diag apply-fixes <file> --dry-run`."
                 .to_string(),
         );
     }

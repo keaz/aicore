@@ -1,3 +1,16 @@
+mod activity;
+mod client;
+mod groups;
+mod impact;
+mod journal;
+mod leases;
+mod plan;
+mod preview;
+mod publish;
+pub use client::{execute, json_failure, LockAction, SessionAction, SessionReply};
+use client::{IndexStatus, Problem, SessionIndex};
+pub use publish::ReceiptSource;
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -16,7 +29,7 @@ use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
-const SESSION_SCHEMA_VERSION: u32 = 1;
+const SESSION_SCHEMA_VERSION: u32 = 5;
 const SESSION_PHASE: &str = "session";
 const STATE_FILE_NAME: &str = "state.json";
 const STATE_LOCK_NAME: &str = ".state.lock";
@@ -28,6 +41,8 @@ const DEFAULT_LEASE_MS: u64 = 30_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionSummary {
+    #[serde(skip)]
+    pub closed_ms: Option<u64>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -52,25 +67,12 @@ pub struct SessionSymbol {
     pub synthetic: bool,
 }
 
-impl SessionSymbol {
-    /// Whether both are one symbol. The key has the path of the file, and a lock also holds
-    /// after the file got the ending `.liy`.
-    fn is_same(&self, other: &Self) -> bool {
-        let key = self.former_key();
-        self.key == other.key || (key.is_some() && key == other.former_key())
-    }
-
-    /// The key with the file under its ending from before.
-    fn former_key(&self) -> Option<String> {
-        let file = self.file.as_deref()?;
-        let former = with_former_ending(Path::new(file));
-        let (start, end) = self.key.rsplit_once(file)?;
-        Some(format!("{start}{}{end}", former.display()))
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionLockView {
+    #[serde(skip)]
+    pub handle: String,
+    #[serde(skip)]
+    pub generation: u64,
     pub session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
@@ -118,6 +120,10 @@ pub struct SessionLockResponse {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SessionOperationSummary {
+    #[serde(skip)]
+    dependencies: Vec<plan::OperationKey>,
+    #[serde(skip)]
+    fingerprint: String,
     pub session_id: String,
     pub operation_id: String,
     pub patch: String,
@@ -126,18 +132,22 @@ pub struct SessionOperationSummary {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SessionConflictEntry {
+    // Only the negotiated wire representation includes the detailed cause.
+    #[serde(skip)]
+    cause: Option<Problem>,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<SessionSymbol>,
     pub sessions: Vec<String>,
     pub operation_ids: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub patches: Vec<String>,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SessionConflictResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap_only: Option<bool>,
     pub protocol_version: String,
     pub phase: String,
     pub command: String,
@@ -162,30 +172,26 @@ pub struct SessionMergeResponse {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct SessionPlanDocument {
-    operations: Vec<SessionPlanOperation>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct SessionPlanOperation {
-    session_id: String,
-    operation_id: String,
-    patch: String,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct SessionState {
+    #[serde(default)]
+    history: std::collections::VecDeque<activity::Event>,
+    #[serde(default)]
+    completed: BTreeMap<String, publish::Published>,
     #[serde(default = "default_session_schema_version")]
     schema_version: u32,
     #[serde(default = "default_next_session_seq")]
     next_session_seq: u64,
+    #[serde(default)]
+    next_generation: u64,
     sessions: Vec<StoredSession>,
     locks: Vec<StoredLock>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct StoredSession {
+    #[serde(default)]
+    closed_ms: Option<u64>,
     id: String,
     label: Option<String>,
     created_ms: u64,
@@ -193,6 +199,12 @@ struct StoredSession {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct StoredLock {
+    #[serde(default)]
+    handle: String,
+    #[serde(default)]
+    generation: u64,
+    #[serde(default)]
+    requires_handle: bool,
     session_id: String,
     operation_id: Option<String>,
     acquired_ms: u64,
@@ -209,6 +221,9 @@ struct TargetSelector {
 
 #[derive(Debug, Clone)]
 struct PlannedOperation {
+    ordinal: usize,
+    dependencies: Vec<plan::OperationKey>,
+    fingerprint: String,
     session_id: String,
     operation_id: String,
     patch_display: String,
@@ -256,6 +271,77 @@ impl Drop for StateLockGuard {
     }
 }
 
+/// Resolve once, before reading state or resolving a patch, for *both* transports.
+/// The path of the plan itself is still relative to the client's working directory.
+pub(crate) fn session_root(input: &Path) -> anyhow::Result<PathBuf> {
+    use crate::project_root::{find_manifest_root, project_dir};
+    let input = project_dir(input);
+    let canonical = fs::canonicalize(input).map_err(|error| {
+        Problem::new(
+            "project_unavailable",
+            format!("cannot open session project {}: {error}", input.display()),
+            "inspect_project",
+            json!({"project": input}),
+        )
+    })?;
+    let manifest = find_manifest_root(input);
+    let root = if let Some(root) = &manifest {
+        fs::canonicalize(project_dir(root))?
+    } else {
+        let dir = if canonical.is_dir() {
+            canonical.as_path()
+        } else {
+            canonical.parent().context("missing source directory")?
+        };
+        // Convention for a loose project with the same src/ layout as a package.
+        dir.ancestors()
+            .find(|dir| dir.file_name().is_some_and(|name| name == "src"))
+            .and_then(Path::parent)
+            .unwrap_or(dir)
+            .to_owned()
+    };
+    // An older daemon accepted any subdirectory. The name change can
+    // also leave a registry shadowed by a new folder at the package root.
+    // Never give another client ownership through the selected registry
+    // when a second one has live state or an interrupted publication.
+    let registry = sessions_root(&root);
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let name = entry.file_name();
+            if SESSIONS.iter().any(|folder| name == *folder) {
+                if path != registry
+                    && (path.join(STATE_FILE_NAME).try_exists()? || journal::pending_in(&path)?)
+                {
+                    return Err(Problem::new(
+                        "divergent_registry",
+                        format!(
+                            "divergent session registry at {}. Stop all writers, back up both registries, \
+                             reconcile work and archive the extra registry before reacquiring leases at {}",
+                            path.display(), registry.display()
+                        ),
+                        "reconcile_registries",
+                        json!({"registry":registry, "other":path}),
+                    ).into());
+                }
+                continue;
+            }
+            if !entry.file_type()?.is_dir()
+                || crate::package_workflow::is_hidden(&path)
+                || !crate::package_workflow::is_part_of_package(&path)
+                || crate::project_root::has_manifest(&path)
+                || (manifest.is_none() && dir == root && name != "src")
+            {
+                continue;
+            }
+            dirs.push(path);
+        }
+    }
+    Ok(root)
+}
+
 pub fn default_lease_ms() -> u64 {
     DEFAULT_LEASE_MS
 }
@@ -265,13 +351,17 @@ pub fn create_session(
     label: Option<&str>,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionCreateResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let label = label.map(str::trim).filter(|value| !value.is_empty());
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
-    with_state_mut(&project_root, |state| {
+    with_state_mut(&project_root, Some(now_ms), |state| {
         let id = format!("sess-{:04}", state.next_session_seq);
-        state.next_session_seq += 1;
+        state.next_session_seq = state
+            .next_session_seq
+            .checked_add(1)
+            .context("session sequence exhausted")?;
         state.sessions.push(StoredSession {
+            closed_ms: None,
             id: id.clone(),
             label: label.map(ToString::to_string),
             created_ms: now_ms,
@@ -283,6 +373,7 @@ pub fn create_session(
             phase: SESSION_PHASE.to_string(),
             command: "create".to_string(),
             session: SessionSummary {
+                closed_ms: None,
                 id,
                 label: label.map(ToString::to_string),
                 created_ms: now_ms,
@@ -296,13 +387,27 @@ pub fn list_sessions(
     project_root: &Path,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionListResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
-    let state = load_state(&project_root)?;
+    let project_root = session_root(project_root)?;
+    let _reader = crate::project_root::session_reader(&project_root)?;
+    let mut state = load_state(&project_root)?;
+    if !state.locks.is_empty() {
+        let locations = session_symbols(&project_root)?
+            .iter()
+            .map(|symbol| symbol_to_session_symbol(&project_root, symbol))
+            .map(|target| (target.key.clone(), target))
+            .collect::<BTreeMap<_, _>>();
+        for lock in &mut state.locks {
+            if let Some(target) = locations.get(&lock.target.key) {
+                lock.target = target.clone();
+            }
+        }
+    }
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
     let sessions = state
         .sessions
         .iter()
         .map(|session| SessionSummary {
+            closed_ms: session.closed_ms,
             id: session.id.clone(),
             label: session.label.clone(),
             created_ms: session.created_ms,
@@ -342,81 +447,156 @@ pub fn acquire_lock(
     operation_id: Option<&str>,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionLockResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
-    if lease_ms == 0 {
-        bail!("--lease-ms must be greater than 0");
-    }
+    Ok(acquire_indexed(
+        project_root,
+        session_id,
+        target_tokens,
+        lease_ms,
+        operation_id,
+        now_ms,
+        false,
+        false,
+    )?
+    .0)
+}
+
+fn acquire_indexed(
+    project_root: &Path,
+    session_id: &str,
+    target_tokens: &[String],
+    lease_ms: u64,
+    operation_id: Option<&str>,
+    now_ms: Option<u64>,
+    strict: bool,
+    requires_handle: bool,
+) -> anyhow::Result<(SessionLockResponse, IndexStatus)> {
+    let project_root = session_root(project_root)?;
     let session_id = session_id.trim();
     if session_id.is_empty() {
         bail!("session id must not be empty");
     }
 
-    let target = resolve_cli_target(&project_root, target_tokens)?;
-    let now_ms = now_ms.unwrap_or_else(current_time_ms);
+    let selector = parse_target_selector(target_tokens)?;
     let operation_id = operation_id
         .map(str::trim)
         .filter(|value| !value.is_empty());
-
-    with_state_mut(&project_root, |state| {
+    with_state_mut(&project_root, now_ms, |state| {
         ensure_session_exists(state, session_id)?;
-        let mut reclaimed_from = None;
-        if let Some(index) = state
-            .locks
-            .iter()
-            .position(|lock| lock.target.is_same(&target))
-        {
-            let existing = &state.locks[index];
-            if !lock_is_expired(existing, now_ms) && existing.session_id != session_id {
-                return Ok(SessionLockResponse {
-                    protocol_version: CLI_CONTRACT_VERSION.to_string(),
-                    phase: SESSION_PHASE.to_string(),
-                    command: "lock".to_string(),
-                    action: "acquire".to_string(),
-                    ok: false,
-                    session_id: session_id.to_string(),
-                    target: target.clone(),
-                    lock: Some(lock_view(existing, now_ms)),
-                    denied_by: Some(existing.session_id.clone()),
-                    reclaimed_from: None,
-                    message: format!(
-                        "lock denied: {} is already held by {} until {}",
-                        target.key, existing.session_id, existing.expires_ms
-                    ),
-                });
-            }
-            if existing.session_id != session_id {
-                reclaimed_from = Some(existing.session_id.clone());
-            }
-            state.locks.remove(index);
-        }
-
-        let stored = StoredLock {
-            session_id: session_id.to_string(),
-            operation_id: operation_id.map(ToString::to_string),
-            acquired_ms: now_ms,
-            expires_ms: now_ms + lease_ms,
-            target: target.clone(),
-        };
-        state.locks.push(stored.clone());
-        sort_locks(&mut state.locks);
-
-        Ok(SessionLockResponse {
-            protocol_version: CLI_CONTRACT_VERSION.to_string(),
-            phase: SESSION_PHASE.to_string(),
-            command: "lock".to_string(),
-            action: "acquire".to_string(),
-            ok: true,
-            session_id: session_id.to_string(),
+        let index = SessionIndex::read(&project_root, strict)?;
+        let target = select_cli_target(&project_root, &index.symbols, &selector)?;
+        let now_ms = now_ms.unwrap_or_else(current_time_ms);
+        let grant = grant_lock(
+            state,
+            session_id,
             target,
-            lock: Some(lock_view(&stored, now_ms)),
-            denied_by: None,
-            reclaimed_from: reclaimed_from.clone(),
-            message: if let Some(previous) = &reclaimed_from {
-                format!("lock acquired after reclaiming expired lease from {previous}")
-            } else {
-                "lock acquired".to_string()
-            },
-        })
+            lease_ms,
+            operation_id,
+            now_ms,
+            requires_handle,
+        )?;
+        Ok((grant, index.status))
+    })
+}
+
+fn grant_lock(
+    state: &mut SessionState,
+    session_id: &str,
+    target: SessionSymbol,
+    lease_ms: u64,
+    operation_id: Option<&str>,
+    now_ms: u64,
+    requires_handle: bool,
+) -> anyhow::Result<SessionLockResponse> {
+    let expires_ms = leases::expiry(now_ms, lease_ms)?;
+    let mut reclaimed_from = None;
+    if let Some(index) = state
+        .locks
+        .iter()
+        .position(|lock| lock.target.key == target.key)
+    {
+        let existing = &state.locks[index];
+        if !lock_is_expired(existing, now_ms) && existing.session_id != session_id {
+            return Ok(SessionLockResponse {
+                protocol_version: CLI_CONTRACT_VERSION.to_string(),
+                phase: SESSION_PHASE.to_string(),
+                command: "lock".to_string(),
+                action: "acquire".to_string(),
+                ok: false,
+                session_id: session_id.to_string(),
+                target: target.clone(),
+                lock: Some(lock_view(existing, now_ms)),
+                denied_by: Some(existing.session_id.clone()),
+                reclaimed_from: None,
+                message: format!(
+                    "lock denied: {} is already held by {} until {}",
+                    target.key, existing.session_id, existing.expires_ms
+                ),
+            });
+        }
+        if !lock_is_expired(existing, now_ms) && (existing.requires_handle || requires_handle) {
+            // Once a client opts in, even a delayed legacy release cannot
+            // surrender the grant. Re-observing it never extends its lifetime.
+            if !requires_handle {
+                return Err(Problem::new(
+                    "generation_required",
+                    "this grant requires explicit renewal with its generation",
+                    "list_leases",
+                    json!({"session_id":session_id}),
+                )
+                .into());
+            }
+            let existing = &mut state.locks[index];
+            existing.requires_handle = true;
+            return Ok(SessionLockResponse {
+                protocol_version: client::EXTENDED.into(),
+                phase: SESSION_PHASE.into(),
+                command: "lock".into(),
+                action: "acquire".into(),
+                ok: true,
+                session_id: session_id.into(),
+                target,
+                lock: Some(lock_view(existing, now_ms)),
+                denied_by: None,
+                reclaimed_from: None,
+                message: "already held. Use the handle and generation to renew".into(),
+            });
+        }
+        if existing.session_id != session_id {
+            reclaimed_from = Some(existing.session_id.clone());
+        }
+        state.locks.remove(index);
+    }
+
+    let generation = state.issue_generation()?;
+    let stored = StoredLock {
+        generation,
+        handle: leases::handle(generation),
+        requires_handle,
+        session_id: session_id.to_string(),
+        operation_id: operation_id.map(ToString::to_string),
+        acquired_ms: now_ms,
+        expires_ms,
+        target: target.clone(),
+    };
+    state.locks.push(stored.clone());
+    sort_locks(&mut state.locks);
+
+    Ok(SessionLockResponse {
+        protocol_version: CLI_CONTRACT_VERSION.to_string(),
+        phase: SESSION_PHASE.to_string(),
+        command: "lock".to_string(),
+        action: "acquire".to_string(),
+        ok: true,
+        session_id: session_id.to_string(),
+        target,
+        lock: Some(lock_view(&stored, now_ms)),
+        denied_by: None,
+        reclaimed_from: reclaimed_from.clone(),
+        message: if let Some(previous) = &reclaimed_from {
+            format!("lock acquired after reclaiming expired lease from {previous}")
+        } else {
+            "lock acquired".to_string()
+        },
     })
 }
 
@@ -426,21 +606,20 @@ pub fn release_lock(
     target_tokens: &[String],
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionLockResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let session_id = session_id.trim();
     if session_id.is_empty() {
         bail!("session id must not be empty");
     }
 
-    let target = resolve_cli_target(&project_root, target_tokens)?;
-    let now_ms = now_ms.unwrap_or_else(current_time_ms);
-
-    with_state_mut(&project_root, |state| {
+    with_state_mut(&project_root, now_ms, |state| {
         ensure_session_exists(state, session_id)?;
+        let target = resolve_cli_target(&project_root, target_tokens)?;
+        let now_ms = now_ms.unwrap_or_else(current_time_ms);
         let Some(index) = state
             .locks
             .iter()
-            .position(|lock| lock.target.is_same(&target))
+            .position(|lock| lock.target.key == target.key)
         else {
             return Ok(SessionLockResponse {
                 protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -477,6 +656,15 @@ pub fn release_lock(
             });
         }
 
+        if existing.requires_handle {
+            return Err(Problem::new(
+                "generation_required",
+                "release this grant with its handle and generation",
+                "list_leases",
+                json!({"session_id":session_id}),
+            )
+            .into());
+        }
         let released = state.locks.remove(index);
         Ok(SessionLockResponse {
             protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -498,17 +686,42 @@ pub fn detect_conflicts(
     project_root: &Path,
     plan_path: &Path,
 ) -> anyhow::Result<SessionConflictResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
-    let plan = analyze_plan(&project_root, plan_path, false, None)?;
-    Ok(SessionConflictResponse {
-        protocol_version: CLI_CONTRACT_VERSION.to_string(),
+    check_plan(project_root, plan_path, false, None)
+}
+
+pub fn check_plan(
+    project_root: &Path,
+    plan_path: &Path,
+    overlap_only: bool,
+    now_ms: Option<u64>,
+) -> anyhow::Result<SessionConflictResponse> {
+    let project_root = session_root(project_root)?;
+    let _reader = crate::project_root::session_reader(&project_root)?;
+    let symbols = session_symbols(&project_root)?;
+    let plan = analyze_plan(&project_root, plan_path, !overlap_only, now_ms, &symbols)?;
+    Ok(conflict_report(plan_path, overlap_only, plan))
+}
+
+fn conflict_report(
+    plan_path: &Path,
+    overlap_only: bool,
+    plan: PlanAnalysis,
+) -> SessionConflictResponse {
+    SessionConflictResponse {
+        overlap_only: overlap_only.then_some(true),
+        protocol_version: if overlap_only {
+            "1.2"
+        } else {
+            CLI_CONTRACT_VERSION
+        }
+        .to_owned(),
         phase: SESSION_PHASE.to_string(),
         command: "conflicts".to_string(),
         plan: display_path(plan_path),
         ok: plan.conflicts.is_empty(),
         operations: summarize_operations(&plan.operations),
         conflicts: plan.conflicts,
-    })
+    }
 }
 
 pub fn validate_merge(
@@ -517,90 +730,118 @@ pub fn validate_merge(
     offline: bool,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionMergeResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
-    let plan = analyze_plan(&project_root, plan_path, true, now_ms)?;
-    let operations = summarize_operations(&plan.operations);
-    let mut conflicts = plan.conflicts;
-    if !conflicts.is_empty() {
-        return Ok(SessionMergeResponse {
+    let project_root = session_root(project_root)?;
+    let _reader = crate::project_root::session_reader(&project_root)?;
+    let symbols = session_symbols(&project_root)?;
+    let plan = analyze_plan(&project_root, plan_path, true, now_ms, &symbols)?;
+    merge_report(&project_root, plan_path, offline, plan)
+}
+
+fn merge_report(
+    project_root: &Path,
+    plan_path: &Path,
+    offline: bool,
+    plan: PlanAnalysis,
+) -> anyhow::Result<SessionMergeResponse> {
+    Ok(validate_overlay(project_root, plan_path, offline, &plan, false)?.report)
+}
+
+#[derive(Debug, Serialize)]
+struct ReviewedEdit {
+    key: plan::OperationKey,
+    #[serde(flatten)]
+    edit: patch_protocol::PatchPreview,
+}
+
+struct Overlay {
+    changes: Vec<impact::Change>,
+    report: SessionMergeResponse,
+    project: PatchedProject,
+    edits: Vec<ReviewedEdit>,
+    checked: BTreeSet<PathBuf>,
+}
+
+/// Every document is checked on the accumulated texts. A failed document is
+/// rolled back by PatchedProject. The final program is checked independently.
+fn validate_overlay(
+    root: &Path,
+    path: &Path,
+    offline: bool,
+    plan: &PlanAnalysis,
+    inspect: bool,
+) -> anyhow::Result<Overlay> {
+    let mut overlay = Overlay {
+        changes: Vec::new(),
+        report: SessionMergeResponse {
             protocol_version: CLI_CONTRACT_VERSION.to_string(),
             phase: SESSION_PHASE.to_string(),
-            command: "merge".to_string(),
-            plan: display_path(plan_path),
+            command: "merge".into(),
+            plan: display_path(path),
             ok: false,
             valid: false,
             entry: String::new(),
             merged_files: Vec::new(),
-            operations,
-            conflicts,
+            operations: summarize_operations(&plan.operations),
+            conflicts: plan.conflicts.clone(),
             diagnostics: Vec::new(),
-        });
+        },
+        project: PatchedProject::new(root),
+        edits: Vec::new(),
+        checked: BTreeSet::new(),
+    };
+    if !plan.conflicts.is_empty() {
+        return Ok(overlay);
     }
-
-    let mut project = PatchedProject::new(&project_root);
-    let mut merged_files = BTreeSet::new();
-    for operation in &plan.operations {
-        let response = project.apply(&operation.document);
-        if !response.ok {
-            conflicts.push(SessionConflictEntry {
-                kind: "patch_conflict".to_string(),
-                symbol: operation.symbols.first().cloned(),
-                sessions: vec![operation.session_id.clone()],
-                operation_ids: vec![operation.operation_id.clone()],
-                patches: vec![operation.patch_display.clone()],
-                message: response
-                    .conflicts
-                    .iter()
-                    .map(|conflict| conflict.message.clone())
-                    .collect::<Vec<_>>()
-                    .join("; "),
+    let mut files = BTreeSet::new();
+    for op in &plan.operations {
+        let mut changed = Vec::new();
+        let response = overlay
+            .project
+            .apply_with_changes(&op.document, inspect.then_some(&mut changed));
+        for delta in changed {
+            overlay.changes.extend(impact::compare(root, op, delta));
+        }
+        for mut edit in response.previews {
+            edit.file = relativize_path(root, Path::new(&edit.file));
+            overlay.edits.push(ReviewedEdit {
+                key: op.key(),
+                edit,
             });
-            continue;
+        }
+        for cause in response.conflicts {
+            let mut entry = plan::conflict(&op.key(), &op.patch_display, Problem::patch(&cause));
+            entry.kind = "patch_conflict".into();
+            entry.symbol = op.symbols.first().cloned();
+            overlay.report.conflicts.push(entry);
         }
         for file in response.files_changed {
-            merged_files.insert(relativize_path(&project_root, Path::new(&file)));
+            files.insert(relativize_path(root, Path::new(&file)));
         }
     }
-
-    if !conflicts.is_empty() {
-        return Ok(SessionMergeResponse {
-            protocol_version: CLI_CONTRACT_VERSION.to_string(),
-            phase: SESSION_PHASE.to_string(),
-            command: "merge".to_string(),
-            plan: display_path(plan_path),
-            ok: false,
-            valid: false,
-            entry: String::new(),
-            merged_files: merged_files.into_iter().collect(),
-            operations,
-            conflicts,
-            diagnostics: Vec::new(),
-        });
+    overlay.report.merged_files = files.into_iter().collect();
+    overlay.checked.extend(overlay.project.checked_paths());
+    if overlay.report.conflicts.is_empty() {
+        let entry = overlay.project.main_file()?.with_context(|| {
+            format!(
+                "unable to resolve merge entrypoint under {}",
+                root.display()
+            )
+        })?;
+        let output = run_frontend_with_sources(
+            &entry,
+            FrontendOptions { offline },
+            &overlay.project.sources(),
+        )?;
+        overlay.checked.insert(PathBuf::from(output.file));
+        overlay
+            .checked
+            .extend(output.module_files.values().map(PathBuf::from));
+        overlay.report.entry = relativize_path(root, &entry);
+        overlay.report.diagnostics = output.diagnostics;
+        overlay.report.valid = !has_errors(&overlay.report.diagnostics);
+        overlay.report.ok = overlay.report.valid;
     }
-
-    let entry = project.main_file()?.with_context(|| {
-        format!(
-            "unable to resolve merge entrypoint under {}",
-            project_root.display()
-        )
-    })?;
-    let output =
-        run_frontend_with_sources(&entry, FrontendOptions { offline }, &project.sources())?;
-    let diagnostics = output.diagnostics;
-    let valid = !has_errors(&diagnostics);
-    Ok(SessionMergeResponse {
-        protocol_version: CLI_CONTRACT_VERSION.to_string(),
-        phase: SESSION_PHASE.to_string(),
-        command: "merge".to_string(),
-        plan: display_path(plan_path),
-        ok: valid,
-        valid,
-        entry: relativize_path(&project_root, &entry),
-        merged_files: merged_files.into_iter().collect(),
-        operations,
-        conflicts,
-        diagnostics,
-    })
+    Ok(overlay)
 }
 
 pub fn format_create_text(response: &SessionCreateResponse) -> String {
@@ -675,6 +916,9 @@ pub fn format_conflicts_text(response: &SessionConflictResponse) -> String {
         "session conflicts: {}",
         if response.ok { "none" } else { "detected" }
     ));
+    if response.overlap_only == Some(true) {
+        lines.push("overlap only (ownership unchecked, cannot authorize apply)".into());
+    }
     lines.push(format!("operations: {}", response.operations.len()));
     if response.conflicts.is_empty() {
         lines.push("conflicts: none".to_string());
@@ -721,6 +965,7 @@ pub fn format_merge_text(response: &SessionMergeResponse) -> String {
 
 #[derive(Debug, Clone)]
 struct PlanAnalysis {
+    context_revision: Option<String>,
     operations: Vec<PlannedOperation>,
     conflicts: Vec<SessionConflictEntry>,
 }
@@ -730,136 +975,101 @@ fn analyze_plan(
     plan_path: &Path,
     enforce_locks: bool,
     now_ms: Option<u64>,
+    symbols: &[SymbolRecord],
 ) -> anyhow::Result<PlanAnalysis> {
     let state = load_state(project_root)?;
-    let session_ids = state
-        .sessions
-        .iter()
-        .map(|session| session.id.clone())
-        .collect::<BTreeSet<_>>();
-    let symbols = symbol_query::list_symbols(project_root)?;
-    let plan = read_plan_document(plan_path)?;
-    let mut operations = Vec::new();
-    let mut conflicts = Vec::new();
 
-    for item in plan.operations {
-        let session_id = item.session_id.trim().to_string();
-        let operation_id = item.operation_id.trim().to_string();
-        let patch_path = resolve_support_path(project_root, &item.patch);
-        let patch_display = display_path(&patch_path);
-        if session_id.is_empty() || operation_id.is_empty() {
-            conflicts.push(SessionConflictEntry {
-                kind: "invalid_operation".to_string(),
-                symbol: None,
-                sessions: vec![session_id.clone()],
-                operation_ids: vec![operation_id.clone()],
-                patches: vec![patch_display],
-                message: "session plan entries require non-empty session_id and operation_id"
-                    .to_string(),
-            });
+    let plan = plan::normalize(project_root, plan_path)?;
+    preview::check_context(project_root, &plan)?;
+    Ok(check_ordered(
+        project_root,
+        plan,
+        &state,
+        enforce_locks,
+        now_ms,
+        symbols,
+    ))
+}
+
+fn check_ordered(
+    project_root: &Path,
+    mut plan: PlanAnalysis,
+    state: &SessionState,
+    enforce_locks: bool,
+    now_ms: Option<u64>,
+    symbols: &[SymbolRecord],
+) -> PlanAnalysis {
+    if !plan.conflicts.is_empty() {
+        return plan;
+    }
+    let conflicts = &mut plan.conflicts;
+    for operation in &mut plan.operations {
+        let key = operation.key();
+        let patch = &operation.patch_display;
+        if let Err(cause) = ensure_session_exists(state, &key.session_id) {
+            conflicts.push(plan::conflict(&key, patch, cause));
             continue;
         }
-        if !session_ids.contains(&session_id) {
-            conflicts.push(SessionConflictEntry {
-                kind: "unknown_session".to_string(),
-                symbol: None,
-                sessions: vec![session_id.clone()],
-                operation_ids: vec![operation_id.clone()],
-                patches: vec![patch_display],
-                message: format!("session `{session_id}` does not exist"),
-            });
-            continue;
-        }
-
-        let document = match patch_protocol::read_patch_document(&patch_path) {
-            Ok(document) => document,
-            Err(err) => {
-                conflicts.push(SessionConflictEntry {
-                    kind: "patch_document".to_string(),
-                    symbol: None,
-                    sessions: vec![session_id.clone()],
-                    operation_ids: vec![operation_id.clone()],
-                    patches: vec![patch_display],
-                    message: format!("{err:#}"),
-                });
-                continue;
-            }
-        };
-        let stale = patch_protocol::check_receipt(project_root, &document);
+        let stale = patch_protocol::check_receipt(project_root, &operation.document);
         if !stale.is_empty() {
-            conflicts.extend(stale.into_iter().map(|conflict| SessionConflictEntry {
-                kind: "patch_receipt".to_string(),
-                symbol: None,
-                sessions: vec![session_id.clone()],
-                operation_ids: vec![operation_id.clone()],
-                patches: vec![patch_display.clone()],
-                message: conflict.message,
-            }));
+            conflicts.extend(
+                stale
+                    .iter()
+                    .map(|c| plan::conflict(&key, patch, Problem::patch(c))),
+            );
             continue;
         }
-
-        let symbols_for_operation =
-            match touched_symbols_for_document(project_root, &symbols, &document) {
-                Ok(symbols_for_operation) => symbols_for_operation,
-                Err(err) => {
-                    conflicts.push(SessionConflictEntry {
-                        kind: "symbol_resolution".to_string(),
-                        symbol: None,
-                        sessions: vec![session_id.clone()],
-                        operation_ids: vec![operation_id.clone()],
-                        patches: vec![patch_display],
-                        message: err,
-                    });
-                    continue;
-                }
-            };
-
-        operations.push(PlannedOperation {
-            session_id,
-            operation_id,
-            patch_display,
-            document,
-            symbols: symbols_for_operation,
-        });
+        match touched_symbols_for_document(project_root, symbols, &operation.document) {
+            Ok(touched) => operation.symbols = touched,
+            Err(cause) => {
+                let mut entry = plan::conflict(&key, patch, cause);
+                entry.kind = "symbol_resolution".into();
+                conflicts.push(entry);
+            }
+        }
     }
-
-    operations.sort_by(|lhs, rhs| {
-        lhs.session_id
-            .cmp(&rhs.session_id)
-            .then(lhs.operation_id.cmp(&rhs.operation_id))
-            .then(lhs.patch_display.cmp(&rhs.patch_display))
-    });
-
-    let mut by_symbol = BTreeMap::<String, Vec<&PlannedOperation>>::new();
-    for operation in &operations {
-        for key in operation
-            .symbols
-            .iter()
-            .map(|symbol| symbol.key.clone())
-            .collect::<BTreeSet<_>>()
-        {
-            by_symbol.entry(key).or_default().push(operation);
+    let operations = &plan.operations;
+    let mut by_symbol = BTreeMap::new();
+    for operation in operations {
+        for symbol in &operation.symbols {
+            // Two new files cannot use different source endings for the same
+            // path. Compare their identities but report the literal target
+            // that the first operation requested, as the patch validator does.
+            let key = if symbol.synthetic && symbol.kind == "file" {
+                format!("pending:file:{}", identity_path(&symbol.name).display())
+            } else {
+                symbol.key.clone()
+            };
+            let (_, edits) = by_symbol
+                .entry(key)
+                .or_insert_with(|| (symbol, Vec::<&PlannedOperation>::new()));
+            if edits
+                .last()
+                .is_none_or(|prev| prev.ordinal != operation.ordinal)
+            {
+                edits.push(operation);
+            }
         }
     }
 
-    for (symbol_key, operations_for_symbol) in &by_symbol {
+    for (symbol, operations_for_symbol) in by_symbol.into_values() {
+        let symbol_key = &symbol.key;
         let distinct_sessions = operations_for_symbol
             .iter()
             .map(|operation| operation.session_id.clone())
             .collect::<BTreeSet<_>>();
-        if distinct_sessions.len() <= 1 {
+        let same_owner = distinct_sessions.len() == 1;
+        if operations_for_symbol.len() < 2
+            || (same_owner && plan::sequenced(operations, &operations_for_symbol))
+        {
             continue;
         }
-        let symbol = operations_for_symbol.iter().find_map(|operation| {
-            operation
-                .symbols
-                .iter()
-                .find(|symbol| symbol.key == *symbol_key)
-                .cloned()
-        });
         conflicts.push(SessionConflictEntry {
-            kind: "symbol_overlap".to_string(),
-            symbol,
+            cause: same_owner.then(|| Problem::new("sequence_required",
+                "edits by the same session require an explicit dependency","order_edits",
+                json!({"entries":operations_for_symbol.iter().map(|op|op.ordinal).collect::<Vec<_>>()}))),
+            kind: if same_owner {"sequence_required"} else {"symbol_overlap"}.to_string(),
+            symbol: Some(symbol.clone()),
             sessions: operations_for_symbol
                 .iter()
                 .map(|operation| operation.session_id.clone())
@@ -874,13 +1084,15 @@ fn analyze_plan(
                 .iter()
                 .map(|operation| operation.patch_display.clone())
                 .collect(),
-            message: format!("multiple sessions modify the same symbol {}", symbol_key),
+            message: if same_owner {
+                format!("order edits to {symbol_key} with depends_on")
+            } else {format!("multiple sessions modify the same symbol {}", symbol_key)},
         });
     }
 
     if enforce_locks {
         let now_ms = now_ms.unwrap_or_else(current_time_ms);
-        for operation in &operations {
+        for operation in operations {
             for symbol in &operation.symbols {
                 if symbol.synthetic {
                     continue;
@@ -888,10 +1100,41 @@ fn analyze_plan(
                 let maybe_lock = state
                     .locks
                     .iter()
-                    .find(|lock| lock.target.is_same(symbol) && !lock_is_expired(lock, now_ms));
+                    .find(|lock| lock.target.key == symbol.key);
                 match maybe_lock {
+                    Some(lock) if lock_is_expired(lock, now_ms) => {
+                        conflicts.push(SessionConflictEntry {
+                            cause: Some(Problem::new(
+                                "lock_expired",
+                                format!(
+                                    "{} held by {} until {}",
+                                    symbol.name, lock.session_id, lock.expires_ms
+                                ),
+                                "reacquire",
+                                json!({"owner": lock.session_id, "expires_ms":lock.expires_ms}),
+                            )),
+                            kind: "lock_expired".to_string(),
+                            symbol: Some(symbol.clone()),
+                            sessions: vec![operation.session_id.clone(), lock.session_id.clone()],
+                            operation_ids: vec![operation.operation_id.clone()],
+                            patches: vec![operation.patch_display.clone()],
+                            message: format!(
+                                "lease on {} expired at {}. Acquire again before review",
+                                symbol.key, lock.expires_ms
+                            ),
+                        })
+                    }
                     Some(lock) if lock.session_id == operation.session_id => {}
                     Some(lock) => conflicts.push(SessionConflictEntry {
+                        cause: Some(Problem::new(
+                            "lock_ownership",
+                            format!(
+                                "{} held by {} until {}",
+                                symbol.name, lock.session_id, lock.expires_ms
+                            ),
+                            "wait",
+                            json!({"owner": lock.session_id, "expires_ms":lock.expires_ms}),
+                        )),
                         kind: "lock_ownership".to_string(),
                         symbol: Some(symbol.clone()),
                         sessions: vec![operation.session_id.clone(), lock.session_id.clone()],
@@ -903,6 +1146,7 @@ fn analyze_plan(
                         ),
                     }),
                     None => conflicts.push(SessionConflictEntry {
+                        cause: None,
                         kind: "lock_missing".to_string(),
                         symbol: Some(symbol.clone()),
                         sessions: vec![operation.session_id.clone()],
@@ -931,22 +1175,22 @@ fn analyze_plan(
             )
     });
 
-    Ok(PlanAnalysis {
-        operations,
-        conflicts,
-    })
+    plan
 }
 
 fn touched_symbols_for_document(
     project_root: &Path,
     symbols: &[SymbolRecord],
     document: &PatchDocument,
-) -> Result<Vec<SessionSymbol>, String> {
+) -> Result<Vec<SessionSymbol>, Problem> {
     let mut touched = Vec::<SessionSymbol>::new();
     // The items that earlier operations of the document add.
     let mut added = Vec::<SessionSymbol>::new();
     for operation in &document.operations {
         let target = operation.target();
+        if let Some(path) = target.file {
+            preview::validate_path(project_root, &project_root.join(path))?;
+        }
         let file = (target.file).map(|raw| relativize_path(project_root, &project_root.join(raw)));
         let is_new = matches!(
             operation,
@@ -977,9 +1221,12 @@ fn touched_symbols_for_document(
         };
         let file = (file.or_else(|| symbol.as_ref()?.file.clone()))
             .unwrap_or_else(|| main_file(project_root, Path::exists).to_string());
-        let new_items: Vec<_> = (operation.new_items()?.into_iter())
-            .map(|(kind, name)| pending_symbol(kind.as_str(), &name, &file))
-            .collect();
+        let new_items: Vec<_> = (operation
+            .new_items()
+            .map_err(Problem::invalid_target)?
+            .into_iter())
+        .map(|(kind, name)| pending_symbol(kind.as_str(), &name, &file))
+        .collect();
         match operation {
             PatchOperation::AddFunction { .. } | PatchOperation::AddItem { .. } => {
                 touched.extend(new_items.iter().cloned());
@@ -1036,14 +1283,16 @@ fn resolve_named_symbol(
     kinds: &[SymbolKind],
     name: &str,
     target_file: Option<&str>,
-) -> Result<SessionSymbol, String> {
+) -> Result<SessionSymbol, Problem> {
     let kind = match kinds {
         [kind] => kind.as_str(),
         _ => "symbol",
     };
     let target_name = name.trim();
     if target_name.is_empty() {
-        return Err(format!("{kind} target name must not be empty"));
+        return Err(Problem::invalid_target(format!(
+            "{kind} target name must not be empty"
+        )));
     }
     let expected_file = target_file
         .map(|value| relativize_path(project_root, &resolve_support_path(project_root, value)));
@@ -1062,26 +1311,12 @@ fn resolve_named_symbol(
             .then(lhs.location.file.cmp(&rhs.location.file))
             .then(lhs.location.span_start.cmp(&rhs.location.span_start))
     });
-    match candidates.as_slice() {
-        [] => Err(format!(
-            "unable to resolve {} `{}`{}",
-            kind,
-            target_name,
-            expected_file
-                .map(|file| format!(" in {}", file))
-                .unwrap_or_default()
-        )),
-        [symbol] => Ok(symbol_to_session_symbol(project_root, symbol)),
-        many => Err(format!(
-            "ambiguous {} `{}` across {}",
-            kind,
-            target_name,
-            many.iter()
-                .map(|symbol| normalize_symbol_file(symbol))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-    }
+    choose_symbol(project_root, target_name, &candidates)
+}
+
+/// A parent package does not own the declarations of a nested package.
+fn session_symbols(root: &Path) -> anyhow::Result<Vec<SymbolRecord>> {
+    Ok(SessionIndex::read(root, false)?.symbols)
 }
 
 fn resolve_cli_target(
@@ -1089,7 +1324,7 @@ fn resolve_cli_target(
     target_tokens: &[String],
 ) -> anyhow::Result<SessionSymbol> {
     let selector = parse_target_selector(target_tokens)?;
-    let symbols = symbol_query::list_symbols(project_root)?;
+    let symbols = session_symbols(project_root)?;
     select_cli_target(project_root, &symbols, &selector)
 }
 
@@ -1100,7 +1335,12 @@ fn select_cli_target(
 ) -> anyhow::Result<SessionSymbol> {
     let mut candidates = symbols
         .iter()
-        .filter(|symbol| symbol.has_name(&selector.name))
+        .filter(|symbol| {
+            symbol.has_name(&selector.name)
+                || symbol.is_named(&[symbol.kind], &selector.name)
+                || (selector.kind == Some(SymbolKind::Impl)
+                    && symbol.is_named(&[SymbolKind::Impl], &format!("impl {}", selector.name)))
+        })
         .filter(|symbol| selector.kind.is_none_or(|kind| symbol.kind == kind))
         .filter(|symbol| {
             selector
@@ -1118,26 +1358,47 @@ fn select_cli_target(
             .then(lhs.location.span_start.cmp(&rhs.location.span_start))
     });
 
-    match candidates.as_slice() {
-        [] => bail!("unknown session target `{}`", selector.name),
-        [symbol] => Ok(symbol_to_session_symbol(project_root, symbol)),
+    Ok(choose_symbol(project_root, &selector.name, &candidates)?)
+}
+
+fn choose_symbol(
+    root: &Path,
+    name: &str,
+    candidates: &[&SymbolRecord],
+) -> Result<SessionSymbol, Problem> {
+    match candidates {
+        [] => Err(Problem::new(
+            "unknown_symbol",
+            format!("unknown session target {name}"),
+            "refresh_index",
+            json!({"selector":name}),
+        )),
+        [symbol] => Ok(symbol_to_session_symbol(root, symbol)),
         many => {
-            let choices = many
+            let choices: Vec<_> = many
+                .iter()
+                .map(|symbol| symbol_to_session_symbol(root, symbol))
+                .collect();
+            let names: Vec<_> = many
                 .iter()
                 .map(|symbol| {
-                    let module = symbol
-                        .module
-                        .clone()
-                        .unwrap_or_else(|| "<root>".to_string());
-                    format!("{} {} ({module})", symbol.kind.as_str(), symbol.full_name())
+                    format!(
+                        "{} {} ({})",
+                        symbol.kind.as_str(),
+                        symbol.full_name(),
+                        symbol.module.as_deref().unwrap_or("<root>")
+                    )
                 })
-                .collect::<Vec<_>>()
-                .join(", ");
-            bail!(
-                "ambiguous session target `{}`; choose one of: {}",
-                selector.name,
-                choices
-            )
+                .collect();
+            Err(Problem::new(
+                "ambiguous_symbol",
+                format!(
+                    "ambiguous session target {name}. Choose one of {}",
+                    names.join(", ")
+                ),
+                "disambiguate",
+                json!({"selector":name,"candidates":choices}),
+            ))
         }
     }
 }
@@ -1197,20 +1458,33 @@ fn split_module_and_name(raw: &str) -> (Option<String>, String) {
     (None, raw.trim().to_string())
 }
 
-fn ensure_session_exists(state: &SessionState, session_id: &str) -> anyhow::Result<()> {
-    if state
+fn ensure_session_exists(state: &SessionState, session_id: &str) -> Result<(), Problem> {
+    let detail = json!({"session_id":session_id});
+    match state
         .sessions
         .iter()
-        .any(|session| session.id == session_id)
+        .find(|session| session.id == session_id)
     {
-        Ok(())
-    } else {
-        bail!("unknown session `{session_id}`")
+        Some(s) if s.closed_ms.is_some() => Err(Problem::new(
+            "closed_session",
+            format!("session {session_id} is closed"),
+            "create_session",
+            detail,
+        )),
+        Some(_) => Ok(()),
+        None => Err(Problem::new(
+            "unknown_session",
+            format!("unknown session {session_id}"),
+            "create_session",
+            detail,
+        )),
     }
 }
 
 fn lock_view(lock: &StoredLock, now_ms: u64) -> SessionLockView {
     SessionLockView {
+        handle: lock.handle.clone(),
+        generation: lock.generation,
         session_id: lock.session_id.clone(),
         operation_id: lock.operation_id.clone(),
         acquired_ms: lock.acquired_ms,
@@ -1224,19 +1498,34 @@ fn lock_is_expired(lock: &StoredLock, now_ms: u64) -> bool {
     now_ms >= lock.expires_ms
 }
 
+/// Compare both source endings using the spelling of pre-migration grants.
+/// Display paths, receipts and edits keep the actual filename, so a rename
+/// still invalidates prior reviews.
+fn identity_path(file: &str) -> PathBuf {
+    with_former_ending(Path::new(file))
+}
+
 fn symbol_to_session_symbol(project_root: &Path, symbol: &SymbolRecord) -> SessionSymbol {
     let file = relativize_path(project_root, Path::new(&symbol.location.file));
     let module = symbol.module.clone();
-    let module_key = module.clone().unwrap_or_else(|| "<root>".to_string());
+    // The registry namespaces the key by canonical package. A full impl head
+    // distinguishes trait implementations on the same type. Spans are navigation
+    // data only. Encode components individually so paths cannot alias names.
+    let head = match symbol.kind {
+        SymbolKind::Impl => Some(symbol.signature.as_str()),
+        _ => symbol.container.as_deref(),
+    }
+    .map(|head| head.split_whitespace().collect::<String>());
+    let key = serde_json::json!([
+        identity_path(&file),
+        &module,
+        symbol.kind.as_str(),
+        head,
+        &symbol.owner,
+        &symbol.name
+    ]);
     SessionSymbol {
-        key: format!(
-            "{}:{}:{}:{}:{}",
-            symbol.kind.as_str(),
-            module_key,
-            symbol.name,
-            file,
-            symbol.location.span_start
-        ),
+        key: format!("decl:{key}"),
         kind: symbol.kind.as_str().to_string(),
         name: symbol.name.clone(),
         module,
@@ -1247,14 +1536,12 @@ fn symbol_to_session_symbol(project_root: &Path, symbol: &SymbolRecord) -> Sessi
     }
 }
 
-fn normalize_symbol_file(symbol: &SymbolRecord) -> String {
-    display_path(Path::new(&symbol.location.file))
-}
-
 fn summarize_operations(operations: &[PlannedOperation]) -> Vec<SessionOperationSummary> {
     operations
         .iter()
         .map(|operation| SessionOperationSummary {
+            dependencies: operation.dependencies.clone(),
+            fingerprint: operation.fingerprint.clone(),
             session_id: operation.session_id.clone(),
             operation_id: operation.operation_id.clone(),
             patch: operation.patch_display.clone(),
@@ -1263,23 +1550,22 @@ fn summarize_operations(operations: &[PlannedOperation]) -> Vec<SessionOperation
         .collect()
 }
 
-fn read_plan_document(path: &Path) -> anyhow::Result<SessionPlanDocument> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("failed to read session plan {}", path.display()))?;
-    let plan = serde_json::from_str::<SessionPlanDocument>(&raw)
-        .with_context(|| format!("failed to parse session plan {}", path.display()))?;
-    if plan.operations.is_empty() {
-        bail!("session plan must contain at least one operation");
+pub(crate) fn require_clean(root: &Path) -> anyhow::Result<()> {
+    if journal::pending(root)? {
+        return Err(journal::repair(root, "an interrupted transaction is pending").into());
     }
-    Ok(plan)
+    Ok(())
 }
 
 fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
     let path = state_path(project_root);
     if !path.exists() {
         return Ok(SessionState {
+            history: Default::default(),
+            completed: BTreeMap::new(),
             schema_version: SESSION_SCHEMA_VERSION,
             next_session_seq: default_next_session_seq(),
+            next_generation: 1,
             sessions: Vec::new(),
             locks: Vec::new(),
         });
@@ -1288,28 +1574,80 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
     let mut state = serde_json::from_str::<SessionState>(&raw)
         .with_context(|| format!("failed to parse {}", path.display()))?;
+    if state.schema_version == 1 {
+        migrate_span_keys(project_root, &mut state)?;
+    }
+    state.upgrade_leases()?;
     if state.schema_version != SESSION_SCHEMA_VERSION {
-        bail!(
-            "unsupported session state schema version {} in {}",
-            state.schema_version,
-            path.display()
-        );
+        return Err(Problem::new(
+            "unsupported_registry",
+            format!(
+                "unsupported session state schema version {} in {}. Back up the registry and use a compatible compiler",
+                state.schema_version, path.display()
+            ),
+            "check_compiler",
+            json!({"version": state.schema_version, "supported": SESSION_SCHEMA_VERSION}),
+        ).into());
     }
     state.sessions.sort_by(|lhs, rhs| lhs.id.cmp(&rhs.id));
     sort_locks(&mut state.locks);
     Ok(state)
 }
 
+/// Old entries did not store the owner of a method. Only upgrade selectors
+/// that have a single unqualified declaration. A guessed owner could let a
+/// second client take the real lease. A read never writes back this upgrade.
+fn migrate_span_keys(root: &Path, state: &mut SessionState) -> anyhow::Result<()> {
+    let mut keys = BTreeSet::new();
+    if !state.locks.is_empty() {
+        let symbols = session_symbols(root)?;
+        for lock in &mut state.locks {
+            let old = &lock.target;
+            let mut matches = symbols.iter().filter(|symbol| {
+                symbol.kind.as_str() == old.kind
+                    && symbol.name == old.name
+                    && symbol.module == old.module
+                    && old.file.as_deref().is_some_and(|file| {
+                        let local = relativize_path(root, Path::new(&symbol.location.file));
+                        identity_path(file) == identity_path(&local)
+                    })
+            });
+            let candidate = matches.next().filter(|symbol| {
+                matches.next().is_none()
+                    && symbol.owner.is_none()
+                    && symbol.container.is_none()
+                    && symbol.kind != SymbolKind::Impl
+            });
+            let Some(symbol) = candidate else {
+                bail!("cannot safely upgrade legacy lease {} for {}. Stop old clients, back up state and release or reconcile this grant before upgrading", old.key, lock.session_id);
+            };
+            let target = symbol_to_session_symbol(root, symbol);
+            if !keys.insert(target.key.clone()) {
+                bail!("overlapping legacy leases for {}. Stop clients, back up state and reconcile owners before upgrading", target.name);
+            }
+            lock.target = target;
+        }
+    }
+    state.schema_version = 2;
+    Ok(())
+}
+
 fn with_state_mut<T>(
     project_root: &Path,
+    now_ms: Option<u64>,
     op: impl FnOnce(&mut SessionState) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     fs::create_dir_all(sessions_root(project_root))
         .with_context(|| format!("failed to create {}", sessions_root(project_root).display()))?;
+    let _writer = crate::project_root::writer_guard(project_root)?;
     let _guard = acquire_state_lock(project_root)?;
     let mut state = load_state(project_root)?;
+    let before = state.clone();
     let output = op(&mut state)?;
-    write_state(project_root, &state)?;
+    if before != state {
+        activity::transitions(&before, &mut state, now_ms.unwrap_or_else(current_time_ms))?;
+        write_state(project_root, &state)?;
+    }
     Ok(output)
 }
 
@@ -1516,19 +1854,10 @@ fn process_is_alive(pid: u32) -> Option<bool> {
 }
 
 fn write_state(project_root: &Path, state: &SessionState) -> anyhow::Result<()> {
-    let root = sessions_root(project_root);
-    fs::create_dir_all(&root).with_context(|| format!("failed to create {}", root.display()))?;
-    let path = state_path(project_root);
-    let temp_path = root.join(format!(".state-{}.tmp", std::process::id()));
-    let encoded = serde_json::to_vec_pretty(state)?;
-    fs::write(&temp_path, encoded)
-        .with_context(|| format!("failed to write {}", temp_path.display()))?;
-    fs::rename(&temp_path, &path)
-        .with_context(|| format!("failed to replace {}", path.display()))?;
-    Ok(())
+    journal::replace_state(project_root, state)
 }
 
-fn sessions_root(project_root: &Path) -> PathBuf {
+pub(crate) fn sessions_root(project_root: &Path) -> PathBuf {
     folder_of_user(project_root, SESSIONS)
 }
 
@@ -1544,7 +1873,7 @@ fn current_time_ms() -> u64 {
 }
 
 fn default_session_schema_version() -> u32 {
-    SESSION_SCHEMA_VERSION
+    1 // The initial format also accepted a missing version.
 }
 
 fn default_next_session_seq() -> u64 {
@@ -1590,7 +1919,58 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
-    fn write_session_fixture(root: &Path) {
+    #[test]
+    fn source_migration_keeps_only_the_declaration_identity() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_session_fixture(root);
+        fs::rename(root.join("src/main.liy"), root.join("src/main.aic")).unwrap();
+        fs::write(
+            root.join("liyana.toml"),
+            "[package]\nname = \"session_fixture\"\n",
+        )
+        .unwrap();
+        let canonical = session_root(root).unwrap();
+        let root = canonical.as_path();
+        let mut symbol = session_symbols(root)
+            .unwrap()
+            .into_iter()
+            .find(|symbol| symbol.name == "handle_result")
+            .unwrap();
+        let original = symbol_to_session_symbol(root, &symbol);
+        assert_eq!(original.file.as_deref(), Some("src/main.aic"));
+        let new_path = Path::new(&symbol.location.file).with_extension("liy");
+        fs::rename(&symbol.location.file, &new_path).unwrap();
+        symbol.location.file = new_path.to_string_lossy().into_owned();
+        let renamed = symbol_to_session_symbol(root, &symbol);
+        assert_eq!(renamed.key, original.key);
+        assert_eq!(renamed.file.as_deref(), Some("src/main.liy"));
+        assert_ne!(identity_path("src/a.liy"), identity_path("src/b.aic"));
+        assert_ne!(
+            identity_path("src/a.liy.tmp"),
+            identity_path("src/a.aic.tmp")
+        );
+        assert_ne!(identity_path("src/a.liy"), identity_path("tests/a.aic"));
+    }
+
+    #[test]
+    fn batch_write_failure_preserves_prior_grants() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_session_fixture(root);
+        let owner = create_session(root, None, Some(100)).unwrap().session.id;
+        let targets = ["handle_result".to_owned(), "helper_status".to_owned()];
+        leases::acquire_many(root, &owner, &targets[..1], 100, None, Some(100)).unwrap();
+        let before = fs::read(state_path(root)).unwrap();
+        // Even where running as root, a directory cannot be opened as a file.
+        fs::create_dir(sessions_root(root).join(format!(".state-{}.tmp", std::process::id())))
+            .unwrap();
+        let err = leases::acquire_many(root, &owner, &targets, 100, None, Some(101)).unwrap_err();
+        assert!(err.to_string().contains("failed to write"), "{err}");
+        assert_eq!(fs::read(state_path(root)).unwrap(), before);
+    }
+
+    pub(super) fn write_session_fixture(root: &Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
             root.join("liyana.toml"),
@@ -1820,7 +2200,7 @@ mod tests {
     }
 
     /// One plan entry for each document, each with a session of its own.
-    fn write_plan(root: &Path, documents: &[serde_json::Value]) -> PathBuf {
+    pub(super) fn write_plan(root: &Path, documents: &[serde_json::Value]) -> PathBuf {
         let mut entries = Vec::new();
         for (index, operations) in documents.iter().enumerate() {
             let session = create_session(root, None, Some(10)).expect("create session");
@@ -1963,7 +2343,9 @@ mod tests {
         };
         let conflicts = |left: &serde_json::Value, right: &serde_json::Value| {
             let plan = write_plan(root, &[left.clone(), right.clone()]);
-            let found = detect_conflicts(root, &plan).expect("conflicts").conflicts;
+            let found = check_plan(root, &plan, true, None)
+                .expect("conflicts")
+                .conflicts;
             found
                 .iter()
                 .map(|it| it.kind.clone())

@@ -436,9 +436,35 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "session",
         description:
-            "Manage collaboration sessions, symbol locks, conflict reports, and merge validation",
+            "Coordinate symbol leases, review ordered changes, publish a plan and resume work",
         stable_flags: &[
-            "subcommands:create,list,lock,conflicts,merge",
+            "subcommands:create,list,lock,conflicts,merge,close,plan,apply,recover,activity,handover",
+            "lock acquire-many --for",
+            "lock acquire-many --if-revision",
+            "lock acquire-many --lease-ms",
+            "lock renew --lease-ms",
+            "lock renew --handle",
+            "lock renew --generation",
+            "lock release --handle",
+            "lock release --generation",
+            "close --project",
+            "plan --impact",
+            "plan --groups",
+            "plan --limit",
+            "plan --if-revision",
+            "plan --offline",
+            "apply --receipt",
+            "apply --request-id",
+            "apply --offline",
+            "recover --project",
+            "activity --after",
+            "activity --limit",
+            "handover --request-id",
+            "handover --receipt",
+            "--protocol",
+            "lock acquire --strict",
+            "conflicts --strict",
+            "merge --strict",
             "--json",
             "create --project",
             "create --label",
@@ -454,6 +480,8 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "lock release --project",
             "lock release --now-ms",
             "conflicts --project",
+            "conflicts --now-ms",
+            "conflicts --overlap-only",
             "merge --project",
             "merge --offline",
             "merge --now-ms",
@@ -540,7 +568,7 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         phase: "session",
         schema_path: "docs/agent-tooling/schemas/session-response.schema.json",
         example_path: "examples/agent/protocol_session.json",
-        description: "Deterministic collaboration session response for session registry, locks, conflicts, and merge validation.",
+        description: "Collaboration requests and results for the session registry, lease management, review, publication and handover.",
     },
     PhaseSchemaContract {
         phase: "patch",
@@ -711,6 +739,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
 
 /// The schemas of the versions after 1.0, by phase.
 pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[
+    (
+        "session",
+        "1.2",
+        "docs/agent-tooling/schemas/session-response-1.2.schema.json",
+    ),
     (
         "context",
         "1.1",

@@ -26,9 +26,17 @@ Each request is a single JSON line. Each response is a single JSON line.
 - `session.create`
 - `session.list`
 - `session.lock.acquire`
+- `session.lock.acquire_many`
+- `session.lock.renew`
 - `session.lock.release`
+- `session.close`
 - `session.conflicts`
 - `session.merge`
+- `session.plan`
+- `session.apply`
+- `session.recover`
+- `session.activity`
+- `session.handover`
 - `stats`
 - `shutdown`
 
@@ -93,10 +101,21 @@ Each request is a single JSON line. Each response is a single JSON line.
 
 Returns request counters and cache hit/miss counters.
 
-## `session.create` request
+## Session versions
+
+Pass `"protocol":"1.2"` in `params` for [structured recovery and index status](sessions.md). The CLI and the daemon dispatch to the same command. A malformed parameter is a transport error. Expected domain failures in 1.2 return a result with `ok: false`. For example, after creating a session, substitute its ID below.
 
 ```json
-{"jsonrpc":"2.0","id":10,"method":"session.create","params":{"project":"examples/e7/session_protocol","label":"alpha","now_ms":100}}
+{"jsonrpc":"2.0","id":8,"method":"session.lock.acquire","params":{"project":".","protocol":"1.2","strict":true,"session_id":"sess-0001","target":["function","demo.session.handle_result"]}}
+```
+
+## `session.create` request
+
+Use a disposable copy. The following messages illustrate a fresh registry. Substitute the returned IDs in both the lock request and a copy of the plan before sending the requests. See the [executable walkthrough](protocol-v1.md#collaboration-session-workflow-ag-t8).
+
+```json
+{"jsonrpc":"2.0","id":9,"method":"session.create","params":{"project":"examples/e7/session_protocol","label":"alpha","now_ms":100}}
+{"jsonrpc":"2.0","id":10,"method":"session.create","params":{"project":"examples/e7/session_protocol","label":"beta","now_ms":101}}
 ```
 
 Creates a deterministic session id rooted at the supplied project path.
@@ -112,8 +131,10 @@ Contention is modeled as a normal `result` payload with `ok: false`, `denied_by`
 ## `session.conflicts` request
 
 ```json
-{"jsonrpc":"2.0","id":12,"method":"session.conflicts","params":{"project":"examples/e7/session_protocol","plan":"examples/e7/session_protocol/plans/valid_plan.json"}}
+{"jsonrpc":"2.0","id":12,"method":"session.conflicts","params":{"project":"examples/e7/session_protocol","plan":"examples/e7/session_protocol/plans/valid_plan.json","now_ms":1001}}
 ```
+
+Use the same clock for acquisition, preflight and merge. Omit `now_ms` to use real time. For exploratory work set `"overlap_only":true` on `session.conflicts`. This explicitly selects the 1.2 response and skips ownership checks. A successful exploration grants no permission to write.
 
 Returns deterministic `operations[]` plus structured `conflicts[]` for unknown sessions, unresolved symbols, overlapping edits, and lock ownership problems.
 
@@ -123,7 +144,26 @@ Returns deterministic `operations[]` plus structured `conflicts[]` for unknown s
 {"jsonrpc":"2.0","id":13,"method":"session.merge","params":{"project":"examples/e7/session_protocol","plan":"examples/e7/session_protocol/plans/valid_plan.json","offline":false,"now_ms":1000}}
 ```
 
-Runs validation-only merge inside an isolated temp workspace and returns `valid`, `merged_files[]`, and any frontend `diagnostics[]`.
+Returns `valid`, `merged_files[]` and any frontend `diagnostics[]` after
+checking the documents and the combined program in memory.
+
+## Review, publish and resume
+
+Use [the 1.2 workflow](sessions.md) for ordered plans and guarded publication.
+The project, plan and request below belong to the same checkout. Use your
+own paths, operation IDs and request ID. Save the returned `receipt` object
+as `receipt.json` only after reviewing a valid plan.
+
+```jsonl
+{"jsonrpc":"2.0","id":14,"method":"session.plan","params":{"plan":"plan.json","groups":true}}
+{"jsonrpc":"2.0","id":15,"method":"session.apply","params":{"plan":"plan.json","receipt":"receipt.json","request_id":"checkout-1"}}
+{"jsonrpc":"2.0","id":16,"method":"session.handover","params":{"request_id":"checkout-1"}}
+{"jsonrpc":"2.0","id":17,"method":"session.activity","params":{"after":0,"limit":50}}
+```
+
+After losing a response, check handover and retry the original publication
+with its original request ID. See the [executable client](../../examples/e7/session_team/workflow.py)
+for a CLI review followed by a daemon write and CLI retry.
 
 ## `shutdown` request
 
@@ -148,8 +188,9 @@ Cache fingerprints include:
 Session state includes:
 
 - deterministic session registry under `.liyana-sessions/state.json`
-- project-relative symbol keys (`kind`, module/name, file, span start) for lock identity
-- lease expiry timestamps (`expires_ms`) for reclaim decisions
+- stable declaration keys based on the file, module, kind, owner and name. Spans locate source text and may move
+- grant handles, generations and lease expiry timestamps (`expires_ms`) for renewal and reclaim
+- the completed request ledger and bounded activity history. See [registry upgrades](../cli-contract.md#liyana-session-output-modes)
 - lock metadata under `.liyana-sessions/.state.lock` (`pid`, `host`, `created_ms`, `process_hint`)
 - stale lock self-healing for crashed owners (dead PID on same host), while preserving live owners
 

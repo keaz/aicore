@@ -14,7 +14,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [build-response.schema.json](schemas/build-response.schema.json)
 - [fix-response.schema.json](schemas/fix-response.schema.json)
 - [testgen-response.schema.json](schemas/testgen-response.schema.json)
-- [session-response.schema.json](schemas/session-response.schema.json)
+- [session-response.schema.json](schemas/session-response.schema.json), [1.2 responses](schemas/session-response-1.2.schema.json) and [1.2 plans](schemas/session-plan-1.2.schema.json)
 - [patch-response.schema.json](schemas/patch-response.schema.json), [patch-response-1.1.schema.json](schemas/patch-response-1.1.schema.json)
 - [validate-call-response.schema.json](schemas/validate-call-response.schema.json)
 - [validate-type-response.schema.json](schemas/validate-type-response.schema.json)
@@ -43,6 +43,8 @@ Diagnostic transport note:
 - When the field is absent, treat that as the stable fallback for unsupported diagnostic families.
 
 ## Tooling workflows
+
+- [Coordinate changes, publish a reviewed plan and resume after a lost reply](sessions.md)
 
 - LSP capabilities and examples: [`examples/agent/lsp_workflow.json`](../../examples/agent/lsp_workflow.json)
 - Incremental daemon behavior/troubleshooting: [incremental-daemon.md](incremental-daemon.md)
@@ -83,7 +85,7 @@ Diagnostic transport note:
 - `liyana synthesize --from spec <name> --project . --json`
 - `liyana testgen --strategy boundary --for function <name> --project . --json`
 - `liyana checkpoint diff <checkpoint> [--to <checkpoint>] --project . --json`
-- `liyana session merge plans/valid_plan.json --project examples/e7/session_protocol --json`
+- Validate a plan in memory with `liyana session merge`. [Run the collaboration walkthrough in a disposable project](protocol-v1.md#collaboration-session-workflow-ag-t8).
 - `liyana patch --preview patches/valid_patch.json --project examples/e7/patch_protocol --json`
 - `liyana diag apply-fixes <path> --dry-run --json`
 - `liyana lsp`

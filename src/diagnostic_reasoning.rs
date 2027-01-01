@@ -45,10 +45,9 @@ fn reasoning_missing_semicolon(diag: &Diagnostic) -> DiagnosticReasoning {
         "E1033 is emitted when the parser recovers from a missing `;` after a let binding."
             .to_string(),
     );
-    if diag
-        .suggested_fixes
+    if automatic_edits(diag)
         .iter()
-        .any(|fix| fix.replacement.as_deref() == Some(";"))
+        .any(|fix| fix.replacement == ";")
     {
         evidence.push(
             "The compiler produced a safe fix that inserts a semicolon at the binding tail."
@@ -79,7 +78,7 @@ fn reasoning_missing_semicolon(diag: &Diagnostic) -> DiagnosticReasoning {
         next_actions: action_list(
             diag,
             [
-                "Apply the suggested semicolon fix.".to_string(),
+                "Terminate the let binding with `;`.".to_string(),
                 "Re-run `liyana check --json` after the syntax repair to discard recovery noise.".to_string(),
             ],
         ),
@@ -455,7 +454,7 @@ fn reasoning_missing_effects(diag: &Diagnostic) -> DiagnosticReasoning {
     evidence.push(format!(
         "Missing effect set inferred from the diagnostic payload: {rendered_effects}."
     ));
-    if !diag.suggested_fixes.is_empty() {
+    if !automatic_edits(diag).is_empty() {
         evidence.push("The compiler also emitted a deterministic edit for the required `effects { ... }` clause.".to_string());
     }
 
@@ -631,19 +630,45 @@ fn base_evidence(diag: &Diagnostic) -> Vec<String> {
     if !diag.help.is_empty() {
         evidence.push(format!("Compiler help: {}", diag.help.join(" | ")));
     }
-    if !diag.suggested_fixes.is_empty() {
-        evidence.push(format!(
-            "Machine-applicable fixes attached: {}",
-            diag.suggested_fixes.len()
-        ));
+    let count = automatic_edits(diag).len();
+    if count > 0 {
+        evidence.push(format!("Machine-applicable fixes attached: {count}"));
     }
     evidence
+}
+
+/// Use exactly the fix planner's code, certainty, range and conflict checks.
+/// Query probes can have spans, but they are not editable source files.
+fn automatic_edits(diag: &Diagnostic) -> Vec<crate::diag_fixes::FixEdit> {
+    if diag.suggested_fixes.is_empty()
+        || diag
+            .spans
+            .first()
+            .is_none_or(|s| s.file.is_empty() || s.file.starts_with('<'))
+    {
+        return Vec::new();
+    }
+    let plan = crate::diag_fixes::collect_safe_fix_plan(std::slice::from_ref(diag));
+    if plan.conflicts.is_empty() {
+        plan.applied_edits
+    } else {
+        Vec::new()
+    }
 }
 
 fn action_list<const N: usize>(diag: &Diagnostic, extras: [String; N]) -> Vec<String> {
     let mut actions = extras.into_iter().collect::<Vec<_>>();
     actions.extend(diag.help.iter().cloned());
-    actions.extend(explain(&diag.code).remediation);
+    // The catalog describes a different program. Its example is available
+    // through explain, not an instruction to edit this input.
+    if !automatic_edits(diag).is_empty() {
+        actions.push("Review the attached edit with `liyana diag apply-fixes <file> --dry-run --json` before applying it.".to_string());
+    } else if actions.is_empty() {
+        actions.push(format!(
+            "Compare the example in `liyana explain {}` with the failing expression.",
+            diag.code
+        ));
+    }
     dedup_preserve_order(&mut actions);
     actions
 }
@@ -730,6 +755,47 @@ mod tests {
 
     fn diag(code: &str, message: &str) -> Diagnostic {
         Diagnostic::error(code, message, "main.liy", Span::new(10, 20))
+    }
+
+    #[test]
+    fn repair_advice_requires_a_certain_edit_in_source() {
+        use crate::diagnostics::{Confidence, SuggestedFix};
+        let bare = diag("E1033", "expected ';' after let binding");
+        let fix = SuggestedFix {
+            message: "insert semicolon".into(),
+            replacement: Some(";".into()),
+            start: Some(20),
+            end: Some(20),
+            confidence: Confidence::Certain,
+        };
+        let offers = |diag: &Diagnostic| {
+            derive_reasoning(diag)
+                .unwrap()
+                .next_actions
+                .iter()
+                .any(|action| action.contains("apply-fixes"))
+        };
+        assert!(!offers(&bare));
+        assert!(offers(&bare.clone().with_fix(fix.clone())));
+        assert!(!offers(&bare.clone().with_fix(SuggestedFix {
+            confidence: Confidence::Guess,
+            ..fix.clone()
+        })));
+        assert!(!offers(&bare.clone().with_fix(SuggestedFix {
+            start: None,
+            ..fix.clone()
+        })));
+        assert!(!offers(&bare.clone().with_fix(SuggestedFix {
+            end: Some(10),
+            ..fix.clone()
+        })));
+        let mut probe = bare.with_fix(fix);
+        probe.spans[0].file = "<argument>".into();
+        assert!(!offers(&probe));
+        assert!(!offers(&diag(
+            "E1214",
+            "argument 1 to 'f' expected 'Int', found 'Bool'"
+        )));
     }
 
     #[test]

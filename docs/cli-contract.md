@@ -30,7 +30,7 @@ Agent JSON protocol negotiation:
 liyana contract --json --accept-version 1.2,1.0
 ```
 
-The answer has the newest version that both sides know in `protocol.selected_version`. A command with the flag `--protocol <version>` gives its answer in this version. Without the flag, each command has version `1.0`. `schemas.<phase>.newer_versions` has the schemas of the later versions; a phase without this field has version `1.0` only. A version that this `liyana` does not have is a usage error (exit status `2`).
+`protocol.selected_version` gives the newest version both sides support. Request that version with `--protocol <version>`. Existing commands default to `1.0`. New session operations select `1.2` as [described below](#liyana-session-output-modes). `schemas.<phase>.newer_versions` lists the schemas for later versions. A phase without this field supports only `1.0`. An unsupported version is a usage error (exit status `2`).
 
 Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/query/symbols schemas:
 
@@ -45,7 +45,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
-- `docs/agent-tooling/schemas/session-response.schema.json`
+- `docs/agent-tooling/schemas/session-response.schema.json`, `docs/agent-tooling/schemas/session-response-1.2.schema.json` and `docs/agent-tooling/schemas/session-plan-1.2.schema.json`
 - `docs/agent-tooling/schemas/patch-response.schema.json`, and `docs/agent-tooling/schemas/patch-response-1.1.schema.json` with `--protocol 1.1`
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
@@ -244,6 +244,9 @@ Stable `checkpoint` flags include:
 
 Stable `session` flags include:
 
+- `--protocol 1.2` to request [extended session results](agent-tooling/sessions.md)
+- `lock acquire --strict`, `conflicts --strict` and `merge --strict` to require a complete index
+- `conflicts --overlap-only` for exploration and `conflicts --now-ms <N>` for tests
 - `create --project <path>` (create a deterministic collaboration session rooted at the resolved project path)
 - `create --label <name>` (attach a human-readable label to the session)
 - `create --now-ms <N>` (override lease/event clock for deterministic automation/testing)
@@ -260,6 +263,15 @@ Stable `session` flags include:
 - `merge <plan.json> --project <path>` (validation-only merge of a patch-backed session plan)
 - `merge --offline` (validate merge under offline dependency resolution)
 - `merge --now-ms <N>`
+- `lock acquire-many <session> --for <selector> --for <selector> [--if-revision <revision>] [--lease-ms <N>]`
+- `lock renew <session> --handle <handle> --generation <N> [--lease-ms <N>]`
+- `lock release <session> --handle <handle> --generation <N>`
+- `close <session>`
+- `plan <plan.json> [--impact] [--groups] [--limit <N>] [--if-revision <revision>] [--offline]`
+- `apply <plan.json> --receipt <receipt.json> --request-id <id> [--offline]`
+- `recover --project <path>`
+- `activity [--after <sequence>] [--limit <N>]`
+- `handover [plan.json] [--receipt <receipt.json>] [--request-id <id>]`
 
 Stable `lock` flags include:
 
@@ -1026,19 +1038,27 @@ Checkpoint behavior:
 - `diff` defaults to `checkpoint -> current workspace`; `--to` switches to checkpoint-to-checkpoint comparison
 - semantic summaries are produced for changed sources using the same semantic engine as `liyana diff --semantic`
 
+### Concurrent checkpoints
+
+Checkpoint creation and restore share the local project writer lock. A creator chooses its ID while holding the lock, copies into its own private directory and publishes by renaming that directory. A failed request cleans only its own stage. The snapshot format and restore checks are unchanged. A busy project returns a retry error after 30 seconds. Keep source stable during capture when using editors, older binaries or other writers that do not take this lock. A checkpoint cannot give a consistent point in time across those writes.
+
 ## `liyana session` output modes
 
-Usage:
+Put `liyana` on `PATH` or set `LIYANA` to the compiler’s absolute path. Run the [collaboration walkthrough](agent-tooling/protocol-v1.md#collaboration-session-workflow-ag-t8) from the repository root. It creates two sessions in a temporary project, builds a plan with the returned IDs, verifies a denial and a successful validation, and releases the grant.
 
 ```bash
-liyana session create --project . --label alpha --now-ms 100 --json
-liyana session list --project . --now-ms 1000 --json
-liyana session lock acquire sess-0002 --for function handle_result --lease-ms 30000 --operation-id op-valid-modify --project . --json
-liyana session conflicts plans/valid_plan.json --project examples/e7/session_protocol --json
-liyana session merge plans/valid_plan.json --project examples/e7/session_protocol --json
+python3 examples/e7/session_protocol/walkthrough.py
+python3 examples/e7/session_team/workflow.py --publish
 ```
 
-JSON payloads:
+The second example coordinates three sessions and runs the resulting project
+test. See [coordinated changes](agent-tooling/sessions.md) for the 1.2 JSON
+fields, plan schema, lock handles, acquire-many, renew, close, plan, apply,
+recover, activity and handover. New operations select 1.2 by default.
+For existing commands, request `--protocol 1.2` for index status, typed
+recovery and generations. Neither preflight nor merge publishes files.
+
+### Session JSON in version 1.0
 
 - common envelope:
   - `protocol_version`
@@ -1087,14 +1107,18 @@ JSON payloads:
 
 Session behavior:
 
-- session registry state is persisted under `.liyana-sessions/state.json` inside the resolved project root
+- CLI and daemon resolve the same canonical directory from a file, directory or symlink using the nearest package manifest. A nested package has its own registry. For loose files use their directory, or the parent of the conventional `src/` tree. The plan path is relative to the process working directory. Patch paths in it are relative to the project.
+- The registry is `.liyana-sessions/state.json` at that root. An existing `.aic-sessions` directory stays in use until the new directory exists. A second registry or interrupted publication hidden by the rename or left in a subdirectory gives `divergent_registry`. Stop writers and back up **both** directories outside the package. Compare outstanding work and owners. Recover any interrupted publication with only its own registry active before changing paths. Let leases expire or agree releases, then archive the extra directory and recreate the needed sessions and leases at the root. Never concatenate the files or assume duplicate session IDs refer to the same agent.
 - session ids are deterministic (`sess-0001`, `sess-0002`, ...)
 - lock ownership is exclusive per resolved symbol key; active conflicting acquisitions return `ok: false` with `denied_by`
 - expired leases are reclaimable deterministically; successful reclaims surface `reclaimed_from`
-- `conflicts` consumes patch-backed plan documents and reports unknown sessions, unresolved symbols, overlapping symbol edits, and merge-time lock violations without mutating the workspace
-- the items and files that a patch adds are symbols with a `pending:` key, such as `pending:function:src/main.liy:helper` and `pending:file:src/new.liy`; they need no lock, and two sessions that add the same one are an overlap
+- `conflicts` and `merge` use the same ownership checks. Both accept `--now-ms` for deterministic tests. A missing, expired (including equality) or foreign lease yields `lock_missing`, `lock_expired` or `lock_ownership`, exit 1 and a domain conflict in RPC. Neither command changes the registry or source. Only `merge` validates the program.
+- Use `conflicts --overlap-only` before acquiring leases. Its 1.2 response marks `overlap_only: true`, expands the same symbols and checks overlaps without authorizing a write.
+- Items and files that a patch adds have a `pending:` key, such as `pending:function:src/main.liy:helper` or `pending:file:src/new.liy`. They need no lock. Two sessions that add the same symbol overlap. Requests to create `src/new.aic` and `src/new.liy` also overlap. The conflict shows the first requested path.
+- Without dependencies, both commands report the plan array in submitted order. The validator applies each document to the previous result in that order. Reassigning a session, changing an operation ID or renaming a patch cannot move the operation. Put a new helper before the caller that needs it. Conflict summaries are sorted separately.
 - `merge` is validation-only: it applies plan patches in memory, rejects individually invalid patch documents as `conflicts[]`, then runs the frontend on the merged result and rejects type/effect-invalid combined state with structured `diagnostics[]`
-- current lock keys are based on deterministic source selectors (`kind`, module/name, project-relative file, span start) rather than persistent IR ids
+- Treat the lock key as opaque. Within the canonical package it identifies the file, module, kind, qualified owner (including the implementation head) and declared name. Moving unrelated text changes navigation spans only. Renaming only the source suffix from `.aic` to `.liy` preserves the grant and requires fresh review of edits to the new path. A declaration rename, move to another module or deletion leaves the old key reserved until release or expiry. Reacquire the new selector explicitly. Ambiguous selectors fail. Reintroducing the *same* qualified declaration in the same file before expiry uses its existing reservation. No source history can tell a delete followed by an identical reintroduction from a body edit.
+- The current registry uses format 5. Upgrades preserve existing grants. Format 2 replaces span keys, 3 adds handles and generations, 4 records completed requests and 5 adds bounded history. Stop older binaries before the first upgrade. The new reader re-resolves version 1 by file, module, kind and name and persists unique plain declarations on the next successful change. If a target disappeared, an owner was omitted or multiple grants collapse to one, the reader stops. Back up state, release the legacy grants with the old binary on the original sources or archive the registry after all clients stop and their leases expire. Recreate sessions and acquire again. Older binaries reject the new state version. CLI and RPC clients can still use the version 1.0 wire format.
 
 ## `liyana metrics` JSON output
 

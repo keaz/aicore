@@ -29,6 +29,7 @@ use crate::semantic_diff::SemanticChange;
 use crate::source_files::is_source;
 use crate::work_dir::WorkDir;
 
+pub(crate) use self::version::Source as ReviewSource;
 use self::version::Version;
 
 mod api;
