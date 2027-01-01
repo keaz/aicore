@@ -57,8 +57,8 @@
           ".liy"
         ],
         "icon": {
-          "light": "./assets/liyana-file-light.svg",
-          "dark": "./assets/liyana-file-dark.svg"
+          "light": "./assets/liyana-file.png",
+          "dark": "./assets/liyana-file.png"
         },
         "configuration": "./language-configuration.json"
       },
@@ -73,8 +73,8 @@
           ".aic"
         ],
         "icon": {
-          "light": "./assets/liyana-file-light.svg",
-          "dark": "./assets/liyana-file-dark.svg"
+          "light": "./assets/liyana-file.png",
+          "dark": "./assets/liyana-file.png"
         },
         "configuration": "./language-configuration.json"
       }
