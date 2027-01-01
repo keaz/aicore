@@ -25,6 +25,14 @@ const PANICS: &str = "fn main() -> Int effects { panic } {
 }
 ";
 
+/// The linker finds no function with this name.
+const DOES_NOT_LINK: &str = "extern \"C\" fn no_library_has_this() -> Int effects { };
+
+fn main() -> Int {
+    unsafe { no_library_has_this() }
+}
+";
+
 struct Project {
     root: TempDir,
 }
@@ -90,6 +98,7 @@ fn run_and_build_remove_their_folders() {
         ("good.liy", GOOD),
         ("wrong.liy", WRONG_TYPE),
         ("panics.liy", PANICS),
+        ("does_not_link.liy", DOES_NOT_LINK),
     ]);
     project.assert_ends(&["run", "good.liy"], 0);
     project.assert_ends(&["run", "good.liy", "--check-leaks"], 0);
@@ -106,9 +115,9 @@ fn run_and_build_remove_their_folders() {
     }
     project.assert_ends(&["build", "good.liy", "--debug-info", "-o", "out/debug"], 0);
     project.assert_ends(&["build", "wrong.liy", "-o", "out/wrong"], 1);
-    // The linker cannot write to a folder.
-    fs::create_dir_all(project.root.path().join("out/folder/inner")).expect("folder");
-    project.assert_ends(&["build", "good.liy", "-o", "out/folder"], 3);
+    project.assert_ends(&["build", "does_not_link.liy", "-o", "out/program"], 3);
+    fs::create_dir_all(project.root.path().join("out/folder")).expect("folder");
+    project.assert_ends(&["build", "good.liy", "-o", "out/folder"], 1);
 }
 
 #[test]

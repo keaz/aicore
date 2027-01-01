@@ -7234,6 +7234,109 @@ fn an_executable_needs_a_main_in_its_entry_file() {
     daemon.shutdown();
 }
 
+/// A folder with the package `app` of `liyana init`, and with its program as `main.liy`.
+fn folder_above_a_package() -> tempfile::TempDir {
+    let folder = tempdir().expect("tempdir");
+    let init = run_aic_in_dir(folder.path(), &["init", "app"]);
+    assert_eq!(init.status.code(), Some(0), "{init:?}");
+    let main = folder.path().join("app/src/main.liy");
+    fs::copy(main, folder.path().join("main.liy")).expect("copy main.liy");
+    folder
+}
+
+#[test]
+fn a_build_stops_before_clang_when_its_output_is_a_folder() {
+    let folder = folder_above_a_package();
+    let folders = ["main", "main.o", "libmain.a", "main.wasm", "out"];
+    for name in folders {
+        fs::create_dir(folder.path().join(name)).expect("create folder");
+    }
+    // A build that gets to `clang` fails with another error.
+    let no_clang = [("LIYANA_CLANG", "no-clang-here")];
+    let wasm = ["--target", "wasm32"];
+
+    for (input, options, output, example) in [
+        ("app", &[][..], "app", "app/main"),
+        ("main.liy", &[], "main", "main/main"),
+        (
+            "main.liy",
+            &["--artifact", "obj"],
+            "main.o",
+            "main.o/main.o",
+        ),
+        (
+            "main.liy",
+            &["--artifact", "lib"],
+            "libmain.a",
+            "libmain.a/libmain.a",
+        ),
+        ("main.liy", &wasm, "main.wasm", "main.wasm/main.wasm"),
+        ("app", &["-o", "out"], "out", "out/main"),
+        ("app", &["-o", "."], ".", "./main"),
+        // There is no folder `new`, and the name still is the one of a folder.
+        ("app", &["-o", "new/"], "new/", "new/main"),
+    ] {
+        let args = [&["build", input], options].concat();
+        let build = run_aic_in_dir_with_env(folder.path(), &args, &no_clang);
+        let stderr = String::from_utf8_lossy(&build.stderr).replace('\\', "/");
+        assert_eq!(build.status.code(), Some(1), "{args:?} {stderr}");
+        for part in [
+            format!("error[E5042]: the output `{output}` is the name of a folder"),
+            format!("`-o {example}`"),
+        ] {
+            assert!(stderr.contains(&part), "{args:?} {stderr}");
+        }
+    }
+    for name in folders {
+        let mut files = fs::read_dir(folder.path().join(name)).expect("read folder");
+        assert!(files.next().is_none(), "a file in {name}");
+    }
+
+    let mut daemon = DaemonHarness::spawn_with_env(folder.path(), &no_clang);
+    let answer = daemon.request(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "build",
+        "params": { "input": "app" }
+    }));
+    assert_eq!(answer["result"]["has_errors"], true, "{answer:#}");
+    let found = &answer["result"]["diagnostics"];
+    assert_eq!(found[0]["code"], "E5042", "{answer:#}");
+    daemon.shutdown();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_build_still_writes_to_each_output_that_is_no_folder() {
+    let folder = folder_above_a_package();
+    let elsewhere = folder.path().join("elsewhere");
+    fs::create_dir_all(elsewhere.join("out")).expect("create folders");
+    // `ar` replaces a link, also one to a folder. The linker of macOS does it too.
+    for link in ["program", "liblink.a"] {
+        std::os::unix::fs::symlink("out", elsewhere.join(link)).expect("create link");
+    }
+
+    let library = ["build", "../app", "--artifact", "lib", "-o", "liblink.a"];
+    let mut builds = vec![
+        (&["build", "../app"][..], "app"),
+        (&["build", "../app", "-o", "../app/main"], "../app/main"),
+        (&library, "liblink.a"),
+    ];
+    if cfg!(target_os = "macos") {
+        builds.push((&["build", "../app", "-o", "program"], "program"));
+    }
+    for (args, output) in builds {
+        let build = run_aic_in_dir(&elsewhere, args);
+        assert_eq!(build.status.code(), Some(0), "{args:?} {build:?}");
+        let stdout = String::from_utf8_lossy(&build.stdout);
+        assert_eq!(stdout, format!("built {output}\n"), "{args:?}");
+        let written = fs::symlink_metadata(elsewhere.join(output)).expect("output");
+        assert!(written.is_file(), "{args:?}");
+    }
+    let mut files = fs::read_dir(elsewhere.join("out")).expect("read folder");
+    assert!(files.next().is_none(), "a file behind a link");
+}
+
 /// Two programs with `std.tls`. Only one of them can make a connection.
 fn write_programs_with_and_without_tls(folder: &std::path::Path) {
     let connect = "import std.io;\nimport std.net;\nimport std.testing;\nimport std.tls;\n\

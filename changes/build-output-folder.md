@@ -1,0 +1,1 @@
+- `liyana build app` from the folder above the package `app` says with the error `E5042` that the output is a folder, and how to name a file with `-o`, in place of an internal error of the linker. The same holds for a file next to a folder of its name and for `-o <folder>` ([rules](../docs/cli-contract.md#the-output-of-a-build)).
