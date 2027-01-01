@@ -1,0 +1,1 @@
+- `std.bytes` adds `ByteView`. Use `byte_view`, `view_len`, `view_at` and `subview` to read ranges without copying, then `view_to_bytes` to keep just the selected bytes.

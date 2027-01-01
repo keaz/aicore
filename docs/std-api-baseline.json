@@ -964,6 +964,11 @@
     {
       "module": "std.bytes",
       "kind": "fn",
+      "signature": "byte_view(data: Bytes, start: Int, end: Int) -> Result[ByteView, BytesError]"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
       "signature": "compare_bytes(a: Bytes, b: Bytes) -> Int"
     },
     {
@@ -1014,6 +1019,11 @@
     {
       "module": "std.bytes",
       "kind": "fn",
+      "signature": "subview(view: ByteView, start: Int, end: Int) -> Result[ByteView, BytesError]"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
       "signature": "to_byte_values(data: Bytes) -> Vec[UInt8]"
     },
     {
@@ -1029,7 +1039,27 @@
     {
       "module": "std.bytes",
       "kind": "fn",
+      "signature": "view_at(view: ByteView, index: Int) -> Result[UInt8, BytesError]"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
+      "signature": "view_len(view: ByteView) -> Int"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
+      "signature": "view_to_bytes(view: ByteView) -> Bytes"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
       "signature": "zero_u8() -> UInt8"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "struct",
+      "signature": "ByteView { source: Bytes, start: Int, end: Int }"
     },
     {
       "module": "std.bytes",

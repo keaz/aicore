@@ -34,6 +34,14 @@ struct Bytes {
     data: String,
 }
 
+/// A range of bytes that keeps its source alive. Make it with `byte_view`. Reading the range
+/// or taking a smaller one needs no copy of the bytes. Use `view_to_bytes` to keep just the range.
+struct ByteView {
+    source: Bytes,
+    start: Int,
+    end: Int,
+} invariant start >= 0 && start <= end && end <= byte_len(source)
+
 /// The number 0 as a `UInt8`.
 ///
 /// ## Example
@@ -242,6 +250,82 @@ fn byte_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, BytesError] {
             data: aic_string_byte_substring_intrinsic(data.data, start, end),
         });
         out
+    }
+}
+
+/// A view from `start` up to but excluding `end`, with the same bounds as `byte_slice`.
+/// The view keeps all of `data` alive, even when the range is empty.
+///
+/// ## Example
+/// ```liyana
+/// let data = bytes.from_string("hello");
+/// assert(bytes.byte_view(data, 1, 5).is_ok());
+/// assert(bytes.byte_view(data, 2, 1).is_err());
+/// ```
+fn byte_view(data: Bytes, start: Int, end: Int) -> Result[ByteView, BytesError] {
+    if start < 0 || start > end || end > byte_len(data) {
+        Err(InvalidInput())
+    } else {
+        Ok(ByteView { source: data, start: start, end: end })
+    }
+}
+
+/// The number of bytes in the view.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(part) = bytes.byte_view(bytes.from_string("hello"), 1, 4) else { panic("bad range") };
+/// assert_eq(bytes.view_len(part), 3);
+/// ```
+fn view_len(view: ByteView) -> Int {
+    view.end - view.start
+}
+
+/// The byte at `index`, counting from zero within the view. An index outside it gives `InvalidInput`.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(part) = bytes.byte_view(bytes.from_string("abc"), 1, 2) else { panic("bad range") };
+/// assert_eq(bytes.view_at(part, 0).unwrap_or(0u8), 98u8);
+/// assert(bytes.view_at(part, 1).is_err());
+/// ```
+fn view_at(view: ByteView, index: Int) -> Result[UInt8, BytesError] {
+    if index < 0 || index >= view_len(view) {
+        Err(InvalidInput())
+    } else {
+        Ok(aic_bytes_byte_at_intrinsic(view.source.data, view.start + index))
+    }
+}
+
+/// A range inside a view. Both offsets count from the start of the view. The end is excluded.
+/// A range outside the view gives `InvalidInput` even if it fits the original bytes.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(part) = bytes.byte_view(bytes.from_string("abcd"), 1, 3) else { panic("bad range") };
+/// assert(bytes.subview(part, 2, 2).is_ok());
+/// assert(bytes.subview(part, 0, 3).is_err());
+/// ```
+fn subview(view: ByteView, start: Int, end: Int) -> Result[ByteView, BytesError] {
+    if start < 0 || start > end || end > view_len(view) {
+        Err(InvalidInput())
+    } else {
+        Ok(ByteView { source: view.source, start: view.start + start, end: view.start + end })
+    }
+}
+
+/// The bytes of the view. A proper subrange is copied so that the original can be released.
+///
+/// ## Example
+/// ```liyana
+/// let Ok(part) = bytes.byte_view(bytes.from_string("abcd"), 1, 3) else { panic("bad range") };
+/// assert(bytes.view_to_bytes(part) == bytes.from_string("bc"));
+/// ```
+fn view_to_bytes(view: ByteView) -> Bytes {
+    if view.start == 0 && view.end == byte_len(view.source) {
+        view.source
+    } else {
+        Bytes { data: aic_string_byte_substring_intrinsic(view.source.data, view.start, view.end) }
     }
 }
 

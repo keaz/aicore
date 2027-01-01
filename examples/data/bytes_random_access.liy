@@ -63,6 +63,12 @@ fn main() -> Int effects { io } capabilities { io } {
         None => 0,
     };
 
+    // Subviews count from the start of the parent. Copy only the final field.
+    let Ok(part) = bytes.byte_view(payload, 1, 4) else { return 1 };
+    let Ok(field) = bytes.subview(part, 0, 2) else { return 1 };
+    let view_ok = bytes.view_len(field) == 2 && bytes.view_at(part, 2).unwrap_or(0u8) == 255u8
+        && bytes.view_at(field, 2).is_err() && bytes.view_to_bytes(field) == middle;
+
     let vec_view = bytes.to_byte_values(payload);
     let vec_ok = bool_to_int(vec_len(vec_view) == 4);
 
@@ -88,7 +94,7 @@ fn main() -> Int effects { io } capabilities { io } {
         + pos_ok
         + size_ok
         + sub_ok;
-    if score == 9 && order_ok {
+    if score == 9 && order_ok && view_ok {
         print_int(42);
     } else {
         print_int(0);

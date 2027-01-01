@@ -42,7 +42,23 @@ Indexing/slicing semantics:
 - `compare_bytes` returns `-1`, `0` or `1` for less than, equal or greater than. The first differing byte decides, in unsigned order from 0 to 255. A shorter prefix comes first. Zero bytes count, and neither input needs to be valid UTF-8.
 - `concat` and `to_byte_values` copy the bytes in one step, and `find_byte` stops at the first byte that it finds. To work through many bytes, one of these is faster than a loop with `byte_at`.
 
-Boundary example:
+## Reading part of a message without copying
+
+Use `byte_view(data, start, end)` for a half-open range. A `ByteView` keeps the immutable source alive, so it can outlive the function that read the message. Taking a view, reading it and taking a subview take constant time and allocate no payload. Offsets in a subview are relative to its parent. Negative, reversed and out-of-bounds ranges return `Err(InvalidInput())`. An empty range at the end is valid.
+
+```liyana
+import std.bytes;
+
+fn first_field(data: Bytes) -> Result[UInt8, BytesError] {
+    let body = bytes.byte_view(data, 2, bytes.byte_len(data))?;
+    let field = bytes.subview(body, 0, 4)?;
+    bytes.view_at(field, 0)
+}
+```
+
+`view_len(field)` counts bytes. Even a small view retains the entire message. To release a large source while keeping a field, use `view_to_bytes(field)` and let the view go. A proper subrange is copied at that point. The original `byte_slice` and mutable `buf_slice` APIs keep their copying behaviour.
+
+## Boundary example
 
 ```liyana
 import std.bytes;

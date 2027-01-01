@@ -224,6 +224,41 @@ fn check(body: &str, expected: &str) {
 }
 
 #[test]
+fn byte_views_keep_the_source_without_allocating_a_slice() {
+    // The source is made at run time and outlives the function through the view.
+    let body = r#"
+import std.bytes;
+fn field(prefix: String) -> Result[ByteView, BytesError] {
+    let data = bytes.from_string(prefix + "a\0bc");
+    let section = bytes.byte_view(data, 1, 5)?;
+    bytes.subview(section, 1, 3)
+}
+fn main() -> Int {
+    let Ok(v) = field("x") else { return 1 };
+    if bytes.view_len(v) != 2 || bytes.view_at(v, 0).unwrap_or(1u8) != 0u8
+        || bytes.view_at(v, 1).unwrap_or(0u8) != 98u8 { return 2 };
+    let Ok(empty) = bytes.subview(v, 2, 2) else { return 3 };
+    if bytes.view_at(empty, 0).is_ok() || bytes.view_at(v, -1).is_ok()
+        || bytes.view_at(v, 2).is_ok() || bytes.subview(v, 1, 0).is_ok()
+        || bytes.subview(v, 0, 9223372036854775807).is_ok()
+        || bytes.subview(v, -1, 0).is_ok() { return 4 };
+    0
+}
+"#;
+    for options in [&[][..], &["--release"]] {
+        let run = count_with(body, options, &[]);
+        assert!(
+            run.output.status.success(),
+            "{}{}",
+            run.stdout(),
+            run.stderr()
+        );
+        assert!(run.is_balanced());
+        assert_eq!(run.blocks(), 1, "only the source allocates: {}", run.report);
+    }
+}
+
+#[test]
 fn borrowed_and_moved_values_count_no_reference() {
     check(
         "fn size(v: Vec[Int]) -> Int { v.len() }
