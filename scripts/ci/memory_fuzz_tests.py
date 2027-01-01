@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import example_programs as examples
+from memory_programs import Looker
 
 SCRIPT = Path(__file__).with_name("memory-fuzz.py")
 specification = importlib.util.spec_from_file_location("memory_fuzz", SCRIPT)
@@ -49,6 +50,16 @@ while time.monotonic() < end:
 echo "$TMPDIR" > "{seen}"
 sleep 60
 """
+
+
+class MapSnapshots(unittest.TestCase):
+    def test_insert_can_replace_m_without_consuming_the_other_snapshot(self) -> None:
+        for seed, read in [(3028, "tl_get(cell)"), (3053, "arc_get(cell).unwrap_or(map.new_map())")]:
+            with self.subTest(seed=seed):
+                source = Looker(seed).function().text()
+                self.assertIn(f"m = map.insert({read},", source)
+                self.assertNotIn("m = map.insert(other,", source)
+                self.assertIn("other,", source.split(f"m = map.insert({read},", 1)[1])
 
 
 class NoResult(unittest.TestCase):

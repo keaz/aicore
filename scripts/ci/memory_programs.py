@@ -1723,12 +1723,10 @@ class Looker:
     releases a value that the function prints later. The function has its own random
     numbers, so the other functions of the case do not depend on it.
 
-    Most cases have several ways to the map, and change it through any of them: a second
-    name for an element of a vector, such a name on one path only, an `Arc`, and a
-    `ThreadLocal`. At the end, a closure with a reference to the map changes it, and
-    calls change vectors of maps (`rack`). In an `Arc` the map counts as one that other
-    threads can reach, where each read makes an owner. With a `ThreadLocal` in it, a whole program reads maps like
-    this, so these cases come in groups of 40, which are never in a program with others."""
+    A map in a vector can have a second name, sometimes on one path only. Reads
+    of an `Arc` or `ThreadLocal` give independent snapshots that can share entries.
+    At the end, a closure with a reference to the map changes it, and calls change
+    vectors of maps (`rack`)."""
 
     def __init__(self, seed: int):
         self.seed = seed
@@ -1742,13 +1740,16 @@ class Looker:
     def function(self) -> Node:
         kind = "local" if self.seed // 40 % 4 == 3 else ["own", "arc", "name", "path"][self.seed % 4]
         self.make = "seen_users" if kind == "arc" else "users"
+        self.snapshot = {
+            "arc": "arc_get(cell).unwrap_or(map.new_map())",
+            "local": "tl_get(cell)",
+        }.get(kind)
         # The first statements, and the other ways to the map.
         start, self.others = {
             "own": ("let mut m = users(3);", []),
             "arc": (
                 "let Ok(cell) = try_arc_new(users(3)) else { return \"\" }; "
-                "let mut m = arc_get(cell).unwrap_or(map.new_map()); "
-                "let other = arc_get(cell).unwrap_or(map.new_map());",
+                f"let mut m = {self.snapshot}; let other = {self.snapshot};",
                 ["other"],
             ),
             "name": ("let shelf = [users(3), users(2)]; let mut m = shelf[0]; let other = shelf[0];", ["shelf[0]", "other"]),
@@ -1757,7 +1758,7 @@ class Looker:
                 ["shelf[0]", "other"],
             ),
             "local": (
-                "let cell = thread_local(|| users(3)); let mut m = tl_get(cell); let other = tl_get(cell);",
+                f"let cell = thread_local(|| users(3)); let mut m = {self.snapshot}; let other = {self.snapshot};",
                 ["tl_get(cell)", "other"],
             ),
         }[kind]
@@ -1822,6 +1823,10 @@ class Looker:
         if not self.others or self.random.random() < 0.5:
             return text
         other = self.random.choice(self.others)
+        # Assigning the result of insert transfers the map to m. Later statements
+        # (or the next loop iteration) can still need the named snapshot.
+        if self.snapshot and other == "other" and text.startswith("m = map.insert("):
+            other = self.snapshot
         return re.sub(r"\bmap\.(insert|update|remove|clear)\(m\b", rf"map.\1({other}", text)
 
     def shown(self, user: str) -> str:
