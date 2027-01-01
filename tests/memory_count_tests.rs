@@ -470,37 +470,36 @@ fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
     }
 }
 
-/// A read of a map leaves the value where it is. The value gets one owner when the map comes
-/// from an `Arc`, except in a function that cannot see this: only this thread has that map.
-/// A value that the program keeps gets one too, also in a map of its own.
+/// A read can borrow an entry from either a local map or the independent
+/// snapshot returned by `arc_get`. Keeping the value still needs an owner.
 #[test]
 fn a_read_of_a_map_makes_no_owner_without_need() {
     let own = "let m = table();";
-    let shared = "let Ok(all) = try_arc_new(table()) else { return 1 };
+    let snapshot = "let Ok(all) = try_arc_new(table()) else { return 1 };
         let Ok(m) = arc_get(all) else { return 1 };";
-    for (turn, in_own, in_shared) in [
-        ("n += m[i].list[0];", 0, 3),
-        ("let it = m[i]; n += it.list[0];", 0, 3),
-        ("let list = m[i].list; n += list[0];", 0, 3),
+    for (turn, in_own, in_snapshot) in [
+        ("n += m[i].list[0];", 0, 0),
+        ("let it = m[i]; n += it.list[0];", 0, 0),
+        ("let list = m[i].list; n += list[0];", 0, 0),
         (
             "let it = m[i]; if i == 1 { continue; }; n += it.list[0];",
             0,
-            3,
+            0,
         ),
         (
             "let it = if i > 1 { m[i] } else { m[0] }; n += it.list[0];",
             0,
-            3,
+            0,
         ),
         (
             "match map.get(m, i) { Some(it) => { n += it.list[0]; }, None => () };",
             0,
-            3,
+            0,
         ),
         (
             "let Some(it) = map.get(m, i) else { return 1 }; n += it.list[0];",
             0,
-            3,
+            0,
         ),
         // A generic function that lends the value to a closure.
         (
@@ -519,7 +518,7 @@ fn a_read_of_a_map_makes_no_owner_without_need() {
             3,
         ),
     ] {
-        for (map, expected) in [(own, in_own), (shared, in_shared)] {
+        for (map, expected) in [(own, in_own), (snapshot, in_snapshot)] {
             let body = format!(
                 "struct Info {{ name: String, list: Vec[Int] }}
                 fn table() -> Map[Int, Info] {{
