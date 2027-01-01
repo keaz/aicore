@@ -86,6 +86,34 @@ pub fn project_dir(root: &Path) -> &Path {
     }
 }
 
+/// Serialize cooperating local publishers. The lock file stays in place across
+/// transactions. Removing it would allow another process to lock a different
+/// inode. Closing the descriptor (including on process exit) releases the lock.
+pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
+    use std::time::{Duration, Instant};
+    let folder = root.join(".aic-sessions");
+    fs::create_dir_all(&folder)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(folder.join(".writer.lock"))?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(30) => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(fs::TryLockError::WouldBlock) => anyhow::bail!(
+                "project writer is busy. Retry after the current transaction completes"
+            ),
+            Err(fs::TryLockError::Error(err)) => return Err(err.into()),
+        }
+    }
+}
+
 /// Creates `dir` for files that the compiler can make again. The `.gitignore` in it
 /// hides them from git, also in a project that has no rule for them.
 pub fn create_ignored_dir(dir: &Path) -> io::Result<()> {

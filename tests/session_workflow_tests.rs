@@ -617,3 +617,129 @@ fn plan_order_is_independent_of_assignments_and_filenames() {
         );
     }
 }
+
+fn race(root: &Path, requests: &[Vec<String>]) -> Vec<Value> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let barrier = std::sync::Barrier::new(requests.len());
+    let compiler = support::aic();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = requests
+            .iter()
+            .map(|args| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    let mut child = Command::new(compiler)
+                        .current_dir(root)
+                        .args(args)
+                        .arg("--json")
+                        .stdout(Stdio::piped())
+                        .spawn()
+                        .unwrap();
+                    let mut stream = child.stdout.take().unwrap();
+                    let reader = std::thread::spawn(move || {
+                        let mut bytes = Vec::new();
+                        stream.read_to_end(&mut bytes).unwrap();
+                        bytes
+                    });
+                    let started = Instant::now();
+                    let status = loop {
+                        if let Some(status) = child.try_wait().unwrap() {
+                            break status;
+                        }
+                        if started.elapsed() > Duration::from_secs(45) {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            panic!("timeout: {args:?}");
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    };
+                    let bytes = reader.join().unwrap();
+                    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+                        panic!("{args:?} {err}: {}", String::from_utf8_lossy(&bytes))
+                    });
+                    assert_eq!(
+                        status.code(),
+                        Some(i32::from(json["ok"] == false)),
+                        "{json}"
+                    );
+                    json
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect()
+    })
+}
+
+fn args(words: &[&str]) -> Vec<String> {
+    words.iter().map(|s| s.to_string()).collect()
+}
+
+fn copy_tree(src: &Path, dest: &Path) {
+    fs::create_dir_all(dest).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let to = dest.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), &to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn concurrent_checkpoint_creators_publish_distinct_restorable_snapshots() {
+    let dir = fixture();
+    let root = dir.path();
+    let checkpoints = root.join(".aic-checkpoints");
+    let source = fs::read(root.join(ENTRY)).unwrap();
+    for n in 0..50 {
+        fs::write(
+            root.join(format!("src/helper{n}.aic")),
+            format!("module demo.helper{n};\nfn helper{n}() -> Int {{ {n} }}\n"),
+        )
+        .unwrap();
+    }
+    let first = cli(root, &["checkpoint", "create"], 0);
+    let mut ids =
+        std::collections::BTreeSet::from([first["checkpoint"]["id"].as_str().unwrap().to_owned()]);
+    for round in 1..=2 {
+        for result in race(root, &vec![args(&["checkpoint", "create"]); 6]) {
+            let id = result["checkpoint"]["id"].as_str().unwrap().to_owned();
+            assert!(ids.insert(id.clone()));
+            assert_eq!(
+                first["checkpoint"]["digest"],
+                result["checkpoint"]["digest"]
+            );
+            let snapshot = tempdir().unwrap();
+            let sub = Path::new(".aic-checkpoints").join(&id);
+            copy_tree(&root.join(&sub), &snapshot.path().join(&sub));
+            cli(snapshot.path(), &["checkpoint", "restore", &id], 0);
+            assert_eq!(fs::read(snapshot.path().join(ENTRY)).unwrap(), source);
+            let diff = cli(snapshot.path(), &["checkpoint", "diff", &id], 0);
+            let files = diff["files"].as_array().unwrap();
+            assert_eq!(files.len(), 52);
+            assert!(files
+                .iter()
+                .all(|file| file["status"] == "unchanged"
+                    && file["old_sha256"] == file["new_sha256"]));
+        }
+        let listing = cli(root, &["checkpoint", "list"], 0);
+        let listed = listing["checkpoints"].as_array().unwrap();
+        assert_eq!(listed.len(), 1 + 6 * round);
+        assert_eq!(listed[0], first["checkpoint"]);
+        assert!(listed
+            .iter()
+            .all(|meta| ids.contains(meta["id"].as_str().unwrap())));
+        assert!(fs::read_dir(&checkpoints).unwrap().all(|f| !f
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tmp-create")));
+    }
+}

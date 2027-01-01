@@ -1009,6 +1009,10 @@ Checkpoint behavior:
 - `diff` defaults to `checkpoint -> current workspace`; `--to` switches to checkpoint-to-checkpoint comparison
 - semantic summaries are produced for changed `.aic` files using the same semantic engine as `aic diff --semantic`
 
+### Concurrent checkpoints
+
+Checkpoint creation and restore share the local project writer lock. A creator chooses its ID while holding the lock, copies into its own private directory and publishes by renaming that directory. A failed request cleans only its own stage. The snapshot format and restore checks are unchanged. A busy project returns a retry error after 30 seconds. Keep source stable during capture when using editors, older binaries or other writers that do not take this lock. A checkpoint cannot give a consistent point in time across those writes.
+
 ## `aic session` output modes
 
 Usage:

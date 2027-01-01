@@ -135,7 +135,34 @@ struct RestoreAction {
     backup_path: Option<PathBuf>,
 }
 
+/// Own only a directory this call actually created. In particular, never
+/// adopt the contents of a leftover directory after the OS reuses a PID.
+struct CheckpointStage {
+    path: PathBuf,
+    published: bool,
+}
+
+impl Drop for CheckpointStage {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreateResponse> {
+    let _writer = crate::project_root::writer_guard(project_root)?;
+    create_snapshot(
+        project_root,
+        #[cfg(test)]
+        |_, _| Ok(()),
+    )
+}
+
+fn create_snapshot(
+    project_root: &Path,
+    #[cfg(test)] mut on_step: impl FnMut(&str, &Path) -> std::io::Result<()>,
+) -> anyhow::Result<CheckpointCreateResponse> {
     let files = collect_checkpointable_paths(project_root)?;
     if files.is_empty() {
         bail!(
@@ -149,7 +176,22 @@ pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreate
         .with_context(|| format!("failed to create {}", checkpoints_root.display()))?;
 
     let id = next_checkpoint_id(project_root)?;
-    let staging_dir = checkpoints_root.join(format!(".tmp-create-{id}-{}", temp_suffix()));
+    let mut stage = loop {
+        let path = checkpoints_root.join(format!(".tmp-create-{id}-{}", temp_suffix()));
+        match fs::create_dir(&path) {
+            Ok(()) => {
+                break CheckpointStage {
+                    path,
+                    published: false,
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(error).context("failed to create checkpoint staging directory")
+            }
+        }
+    };
+    let staging_dir = &stage.path;
     let final_dir = checkpoint_dir(project_root, &id);
     if final_dir.exists() {
         bail!("checkpoint `{id}` already exists");
@@ -165,6 +207,8 @@ pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreate
     let mut total_bytes = 0usize;
     for rel_path in files {
         let source_path = project_root.join(&rel_path);
+        #[cfg(test)]
+        on_step("read", &source_path)?;
         let bytes = fs::read(&source_path)
             .with_context(|| format!("failed to read {}", source_path.display()))?;
         let sha256 = sha256_hex(&bytes);
@@ -176,6 +220,8 @@ pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreate
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
+        #[cfg(test)]
+        on_step("write", &snapshot_path)?;
         fs::write(&snapshot_path, &bytes)
             .with_context(|| format!("failed to write {}", snapshot_path.display()))?;
 
@@ -197,13 +243,18 @@ pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreate
         files: entries,
     };
     write_json(&staging_dir.join(CHECKPOINT_METADATA_NAME), &metadata)?;
-    fs::rename(&staging_dir, &final_dir).with_context(|| {
+    #[cfg(test)]
+    on_step("publish", &final_dir)?;
+    fs::rename(staging_dir, &final_dir).with_context(|| {
         format!(
             "failed to move checkpoint staging directory {} into {}",
             staging_dir.display(),
             final_dir.display()
         )
     })?;
+
+    // A relabeled stage is no longer ours to clean by its previous name.
+    stage.published = true;
 
     Ok(CheckpointCreateResponse {
         protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -231,6 +282,7 @@ pub fn restore_checkpoint(
     project_root: &Path,
     id: &str,
 ) -> anyhow::Result<CheckpointRestoreResponse> {
+    let _writer = crate::project_root::writer_guard(project_root)?;
     let checkpoint = load_checkpoint(project_root, id)?;
     let payloads = checkpoint
         .metadata
@@ -914,6 +966,38 @@ mod tests {
 
     use serde_json::Value;
     use tempfile::tempdir;
+
+    #[test]
+    fn failed_creation_cleans_only_its_own_stage() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("main.aic"), "fn main() -> Int { 0 }").unwrap();
+        let first = create_checkpoint(root).unwrap();
+        let folder = super::checkpoints_root(root);
+        let unrelated = folder.join(".tmp-create-another-owner");
+        fs::create_dir(&unrelated).unwrap();
+        fs::write(unrelated.join("keep"), "still here").unwrap();
+        for fail in ["read", "write", "publish"] {
+            let result = super::create_snapshot(root, |step, _| {
+                if step == fail {
+                    Err(std::io::Error::other(fail))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result.unwrap_err().to_string(), fail);
+            assert_eq!(
+                super::list_checkpoints(root).unwrap().checkpoints,
+                [first.checkpoint.clone()]
+            );
+            assert_eq!(
+                fs::read_to_string(unrelated.join("keep")).unwrap(),
+                "still here"
+            );
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        }
+        assert_eq!(create_checkpoint(root).unwrap().checkpoint.id, "ckpt-0002");
+    }
 
     #[test]
     fn checkpoint_file_collection_skips_internal_state_and_sorts_paths() {
