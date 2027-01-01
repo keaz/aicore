@@ -14,7 +14,7 @@ use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
-const SESSION_SCHEMA_VERSION: u32 = 1;
+const SESSION_SCHEMA_VERSION: u32 = 2;
 const SESSION_PHASE: &str = "session";
 const SESSIONS_DIR_NAME: &str = ".aic-sessions";
 const STATE_FILE_NAME: &str = "state.json";
@@ -329,7 +329,19 @@ pub fn list_sessions(
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionListResponse> {
     let project_root = session_root(project_root)?;
-    let state = load_state(&project_root)?;
+    let mut state = load_state(&project_root)?;
+    if !state.locks.is_empty() {
+        let locations = session_symbols(&project_root)?
+            .iter()
+            .map(|symbol| symbol_to_session_symbol(&project_root, symbol))
+            .map(|target| (target.key.clone(), target))
+            .collect::<BTreeMap<_, _>>();
+        for lock in &mut state.locks {
+            if let Some(target) = locations.get(&lock.target.key) {
+                lock.target = target.clone();
+            }
+        }
+    }
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
     let sessions = state
         .sessions
@@ -769,7 +781,7 @@ fn analyze_plan(
         .iter()
         .map(|session| session.id.clone())
         .collect::<BTreeSet<_>>();
-    let symbols = symbol_query::list_symbols(project_root)?;
+    let symbols = session_symbols(project_root)?;
     let plan = read_plan_document(plan_path)?;
     let mut operations = Vec::new();
     let mut conflicts = Vec::new();
@@ -1116,12 +1128,23 @@ fn resolve_named_symbol(
     }
 }
 
+/// A parent package does not own the declarations of a nested package.
+fn session_symbols(root: &Path) -> anyhow::Result<Vec<SymbolRecord>> {
+    let mut symbols = symbol_query::list_symbols(root)?;
+    symbols.retain(|symbol| {
+        let file = Path::new(&symbol.location.file);
+        file.starts_with(root)
+            && crate::project_root::find_manifest_root(file).is_none_or(|owner| owner == root)
+    });
+    Ok(symbols)
+}
+
 fn resolve_cli_target(
     project_root: &Path,
     target_tokens: &[String],
 ) -> anyhow::Result<SessionSymbol> {
     let selector = parse_target_selector(target_tokens)?;
-    let symbols = symbol_query::list_symbols(project_root)?;
+    let symbols = session_symbols(project_root)?;
     select_cli_target(project_root, &symbols, &selector)
 }
 
@@ -1132,7 +1155,12 @@ fn select_cli_target(
 ) -> anyhow::Result<SessionSymbol> {
     let mut candidates = symbols
         .iter()
-        .filter(|symbol| symbol.has_name(&selector.name))
+        .filter(|symbol| {
+            symbol.has_name(&selector.name)
+                || symbol.is_named(&[symbol.kind], &selector.name)
+                || (selector.kind == Some(SymbolKind::Impl)
+                    && symbol.is_named(&[SymbolKind::Impl], &format!("impl {}", selector.name)))
+        })
         .filter(|symbol| selector.kind.is_none_or(|kind| symbol.kind == kind))
         .filter(|symbol| {
             selector
@@ -1259,16 +1287,24 @@ fn lock_is_expired(lock: &StoredLock, now_ms: u64) -> bool {
 fn symbol_to_session_symbol(project_root: &Path, symbol: &SymbolRecord) -> SessionSymbol {
     let file = relativize_path(project_root, Path::new(&symbol.location.file));
     let module = symbol.module.clone();
-    let module_key = module.clone().unwrap_or_else(|| "<root>".to_string());
+    // The registry namespaces the key by canonical package. A full impl head
+    // distinguishes trait implementations on the same type. Spans are navigation
+    // data only. Encode components individually so paths cannot alias names.
+    let head = match symbol.kind {
+        SymbolKind::Impl => Some(symbol.signature.as_str()),
+        _ => symbol.container.as_deref(),
+    }
+    .map(|head| head.split_whitespace().collect::<String>());
+    let key = serde_json::json!([
+        &file,
+        &module,
+        symbol.kind.as_str(),
+        head,
+        &symbol.owner,
+        &symbol.name
+    ]);
     SessionSymbol {
-        key: format!(
-            "{}:{}:{}:{}:{}",
-            symbol.kind.as_str(),
-            module_key,
-            symbol.name,
-            file,
-            symbol.location.span_start
-        ),
+        key: format!("decl:{key}"),
         kind: symbol.kind.as_str().to_string(),
         name: symbol.name.clone(),
         module,
@@ -1320,6 +1356,9 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
     let mut state = serde_json::from_str::<SessionState>(&raw)
         .with_context(|| format!("failed to parse {}", path.display()))?;
+    if state.schema_version == 1 {
+        migrate_span_keys(project_root, &mut state)?;
+    }
     if state.schema_version != SESSION_SCHEMA_VERSION {
         bail!(
             "unsupported session state schema version {} in {}",
@@ -1330,6 +1369,42 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
     state.sessions.sort_by(|lhs, rhs| lhs.id.cmp(&rhs.id));
     sort_locks(&mut state.locks);
     Ok(state)
+}
+
+/// Old entries did not store the owner of a method. Only upgrade selectors
+/// that have a single unqualified declaration. A guessed owner could let a
+/// second client take the real lease. A read never writes back this upgrade.
+fn migrate_span_keys(root: &Path, state: &mut SessionState) -> anyhow::Result<()> {
+    let mut keys = BTreeSet::new();
+    if !state.locks.is_empty() {
+        let symbols = session_symbols(root)?;
+        for lock in &mut state.locks {
+            let old = &lock.target;
+            let mut matches = symbols.iter().filter(|symbol| {
+                symbol.kind.as_str() == old.kind
+                    && symbol.name == old.name
+                    && symbol.module == old.module
+                    && old.file.as_deref()
+                        == Some(&relativize_path(root, Path::new(&symbol.location.file)))
+            });
+            let candidate = matches.next().filter(|symbol| {
+                matches.next().is_none()
+                    && symbol.owner.is_none()
+                    && symbol.container.is_none()
+                    && symbol.kind != SymbolKind::Impl
+            });
+            let Some(symbol) = candidate else {
+                bail!("cannot safely upgrade legacy lease {} for {}. Stop old clients, back up state and release or reconcile this grant before upgrading", old.key, lock.session_id);
+            };
+            let target = symbol_to_session_symbol(root, symbol);
+            if !keys.insert(target.key.clone()) {
+                bail!("overlapping legacy leases for {}. Stop clients, back up state and reconcile owners before upgrading", target.name);
+            }
+            lock.target = target;
+        }
+    }
+    state.schema_version = SESSION_SCHEMA_VERSION;
+    Ok(())
 }
 
 fn with_state_mut<T>(
@@ -1572,7 +1647,7 @@ fn current_time_ms() -> u64 {
 }
 
 fn default_session_schema_version() -> u32 {
-    SESSION_SCHEMA_VERSION
+    1 // The initial format also accepted a missing version.
 }
 
 fn default_next_session_seq() -> u64 {

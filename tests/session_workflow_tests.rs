@@ -280,3 +280,196 @@ fn session_loose_sources_and_divergent_registries() {
     assert_eq!(fs::read(old).unwrap(), b"old registry");
     assert_eq!(fs::read(root.join(STATE)).unwrap(), before);
 }
+
+fn lock(root: &Path, id: &str, name: &str, now: u64, status: i32) -> Value {
+    session(
+        root,
+        &[
+            "lock",
+            "acquire",
+            id,
+            "--for",
+            "function",
+            name,
+            "--now-ms",
+            &now.to_string(),
+        ],
+        status,
+    )
+}
+
+#[test]
+fn a_live_lease_survives_new_offsets_and_legacy_state() {
+    let dir = fixture();
+    let root = dir.path();
+    let first = create(root);
+    let owner = create(root);
+    let original = fs::read_to_string(root.join(ENTRY)).unwrap();
+    let grant = lock(root, &owner, "handle_result", 100, 0);
+    let key = &grant["target"]["key"];
+    let mut old = read_json(&root.join(STATE));
+    old["schema_version"] = json!(1);
+    old["locks"][0]["target"]["key"] = json!(format!(
+        "function:demo.session:handle_result:{ENTRY}:{}",
+        grant["target"]["span_start"]
+    ));
+    write_json(&root.join(STATE), &old);
+    let mut daemon = Daemon::start(root);
+    for code in [
+        original.replace("    x\n", "    x + 1\n"),
+        original.replace("\n\n", "\n"),
+        format!("// new comment\n{original}"),
+    ] {
+        fs::write(root.join(ENTRY), &code).unwrap();
+        let denied = daemon.rpc(
+            "session.lock.acquire",
+            json!({"session_id":first,"target":["fn","demo.session.handle_result"],"now_ms":101}),
+        );
+        assert_eq!(denied["denied_by"], owner);
+        assert_eq!(denied["target"]["key"], *key);
+        assert_ne!(
+            denied["target"]["span_start"],
+            grant["target"]["span_start"]
+        );
+        assert_eq!(
+            session(root, &["merge", PLAN, "--now-ms", "102"], 0)["valid"],
+            true
+        );
+        let listed = session(root, &["list", "--now-ms", "103"], 0);
+        assert_eq!(listed["locks"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["locks"][0]["target"], denied["target"]);
+        assert_eq!(fs::read_to_string(root.join(ENTRY)).unwrap(), code);
+    }
+    assert_eq!(
+        session(
+            root,
+            &[
+                "lock",
+                "release",
+                &owner,
+                "--for",
+                "function",
+                "handle_result",
+                "--now-ms",
+                "104"
+            ],
+            0
+        )["ok"],
+        true
+    );
+    assert_eq!(lock(root, &first, "handle_result", 105, 0)["ok"], true);
+    let mut current = read_json(&root.join(STATE));
+    assert_ne!(current["schema_version"], 1);
+    current["schema_version"] = json!(999);
+    write_json(&root.join(STATE), &current);
+    let rejected = daemon.request("session.list", json!({}));
+    assert!(rejected.to_string().contains("unsupported session state"));
+    assert_eq!(read_json(&root.join(STATE)), current);
+}
+
+#[test]
+fn selectors_distinguish_owners_and_modules_and_never_follow_a_reused_offset() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let b = create(root);
+    let source = "module demo.app;\nstruct P { x: Int }\nstruct Q { x: Int }\nimpl P { fn f(self) -> Int { 1 } }\nimpl Q { fn f(self) -> Int { 2 } }\nfn named() -> Int { 4 }\nfn main() -> Int { 0 }\n";
+    fs::write(root.join(ENTRY), source).unwrap();
+    fs::write(
+        root.join("src/other.aic"),
+        "module demo.other;\nfn named() -> Int { 7 }\n",
+    )
+    .unwrap();
+    let p = lock(root, &a, "P::f", 1, 0);
+    let q = lock(root, &b, "Q::f", 2, 0);
+    assert_ne!(p["target"]["key"], q["target"]["key"]);
+    assert_eq!(lock(root, &b, "demo.app.P::f", 3, 1)["denied_by"], a);
+    let left = lock(root, &a, "demo.app.named", 4, 0);
+    let right = lock(root, &b, "demo.other.named", 5, 0);
+    assert_ne!(left["target"]["key"], right["target"]["key"]);
+    let ambiguous = Command::new(support::aic())
+        .current_dir(root)
+        .args([
+            "session", "lock", "acquire", &a, "--for", "function", "named",
+        ])
+        .output()
+        .unwrap();
+    assert!(!ambiguous.status.success());
+    fs::write(root.join(ENTRY), source.replace("named", "other")).unwrap();
+    let replacement = lock(root, &b, "other", 6, 0);
+    assert_eq!(
+        replacement["target"]["span_start"],
+        left["target"]["span_start"]
+    );
+    assert_ne!(replacement["target"]["key"], left["target"]["key"]);
+    fs::write(
+        root.join(ENTRY),
+        source.replace("fn named() -> Int { 4 }\n", ""),
+    )
+    .unwrap();
+    let listed = session(root, &["list", "--now-ms", "7"], 0);
+    assert!(listed["locks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["target"]["key"] == left["target"]["key"] && l["session_id"] == a));
+}
+
+#[test]
+fn eight_processes_have_one_winner_before_and_after_an_offset_change() {
+    let dir = fixture();
+    let root = dir.path();
+    let ids: Vec<_> = (0..8).map(|_| create(root)).collect();
+    for round in 0..2 {
+        let start = std::sync::Barrier::new(ids.len());
+        let results = std::thread::scope(|scope| {
+            let threads: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    let start = &start;
+                    scope.spawn(move || {
+                        start.wait();
+                        let output = Command::new(support::aic())
+                            .current_dir(root)
+                            .args([
+                                "session",
+                                "lock",
+                                "acquire",
+                                id,
+                                "--for",
+                                "handle_result",
+                                "--now-ms",
+                                "12",
+                                "--json",
+                            ])
+                            .output()
+                            .unwrap();
+                        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+                        assert_eq!(output.status.success(), response["ok"] == true);
+                        response
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let winners: Vec<_> = results.iter().filter(|r| r["ok"] == true).collect();
+        assert_eq!(winners.len(), 1, "{results:?}");
+        for other in results.iter().filter(|r| r["ok"] == false) {
+            assert_eq!(other["denied_by"], winners[0]["session_id"]);
+        }
+        if round == 0 {
+            let source = fs::read_to_string(root.join(ENTRY)).unwrap();
+            fs::write(root.join(ENTRY), format!("// change\n{source}")).unwrap();
+            assert_eq!(
+                session(root, &["list", "--now-ms", "12"], 0)["locks"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+    }
+}

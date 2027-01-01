@@ -6,7 +6,7 @@
   "ok": true,
   "session_id": "sess-0002",
   "target": {
-    "key": "function:demo.session:handle_result:src/main.aic:153",
+    "key": "decl:[\"src/main.aic\",\"demo.session\",\"function\",null,null,\"handle_result\"]",
     "kind": "function",
     "name": "handle_result",
     "module": "demo.session",
@@ -22,7 +22,7 @@
     "expires_ms": 31000,
     "expired": false,
     "target": {
-      "key": "function:demo.session:handle_result:src/main.aic:153",
+      "key": "decl:[\"src/main.aic\",\"demo.session\",\"function\",null,null,\"handle_result\"]",
       "kind": "function",
       "name": "handle_result",
       "module": "demo.session",
