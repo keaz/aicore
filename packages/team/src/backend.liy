@@ -92,6 +92,11 @@ pub fn change_lease(cli: String, member: JsonValue, grant: JsonValue, duration: 
 pub fn retire(cli: String, member: JsonValue) -> Bool effects { proc, env } capabilities { proc, env } {
     let id = text(member, "session");
     if id == "" { return true; };
-    let reply = for_member(cli, member, "close", json.object_empty(), ["close", id]);
+    let mut reply = for_member(cli, member, "close", json.object_empty(), ["close", id]);
+    // Session 1.2 close is idempotent. Retry only an absent transport
+    // response, never a typed rejection, and keep the same session ID.
+    if text(field(reply, "error"), "kind") == "transport_failure" {
+        reply = for_member(cli, member, "close", json.object_empty(), ["close", id]);
+    };
     text(reply, "command") == "close" && flag(reply, "ok")
 }

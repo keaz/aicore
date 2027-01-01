@@ -1,6 +1,8 @@
 module team.probe;
 
 import std.json;
+import std.bytes;
+import std.crypto;
 import std.string;
 import std.fs;
 import std.vec;
@@ -12,15 +14,15 @@ import team.command;
 import team.layout;
 import team.host;
 
-pub fn fingerprint(program: String) -> String effects { fs, proc, env } capabilities { fs, proc, env } {
+pub fn fingerprint(program: String) -> String effects { fs } capabilities { fs } {
     if program == "" || entry_kind(program) != 2 { return ""; };
-    let line = if entry_kind("/usr/bin/sha256sum") == 2 {
-        output("/usr/bin/sha256sum", ["--", program], "/")
-    } else {
-        output("/usr/bin/shasum", ["-a", "256", "--", program], "/")
-    };
-    let digest = vec.get(string.split(line, " "), 0).unwrap_or("");
-    if string.len(digest) == 64 { digest } else { "" }
+    let Ok(meta) = fs.metadata(program) else { return ""; };
+    if meta.size < 1 || meta.size > 268435456 { return ""; };
+    let Ok(image) = fs.read_bytes(program) else { return ""; };
+    if bytes.byte_len(image) != meta.size { return ""; };
+    // Hash the binary byte buffer, including NULs, without a text conversion
+    // or an external digest process that can disappear under load.
+    crypto.sha256(image.data)
 }
 
 pub fn catalog_ok(catalog: JsonValue) -> Bool {

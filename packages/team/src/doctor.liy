@@ -52,7 +52,7 @@ fn remedy(code: String) -> String {
         "isolation_unverified" => "Verify the worker sandbox, or explicitly choose cooperative operation with a single writer.",
         "probe_io" => "Check access to the private temporary directory.",
         "probe_cleanup" => "Inspect the temporary directory before retrying.",
-        _ => "Set LIYANA to a trusted, executable compiler and check the system digest tool.",
+        _ => "Set LIYANA to a readable, trusted compiler executable of at most 256 MiB.",
     }
 }
 
