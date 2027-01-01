@@ -1,0 +1,1 @@
+- `liyana check --show-checks=all` and `liyana check --trust` report [overflow checks](../docs/reference/contracts.md#the-places-that-can-stop-a-program) faster for long sums of function calls. Each addition still has its own result.
