@@ -1015,14 +1015,10 @@ Checkpoint creation and restore share the local project writer lock. A creator c
 
 ## `aic session` output modes
 
-Usage:
+Run the [collaboration walkthrough](agent-tooling/protocol-v1.md#collaboration-session-workflow-ag-t8) from the repository root. It creates two sessions in a temporary project, builds a plan with the returned IDs, verifies a denial and a successful validation, and releases the grant.
 
 ```bash
-aic session create --project . --label alpha --now-ms 100 --json
-aic session list --project . --now-ms 1000 --json
-aic session lock acquire sess-0002 --for function handle_result --lease-ms 30000 --operation-id op-valid-modify --project . --json
-aic session conflicts plans/valid_plan.json --project examples/e7/session_protocol --json
-aic session merge plans/valid_plan.json --project examples/e7/session_protocol --json
+python3 examples/e7/session_protocol/walkthrough.py
 ```
 
 JSON payloads:

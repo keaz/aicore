@@ -2195,3 +2195,62 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
         );
     }
 }
+
+#[test]
+fn collaboration_walkthrough_runs_exactly_as_documented() {
+    let command = "python3 examples/e7/session_protocol/walkthrough.py";
+    for page in [
+        "agent-tooling/protocol-v1.md",
+        "cli-contract.md",
+        "agent-tooling/aic-command-playbook.md",
+    ] {
+        assert!(
+            fs::read_to_string(repo_root().join("docs").join(page))
+                .unwrap()
+                .contains(command),
+            "{page}"
+        );
+    }
+    let fixture = repo_root().join("examples/e7/session_protocol");
+    let snapshot = || {
+        [
+            "src/main.aic",
+            "plans/valid_plan.json",
+            ".aic-sessions/state.json",
+            "review.json",
+        ]
+        .map(|p| fs::read(fixture.join(p)).ok())
+    };
+    let before = snapshot();
+    let mut parts = command.split_whitespace();
+    let output = Command::new(parts.next().unwrap())
+        .args(parts)
+        .env("AIC", support::aic())
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert_eq!(snapshot(), before);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let reports: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(reports.len(), 2);
+    let mut ids = BTreeSet::new();
+    for (run, report) in reports.iter().enumerate() {
+        assert_eq!(report["existing"], 2 * run);
+        assert_eq!(report["sessions"].as_array().unwrap().len(), 2);
+        for session in report["sessions"].as_array().unwrap() {
+            assert!(ids.insert(session.as_str().unwrap()));
+        }
+        assert_eq!(report["denied_by"], report["sessions"][1]);
+        for flag in ["preflight", "valid", "unchanged", "released"] {
+            assert_eq!(report[flag], true);
+        }
+    }
+}

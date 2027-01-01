@@ -235,22 +235,17 @@ See `docs/agent-tooling/incremental-daemon.md` for:
 
 ## Collaboration session workflow (AG-T8)
 
-Reference commands:
+From the repository root, put the compiler on PATH or set `AIC` to its absolute path. Run this command with Python 3.
 
 ```bash
-aic session create --project examples/e7/session_protocol --label alpha --json
-aic session lock acquire sess-0002 --for function handle_result --operation-id op-valid-modify --project examples/e7/session_protocol --json
-aic session conflicts examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
-aic session merge examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
+python3 examples/e7/session_protocol/walkthrough.py
 ```
 
-Behavior:
+The [walkthrough](../../examples/e7/session_protocol/walkthrough.py) copies the project to a temporary directory, runs there with `--project .`, and repeats with existing sessions. It creates a helper author and a caller editor, takes both IDs from `session create --json`, and writes them into a local copy of the plan. The plan argument is relative to the working directory. The patch entries, including `patches/valid_modify.json`, are relative to the project root.
 
-- `create` persists deterministic session ids under `.aic-sessions/state.json`
-- `lock acquire` enforces exclusive symbol ownership with reclaimable expiry leases and stale crashed-owner state-lock recovery
-- `conflicts` reports overlap and ownership problems as structured `conflicts[]`, not transport errors
-- `merge` applies a plan in memory, rejects individually invalid patch documents as structured `conflicts[]`, and rejects type/effect-invalid combined state as structured `diagnostics[]`
-- state-lock timeout errors include lock metadata and remediation guidance for deterministic operator recovery
+The caller editor leases `function handle_result`. The author attempts the same lease and checks exit 1 and `denied_by`. Both `session conflicts` and `session merge` must succeed. Merge validates the documents and the combined program in memory. The script compares the source bytes and explicitly releases the lease. Each line reports the two returned IDs and the result.
+
+Serialize integration in a shared checkout. Sessions do not isolate the Git index. Use separate worktrees for independent writers and review again after integration. For a standalone write use [patch protocol 1.1](patch-authoring.md#apply-only-what-you-previewed). Preview the document, review it, attach the exact receipt and apply with `--protocol 1.1`. On `files_changed` or `preview_again`, read the changed files, reconcile with their owners, and preview and review again. A standalone receipt conveys no lease ownership.
 
 ## Structured patch workflow (AG-T7)
 

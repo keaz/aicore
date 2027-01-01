@@ -15,7 +15,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 5. Need a spec-first implementation preview: use `aic synthesize --from spec <name> --project . --json`.
 6. Need deterministic harness fixtures from contracts/types/effects: use `aic testgen --strategy <strategy> --for <selector> --project . --json`.
 7. Need a reversible workspace snapshot before or after edits: use `aic checkpoint create --project . --json`, then `aic checkpoint diff`/`restore`.
-8. Need multi-agent lock ownership or merge validation before applying queued patches: use `aic session lock ...`, `aic session conflicts <plan.json> --project . --json`, or `aic session merge <plan.json> --project . --json`.
+8. For collaboration run `python3 examples/e7/session_protocol/walkthrough.py` from the repository root. [Follow the two returned session IDs](protocol-v1.md#collaboration-session-workflow-ag-t8) through locking, preflight, in-memory validation and release. Use one integrator for a shared Git index. Use independent worktrees for unrelated writes.
 9. Need structured symbol-aware edits: use `aic patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `aic fmt` and `aic ir --emit json`.
 11. Need executable artifact: use `aic build` (or `aic run` for compile+execute).

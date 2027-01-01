@@ -95,8 +95,11 @@ Returns request counters and cache hit/miss counters.
 
 ## `session.create` request
 
+Use a disposable copy. The following messages illustrate a fresh registry. Substitute the returned IDs in both the lock request and a copy of the plan before sending the requests. See the [executable walkthrough](protocol-v1.md#collaboration-session-workflow-ag-t8).
+
 ```json
-{"jsonrpc":"2.0","id":10,"method":"session.create","params":{"project":"examples/e7/session_protocol","label":"alpha","now_ms":100}}
+{"jsonrpc":"2.0","id":9,"method":"session.create","params":{"project":"examples/e7/session_protocol","label":"alpha","now_ms":100}}
+{"jsonrpc":"2.0","id":10,"method":"session.create","params":{"project":"examples/e7/session_protocol","label":"beta","now_ms":101}}
 ```
 
 Creates a deterministic session id rooted at the supplied project path.
