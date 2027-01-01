@@ -2,7 +2,7 @@
 // `price` is `aic_price` there. The library has no other function that a C program
 // sees, and it has no code for `forgotten`, because nothing calls it.
 //
-//   aic build examples/e5/library_from_c.liy --artifact lib -o libprice.a
+//   liyana build examples/e5/library_from_c.liy --artifact lib -o libprice.a
 //   clang examples/e5/library_from_c.c libprice.a -pthread -lm -o price
 //   ./price
 //

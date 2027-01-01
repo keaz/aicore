@@ -8,7 +8,7 @@ fn opt_int_or(v: Option[Int], fallback: Int) -> Int {
     }
 }
 
-// `aic check --report-ownership=full` names this loop and says what to write before it:
+// `liyana check --report-ownership=full` names this loop and says what to write before it:
 // `all = vec.reserve(all, n);`. Without that line the list grows 9 times for 1,000 numbers.
 fn squares(n: Int) -> Vec[Int] {
     let mut all: Vec[Int] = [];

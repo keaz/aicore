@@ -1,15 +1,15 @@
 # IO Cookbook
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This cookbook provides deterministic implementation patterns for the current IO runtime.
-Use these patterns when writing examples, agent workflows, or production-oriented AIC programs.
+Use these patterns when writing examples, agent workflows, or production-oriented Liyana programs.
 
 ## 1. Interactive Input With Typed Fallbacks
 
 Use `std.io` read APIs and branch on `IoError` instead of panicking.
 
-```aic
+```liyana
 import std.io;
 
 fn read_name() -> String effects { io } capabilities { io } {
@@ -28,7 +28,7 @@ Reference: `examples/io/interactive_greeter.liy`.
 
 Prefer handle APIs for multi-line workflows.
 
-```aic
+```liyana
 import std.fs;
 
 fn process() -> Int effects { fs } capabilities { fs } {
@@ -53,7 +53,7 @@ Copies between files and standard streams use up to 64 KiB of private storage pe
 
 On Linux and macOS the copy preserves NUL, CR and LF bytes. Files open in binary mode on Windows too. Windows stdin can translate CRLF in text mode. The runtime puts stdout and stderr in binary mode.
 
-```aic
+```liyana
 import std.io;
 
 fn relay(reader: Reader, writer: Writer) -> Int effects { io } capabilities { io } {
@@ -70,7 +70,7 @@ Reference: `examples/io/stream_copy.liy`.
 
 Use stdout for user-facing status, stderr for operator diagnostics, and `std.fs` for persistent logs.
 
-```aic
+```liyana
 import std.io;
 import std.fs;
 
@@ -90,7 +90,7 @@ Reference: `examples/io/log_tee.liy`.
 
 Use `std.env.get` for optional values and keep defaults local.
 
-```aic
+```liyana
 import std.env;
 
 fn config_token() -> String effects { env } capabilities { env } {
@@ -108,7 +108,7 @@ Reference: `examples/io/env_config.liy`.
 
 Use `run_program` for one program, `pipe_programs` for several, and the forms with `_with` for a folder, variables, an input or a time limit. No shell reads the arguments, so `file` can be any text.
 
-```aic
+```liyana
 import std.proc;
 import std.vec;
 
@@ -129,7 +129,7 @@ A retry is a loop with a waiting time that grows. `docs/examples/retry-workflow.
 
 Use `ByteBuffer` for protocol layouts that require endian-aware integers, null-terminated strings, and backpatching.
 
-```aic
+```liyana
 import std.buffer;
 
 fn frame() -> Result[ByteBuffer, BufferError] {
@@ -164,7 +164,7 @@ Use `buf_close` when a frame buffer is no longer needed in long-lived workers to
 
 Use byte-level checks for digest validation and prefer typed decode/derive error handling.
 
-```aic
+```liyana
 import std.crypto;
 import std.bytes;
 
@@ -186,7 +186,7 @@ Reference: `examples/crypto/pg_scram_auth.liy`.
 
 When cross-platform behavior differs, branch on typed errors.
 
-```aic
+```liyana
 import std.net;
 
 fn connect_or_skip(addr: String) -> Int effects { net } capabilities { net } {
@@ -208,7 +208,7 @@ Current runtime caveats to account for:
 
 Give each connection to a task, and run the work for a request in `panic.catch`. Then a slow client does not stop the others, and a request that panics does not end the server. For HTTP, use the package [`http`](https://github.com/keaz/aicore-http), which does both. Read the settings of the program before it takes requests ([Configuration](config-loading.md)).
 
-```aic
+```liyana
 import std.bytes;
 import std.concurrent;
 import std.net;
@@ -252,7 +252,7 @@ Reference: `examples/core/catch_panic.liy` and `examples/io/sockets_close_themse
 
 Use `std.tls` for encrypted transport and branch on `TlsError`. A program with it needs OpenSSL when `liyana` compiles it.
 
-```aic
+```liyana
 import std.tls;
 import std.bytes;
 
@@ -284,7 +284,7 @@ Policy: `docs/security-ops/tls-policy.v1.json`.
 
 Each module of `std` has its own error enum. When a flow uses several of them, give the program an error type of its own and convert to it in one place:
 
-```aic
+```liyana
 import std.buffer;
 
 struct FlowError {

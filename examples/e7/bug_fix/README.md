@@ -17,4 +17,4 @@ cp -R <this folder>/candidate/. .
 liyana review --base HEAD --bug-fix
 ```
 
-`review.txt` has the answer without the names of the commits and without the ids. The exit code is 1, because a person has to say that the second test is only an extra. [The guide](../../../docs/agent-tooling/commands/aic-review.md#a-bug-fix) explains the reasons.
+`review.txt` has the answer without the names of the commits and without the ids. The exit code is 1, because a person has to say that the second test is only an extra. [The guide](../../../docs/agent-tooling/commands/liyana-review.md#a-bug-fix) explains the reasons.

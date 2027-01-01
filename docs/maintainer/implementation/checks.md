@@ -1,8 +1,8 @@
 # Implementation Notes: Checks And Releases
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
-Gates, fuzzing, speed, releases and the port of the compiler to AICore. The [index](../ai-agent-implementation.md) has the other parts.
+Gates, fuzzing, speed, releases and the port of the compiler to Liyana. The [index](../ai-agent-implementation.md) has the other parts.
 
 ## E8 Summary (Verification + Fuzzing + Performance Gates)
 
@@ -334,9 +334,9 @@ uses `if` and `exit 1`.
 - README status: the `## Status` matrix in `README.md` lists each area as Works, Partial or Not yet with the open roadmap items. Update the row when a roadmap item lands.
 - `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
 
-## The First Compiler In AICore Is Gone (SELF-T13, #672)
+## The First Compiler In Liyana Is Gone (SELF-T13, #672)
 
-- The first compiler in AICore, its gates and its documents are removed. `docs/selfhost/README.md` says what it was, and names the last commit with it.
+- The first compiler in Liyana, its gates and its documents are removed. `docs/selfhost/README.md` says what it was, and names the last commit with it.
 - `compiler_of_mode` in `src/main.rs` reads `--compiler-mode` and `LIYANA_COMPILER_MODE`. `reference` is the only mode, with older names. A removed mode is an error that names `docs/selfhost/port-decision.md`. `a_removed_compiler_mode_gives_an_error_that_names_the_record` in `tests/e9_release_ops_tests.rs` tests it.
 - Its diagnostic codes are `retired` in the catalog, and stay registered, so that no new error gets one of them. `E5200` belongs to `liyanac` now. `E1060` and `E1071` are `internal`, because the parser still has a check for them.
 - The ledger has the role of the old audit of Rust files: `scripts/port/ledger.py check` fails for a file in `src/` without an entry, and for an entry without its file.
@@ -376,7 +376,7 @@ uses `if` and `exit 1`.
 
 [The plan of the port](../../selfhost/port-plan.md#the-workspace-of-the-candidate) describes the packages, the commands and the rules. The parts:
 
-- `scripts/port/candidate.py` checks the rules. The number of lines of a function comes from `liyana metrics`. `texts_of` finds the texts of a source in AICore and in Rust: it follows the braces in an f-string, because the code in them is no text, but can have texts.
+- `scripts/port/candidate.py` checks the rules. The number of lines of a function comes from `liyana metrics`. `texts_of` finds the texts of a source in Liyana and in Rust: it follows the braces in an f-string, because the code in them is no text, but can have texts.
 - `scripts/port/candidate_tests.py` breaks each rule once in a small repository. `make port-rules-check` runs it first.
 - `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog. It compares `libs/ast` with `serde_json` for 1,000 random trees and for two trees with 2,000 levels.
 - `tests/port/random_tree.rs` makes a random value of each type that `serde` can read, and the text that `std.json` reads as the same value. It takes the variant that was the least frequent until then. The test fails when a variant is in the trees fewer than 5 times, or when an optional field, a list or a `bool` always has the same content.
@@ -403,6 +403,6 @@ The lists with names of programs, such as `example-results.txt`, have the exact 
 
 - `scripts/port/ledger.py` checks, changes and reports `docs/selfhost/port-ledger.json`. It asks git for the files in `src/`, also for new ones that nobody added yet. `scripts/port/ledger_tests.py` tests it in a small repository.
 - `src/port_tables.rs` gives the tables as JSON, for the hidden command `liyana port-tables`. Two lists have a new form for that: the macro `keywords!` in `src/lexer.rs` makes the list of the keywords and the `match` that finds one from the same lines, and `src/codegen/runtime_declarations.rs` has the text that `finish` writes into each module. The language server uses the same list of keywords.
-- `scripts/port/tables.py` writes AICore source from the JSON, and the formatter of the compiler gives it its form. A field that the tool does not know is an error, so no value can get lost.
+- `scripts/port/tables.py` writes Liyana source from the JSON, and the formatter of the compiler gives it its form. A field that the tool does not know is an error, so no value can get lost.
 - `scripts/port/nodes.py` (`#669`) reads the declarations in `src/ast.rs` for [the nodes](../../selfhost/port-plan.md#the-nodes). It counts each derived `Serialize` in the file, so a declaration that it cannot read is an error too.
 - `scripts/port/tables_tests.py` needs a compiler in `LIYANA`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. The same happens for a new field in a copy of `src/ast.rs`. Another test builds a program that prints each row, and compares the rows with the JSON.

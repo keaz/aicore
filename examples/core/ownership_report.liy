@@ -1,6 +1,6 @@
 module core.ownership_report;
 
-// `aic check --report-ownership` says what each function can cost. Nothing runs for it:
+// `liyana check --report-ownership` says what each function can cost. Nothing runs for it:
 // the answers are about all calls that are possible.
 
 import std.io;

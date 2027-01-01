@@ -1,6 +1,6 @@
 # Async Event Loop Runtime
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This document defines the runtime model used by async submit/wait APIs in `std.net`, `std.tls`, and `std.fs`.
 
@@ -162,7 +162,7 @@ Language-level bridge:
 
 Example:
 
-```aic
+```liyana
 import std.net;
 
 // The result of the operation is the connection, and its new owner closes it.

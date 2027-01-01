@@ -4,7 +4,7 @@ import std.io;
 import std.math;
 
 // The list needs `import std.vec;`, and this is the only error (E1304). One run of
-// `aic diag apply-fixes` adds the import. Then `aic check` passes.
+// `liyana diag apply-fixes` adds the import. Then `liyana check` passes.
 
 fn main() -> Int effects { io } capabilities { io } {
     let mut total = 0.0;

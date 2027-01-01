@@ -4,7 +4,7 @@
 
 See also: [Contributing](./contributing.md), [Syntax Reference](./reference/syntax.md), [Type Reference](./reference/types.md)
 
-This document describes the current AICore compiler/runtime architecture as implemented in `src/`.
+This document describes the current Liyana compiler/runtime architecture as implemented in `src/`.
 
 ## Repository Layers
 
@@ -65,7 +65,7 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 - `liyana check` / `liyana diag`: frontend diagnostics, optional JSON/SARIF output (`src/sarif.rs`)
 - `liyana impact`: frontend + typecheck call graph + test/contract cross-reference (`src/impact.rs`)
 - `liyana coverage`: runs the tests and reports the functions that they call (`src/coverage.rs`); `src/test_program.rs` compiles the test programs and, only for this command, lets each function report its first call
-- `liyana fmt`: parse + IR format with comment trivia from `lexer::lex_with_comments`, then re-parse self-check (`src/formatter.rs::format_source`; line breaks: `src/formatter/layout.rs`; files and folders: `src/format_files.rs`; see [`liyana fmt` guide](agent-tooling/commands/aic-fmt.md))
+- `liyana fmt`: parse + IR format with comment trivia from `lexer::lex_with_comments`, then re-parse self-check (`src/formatter.rs::format_source`; line breaks: `src/formatter/layout.rs`; files and folders: `src/format_files.rs`; see [`liyana fmt` guide](agent-tooling/commands/liyana-fmt.md))
 - `liyana ir`: frontend + IR emit
 - `liyana build`: frontend + contract lowering + codegen + clang
 - `liyana run`: build pipeline + sandboxed process execution (`src/sandbox.rs`)

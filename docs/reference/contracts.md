@@ -28,7 +28,7 @@ Contract clauses come after the `effects` and `capabilities` clauses, in any ord
 
 ## Example
 
-```aic
+```liyana
 struct Acct { bal: Int } invariant bal >= 0
 
 impl Acct {
@@ -95,7 +95,7 @@ fn main() -> Int {
 
 `old(e)` in an `ensures` clause is the value of `e` when the function starts. A clause can say with it what a `&mut self` method or a function with a `RefMut` changes:
 
-```aic
+```liyana
 import std.vec;
 
 struct Queue { items: Vec[Int] }
@@ -130,7 +130,7 @@ fn main() -> Int {
 - `E4010` also refuses `result` and names that the clause itself binds inside of `old`, an `old` in another one, and `old` outside of `ensures`.
 - For the old value of each element, keep the whole vector and put the index outside: `old(*xs)[i]`, and not `old(xs[i])`. When the function starts, `i` has no value yet. The error shows the text to write:
 
-```aic error=E4010
+```liyana error=E4010
 import std.vec;
 
 fn clear(xs: RefMut[Vec[Int]], at: Int) -> ()
@@ -153,7 +153,7 @@ error[E4010]: `i` has no value when the function starts, so `old` cannot use it
 
 `forall x in values { condition }` is `true` when the condition is `true` for each value, and `exists x in values { condition }` when it is for one of them:
 
-```aic
+```liyana
 import std.vec;
 
 fn is_sorted(items: Vec[Int]) -> Bool {
@@ -185,7 +185,7 @@ fn main() -> Int { if is_sorted([1, 2, 5]) { index_of([4, 7], 7) - 1 } else { 1 
 
 A `while` loop can have clauses between its condition and its body:
 
-```aic
+```liyana
 import std.vec;
 
 fn position(sorted: Vec[Int], wanted: Int) -> Int {
@@ -210,7 +210,7 @@ fn main() -> Int { position([2, 3, 5, 7], 5) - 2 }
 
 `decreases d` in the head of a function is the measure of its calls. When a call leads back into the function, the measure of the new call must be smaller than that of the running one, and the measure of the running one must be 0 or more:
 
-```aic
+```liyana
 fn gcd(a: Int, b: Int) -> Int requires a >= 0 && b >= 0 decreases b {
     if b == 0 { a } else { gcd(b, a % b) }
 }
@@ -233,7 +233,7 @@ fn main() -> Int { if is_even(10) { gcd(48, 18) - 6 } else { 1 } }
 
 `liyana check` and `liyana build` prove what they can about these clauses, and leave out the checks of the proved ones (`E4005`). The compiler follows each way through the function. It knows integers as sums, such as `high - low - 1`, and the conditions on the way: of `if`, `while`, `match`, `&&`, `||`, `requires` and the invariants themselves. A clause that is wrong on each way is an error:
 
-```aic error=E4013
+```liyana error=E4013
 fn count(n: Int) -> Int {
     let mut i = 0;
     while i < n decreases n - i { n; }
@@ -268,7 +268,7 @@ Examples: `examples/verify/loops_and_recursion.liy` and `examples/verify/old_and
 
 `liyana check` looks at each call of a function with `requires` clauses. It is an error when no value that the arguments can have there fulfills a clause:
 
-```aic error=E4006
+```liyana error=E4006
 fn average(total: Int, count: Int) -> Int requires count > 0 { total / count }
 
 fn average_or_zero(total: Int, count: Int) -> Int {
@@ -300,7 +300,7 @@ Examples: `examples/verify/checked_calls.liy` and `examples/verify/checked_calls
 
 A contract on a trait method is a promise about every `impl`:
 
-```aic
+```liyana
 import std.io;
 
 trait Tank[T] {
@@ -336,7 +336,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **An `impl` takes over the contract.** A method without a `requires` clause of its own has those of the trait. A method always has the `ensures` clauses of the trait; its own come after them. A method with the default body has the contract of the trait.
 - **An `impl` can require less, never more.** Its own `requires` clauses replace those of the trait, so everything that the trait allows must fulfill them. Otherwise code that only knows the trait could make a right call that panics. The compiler looks for values that the trait allows and the `impl` does not. When it finds some, this is `E4015`:
 
-```aic error=E4015
+```liyana error=E4015
 trait Tank[T] {
     fn fill(self: T, liters: Int) -> Int requires liters > 0;
     fn drain(self: T, liters: Int) -> Int;
@@ -375,7 +375,7 @@ Examples: `examples/verify/trait_contracts.liy` and `examples/verify/trait_contr
 
 An `extern` declaration can have `requires` and `ensures` clauses after its effects. They say what the C function needs and what it gives back. The compiler cannot read C code, so the program checks both at each call:
 
-```aic
+```liyana
 extern "C" fn labs(x: Int) -> Int effects { }
     requires x > -1_000_000
     ensures result >= 0;
@@ -415,7 +415,7 @@ Examples: `examples/verify/extern_contracts.liy`, and `examples/verify/extern_co
 
 `liyana check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, about each place that makes or changes a struct with an `invariant`, and about each clause of a loop and each measure that has the note `E4003`.
 
-```aic
+```liyana
 fn largest(a: Int, b: Int) -> Int ensures result >= a && result >= b {
     if a > b { a } else { b }
 }
@@ -438,7 +438,7 @@ error[E4007]: 'take' requires `count >= 0`, but `count` is `-4` here for `n = -1
 
 The solver knows integers, `Bool`, structs, tuples, enums, `Option` and `Result`, with their parts, `match`, `?` and the changes of `mut` names:
 
-```aic
+```liyana
 struct Account { balance: Int, limit: Int } invariant balance >= 0 - limit
 
 impl Account {
@@ -477,7 +477,7 @@ Examples: `examples/verify/solver_proofs.liy` and `examples/verify/solver_counte
 
 `liyana check --solver` also asks about the operations that [`--show-checks`](#the-places-that-can-stop-a-program) calls open: an overflow, a division, a shift, and the index of an element of a `Vec`.
 
-```aic
+```liyana
 import std.vec;
 
 fn percent(part: Int, whole: Int) -> Int requires whole > 0 { part * 100 / whole }
@@ -519,7 +519,7 @@ Example: `examples/verify/solver_operations.liy`.
 
 `liyana check` runs the functions of your package that have no effects, with a few small arguments: `0`, `1`, `-1`, the numbers in the function and their neighbours, the ends of the type, short texts and short lists. It passes only arguments that `requires` allows. It reports what it sees:
 
-```aic error=E4027
+```liyana error=E4027
 import std.vec;
 
 fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {
@@ -628,7 +628,7 @@ The proofs are those of the section [above](#proofs-about-loops-and-recursion), 
 
 A build uses the proofs of the list for one kind of place: `+`, `-`, `+=` and `-=` with integers of at most 64 bits. When such a step is proved, the program has no check there. This is so in each build, also without `--release`, and the list says which steps it is:
 
-```aic
+```liyana
 import std.vec;
 
 fn count_below(values: Vec[Int], limit: Int) -> Int {
@@ -661,7 +661,7 @@ Example: `examples/verify/show_checks.liy`.
 
 For the list, the compiler also follows the length of each `Vec`, `String` and `Bytes`. So an index in `for i in 0..v.len()` has a proof:
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -690,7 +690,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 The length of a text counts bytes, but `s[i]` counts characters. So the index in this loop has no proof, and it does stop the program for a text such as `"\u{e9}"`:
 
-```aic
+```liyana
 import std.io;
 import std.string;
 
@@ -718,7 +718,7 @@ Example: `examples/verify/known_lengths.liy`.
 
 After the first pass, a name that a loop changes can have many values. For the list, the compiler looks for limits that are true before the loop and stay true in each pass. So this search has a proof for each place, without an `invariant` clause:
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -758,7 +758,7 @@ Example: `examples/verify/known_limits.liy`.
 
 An argument, an element of a list or the result of a call can be a struct with an `invariant` that this function did not check. The list counts on the invariant then, and says so:
 
-```aic
+```liyana
 import std.vec;
 
 struct Cursor {
@@ -813,7 +813,7 @@ There are three ways to close a place. Try them in this order:
 2. **Return an error.** `a.checked_add(b)`, `a.checked_div(b)`, `v.get(i)` and `m.get(key)` are `None` when there is no result.
 3. **Accept the place**, when it is right for a reason that the compiler does not see:
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -873,7 +873,7 @@ Example: `examples/verify/strict_package/`.
 
 The promise is for arguments that keep the function's own `requires` clause. **A call with a wrong argument still stops the program.** Only a caller that also has `#[no_panic]` has to prove the clause. The function's own `ensures` clause is different: when the compiler does not prove it, the promise is broken.
 
-```aic
+```liyana
 import std.vec;
 
 fn mean(sum: Int, count: Int) -> Int requires count > 0 {
@@ -1020,7 +1020,7 @@ Example: `examples/verify/trust_report.liy`. For tools: [the schema](../agent-to
 
 A clause is a promise only when some value would break it. `liyana check` warns about one that is true for each value (`E4018`):
 
-```aic
+```liyana
 fn half(n: Int) -> Int ensures result >= 0 || result < 0 { n / 2 }
 
 fn main() -> Int { half(0) }

@@ -1,6 +1,6 @@
 # Configuration
 
-*For users of AICore.*
+*For users of Liyana.*
 
 ## Settings of a program
 
@@ -10,7 +10,7 @@ Two ways do this.
 
 **With `std` alone**, a struct has the settings with their types, and `#[derive(Deserialize)]` reads them ([JSON Forms of Types](reference/json.md)):
 
-```aic
+```liyana
 import std.env;
 import std.fs;
 import std.io;

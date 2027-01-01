@@ -16,7 +16,7 @@ top has 1 entries, 1 left
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -57,7 +57,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -98,7 +98,7 @@ b 2 1
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -126,7 +126,7 @@ fn count[T](stack: Stack[T]) -> Int {
 
 ## Mistake
 
-```aic E1328
+```liyana E1328
 import std.io;
 import std.map;
 import std.vec;
@@ -151,7 +151,7 @@ fn count[T](stack: Stack[T]) -> Int {
 }
 ```
 
-```aic E1328
+```liyana E1328
 import std.io;
 import std.map;
 import std.vec;

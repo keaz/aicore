@@ -1,8 +1,8 @@
 # IO Agent Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
-This guide is for autonomous agents implementing AIC programs that touch IO runtime modules.
+This guide is for autonomous agents implementing Liyana programs that touch IO runtime modules.
 It is intentionally deterministic and aligned with current runtime/codegen behavior.
 
 ## 1. Preflight

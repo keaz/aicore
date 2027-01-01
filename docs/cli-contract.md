@@ -1,8 +1,8 @@
 # CLI Contract (E7)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-AICore CLI command/flag behavior is versioned by the contract version emitted by:
+Liyana CLI command/flag behavior is versioned by the contract version emitted by:
 
 ```bash
 liyana contract --json
@@ -1198,10 +1198,10 @@ Semantic comparisons include:
 - effect-set changes
 - parameters whose `Map` or `Set` the function changes and hands back (`changes_changed`, with `detail.added` and `detail.removed`): breaking when one is added, because the signature stays the same
 - parameters that the function takes now and borrowed before (`parameter_mode_changed`, with the parameter in `old` and `new`): breaking when the caller loses the value, and non-breaking for data, where only the cost changes
-- values that get a second owner in the new version only (`share_added`, with the entry of `liyana check --report-shares --json` in `new`, and `in_loop`): non-breaking. See [ownership](agent-tooling/commands/aic-diff.md#ownership)
+- values that get a second owner in the new version only (`share_added`, with the entry of `liyana check --report-shares --json` in `new`, and `in_loop`): non-breaking. See [ownership](agent-tooling/commands/liyana-diff.md#ownership)
 - contract changes (`requires`, `ensures`)
 - structs with their fields and invariants, newtypes and refinement types with the values that their conditions allow, enums with their variants, and type aliases
-- methods as functions, and the traits, `impl` blocks, constants and associated types; see [the kinds of changes](agent-tooling/commands/aic-diff.md#output-model)
+- methods as functions, and the traits, `impl` blocks, constants and associated types; see [the kinds of changes](agent-tooling/commands/liyana-diff.md#output-model)
 
 Check mode behavior:
 
@@ -1215,7 +1215,7 @@ liyana diff --ownership --before <report> --after <report> --json
 liyana diff --ownership --before <report> --after <report> --fail-on-regression
 ```
 
-It compares two saved reports of `liyana check --report-ownership --json` and compiles nothing. [The guide](agent-tooling/commands/aic-diff.md#compare-two-ownership-reports) has the kinds of changes and how the functions of the two reports are matched.
+It compares two saved reports of `liyana check --report-ownership --json` and compiles nothing. [The guide](agent-tooling/commands/liyana-diff.md#compare-two-ownership-reports) has the kinds of changes and how the functions of the two reports are matched.
 
 - Text: for each function with a difference its place, its name, the verdict and the reason, and a last line with the numbers.
 - `--json`: one object.
@@ -1236,7 +1236,7 @@ liyana diff --behavior <old> <new> --fail-on-difference
 liyana diff --behavior <old> <new> --max-steps <N>
 ```
 
-It calls the changed functions without effects in both versions with the same arguments. [The guide](agent-tooling/commands/aic-diff.md#compare-the-results-of-functions) has the meaning of each result, and the limits.
+It calls the changed functions without effects in both versions with the same arguments. [The guide](agent-tooling/commands/liyana-diff.md#compare-the-results-of-functions) has the meaning of each result, and the limits.
 
 - Text: a line with the numbers, and for each changed function its place, its name and the result. A difference has the shortest arguments and what each version does.
 - `--json`: one object with `schema_version`, `phase` (`behavior_diff`), `ok`, `error` (`message`, `diagnostics`, or `null`), `old`, `new`, `max_steps`, `solver` (`name`, `ran`, `reason`), `summary`, `functions` and `notes`.
@@ -1256,7 +1256,7 @@ liyana review [PATH] --base <revision> --bug-fix
 liyana review [PATH] --base <revision> --accept <id> --reason <text>
 ```
 
-It compares a change with a commit. [The guide](agent-tooling/commands/aic-review.md) has the checks, each `reason`, and the rules for the tests.
+It compares a change with a commit. [The guide](agent-tooling/commands/liyana-review.md) has the checks, each `reason`, and the rules for the tests.
 
 - Text: the verdict with numbers, the two versions, then the findings with their ids, what has no answer, and the notes.
 - `--json`: one object with `schema_version`, `phase` (`review`), `compiler_version`, `verdict`, `project`, `base`, `candidate`, `options`, `changed_files`, `summary`, `checks`, `findings`, `unknown`, `notes`, `exceptions`, `clauses`, `comparisons`, `changes`, `rules`, `tests`, `regression` and `evidence`.
@@ -1384,7 +1384,7 @@ liyana diag apply-fixes <file-or-workspace> --warn-unused --json
   - A name from another language: `println(n)` becomes `println_int(n)`, `map.has(m, k)` becomes `map.contains_key(m, k)`, `s.to_uppercase()` becomes `s.to_upper()`, `x: i32` becomes `x: Int32`. The fix is `certain` when the call with the other name has no error. When the function does something else, or has other arguments, the help has its signature: `fs.read_file(p)` names `read_text(path: String) -> Result[String, FsError]`.
   - A similar name (`countr` for `count`): the fix is always a `guess`.
   - Imports inserted at the same offset are merged into one edit.
-- Forms of other languages (`E1325`): `for (i, x) in v`, `x = 1` in a `match` arm, `and`/`or`/`not`, `a ? b : c`, `T[]`, `func`, `class`, `use std::io;` and others have the form of AICore in the message, and a fix where one text fits all programs. The list is in [Syntax from other languages](reference/syntax.md#syntax-from-other-languages).
+- Forms of other languages (`E1325`): `for (i, x) in v`, `x = 1` in a `match` arm, `and`/`or`/`not`, `a ? b : c`, `T[]`, `func`, `class`, `use std::io;` and others have the form of Liyana in the message, and a fix where one text fits all programs. The list is in [Syntax from other languages](reference/syntax.md#syntax-from-other-languages).
 - Missing imports: `E1300` (IO call without `std.io`), `E1301` (`len` without `std.string`), `E1304` (indexing, slicing, range or list literal without its std module), `E1313` (std type without its module) and `E2102` (a module that is not directly imported, or a function that exactly one module defines) carry a fix that inserts `import <module>;` after the last import.
 - Numbers of two types: an operator with operands of different types (`E1230`, `E1231`, `E1232`) gets a fix that converts the narrower one, `a == b` to `(a as Int) == b`, when the other type holds each of its values and the place of the result takes that type. An argument of the wrong integer type, also inside of another type such as `Vec[Int]` for `Vec[UInt8]` (`E1214`), gets a fix when it is a variable with a literal as its value: `let v: Vec[UInt8] = [1, 2];`. The literal has to fit, and each use of the variable has to be such an argument. A conversion that could lose a value has only a help, which names `.checked_to_u8()`.
 - Non-exhaustive matches (`E1246`-`E1249`, `E1290`): the fix adds one `<pattern> => unreachable("unhandled pattern: <pattern>")` arm per missing witness pattern before the closing brace, keeping the arms' indentation (one line per arm) or the one-line layout, and adds the comma the last arm lacks. Range bounds at the end of a type's domain stay open (`..=-1`, `2..`). Because `unreachable` has the `panic` effect, further edits declare `panic` on the function and every caller that does not declare it; other effect fixes for those functions (`E2001`, `E2005`) become the same edit, so one run yields code that passes `liyana check`. No fix is offered inside a `total fn`. Replace the `unreachable` calls with real handling.

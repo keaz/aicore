@@ -1,6 +1,6 @@
-# AICore
+# Liyana
 
-AICore is a compiled programming language for programs that AI agents write and people review. It has static types without `null`, effects that a function has to declare, contracts (`requires`, `ensures`), memory that is freed without a garbage collector, and error messages that a program can read. The compiler `liyana` makes native programs with LLVM.
+Liyana is a compiled programming language for programs that AI agents write and people review. It has static types without `null`, effects that a function has to declare, contracts (`requires`, `ensures`), memory that is freed without a garbage collector, and error messages that a program can read. The compiler `liyana` makes native programs with LLVM. Before version 0.3.0, the language was called AICore, and the command was `aic`.
 
 - **State:** not production-ready yet. Before version 1.0, a new version can break older programs. The [status](#status) says what works and what is missing.
 - **Systems:** Linux on x64 and macOS on Apple silicon. Windows is [not supported](docs/release/lts-policy.md#supported-systems) at the moment.
@@ -11,7 +11,8 @@ AICore is a compiled programming language for programs that AI agents write and 
 
 ## Start Here
 
-- Writing your first program: [Hello World](#hello-world), then the [tutorial](docs/tutorial/01-hello-world.md) and the [quick start for the standard library](#stdlib--io-quick-start).
+- Coming from AICore, `aic` and `.aic` files: [upgrade to Liyana](docs/upgrade-to-liyana.md).
+- Writing your first program: [Hello World](#hello-world), then [your first project](docs/first-project.md) and the [tutorial](docs/tutorial/01-hello-world.md) and the [quick start for the standard library](#stdlib--io-quick-start).
 - Exploring the language: [Language Overview](#language-overview) and [Standard Library](#standard-library).
 - Looking for runnable material: [Examples](examples/README.md) and [Tests](tests/README.md).
 - Working on agent/tooling flows: [Agent tooling docs](docs/agent-tooling/README.md).
@@ -34,7 +35,7 @@ AICore is a compiled programming language for programs that AI agents write and 
 
 - [Start Here](#start-here)
 - [Stdlib + IO Quick Start](#stdlib--io-quick-start)
-- [Why AICore?](#why-aicore)
+- [Why Liyana?](#why-liyana)
 - [Language Overview](#language-overview)
   - [Modules and Imports](#modules-and-imports)
   - [Functions](#functions)
@@ -50,7 +51,7 @@ AICore is a compiled programming language for programs that AI agents write and 
   - [String Interpolation](#string-interpolation)
   - [Visibility and Access Control](#visibility-and-access-control)
 - [Standard Library](#standard-library)
-- [How AICore Addresses Large-Project Agent Challenges](#how-aicore-addresses-large-project-agent-challenges)
+- [How Liyana Addresses Large-Project Agent Challenges](#how-liyana-addresses-large-project-agent-challenges)
 - [Status](#status)
 - [Getting Started](#getting-started)
   - [Local Machine Setup Guide](#local-machine-setup-guide)
@@ -70,7 +71,7 @@ AICore is a compiled programming language for programs that AI agents write and 
 
 ---
 
-## Why AICore?
+## Why Liyana?
 
 Most existing languages are optimized for human ergonomics first, then toolability as an add-on. AI agents working in large repositories need the opposite balance:
 
@@ -79,9 +80,9 @@ Most existing languages are optimized for human ergonomics first, then toolabili
 - **Explicit side-effect boundaries** so planning and refactoring are safe
 - **Strict compatibility contracts** so automation does not break on minor tool changes
 
-AICore implements these constraints directly in the language semantics and compiler pipeline, making agent workflows a first-class target rather than an afterthought.
+Liyana implements these constraints directly in the language semantics and compiler pipeline, making agent workflows a first-class target rather than an afterthought.
 
-**Inspired by Rust**, AICore inherits many of the principles that make Rust a reliable systems language — strong static typing with no implicit coercions (only lossless integer widening at typed boundaries), an ownership and borrow discipline for memory safety, algebraic data types (`enum`/`struct`), exhaustive pattern matching, explicit error handling via `Result[T, E]` and `Option[T]` (no null), and trait-based generics. AICore extends these foundations with an explicit effect system, design-by-contract (`requires`/`ensures`/`invariant`), an IR-first architecture for deterministic tooling, and structured machine-readable diagnostics — all purpose-built for AI agent workflows at scale.
+**Inspired by Rust**, Liyana inherits many of the principles that make Rust a reliable systems language — strong static typing with no implicit coercions (only lossless integer widening at typed boundaries), an ownership and borrow discipline for memory safety, algebraic data types (`enum`/`struct`), exhaustive pattern matching, explicit error handling via `Result[T, E]` and `Option[T]` (no null), and trait-based generics. Liyana extends these foundations with an explicit effect system, design-by-contract (`requires`/`ensures`/`invariant`), an IR-first architecture for deterministic tooling, and structured machine-readable diagnostics — all purpose-built for AI agent workflows at scale.
 
 The canonical source of truth is **IR** (`liyana ir --emit json`), while text syntax is a deterministic view (`liyana fmt`).
 
@@ -93,7 +94,7 @@ The canonical source of truth is **IR** (`liyana ir --emit json`), while text sy
 
 Every file can optionally declare a module path. Imports are explicit and deterministic — transitive imports are never implicitly re-exported.
 
-```aic fragment
+```liyana fragment
 module app.main;
 import std.io;
 import std.string;
@@ -113,7 +114,7 @@ This file needs a second file, `app/math.liy`, that declares `module app.math;` 
 
 Functions are **pure by default**. Side effects must be explicitly declared.
 
-```aic
+```liyana
 import std.io;
 
 fn add(a: Int, b: Int) -> Int {
@@ -125,9 +126,9 @@ fn greet(name: String) -> () effects { io } capabilities { io } {
 }
 ```
 
-AICore also supports `async fn`, `unsafe fn`, `total fn` (returns for every input; see [Effects](docs/reference/effects.md#total-functions)), and `extern "C" fn` declarations. `intrinsic fn` declarations bind std functions to the runtime; only the standard library can use them (user code gets `E1315`).
+Liyana also supports `async fn`, `unsafe fn`, `total fn` (returns for every input; see [Effects](docs/reference/effects.md#total-functions)), and `extern "C" fn` declarations. `intrinsic fn` declarations bind std functions to the runtime; only the standard library can use them (user code gets `E1315`).
 
-```aic
+```liyana
 async fn fetch_data(url: String) -> String {
     "data"
 }
@@ -141,7 +142,7 @@ extern "C" fn c_sqrt(x: Float) -> Float effects { };
 
 ### Types and Data Structures
 
-AICore has a **strong, static type system** with **no implicit coercions** and **no null**.
+Liyana has a **strong, static type system** with **no implicit coercions** and **no null**.
 
 #### Primitive Types
 
@@ -172,7 +173,7 @@ Additional first-class type forms supported by the checker:
 
 Structs support field defaults and an optional `invariant` that every value of the type must satisfy ([Design by Contract](#design-by-contract)).
 
-```aic
+```liyana
 import std.string;
 
 struct Config {
@@ -190,7 +191,7 @@ When all fields have defaults, `TypeName::default()` is automatically synthesize
 
 #### Enums (Algebraic Data Types)
 
-```aic
+```liyana
 enum Option[T] {
     None,
     Some(T),
@@ -211,7 +212,7 @@ Absence of a value is modeled exclusively via `Option[T]` — there is no `null`
 
 ### Control Flow
 
-```aic
+```liyana
 fn summary(a: Int, b: Int, status: Int) -> String {
     // If expressions (they return a value)
     let max = if a > b { a } else { b };
@@ -230,9 +231,9 @@ fn summary(a: Int, b: Int, status: Int) -> String {
 
 ### Pattern Matching
 
-AICore supports exhaustive pattern matching with or-patterns, guards, wildcard patterns, and destructuring.
+Liyana supports exhaustive pattern matching with or-patterns, guards, wildcard patterns, and destructuring.
 
-```aic
+```liyana
 fn describe(opt: Option[Int]) -> String {
     match opt {
         None => "nothing",
@@ -257,7 +258,7 @@ fn classify(value: Option[Int]) -> String {
 
 Generic functions support explicit trait bounds. Trait satisfaction is resolved through explicit `impl` declarations — there is no implicit trait inference.
 
-```aic
+```liyana
 trait Sortable[T];
 trait Printable[T];
 impl Sortable[Int];
@@ -277,7 +278,7 @@ fn pick[T: Sortable + Printable](a: T, b: T) -> T {
 
 Every function has an explicit (or empty) effect set. Calling a function with effects requires the caller to declare those effects.
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 
@@ -308,7 +309,7 @@ fn load_and_log(path: String) -> Result[String, FsError] effects { fs, io } capa
 
 **Capabilities** say who can reach everything. A function that opens a file by its path needs `capabilities { fs }`, and so does its caller (`E2009`). A function that works on an open file does not ([Capabilities](docs/reference/effects.md#capabilities)):
 
-```aic
+```liyana
 import std.fs;
 
 fn count_lines(path: String) -> Int effects { fs } capabilities { fs } {
@@ -332,9 +333,9 @@ fn rest_of(file: FileHandle) -> Int effects { fs } {
 
 ### Design by Contract
 
-AICore supports `requires` (preconditions), `ensures` (postconditions), and `invariant` (struct invariants) as first-class language constructs.
+Liyana supports `requires` (preconditions), `ensures` (postconditions), and `invariant` (struct invariants) as first-class language constructs.
 
-```aic
+```liyana
 fn divide(a: Int, b: Int) -> Int requires b != 0 {
     a / b
 }
@@ -356,7 +357,7 @@ struct PositiveInt {
 
 ### Async / Await
 
-```aic
+```liyana
 import std.io;
 
 async fn fetch_user(id: Int) -> String {
@@ -377,9 +378,9 @@ async fn main() -> Int effects { io } capabilities { io } {
 
 ### Error Handling
 
-AICore uses `Result[T, E]` for error handling with a `?` propagation operator — no exceptions, and an error converts only through an `impl` that says how.
+Liyana uses `Result[T, E]` for error handling with a `?` propagation operator — no exceptions, and an error converts only through an `impl` that says how.
 
-```aic
+```liyana
 import std.fs;
 import std.string;
 
@@ -409,7 +410,7 @@ fn load_config(path: String) -> Result[Config, FsError] effects { fs } capabilit
 
 Bindings are **immutable by default**. Mutable access requires explicit `let mut`, and the borrow checker enforces aliasing safety.
 
-```aic
+```liyana
 fn example() -> Int {
     let mut counter = 0;
     counter = counter + 1;
@@ -434,7 +435,7 @@ fn example() -> Int {
 
 Template strings support expression interpolation:
 
-```aic
+```liyana
 import std.io;
 
 fn messages() -> String {
@@ -458,7 +459,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ### Visibility and Access Control
 
-```aic
+```liyana
 pub fn public_api() -> Int { 42 }
 pub(crate) fn internal_only() -> Int { 1 }
 priv fn private_helper() -> Int { 0 }
@@ -477,7 +478,7 @@ pub struct User {
 
 ## Standard Library
 
-AICore's standard library is organized into focused modules for IO/filesystem, networking and protocols, collections and text, runtime support, and process/environment access. The public surface is compatibility-checked against `docs/std-api-baseline.json` and summarized in [docs/std-api/index.md](docs/std-api/index.md).
+Liyana's standard library is organized into focused modules for IO/filesystem, networking and protocols, collections and text, runtime support, and process/environment access. The public surface is compatibility-checked against `docs/std-api-baseline.json` and summarized in [docs/std-api/index.md](docs/std-api/index.md).
 
 - IO and filesystem: `std.io`, `std.fs`, `std.path`, `std.bytes`, `std.buffer`
 - Networking: `std.net`, `std.tls`. HTTP and routing are packages: [aicore-http](https://github.com/keaz/aicore-http) and [aicore-routing](https://github.com/keaz/aicore-routing)
@@ -491,9 +492,9 @@ Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([
 
 ---
 
-## How AICore Addresses Large-Project Agent Challenges
+## How Liyana Addresses Large-Project Agent Challenges
 
-| Challenge for AI agents in large codebases | AICore feature | Practical impact |
+| Challenge for AI agents in large codebases | Liyana feature | Practical impact |
 |---|---|---|
 | High diff churn from non-canonical formatting | Canonical IR + deterministic formatter (`liyana fmt`) | Stable patches, no reformat-only noise |
 | Ambiguous or unstable compiler errors | Structured diagnostics with stable codes/spans/fixes (`--json`, `--sarif`) | Reliable automated triage and fix loops |
@@ -507,7 +508,7 @@ Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([
 
 #### Hidden side effects become explicit and machine-checkable
 
-```aic error=E2001
+```liyana error=E2001
 module examples.effects_reject;
 import std.io;
 
@@ -524,7 +525,7 @@ The checker emits stable diagnostics (`E2001`, `E2005`) with exact spans and cal
 
 #### Contracts constrain generated code behavior
 
-```aic
+```liyana
 module examples.non_empty_string;
 import std.string;
 
@@ -541,7 +542,7 @@ Preconditions/invariants give agents executable correctness boundaries during ge
 
 #### No null: explicit absence handling
 
-```aic
+```liyana
 import std.io;
 
 fn maybe_even(x: Int) -> Option[Int] {
@@ -564,7 +565,7 @@ Exhaustiveness checks catch missing `Option` / `Result` branches at compile time
 
 ## Status
 
-AICore is not production-ready yet. The [change log](CHANGELOG.md) names the versions and their known limits. This matrix describes the Rust compiler (`liyana`) on `main` as of 2026-12-27. **Works** means implemented and covered by tests. **Partial** names the gaps. **Not yet** means the work is an open roadmap item. The order of the remaining work is in the [language production-readiness roadmap](docs/prod-readiness/language-production-roadmap.md) (epic [#420](https://github.com/keaz/aicore/issues/420)) and its [execution plan](docs/prod-readiness/execution-plan.md).
+Liyana is not production-ready yet. The [change log](CHANGELOG.md) names the versions and their known limits. This matrix describes the Rust compiler (`liyana`) on `main` as of 2026-12-27. **Works** means implemented and covered by tests. **Partial** names the gaps. **Not yet** means the work is an open roadmap item. The order of the remaining work is in the [language production-readiness roadmap](docs/prod-readiness/language-production-roadmap.md) (epic [#420](https://github.com/keaz/aicore/issues/420)) and its [execution plan](docs/prod-readiness/execution-plan.md).
 
 | Area | Status | Notes | Open roadmap items |
 |---|---|---|---|
@@ -632,7 +633,7 @@ cargo build
 
 ### Toolchain Setup
 
-An installed `liyana` uses one standard library for all projects, in the global AIC toolchain location (default: `~/.liyana/toolchains/<aic-version>/std`). The first program that needs it puts it there. After an update of `liyana`, install the new one:
+An installed `liyana` uses one standard library for all projects, in the global Liyana toolchain location (default: `~/.liyana/toolchains/<version>/std`). The first program that needs it puts it there. After an update of `liyana`, install the new one:
 
 ```bash
 cargo install --path . --force
@@ -649,12 +650,12 @@ Overrides:
 
 Create a file `hello.liy`:
 
-```aic
+```liyana
 module hello;
 import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
-    println_str("Hello, AICore!");
+    println_str("Hello, Liyana!");
     0
 }
 ```
@@ -722,11 +723,11 @@ For agent-first usage guidance (feature selection, command strategy, and workflo
 - [Agent tooling docs index](docs/agent-tooling/README.md)
 - [Examples docs index](docs/examples/README.md)
 - [Language feature playbook](docs/agent-tooling/language-feature-playbook.md)
-- [CLI command playbook](docs/agent-tooling/aic-command-playbook.md)
-- [liyana init deep dive](docs/agent-tooling/commands/aic-init.md)
-- [liyana lsp deep dive](docs/agent-tooling/commands/aic-lsp.md)
-- [liyana diff --semantic deep dive](docs/agent-tooling/commands/aic-diff.md)
-- [liyana fmt deep dive](docs/agent-tooling/commands/aic-fmt.md)
+- [CLI command playbook](docs/agent-tooling/liyana-command-playbook.md)
+- [liyana init deep dive](docs/agent-tooling/commands/liyana-init.md)
+- [liyana lsp deep dive](docs/agent-tooling/commands/liyana-lsp.md)
+- [liyana diff --semantic deep dive](docs/agent-tooling/commands/liyana-diff.md)
+- [liyana fmt deep dive](docs/agent-tooling/commands/liyana-fmt.md)
 
 ---
 
@@ -829,7 +830,7 @@ Common commands:
 
 ## Determinism Guarantees
 
-AICore provides deterministic behavior across every stage of the pipeline:
+Liyana provides deterministic behavior across every stage of the pipeline:
 
 - **Stable tokenization/parsing** — same input always produces the same token stream and AST
 - **Stable IR IDs** — `SymbolId`, `TypeId`, `NodeId` follow a deterministic traversal policy
@@ -843,7 +844,7 @@ Agent-oriented REST and workflow guide: `docs/agent-recipes/rest-services.md`.
 
 ## Diagnostics
 
-AICore diagnostics are machine-readable by default, designed for agent consumption.
+Liyana diagnostics are machine-readable by default, designed for agent consumption.
 
 ### JSON Format
 
@@ -913,8 +914,8 @@ Each diagnostic includes a stable code, severity, message, exact source spans, h
 
 ## License
 
-AICore has two licenses, and you can choose one of them: the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE) (`MIT OR Apache-2.0`).
+Liyana has two licenses, and you can choose one of them: the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE) (`MIT OR Apache-2.0`).
 
-**Your programs are yours.** `liyana build` puts parts of the C runtime and of the standard library into each program. These parts put no conditions on the program: you can give it away or sell it under each license, without a notice about AICore. [COPYRIGHT.md](COPYRIGHT.md) has the exact text.
+**Your programs are yours.** `liyana build` puts parts of the C runtime and of the standard library into each program. These parts put no conditions on the program: you can give it away or sell it under each license, without a notice about Liyana. [COPYRIGHT.md](COPYRIGHT.md) has the exact text.
 
 A contribution to this repository has the same two licenses.

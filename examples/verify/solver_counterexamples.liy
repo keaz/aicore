@@ -2,8 +2,8 @@ module examples.solver_counterexamples;
 
 import std.io;
 
-// This program passes `aic check`, and `main` runs without a panic. But for other
-// arguments two contracts are not true. `aic check --solver` finds such arguments
+// This program passes `liyana check`, and `main` runs without a panic. But for other
+// arguments two contracts are not true. `liyana check --solver` finds such arguments
 // and reports them as errors: `E4007` for the call and `E4008` for the result.
 
 fn average(total: Int, count: Int) -> Int requires count > 0 {
@@ -15,7 +15,7 @@ fn share(total: Int, people: Int) -> Int {
     average(total, people)
 }
 
-// After 125 weeks nothing is left. `aic check` tries a few small numbers and numbers
+// After 125 weeks nothing is left. `liyana check` tries a few small numbers and numbers
 // from the code, and 125 is none of them.
 fn left_after(weeks: Int) -> Int requires weeks >= 0 requires weeks <= 200 ensures result != 0 {
     1000 - weeks * 8

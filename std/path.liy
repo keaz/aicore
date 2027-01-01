@@ -4,7 +4,7 @@
 /// On Linux and macOS the parts of a path have `/` between them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let file = path.join("photos", "cat.jpg");
 /// assert_eq(file, "photos/cat.jpg");
 /// assert_eq(path.basename(file), "cat.jpg");
@@ -34,7 +34,7 @@ intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool;
 /// and `..` stays. Use a `Dir` of `std.fs` for that.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(path.join("photos", "cat.jpg"), "photos/cat.jpg");
 /// assert_eq(path.join("photos/", "cat.jpg"), "photos/cat.jpg");
 /// assert_eq(path.join("photos", "/tmp"), "/tmp");
@@ -47,7 +47,7 @@ fn join(left: String, right: String) -> String {
 /// empty path.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(path.basename("photos/cat.jpg"), "cat.jpg");
 /// assert_eq(path.basename("photos/"), "photos");
 /// ```
@@ -59,7 +59,7 @@ fn basename(path: String) -> String {
 /// directly below it and for `/` itself.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(path.dirname("photos/cat.jpg"), "photos");
 /// assert_eq(path.dirname("cat.jpg"), ".");
 /// assert_eq(path.dirname("/etc"), "/");
@@ -72,7 +72,7 @@ fn dirname(path: String) -> String {
 /// and for a name such as `.profile`, whose only `.` is the first character.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(path.extension("backup.tar.gz"), "gz");
 /// assert_eq(path.extension(".profile"), "");
 /// ```
@@ -83,7 +83,7 @@ fn extension(path: String) -> String {
 /// Whether the path begins at the root, so that it does not depend on the working directory.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(path.is_abs("/etc/hosts"));
 /// assert(!path.is_abs("photos/cat.jpg"));
 /// ```

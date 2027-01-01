@@ -1,6 +1,6 @@
 # IO API Reference
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This file is the agent-facing reference for the current IO runtime surface.
 Source of truth is the current repository state in `std/*.liy` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
@@ -76,7 +76,7 @@ The backend maps runtime status codes to typed error enums in the Rust code gene
 
 ## `std.io`
 
-```aic fragment
+```liyana fragment
 enum IoError {
     EndOfInput,
     InvalidInput,
@@ -135,7 +135,7 @@ Notes:
 
 ## `std.fs`
 
-```aic fragment
+```liyana fragment
 enum FsError {
     NotFound,
     PermissionDenied,
@@ -223,7 +223,7 @@ Notes:
 
 ## `std.env`
 
-```aic fragment
+```liyana fragment
 enum EnvError {
     NotFound,
     PermissionDenied,
@@ -260,7 +260,7 @@ Notes:
 - `home_dir`, `temp_dir`, `os_name`, and `arch` are the stable metadata helpers used by config/bootstrap code.
 
 
-```aic fragment
+```liyana fragment
 ```
 
 Notes:
@@ -269,7 +269,7 @@ Notes:
 
 ## `std.set`
 
-```aic fragment
+```liyana fragment
 struct Set[T] {
     items: Map[T, Int],
 }
@@ -293,7 +293,7 @@ Notes:
 
 ## `std.path`
 
-```aic fragment
+```liyana fragment
 fn join(left: String, right: String) -> String
 fn basename(path: String) -> String
 fn dirname(path: String) -> String
@@ -308,7 +308,7 @@ Notes:
 
 ## `std.proc`
 
-```aic fragment
+```liyana fragment
 enum ProcError {
     NotFound,
     PermissionDenied,
@@ -369,7 +369,7 @@ Notes:
 
 ## `std.signal`
 
-```aic fragment
+```liyana fragment
 enum Signal {
     SigInt,
     SigTerm,
@@ -396,7 +396,7 @@ Notes:
 
 ## `std.net`
 
-```aic fragment
+```liyana fragment
 enum NetError {
     NotFound,
     PermissionDenied,
@@ -685,7 +685,7 @@ Notes:
 
 ## `std.tls`
 
-```aic fragment
+```liyana fragment
 enum TlsError {
     HandshakeFailed,
     CertificateInvalid,
@@ -888,7 +888,7 @@ Notes:
 
 ## `std.time`
 
-```aic fragment
+```liyana fragment
 enum TimeError {
     InvalidFormat,
     InvalidDate,
@@ -931,7 +931,7 @@ Notes:
 
 ## `std.rand`
 
-```aic fragment
+```liyana fragment
 fn seed(seed_value: Int) -> () effects { rand } capabilities { rand }
 fn random_int() -> Int effects { rand } capabilities { rand }
 fn random_bool() -> Bool effects { rand } capabilities { rand }
@@ -957,7 +957,7 @@ They are packages: [Connection Pools](io-runtime/connection-pool.md), [Retry Wor
 
 ## `std.buffer`
 
-```aic fragment
+```liyana fragment
 enum BufferError {
     Underflow,
     Overflow,
@@ -1061,7 +1061,7 @@ Notes:
 
 ## `std.crypto`
 
-```aic fragment
+```liyana fragment
 enum CryptoError {
     InvalidInput,
     UnsupportedAlgorithm,
@@ -1102,7 +1102,7 @@ Notes:
 
 ## `std.secret`
 
-```aic fragment
+```liyana fragment
 struct Secret { .. }
 
 fn from_bytes(data: Bytes) -> Secret

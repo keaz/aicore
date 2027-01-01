@@ -4,7 +4,7 @@ See also: [Core Traits](./core-traits.md), [Memory](./memory.md), [Objects and T
 
 `std.map` has `Map[K, V]`, a hash map, and `std.set` has `Set[T]`, a set of values without duplicates. A `Set[T]` is a `Map[T, Int]` inside, so everything on this page about keys is true for its members too.
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.traits;
@@ -71,7 +71,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 
 A map owns its values. For a value with one owner, `m[k]` and `map.get(m, k)` give a name for the value in the map, as `v[0]` does for a `Vec`:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -92,7 +92,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - `insert` moves the value into the map. The value ends when its entry goes: with `insert` for the same key, `remove`, `clear`, or the end of the map. A `drop` method runs then, and the function that makes the change needs its effects.
 - A name ends with each change of the map that owns the value, also when the change is for another key and nobody uses its result. A later use is `E1277`:
 
-  ```aic,ignore
+  ```liyana,ignore
   let inner = calls["main"];
   map.remove(calls, "check");
   map.size(inner); // E1277
@@ -146,7 +146,7 @@ A single `iterator.map_next(m)` or `iterator.set_next(s)` takes the first item a
 
 When each turn processes one item and removes only that item, take the list once. Remove each item before processing it to leave the same remaining collection at that point. For example, this loop visits the two keys in order and leaves the map empty.
 
-```aic
+```liyana
 import std.iterator;
 import std.map;
 
@@ -171,7 +171,7 @@ A snapshot will miss entries added later. Keep individual steps when each turn m
 
 `map.update` gives the value to a function and puts the result into the same entry. For a key that is not in the map, the function gets `first`:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;
@@ -218,7 +218,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `m[key]` and `map.get(m, key)` read the value in the place where the map keeps it. Nothing is copied or counted, for a short and for a long value:
 
-```aic
+```liyana
 import std.map;
 import std.vec;
 

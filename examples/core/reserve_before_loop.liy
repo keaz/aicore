@@ -2,11 +2,11 @@
 // before the loop, one request for memory is enough. The compiler finds these loops and
 // writes the statement:
 //
-//   aic check examples/core/reserve_before_loop.liy --report-ownership=full
+//   liyana check examples/core/reserve_before_loop.liy --report-ownership=full
 //
 //   a loop fills 'outpush' with exactly n; before the loop: outpush = outpush.reserve(n);
 //
-// `with_room` has that statement, and `without_room` does not. `aic run --count-memory`
+// `with_room` has that statement, and `without_room` does not. `liyana run --count-memory`
 // shows the difference.
 import std.io;
 import std.vec;

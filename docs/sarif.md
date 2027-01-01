@@ -1,8 +1,8 @@
 # Diagnostics SARIF Export (E7)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-AICore can export diagnostics as SARIF for code scanning workflows.
+Liyana can export diagnostics as SARIF for code scanning workflows.
 
 ## Commands
 
@@ -15,7 +15,7 @@ liyana diag <input> --sarif > diagnostics.sarif
 
 - SARIF version: `2.1.0`
 - Rule IDs: compiler diagnostic code (`E####`)
-- Result level: mapped from AIC severity (`error`, `warning`, `note`)
+- Result level: mapped from Liyana severity (`error`, `warning`, `note`)
 - Location: file + range derived from diagnostic span offsets
 
 ## CI usage

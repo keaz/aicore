@@ -1,6 +1,6 @@
 # Verification, Fuzzing, and Performance Gates (E8)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This document defines the E8 quality gates and where they are implemented.
 

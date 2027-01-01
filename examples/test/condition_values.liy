@@ -1,6 +1,6 @@
 /// Property tests with values of types with a condition.
 ///
-/// `aic test examples/test --filter condition_values --seed 123` makes only values that the
+/// `liyana test examples/test --filter condition_values --seed 123` makes only values that the
 /// condition allows. The first and the last one are among them.
 module examples.test.condition_values;
 

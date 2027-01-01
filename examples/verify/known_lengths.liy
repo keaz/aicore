@@ -1,6 +1,6 @@
 // What the compiler knows about the length of a list, a text and bytes.
 //
-//     aic check examples/verify/known_lengths.liy --show-checks
+//     liyana check examples/verify/known_lengths.liy --show-checks
 //
 // says that all places have a proof. The checks stay in the program.
 module verify.known_lengths;
@@ -60,7 +60,7 @@ fn with_total(values: Vec[Int], total: Int) -> Int {
 }
 
 // An `ensures` clause tells the callers what happens to the length. The clauses of `std` do
-// the same for its functions, and `aic doc` shows them.
+// the same for its functions, and `liyana doc` shows them.
 fn without_first(values: Vec[Int]) -> Vec[Int]
     ensures values.is_empty() || result.len() == values.len() - 1
 {

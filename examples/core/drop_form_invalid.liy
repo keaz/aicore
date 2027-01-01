@@ -1,6 +1,6 @@
 module examples.core.drop_form_invalid;
 
-// The end of a value runs `drop` of the trait `Drop`, with the value alone. `aic check`
+// The end of a value runs `drop` of the trait `Drop`, with the value alone. `liyana check`
 // reports E1342 for another form of the method, because it would never run.
 import std.io;
 

@@ -2,7 +2,7 @@
 /// function of this module panics; outside of its domain a function gives a NaN.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.math;
 ///
 /// assert_eq(math.sqrt(9.0), 3.0);
@@ -93,7 +93,7 @@ intrinsic fn aic_math_max_float_intrinsic(a: Float, b: Float) -> Float;
 /// does not fit into an `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.abs(-3), 3);
 /// ```
 fn abs(x: Int) -> Int {
@@ -103,7 +103,7 @@ fn abs(x: Int) -> Int {
 /// The number without its sign: `0.0` for `-0.0`, and infinity for both infinities.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.abs_float(-2.5), 2.5);
 /// ```
 fn abs_float(x: Float) -> Float {
@@ -113,7 +113,7 @@ fn abs_float(x: Float) -> Float {
 /// The smaller of two numbers. `min_float` is for `Float`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.min(3, -7), -7);
 /// ```
 fn min(a: Int, b: Int) -> Int {
@@ -123,7 +123,7 @@ fn min(a: Int, b: Int) -> Int {
 /// The larger of two numbers. `max_float` is for `Float`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.max(3, -7), 3);
 /// ```
 fn max(a: Int, b: Int) -> Int {
@@ -134,7 +134,7 @@ fn max(a: Int, b: Int) -> Int {
 /// is too large, and a NaN for a negative `base` with an `exp` that is not a whole number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.pow(2.0, 10.0), 1024.0);
 /// assert(math.is_nan(math.pow(-8.0, 0.5)));
 /// ```
@@ -145,7 +145,7 @@ fn pow(base: Float, exp: Float) -> Float {
 /// The square root, rounded to the nearest `Float`. It is a NaN for a negative number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.sqrt(9.0), 3.0);
 /// assert(math.is_nan(math.sqrt(-1.0)));
 /// ```
@@ -157,7 +157,7 @@ fn sqrt(x: Float) -> Float {
 /// the nearest `Int`, and a NaN becomes `0`; `floor_float` has no such limit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.floor(-3.1), -4);
 /// ```
 fn floor(x: Float) -> Int {
@@ -168,7 +168,7 @@ fn floor(x: Float) -> Int {
 /// the nearest `Int`, and a NaN becomes `0`; `ceil_float` has no such limit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.ceil(3.1), 4);
 /// ```
 fn ceil(x: Float) -> Int {
@@ -179,7 +179,7 @@ fn ceil(x: Float) -> Int {
 /// becomes the nearest `Int`, and a NaN becomes `0`; `round_float` has no such limit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.round(-2.5), -3);
 /// ```
 fn round(x: Float) -> Int {
@@ -190,7 +190,7 @@ fn round(x: Float) -> Int {
 /// negative number. `log10` and `log2` have other bases.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.log(1.0), 0.0);
 /// ```
 fn log(x: Float) -> Float {
@@ -200,7 +200,7 @@ fn log(x: Float) -> Float {
 /// The sine of an angle in radians. It is a NaN for an infinity.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.sin(0.0), 0.0);
 /// assert(math.abs_float(math.sin(math.PI / 2.0) - 1.0) < 1.0e-15);
 /// ```
@@ -211,7 +211,7 @@ fn sin(x: Float) -> Float {
 /// The cosine of an angle in radians. It is a NaN for an infinity.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.cos(0.0), 1.0);
 /// assert(math.abs_float(math.cos(math.PI) + 1.0) < 1.0e-15);
 /// ```
@@ -222,7 +222,7 @@ fn cos(x: Float) -> Float {
 /// The tangent of an angle in radians. A NaN for an infinite angle.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.tan(0.0), 0.0);
 /// ```
 fn tan(x: Float) -> Float {
@@ -233,7 +233,7 @@ fn tan(x: Float) -> Float {
 /// not from `-1.0` to `1.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.asin(0.0), 0.0);
 /// ```
 fn asin(x: Float) -> Float {
@@ -244,7 +244,7 @@ fn asin(x: Float) -> Float {
 /// `-1.0` to `1.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.acos(1.0), 0.0);
 /// ```
 fn acos(x: Float) -> Float {
@@ -255,7 +255,7 @@ fn acos(x: Float) -> Float {
 /// the quadrant of a point too.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.atan(0.0), 0.0);
 /// ```
 fn atan(x: Float) -> Float {
@@ -265,7 +265,7 @@ fn atan(x: Float) -> Float {
 /// The hyperbolic sine.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.sinh(0.0), 0.0);
 /// ```
 fn sinh(x: Float) -> Float {
@@ -275,7 +275,7 @@ fn sinh(x: Float) -> Float {
 /// The hyperbolic cosine.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.cosh(0.0), 1.0);
 /// ```
 fn cosh(x: Float) -> Float {
@@ -285,7 +285,7 @@ fn cosh(x: Float) -> Float {
 /// The hyperbolic tangent, from `-1.0` to `1.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.tanh(0.0), 0.0);
 /// ```
 fn tanh(x: Float) -> Float {
@@ -295,7 +295,7 @@ fn tanh(x: Float) -> Float {
 /// The number whose hyperbolic sine is `x`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.asinh(0.0), 0.0);
 /// assert(math.abs_float(math.asinh(math.sinh(2.0)) - 2.0) < 1.0e-14);
 /// ```
@@ -306,7 +306,7 @@ fn asinh(x: Float) -> Float {
 /// The number, `0.0` or above, whose hyperbolic cosine is `x`. A NaN when `x` is below `1.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.acosh(1.0), 0.0);
 /// assert(math.is_nan(math.acosh(0.5)));
 /// ```
@@ -318,7 +318,7 @@ fn acosh(x: Float) -> Float {
 /// `x` is not from `-1.0` to `1.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.atanh(0.0), 0.0);
 /// assert(math.is_nan(math.atanh(2.0)));
 /// ```
@@ -330,7 +330,7 @@ fn atanh(x: Float) -> Float {
 /// result above the largest `Float`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.exp(0.0), 1.0);
 /// ```
 fn exp(x: Float) -> Float {
@@ -340,7 +340,7 @@ fn exp(x: Float) -> Float {
 /// `exp(x) - 1.0`. It keeps the digits of an `x` close to zero, where `exp(x)` is almost `1.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.expm1(1.0e-20), 1.0e-20);
 /// assert_eq(math.exp(1.0e-20) - 1.0, 0.0);
 /// ```
@@ -352,7 +352,7 @@ fn expm1(x: Float) -> Float {
 /// Negative infinity for `-1.0`, and a NaN below it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.log1p(1.0e-20), 1.0e-20);
 /// assert_eq(math.log(1.0 + 1.0e-20), 0.0);
 /// ```
@@ -364,7 +364,7 @@ fn log1p(x: Float) -> Float {
 /// number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.log10(1000.0), 3.0);
 /// ```
 fn log10(x: Float) -> Float {
@@ -374,7 +374,7 @@ fn log10(x: Float) -> Float {
 /// The logarithm with the base 2. Negative infinity for `0.0`, and a NaN for a negative number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.log2(8.0), 3.0);
 /// ```
 fn log2(x: Float) -> Float {
@@ -384,7 +384,7 @@ fn log2(x: Float) -> Float {
 /// The cube root, also of a negative number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(math.abs_float(math.cbrt(-27.0) + 3.0) < 1.0e-15);
 /// ```
 fn cbrt(x: Float) -> Float {
@@ -394,7 +394,7 @@ fn cbrt(x: Float) -> Float {
 /// `x` without its fraction, as a `Float`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.trunc(-3.9), -3.0);
 /// ```
 fn trunc(x: Float) -> Float {
@@ -404,7 +404,7 @@ fn trunc(x: Float) -> Float {
 /// The largest whole number that is not above `x`, as a `Float`. A NaN and an infinity stay.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.floor_float(1e30), 1e30);
 /// ```
 fn floor_float(x: Float) -> Float {
@@ -414,7 +414,7 @@ fn floor_float(x: Float) -> Float {
 /// The smallest whole number that is not below `x`, as a `Float`. A NaN and an infinity stay.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.ceil_float(3.1), 4.0);
 /// ```
 fn ceil_float(x: Float) -> Float {
@@ -425,7 +425,7 @@ fn ceil_float(x: Float) -> Float {
 /// stay.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.round_float(1e30), 1e30);
 /// ```
 fn round_float(x: Float) -> Float {
@@ -436,7 +436,7 @@ fn round_float(x: Float) -> Float {
 /// first argument is `y`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.atan2(0.0, 1.0), 0.0);
 /// ```
 fn atan2(y: Float, x: Float) -> Float {
@@ -447,7 +447,7 @@ fn atan2(y: Float, x: Float) -> Float {
 /// for a `Float` on the way.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.hypot(3.0, 4.0), 5.0);
 /// ```
 fn hypot(x: Float, y: Float) -> Float {
@@ -458,7 +458,7 @@ fn hypot(x: Float, y: Float) -> Float {
 /// exact. A NaN when `y` is `0.0` or `x` is infinite.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.rem(-17.0, 5.0), -2.0);
 /// ```
 fn rem(x: Float, y: Float) -> Float {
@@ -469,7 +469,7 @@ fn rem(x: Float, y: Float) -> Float {
 /// smaller than `0.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.min_float(1.5, -2.0), -2.0);
 /// ```
 fn min_float(a: Float, b: Float) -> Float {
@@ -480,7 +480,7 @@ fn min_float(a: Float, b: Float) -> Float {
 /// larger than `-0.0`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(math.max_float(1.5, -2.0), 1.5);
 /// ```
 fn max_float(a: Float, b: Float) -> Float {
@@ -491,7 +491,7 @@ fn max_float(a: Float, b: Float) -> Float {
 /// equal to itself, so `==` cannot find it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(math.is_nan(math.sqrt(-1.0)));
 /// ```
 fn is_nan(x: Float) -> Bool {
@@ -502,7 +502,7 @@ fn is_nan(x: Float) -> Bool {
 /// not.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(math.is_infinite(math.exp(1000.0)));
 /// ```
 fn is_infinite(x: Float) -> Bool {

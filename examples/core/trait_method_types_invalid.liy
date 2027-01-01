@@ -1,4 +1,4 @@
-// Calls and signatures of trait methods that `aic check` refuses.
+// Calls and signatures of trait methods that `liyana check` refuses.
 type Cents = Int;
 
 trait Pick[T] {

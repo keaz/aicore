@@ -1,6 +1,6 @@
 module strict_package.main;
 
-// `[checks] panic = "deny"` in `liyana.toml`: `aic check` proves for each place in this package
+// `[checks] panic = "deny"` in `liyana.toml`: `liyana check` proves for each place in this package
 // that it cannot stop the program. A place without a proof is an error (`E4021`).
 
 import std.io;
@@ -29,7 +29,7 @@ fn total(counts: Vec[Int]) -> Option[Int] {
 }
 
 // The compiler does not know that a square has no negative value. The reason says why the
-// place is right, and `aic check --show-checks` lists it.
+// place is right, and `liyana check --show-checks` lists it.
 #[may_panic(index, reason = "a square is 0 or more, and % 4 keeps it below 4")]
 fn season(day: Int) -> String {
     let small = day % 100;

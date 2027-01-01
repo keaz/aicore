@@ -6,7 +6,7 @@ import std.io;
 // An untyped integer literal passed to a fixed-width `std.buffer` parameter
 // takes the parameter's type: `buf_write_u8(buf, 1)` writes a `UInt8` and
 // `buf_write_i16_be(buf, -2)` an `Int16`, with no `u8` / `i16` suffix and no
-// annotated local. `aic check` rejects a literal outside the parameter's
+// annotated local. `liyana check` rejects a literal outside the parameter's
 // range (`buf_write_u8(buf, 256)` is E1204). A narrower integer value
 // widens into a wider parameter, as it does for a user function.
 

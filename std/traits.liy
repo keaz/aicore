@@ -8,7 +8,7 @@
 /// The page `docs/reference/core-traits.md` lists every rule.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Version { major: Int, minor: Int }
 /// impl Ord[Version] {
 ///     fn cmp(self: Version, other: Version) -> Ordering {
@@ -28,7 +28,7 @@ module std.traits;
 /// The result of a comparison with `Ord`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let sign = match 5.cmp(3) {
 ///     Less => -1,
 ///     Equal => 0,
@@ -52,7 +52,7 @@ enum Ordering {
 /// replaces this comparison, also inside other values.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Account { id: Int, note: String }
 /// impl Eq[Account] {
 ///     fn eq(self: Account, other: Account) -> Bool { self.id == other.id }
@@ -69,7 +69,7 @@ trait Eq[T] {
 /// The order must agree with `==`: `a.cmp(b)` is `Equal` exactly when `a == b`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Task { priority: Int, name: String }
 /// impl Ord[Task] {
 ///     fn cmp(self: Task, other: Task) -> Ordering {
@@ -89,7 +89,7 @@ trait Ord[T] {
 /// platform, and they do not protect against chosen input.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Account { id: Int, note: String }
 /// impl Eq[Account] {
 ///     fn eq(self: Account, other: Account) -> Bool { self.id == other.id }
@@ -109,7 +109,7 @@ trait Hash[T] {
 /// Values with a text for the reader of the program's output. The interpolation `f"{x}"` uses it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Money { cents: Int }
 /// impl Display[Money] {
 ///     fn display(self: Money) -> String { f"{self.cents / 100} EUR" }
@@ -125,7 +125,7 @@ trait Display[T] {
 /// and a list is `[1, 2]`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// assert_eq(["Ada", "Lin"].debug(), "[\"Ada\", \"Lin\"]");
 /// ```
@@ -141,7 +141,7 @@ trait Debug[T] {
 /// method, has it only when the program implements it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn twice[T: Clone](x: T) -> (T, T) { (x.clone(), x.clone()) }
 /// let (left, right) = twice("tea");
 /// assert_eq(left, right);
@@ -159,7 +159,7 @@ trait Clone[T] {
 /// the program as `E` or as `Target` (`E1365`).
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// enum ParseError { Empty, TooLong(Int) }
 /// enum AppError { Input(ParseError), Offline }
 /// impl IntoError[ParseError, AppError] {

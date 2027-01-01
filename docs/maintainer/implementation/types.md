@@ -1,6 +1,6 @@
 # Implementation Notes: Types, Traits And Names
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Type checker, generics, traits, modules and names. The [index](../ai-agent-implementation.md) has the other parts.
 

@@ -1,6 +1,6 @@
 # Package Failure Playbooks
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Resolver conflict (`E2114`)
 

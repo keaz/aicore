@@ -3,8 +3,8 @@ module examples.solver_operations;
 import std.io;
 import std.vec;
 
-// This program passes `aic check`, with and without `z3`. `aic check --show-checks` lists
-// two open places in it. `aic check --solver` says more about them:
+// This program passes `liyana check`, with and without `z3`. `liyana check --show-checks` lists
+// two open places in it. `liyana check --solver` says more about them:
 //
 // - `E4029` for `part * 100` in `percent`: arguments with which the program stops there.
 // - `E4005` for `names[..]` in `name_at`: `z3` proves that the index is right. The compiler

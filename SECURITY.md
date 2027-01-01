@@ -23,7 +23,7 @@ A good report has:
 - When the problem is confirmed, the correction goes into `main` and into the next release.
 - After that, the report is published as a security advisory, with your name if you want that.
 
-AICore is a small project before version 1.0. So this page promises no number of days. If you want to publish your findings at a certain date, write it in the report.
+Liyana is a small project before version 1.0. So this page promises no number of days. If you want to publish your findings at a certain date, write it in the report.
 
 ## Which versions get corrections
 

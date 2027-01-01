@@ -1,6 +1,6 @@
 module unused_items.prices;
 
-// Nothing uses this import. `aic diag apply-fixes --warn-unused` removes it.
+// Nothing uses this import. `liyana diag apply-fixes --warn-unused` removes it.
 import std.string;
 
 const TAX_PERCENT: Int = 10;

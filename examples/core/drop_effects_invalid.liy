@@ -1,6 +1,6 @@
 module examples.core.drop_effects_invalid;
 
-// The errors about the effects of `drop` methods (VERIFY-T6, #492). `aic check`
+// The errors about the effects of `drop` methods (VERIFY-T6, #492). `liyana check`
 // reports each marked line.
 import std.io;
 import std.vec;

@@ -1,6 +1,6 @@
 # Language Production Roadmap: Execution Plan
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Tracking epic: [#420]. Scope, phases and the full issue list: [language-production-roadmap.md](language-production-roadmap.md). Memory model: [ADR 0002](../adr/0002-ownership-memory-model.md). The short public page is the [roadmap](../roadmap.md).
 
@@ -280,7 +280,7 @@ Notes:
   - *Limits:* an ignored `Option` of a call with effects is valid, and so is a `Task` whose `Result` nobody joins. A program with an error has no `E6006`.
   - Example `examples/core/unused_result.aic` (prints `6 numbers, 2 lines`); `unused_result_invalid.aic` shows both errors.
 - **2.11** Part (a) of [proposal 3](agent-features-proposal.md#3-contracts-are-tried-without-a-test-and-weak-ones-show-it). A clause that is true for each result, a test without a check, a check of constants and a check of a value with itself are reported. Today such a clause gets the note "discharged at compile time". Part (b), the made-up values, comes after the release.
-- **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `liyana diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the AICore form as the hint.
+- **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `liyana diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the Liyana form as the hint.
 - **2.13 to 2.16** Added on 2026-12-26 by a decision of the user: the language contains only language features. The rule is in `AGENTS.md`, and [the capability boundary](service-and-p2p-capability-boundary.md#the-rule) says what may be in `std`. They remove attributes, a command and modules, so they come before the first release. Where the packages live is to be decided before 2.14.
 - **2.24 to 2.34** Added on 2026-12-26 by a decision of the user: the cost contracts and ownership reports of [#575] come before the first release. The text of the epic says that it adds no new condition for the release; this decision replaces that sentence. For all of them:
   - *Order:* 2.24, 2.28 (a) and 2.34 can start at once. After 2.24 come 2.25 and 2.29 in parallel, after 2.25 come 2.26 and 2.27, then the rest of 2.28, then 2.30 and 2.32 in parallel. 2.33 is the last one. The longest chain is 2.24, 2.25, 2.26, 2.28, 2.30, 2.33.
@@ -293,7 +293,7 @@ Notes:
 - **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6. [The decisions](ownership-optimizations.md): three small changes went in at once, callbacks that borrow and loops that take their items out in place are recommended, and the rest of MEM-T12 is not built.
 - **2.35 to 2.39** Added on 2026-12-26 by a decision of the user, after a check of what stops a person from outside. [#602] to [#606] follow after the first release.
 - **2.40** Added on 2026-12-26 by a request of the user: the goal is the speed of Rust. It starts when the other performance items are on `main`, because their effect belongs in the numbers.
-  - *Result:* [How AICore gets the speed of Rust](rust-speed-plan.md). 21 programs need 2.3 times the cycles of Rust on average, and 1.2 times with all trials. The largest cause is the C runtime. The user accepted its 14 steps on 2026-12-26. None is needed for the first release, only the promise in `std.fs` about writes to a file.
+  - *Result:* [How Liyana gets the speed of Rust](rust-speed-plan.md). 21 programs need 2.3 times the cycles of Rust on average, and 1.2 times with all trials. The largest cause is the C runtime. The user accepted its 14 steps on 2026-12-26. None is needed for the first release, only the promise in `std.fs` about writes to a file.
   - *Measure:* the pairs of `make program-speed`, and larger programs where the time goes to texts, maps, JSON, tasks and sockets. Time, instructions, the largest amount of memory, allocations, size of the program and time of the build. Both sides use the release profile and the same algorithm and data structures, on macOS and Linux, on a computer without other work.
   - *Explain:* for each program that is slower than Rust, the functions and instructions that cost the difference, found with a profiler and proven with an experiment. A guess is not a cause.
   - *Plan:* the causes in the order of their gain, each with the expected factor, the size of the work and the issue that covers it ([#566], [#568], [#571]) or a proposal for a new one. It says where a difference stays by design, such as checks for overflow and for the end of a list, and what it costs.

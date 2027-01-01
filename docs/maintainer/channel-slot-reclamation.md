@@ -1,6 +1,6 @@
 # Channel Slot Reclamation
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: resolved by #500 (CORR-T12). This page records the design and the
 evidence. User-facing rules are in

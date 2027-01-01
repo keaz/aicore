@@ -2,7 +2,7 @@
 
 ## Task
 
-The comment in the file has three functions in Rust. Write them in AICore, with the
+The comment in the file has three functions in Rust. Write them in Liyana, with the
 same results, but with the parameters and results that the file gives them:
 `add_tag` returns the changed user. The user and the list of the caller stay as
 they are.
@@ -16,7 +16,7 @@ robert 1 2
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -79,7 +79,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -116,7 +116,7 @@ mallory
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -178,7 +178,7 @@ fn with_tag(users: Vec[User], tag: String) -> Vec[User] {
 
 ## Mistake
 
-```aic E1214, E1228
+```liyana E1214, E1228
 import std.io;
 import std.string;
 import std.vec;

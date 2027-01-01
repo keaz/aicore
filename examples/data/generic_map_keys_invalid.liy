@@ -1,4 +1,4 @@
-// Types that a `Map` or a `Set` cannot store. `aic check` reports E1361 for a
+// Types that a `Map` or a `Set` cannot store. `liyana check` reports E1361 for a
 // key without `Hash`, and E1362 for a key with one owner and for a reference.
 import std.fs;
 import std.map;

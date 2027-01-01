@@ -13,7 +13,7 @@
 /// deeper one is `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(settings) = json.parse("{\"host\": \"localhost\", \"port\": 80}") else { panic("no JSON") };
 /// let Ok(Some(port)) = json.object_get(settings, "port") else { panic("no port") };
 /// assert_eq(json.decode_int(port).unwrap_or(0), 80);
@@ -32,7 +32,7 @@ import std.vec;
 /// `object_get`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// #[derive(Deserialize)]
 /// struct Note { title: String }
 /// #[derive(Deserialize)]
@@ -93,7 +93,7 @@ enum JsonKind {
 /// - a `Vec` is an array, and a map is an object in the order of its keys.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Celsius { degrees: Float }
 /// impl Serialize[Celsius] {
 ///     fn to_json(self: Celsius) -> Result[JsonValue, JsonError] {
@@ -116,7 +116,7 @@ trait Serialize[T] {
 /// derived `Serialize` writes. An `impl` for a type is there for both traits or for none of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// #[derive(Serialize, Deserialize, Eq)]
 /// enum Shape { Dot, Circle(Int) }
 /// fn load(text: String) -> Result[Shape, JsonError] {
@@ -211,7 +211,7 @@ intrinsic fn aic_json_serde_schema_intrinsic[T](marker: Option[T]) -> Result[Str
 /// into the object.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(value) = json.parse(" [1, 2] ") else { panic("no JSON") };
 /// assert_eq(value.raw, " [1, 2] ");
 /// assert(json.parse("[1, 2").is_err());
@@ -224,7 +224,7 @@ fn parse(text: String) -> Result[JsonValue, JsonError] {
 /// `parse`. A value from `parse` keeps its spaces, and the ones that `encode` makes have none.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(value) = json.array_of([json.encode_int(1), json.encode_bool(true)]) else { panic("no array") };
 /// assert_eq(json.stringify(value).unwrap_or(""), "[1,true]");
@@ -236,7 +236,7 @@ fn stringify(value: JsonValue) -> Result[String, JsonError] {
 /// A number as JSON.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.encode_int(-5).raw, "-5");
 /// ```
 fn encode_int(value: Int) -> JsonValue {
@@ -249,7 +249,7 @@ fn encode_int(value: Int) -> JsonValue {
 /// value is an error. `encode` returns `Err(InvalidNumber(""))` at once.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.encode_float(0.5).raw, "0.5");
 /// assert(json.encode(1.0 / 0.0).is_err());
 /// ```
@@ -260,7 +260,7 @@ fn encode_float(value: Float) -> JsonValue {
 /// `true` or `false` as JSON.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.encode_bool(true).raw, "true");
 /// ```
 fn encode_bool(value: Bool) -> JsonValue {
@@ -271,7 +271,7 @@ fn encode_bool(value: Bool) -> JsonValue {
 /// control characters. Other characters stay as they are.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.encode_string("say \"hi\"\n").raw, "\"say \\\"hi\\\"\\n\"");
 /// ```
 fn encode_string(value: String) -> JsonValue {
@@ -281,7 +281,7 @@ fn encode_string(value: String) -> JsonValue {
 /// `null` as JSON.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.encode_null().raw, "null");
 /// ```
 fn encode_null() -> JsonValue {
@@ -292,7 +292,7 @@ fn encode_null() -> JsonValue {
 /// fraction or an exponent, also for `1.0` and `1e3`, and when it does not fit into an `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.decode_int(json.encode_int(42)).unwrap_or(0), 42);
 /// assert(json.decode_int(json.encode_string("42")).is_err());
 /// assert(json.decode_int(json.encode_float(4.5)).is_err());
@@ -305,7 +305,7 @@ fn decode_int(value: JsonValue) -> Result[Int, JsonError] {
 /// `InvalidNumber` when it is too large for a `Float`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.decode_float(json.encode_int(2)).unwrap_or(0.0), 2.0);
 /// let Ok(large) = json.parse("1e999") else { panic("no JSON") };
 /// assert(json.decode_float(large).is_err());
@@ -317,7 +317,7 @@ fn decode_float(value: JsonValue) -> Result[Float, JsonError] {
 /// The `true` or `false` of a JSON value. `InvalidType` for all other kinds, also for 0 and 1.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(json.decode_bool(json.encode_bool(true)).unwrap_or(false));
 /// assert(json.decode_bool(json.encode_int(1)).is_err());
 /// ```
@@ -329,7 +329,7 @@ fn decode_bool(value: JsonValue) -> Result[Bool, JsonError] {
 /// for. `InvalidType` when it is no string.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(value) = json.parse("\"a\\tb \\u00e9\"") else { panic("no JSON") };
 /// assert_eq(json.decode_string(value).unwrap_or(""), "a\tb é");
 /// ```
@@ -340,7 +340,7 @@ fn decode_string(value: JsonValue) -> Result[String, JsonError] {
 /// An object without keys, to begin with for `object_set`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(json.object_empty().raw, "{}");
 /// ```
 fn object_empty() -> JsonValue {
@@ -356,7 +356,7 @@ fn object_empty() -> JsonValue {
 /// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(object) = json.object_set(json.object_empty(), "port", json.encode_int(80)) else {
 ///     panic("no object")
 /// };
@@ -375,7 +375,7 @@ fn object_set(object: JsonValue, key: String, value: JsonValue) -> Result[JsonVa
 /// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(object) = json.parse("{\"port\": 80}") else { panic("no JSON") };
 /// let Ok(Some(port)) = json.object_get(object, "port") else { panic("no port") };
 /// assert_eq(port.raw, "80");
@@ -393,7 +393,7 @@ fn object_get(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonE
 /// `InvalidType` if the value is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(object) = json.parse("{\"host\": \"localhost\", \"port\": 80}") else { panic("no JSON") };
 /// assert(json.object_keys(object).unwrap_or([]) == ["host", "port"]);
@@ -408,7 +408,7 @@ fn object_keys(object: JsonValue) -> Result[Vec[String], JsonError] {
 /// `InvalidType` if the value is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(object) = json.parse("{\"port\": 80, \"host\": \"localhost\"}") else { panic("no JSON") };
 /// for value in json.object_values(object).unwrap_or([]) {
@@ -434,7 +434,7 @@ fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
 /// The items of an array. `InvalidType` if the value is no array.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(array) = json.parse("[1, \"two\", true]") else { panic("no JSON") };
 /// let Ok(items) = json.array_items(array) else { panic("no array") };
@@ -448,7 +448,7 @@ fn array_items(array: JsonValue) -> Result[Vec[JsonValue], JsonError] {
 /// the array is too deep or too long.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let items = [json.encode_int(1), json.encode_string("two"), json.encode_null()];
 /// let Ok(array) = json.array_of(items) else { panic("no array") };
@@ -461,7 +461,7 @@ fn array_of(items: Vec[JsonValue]) -> Result[JsonValue, JsonError] {
 /// Which of the six kinds the value has.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match json.kind(json.encode_int(1)) {
 ///     NumberValue => println_str("a number"),
 ///     _ => panic("expected a number"),
@@ -479,7 +479,7 @@ fn kind(value: JsonValue) -> JsonKind {
 /// is `E1319` when the program is checked.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// struct Point { y: Int, x: Int }
 /// let Ok(points) = json.encode([Point { y: 2, x: 1 }]) else { panic("no JSON") };
@@ -498,7 +498,7 @@ fn encode[T](value: T) -> Result[JsonValue, JsonError] {
 /// Deserialize` returns. A type without a JSON form is `E1319` when the program is checked.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Range { low: Int, high: Int } invariant low <= high
 /// let marker: Option[Range] = None;
 /// let Ok(good) = json.parse("{\"low\": 1, \"high\": 5}") else { panic("no JSON") };
@@ -515,7 +515,7 @@ fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError] {
 /// of `decode_with`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// #[derive(Serialize, Deserialize)]
 /// struct Pair { x: Int, y: Int }
 /// let Ok(value) = json.parse("{\"x\": 1, \"y\": 2}") else { panic("no JSON") };
@@ -531,7 +531,7 @@ fn aic_json_from_value[T](value: JsonValue) -> Result[T, JsonError] {
 /// without a JSON form is `E1319` when the program is checked.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Size { width: Int, height: Int }
 /// let marker: Option[Size] = None;
 /// let Ok(text) = json.schema(marker) else { panic("no schema") };
@@ -544,7 +544,7 @@ fn schema[T](marker: Option[T]) -> Result[String, JsonError] {
 /// Whether the value is `null`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(json.is_null(json.encode_null()));
 /// assert(!json.is_null(json.encode_int(0)));
 /// ```

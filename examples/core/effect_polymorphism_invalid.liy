@@ -1,4 +1,4 @@
-// The errors about effects in function types (VERIFY-T3, #492). `aic check` fails.
+// The errors about effects in function types (VERIFY-T3, #492). `liyana check` fails.
 import std.io;
 
 fn apply(rule: Fn(Int) -> Int, x: Int) -> Int {

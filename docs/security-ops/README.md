@@ -1,6 +1,6 @@
 # Security and Operations Runbooks (OPS-T6)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This directory is the agent-grade operations manual for release, security, migration, and incident handling.
 

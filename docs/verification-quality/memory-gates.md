@@ -339,7 +339,7 @@ CI never writes `counts.json`: `--update` refuses to run there. The job has no s
 
 ## Ownership gate
 
-`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`liyana diff --ownership`](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
+`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`liyana diff --ownership`](../agent-tooling/commands/liyana-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
 
 The two gates answer different questions. The counts gate says what a program really did with one input. This gate says what each function can do, also on a path that the program does not take. So it finds a loss in a function before a program pays for it, and it names the value and the later read that cause a second owner.
 
@@ -457,7 +457,7 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 
 `scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
 
-`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in AICore and in Rust. `make agent-pairs-check`, also part of `make ci`, tests one of the six pairs of projects (`AGENT_PAIR`), the judge and the report without an agent. `make agent-pairs-check-nightly` tests all six pairs and complete runs with recorded steps, in about one minute. Run it after a change to a pair or to the scripts. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
+`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in Liyana and in Rust. `make agent-pairs-check`, also part of `make ci`, tests one of the six pairs of projects (`AGENT_PAIR`), the judge and the report without an agent. `make agent-pairs-check-nightly` tests all six pairs and complete runs with recorded steps, in about one minute. Run it after a change to a pair or to the scripts. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
 
 ## Sanitizers
 

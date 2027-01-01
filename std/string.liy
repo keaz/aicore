@@ -8,7 +8,7 @@
 /// `AIC_RT_STRING_ERROR|api=<name>|code=OVERFLOW|detail=<detail>`: `repeat` for a very large count.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.string;
 ///
 /// assert_eq(string.trim("  tea "), "tea");
@@ -23,7 +23,7 @@ import std.vec;
 /// Bytes that do not have to be UTF-8 text. `bytes_to_string` checks them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let bytes = string.string_to_bytes("tea");
 /// assert(string.is_valid_utf8(bytes));
 /// ```
@@ -49,7 +49,7 @@ intrinsic fn aic_string_len_intrinsic(s: String) -> Int;
 /// of characters, which is the limit for the indexes of `substring`, `char_at` and `s[i]`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.len("tea"), 3);
 /// assert_eq(string.len("é"), 2);
 /// ```
@@ -60,7 +60,7 @@ fn len(s: String) -> Int {
 /// The number of bytes of the UTF-8 text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.byte_count("héllo"), 6);
 /// ```
 fn byte_count(s: String) -> Int {
@@ -75,7 +75,7 @@ fn byte_count(s: String) -> Int {
 /// with characters see the same ones, so each index below this number has a character.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 ///
 /// assert_eq(string.char_count("héllo"), 5);
@@ -91,7 +91,7 @@ fn char_count(s: String) -> Int {
 /// Unicode code points, so `"Z"` is before `"a"`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.compare("apple", "banana"), -1);
 /// assert_eq(string.compare("a", "Z"), 1);
 /// assert_eq(string.compare("tea", "tea"), 0);
@@ -109,7 +109,7 @@ fn compare(a: String, b: String) -> Int {
 /// `true` for a string without a character. A space is a character.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.is_empty(""));
 /// assert(!string.is_empty(" "));
 /// ```
@@ -191,7 +191,7 @@ intrinsic fn aic_string_format_intrinsic(template: String, args: Vec[String]) ->
 /// The bytes of the UTF-8 text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let bytes = string.string_to_bytes("é");
 /// assert_eq(string.len(bytes.data), 2);
 /// ```
@@ -203,7 +203,7 @@ fn string_to_bytes(s: String) -> Bytes {
 /// `bytes_to_string_lossy` replaces them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let text = string.bytes_to_string(string.string_to_bytes("tea"));
 /// assert(match text { Ok(value) => value == "tea", Err(_) => false });
 /// ```
@@ -220,7 +220,7 @@ fn bytes_to_string(data: Bytes) -> Result[String, EncodingError] {
 /// The text of bytes in UTF-8. The character U+FFFD replaces each part that is not valid.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 ///
 /// let cut = Bytes { data: bytes.byte_substring("é!", 1, 3) };
@@ -233,7 +233,7 @@ fn bytes_to_string_lossy(data: Bytes) -> String {
 /// Tells whether the bytes are valid UTF-8. No bytes are valid too.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 ///
 /// assert(string.is_valid_utf8(string.string_to_bytes("é")));
@@ -248,7 +248,7 @@ fn is_valid_utf8(data: Bytes) -> Bool {
 /// take a byte index: `byte_substring`, `byte_slice` and `byte_at`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.byte_length("€"), 3);
 /// ```
 fn byte_length(s: String) -> Int {
@@ -258,7 +258,7 @@ fn byte_length(s: String) -> Int {
 /// Tells whether each character is one of the 128 ASCII characters. The empty string is ASCII.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.is_ascii("tea"));
 /// assert(!string.is_ascii("café"));
 /// ```
@@ -269,7 +269,7 @@ fn is_ascii(s: String) -> Bool {
 /// Tells whether `needle` is a part of `haystack`. The empty string is a part of each string.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.contains("green tea", "tea"));
 /// assert(!string.contains("green tea", "Tea"));
 /// ```
@@ -280,7 +280,7 @@ fn contains(haystack: String, needle: String) -> Bool {
 /// Tells whether `s` begins with `prefix`. Each string begins with the empty string.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.starts_with("green tea", "green"));
 /// ```
 fn starts_with(s: String, prefix: String) -> Bool {
@@ -290,7 +290,7 @@ fn starts_with(s: String, prefix: String) -> Bool {
 /// Tells whether `s` ends with `suffix`. Each string ends with the empty string.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.ends_with("notes.txt", ".txt"));
 /// ```
 fn ends_with(s: String, suffix: String) -> Bool {
@@ -302,7 +302,7 @@ fn ends_with(s: String, suffix: String) -> Bool {
 /// `std.bytes`; to cut a string at a word, `split_first` is simpler.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 ///
 /// let text = "né: 5";
@@ -318,7 +318,7 @@ fn index_of(s: String, needle: String) -> Option[Int] {
 /// an empty `needle`. See `index_of` for the use of a byte index.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.last_index_of("a/b/c", "/") == Some(3));
 /// assert(string.last_index_of("abc", "/") == None());
 /// ```
@@ -334,7 +334,7 @@ fn last_index_of(s: String, needle: String) -> Option[Int] {
 /// always `s`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.substring("héllo", 1, 3), "él");
 /// assert_eq(string.substring("héllo", 3, 99), "lo");
 /// assert_eq(string.substring("héllo", 3, 1), "");
@@ -351,7 +351,7 @@ fn substring(s: String, start: Int, end: Int) -> String {
 /// keep the vector from `let letters = char.chars(text);` and index that.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.char_at("héllo", 1) == Some("é"));
 /// assert(string.char_at("héllo", 5) == None());
 /// ```
@@ -366,7 +366,7 @@ fn char_at(s: String, index: Int) -> Option[String] {
 /// turn. It never has all of them in memory.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// assert_eq(string.join(string.split("a,b,,c", ","), "|"), "a|b||c");
@@ -380,7 +380,7 @@ fn split(s: String, delimiter: String) -> Vec[String] {
 /// is `None` when the delimiter is not in `s` or is empty.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// assert(string.split_first("key=a=b", "=") == Some(["key", "a=b"]));
@@ -394,7 +394,7 @@ fn split_first(s: String, delimiter: String) -> Option[Vec[String]] {
 /// Unicode, for example a tab, a line end and a no-break space.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.trim("\t green tea \r\n"), "green tea");
 /// ```
 fn trim(s: String) -> String {
@@ -404,7 +404,7 @@ fn trim(s: String) -> String {
 /// The string without the Unicode whitespace at its start.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.trim_start("  tea "), "tea ");
 /// ```
 fn trim_start(s: String) -> String {
@@ -414,7 +414,7 @@ fn trim_start(s: String) -> String {
 /// The string without the Unicode whitespace at its end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.trim_end(" tea  "), " tea");
 /// ```
 fn trim_end(s: String) -> String {
@@ -426,7 +426,7 @@ fn trim_end(s: String) -> String {
 /// system has no influence.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.to_upper("łódź ß"), "ŁÓDŹ ß");
 /// ```
 fn to_upper(s: String) -> String {
@@ -441,7 +441,7 @@ fn to_upper(s: String) -> String {
 /// example `ß` and `SS`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.to_lower("ŞÇĞ"), "şçğ");
 /// ```
 fn to_lower(s: String) -> String {
@@ -452,7 +452,7 @@ fn to_lower(s: String) -> String {
 /// nothing.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.replace("a.b.c", ".", "-"), "a-b-c");
 /// assert_eq(string.replace("aaa", "aa", "b"), "ba");
 /// ```
@@ -463,7 +463,7 @@ fn replace(s: String, from: String, to: String) -> String {
 /// `s`, `count` times in a row. It is empty for the count 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.repeat("ab", 3), "ababab");
 /// assert_eq(string.repeat("ab", 0), "");
 /// ```
@@ -476,7 +476,7 @@ fn repeat(s: String, count: Int) -> String requires count >= 0 {
 /// number that does not fit into an `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.parse_int(" -42 ") == Ok(-42));
 /// assert(string.parse_int("4.2").is_err());
 /// assert(string.parse_int("9223372036854775808") == Err("invalid integer: overflow"));
@@ -492,7 +492,7 @@ fn parse_int(s: String) -> Result[Int, String] {
 /// `inf`, `nan`, and a number that is too large for a `Float`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(string.parse_float(" 2.5e3 ") == Ok(2500.0));
 /// assert(string.parse_float("1,5").is_err());
 /// assert(string.parse_float("1e999") == Err("invalid float: out of range"));
@@ -504,7 +504,7 @@ fn parse_float(s: String) -> Result[Float, String] {
 /// The decimal digits of a number, with `-` for a negative one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.int_to_string(-5), "-5");
 /// ```
 fn int_to_string(n: Int) -> String {
@@ -516,7 +516,7 @@ fn int_to_string(n: Int) -> String {
 /// values are `NaN`, `inf` and `-inf`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.float_to_string(0.3), "0.3");
 /// assert_eq(string.float_to_string(2.0), "2.0");
 /// assert_eq(string.float_to_string(1.0e21), "1e+21");
@@ -534,7 +534,7 @@ fn float_to_string(v: Float) -> String {
 /// memory than the program can get panics.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.float_to_fixed(2.0 / 3.0, 3), "0.667");
 /// assert_eq(string.float_to_fixed(0.9996, 3), "1.000");
 /// assert_eq(string.float_to_fixed(-0.001, 2), "-0.00");
@@ -551,7 +551,7 @@ fn float_to_fixed(v: Float, decimals: Int) -> String requires decimals >= 0 {
 /// count adds zeros, and one that needs more memory than the program can get panics.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.float_to_precision(2.0 / 3.0, 3), "0.667");
 /// assert_eq(string.float_to_precision(1234.5, 6), "1234.50");
 /// assert_eq(string.float_to_precision(1234.5, 2), "1.2e+03");
@@ -569,7 +569,7 @@ fn float_to_precision(v: Float, digits: Int) -> String requires digits >= 1 {
 /// get panics.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.float_to_exponent(10.0, 3), "1.000e+01");
 /// assert_eq(string.float_to_exponent(0.00012345, 2), "1.23e-04");
 /// assert_eq(string.float_to_exponent(1500.0, 0), "2e+03");
@@ -581,7 +581,7 @@ fn float_to_exponent(v: Float, decimals: Int) -> String requires decimals >= 0 {
 /// `"true"` or `"false"`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(string.bool_to_string(1 < 2), "true");
 /// ```
 fn bool_to_string(b: Bool) -> String {
@@ -591,7 +591,7 @@ fn bool_to_string(b: Bool) -> String {
 /// All parts in one string, with `separator` between them. It is empty for no parts.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// assert_eq(string.join(["a", "b", "c"], ", "), "a, b, c");
@@ -604,7 +604,7 @@ fn join(parts: Vec[String], separator: String) -> String {
 /// placeholder without an argument, and all other text in braces, stay as they are.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// assert_eq(string.format("{1} {0}", ["tea", "green"]), "green tea");

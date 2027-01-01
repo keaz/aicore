@@ -2,7 +2,7 @@
 /// each type, so such a type needs a `Box` or a `Vec` in between.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// enum List {
 ///     Nil,
 ///     Cons(Int, Box[List]),
@@ -24,7 +24,7 @@ module std.box;
 /// through a box: `Cons(head, Cons(second, _))` matches a list with two items or more.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut b = box.new_box(20);
 /// let before = b;
 /// *b = *b + 1;
@@ -41,7 +41,7 @@ intrinsic fn aic_box_new_intrinsic[T](value: T) -> Box[T];
 /// A new box with `value`, which it owns.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let b = box.new_box("tea");
 /// assert_eq(*b, "tea");
 /// ```

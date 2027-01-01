@@ -1,6 +1,6 @@
 module examples.core.changed_parameter_invalid;
 
-// Changes that the owner of a value would not see. `aic check` reports each marked
+// Changes that the owner of a value would not see. `liyana check` reports each marked
 // line. `changed_parameter.liy` shows what to write.
 import std.vec;
 

@@ -6,7 +6,7 @@
 /// return a `Result`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let values = [10, 20];
 /// let picked = panic.catch(|| -> Int { values[5] });
@@ -26,7 +26,7 @@ module std.panic;
 /// `LIYANA_BACKTRACE=1` to see the functions.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Err(info) = panic.catch(|| -> Int { io.panic("no such order") }) else { panic("no panic") };
 /// assert_eq(info.message, "no such order");
 /// ```
@@ -55,7 +55,7 @@ intrinsic fn aic_panic_catch_intrinsic[T, effect E](body: Fn() -> T effects { pa
 /// program.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let half = |total: Int, parts: Int| -> Result[Int, PanicInfo] { panic.catch(|| -> Int { total / parts }) };
 /// assert_eq(half(10, 2).unwrap_or(0), 5);
 /// assert(half(10, 0).is_err());

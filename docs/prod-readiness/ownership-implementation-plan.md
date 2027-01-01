@@ -1,6 +1,6 @@
 # Ownership model: implementation plan
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 - Status: accepted on 2026-12-23, together with [ADR 0002](../adr/0002-ownership-memory-model.md). All items can start, in the order below.
 - Date: 2026-12-22

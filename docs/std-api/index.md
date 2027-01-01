@@ -1,6 +1,6 @@
 # Std API Documentation
 
-This page defines how AICore standard-library API documentation is generated and maintained.
+This page defines how Liyana standard-library API documentation is generated and maintained.
 
 ## Source of truth
 
@@ -167,7 +167,7 @@ For APIs returning `Result[T, E]`:
 
 ## Examples policy
 
-Examples must stay concise and compile-intent aligned with AIC syntax.
+Examples must stay concise and compile-intent aligned with Liyana syntax.
 
 Required structure for each std API page section:
 
@@ -177,7 +177,7 @@ Required structure for each std API page section:
 
 Example style:
 
-```aic
+```liyana
 module demo.main;
 import std.fs;
 

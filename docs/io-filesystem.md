@@ -1,6 +1,6 @@
 # Filesystem API (IO-T1)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 See also the complete IO runtime guide: `docs/io-runtime/README.md`.
 
@@ -25,7 +25,7 @@ It covers the current surface: byte APIs, file-handle APIs, directory helpers, s
 
 ## Types
 
-```aic
+```liyana
 enum FsError {
     NotFound,
     PermissionDenied,
@@ -81,7 +81,7 @@ Runtime maps host errors to `FsError` as follows:
 
 ## API Surface
 
-```aic fragment
+```liyana fragment
 fn exists(path: String) -> Bool effects { fs } capabilities { fs }
 fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
@@ -132,7 +132,7 @@ Each file handle has a buffer of 8 KiB for its writes. Many short texts then nee
 
 `open_read`, `open_write` and `open_append` are enough for most programs. `open_with` has more choices:
 
-```aic fragment
+```liyana fragment
 fn open_options() -> OpenOptions
 fn open_with(path: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
@@ -159,7 +159,7 @@ fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilit
 
 A program can change a part of a file and leave the rest, for example one page of a database. The file can be larger than the memory.
 
-```aic fragment
+```liyana fragment
 fn file_read_at(file: FileHandle, offset: Int, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }
 fn file_write_at(file: FileHandle, offset: Int, data: Bytes) -> Result[Bool, FsError] effects { fs }
 fn file_read_bytes(file: FileHandle, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }
@@ -181,7 +181,7 @@ fn file_set_length(file: FileHandle, length: Int) -> Result[Bool, FsError] effec
 
 Two programs that change the same file at the same time destroy it. A server can lock its data when it starts, so that a second one stops with a message:
 
-```aic fragment
+```liyana fragment
 fn file_try_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }
 fn file_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }
 fn file_unlock(file: FileHandle) -> Result[Bool, FsError] effects { fs }
@@ -209,7 +209,7 @@ The system keeps written data in its own memory for some seconds before it goes 
 
 A new file needs both: its content, and its name in the directory. To replace a file so that nobody ever sees a part of it, take these four steps:
 
-```aic fragment
+```liyana fragment
 let file = fs.open_write(new)?;
 fs.file_write_str(file, content)?;
 fs.file_sync(file)?;    // 1. the new content is on the disk
@@ -238,7 +238,7 @@ Both files have to be in the same directory. Without step 1, the file can be emp
 
 A function with a `Dir` or a `ReadDir` can use the files below one directory and no others. It has `effects { fs }` and needs no capability. [The reference](reference/effects.md#a-directory-as-a-value) has the rules.
 
-```aic fragment
+```liyana fragment
 fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs }
 fn scratch_dir() -> Result[Dir, FsError] effects { fs }
 
@@ -280,7 +280,7 @@ impl Dir {
 
 Pure functions cannot call `std.fs` APIs. The compiler reports `E2001` for the undeclared effect and `E2009` for the missing capability. The functions that take a path have `capabilities { fs }`. The ones that take a `FileHandle` have none, so a function that only reads an open file has only `effects { fs }`.
 
-```aic error=E2001,E2009
+```liyana error=E2001,E2009
 import std.fs;
 
 fn invalid() -> Int {
@@ -291,7 +291,7 @@ fn invalid() -> Int {
 
 Valid usage:
 
-```aic
+```liyana
 import std.fs;
 
 fn load() -> Int effects { fs } capabilities { fs } {

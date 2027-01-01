@@ -6,7 +6,7 @@ import std.string;
 import std.vec;
 
 // The exit codes of this program, as `grep` has them: a script can tell "not found" from
-// a wrong command line. `aic run --propagate-exit-code` ends with the same codes.
+// a wrong command line. `liyana run --propagate-exit-code` ends with the same codes.
 fn not_found() -> Int {
     1
 }

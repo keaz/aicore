@@ -125,4 +125,4 @@ The JSON snapshot itself records signatures, not runtime behavior. Human-facing 
 
 - effect requirements,
 - error enum semantics for `Result` APIs,
-- concise compile-intent examples aligned with AIC syntax.
+- concise compile-intent examples aligned with Liyana syntax.

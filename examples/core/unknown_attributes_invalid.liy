@@ -5,7 +5,7 @@ struct Account {
 }
 
 impl Account {
-    // `aic test` runs functions of a file, not methods.
+    // `liyana test` runs functions of a file, not methods.
     #[test]
     fn starts_empty(self: Account) -> Bool {
         self.cents == 0

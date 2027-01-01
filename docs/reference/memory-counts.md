@@ -66,7 +66,7 @@ Some rules follow from this:
 
 [`examples/core/memory_counts.liy`](../../examples/core/memory_counts.liy) fills a vector, gives it a second name and changes that one:
 
-```aic fragment
+```liyana fragment
 let mut values = vec.new_vec_with_capacity(10);   // allocate: 1 block, 80 bytes
 for number in 1..=8 {
     values = values.push(number);                 // check_unique: yes, nothing is copied

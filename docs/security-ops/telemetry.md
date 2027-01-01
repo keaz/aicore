@@ -1,6 +1,6 @@
 # Telemetry Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 `OPS-T3` telemetry provides structured logs, metrics, and trace correlation IDs for compiler/runtime operations.
 

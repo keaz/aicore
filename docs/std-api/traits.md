@@ -31,7 +31,7 @@ All methods are pure. They only borrow their operands, except `into_error`, whic
 
 ## Example
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -68,7 +68,7 @@ test (1) before ship (2): true
 
 A type without the trait is an error of `liyana check`, and the help names the missing part or the `impl` to write:
 
-```aic error=E1355
+```liyana error=E1355
 struct Task { priority: Int }
 
 fn first(a: Task, b: Task) -> Bool { a < b }

@@ -1,8 +1,8 @@
-# The Specification of AICore
+# The Specification of Liyana
 
-*For users of AICore.*
+*For users of Liyana.*
 
-This page says what AICore guarantees as a whole, and which page has the rules of each part. Each rule is on one page only.
+This page says what Liyana guarantees as a whole, and which page has the rules of each part. Each rule is on one page only.
 
 ## Goals
 
@@ -29,7 +29,7 @@ This page says what AICore guarantees as a whole, and which page has the rules o
 | Maps, sets and JSON | [Maps and sets](reference/maps-and-sets.md), [JSON forms](reference/json.md) |
 | The standard library | [Std API](std-api/index.md), [what can change](std-compatibility.md) |
 | Packages and C code | [Package workflow](package-workflow.md) |
-| The canonical format | [`liyana fmt`](agent-tooling/commands/aic-fmt.md) |
+| The canonical format | [`liyana fmt`](agent-tooling/commands/liyana-fmt.md) |
 | The command line | [CLI contract](cli-contract.md) |
 | Native code | [LLVM backend](llvm-backend.md) |
 

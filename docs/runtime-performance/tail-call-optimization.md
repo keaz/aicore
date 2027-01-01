@@ -1,6 +1,6 @@
 # Tail Call Optimization
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This runtime/compiler path enables automatic tail-call optimization (TCO) for eligible tail-position function calls.
 

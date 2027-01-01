@@ -17,7 +17,7 @@ A list needs `import std.vec;`, and a map needs `import std.map;`.
 ## Runnable snippet
 This program counts how often each word is in a text. `text.split(" ")` makes a list of the words, and `string.join` makes one text of a list. Both need `import std.string;`.
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;

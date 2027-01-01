@@ -14,7 +14,7 @@ Use `if`, `match`, `while`, `loop`, `for`, `break`, and `continue`.
 - `continue` skips to the next iteration.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
@@ -55,7 +55,7 @@ Expected output:
 ## A loop over a range and a list
 Most loops go through numbers or through a list. A `for` loop does this without a counter that you change yourself.
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 

@@ -1,6 +1,6 @@
 # JSON Migration Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide covers two changes: the path in an error ([#570](https://github.com/keaz/aicore/issues/570)), and `Serialize` and `Deserialize` ([#482](https://github.com/keaz/aicore/issues/482)). [JSON Forms of Types](reference/json.md) has the rules of today.
 
@@ -33,7 +33,7 @@ The path has no value of the JSON, only names and positions. The keys of a map a
 
 - A `match` that lists every variant of `JsonError` needs one more arm. Without it the program does not compile (`E1249`):
 
-```aic
+```liyana
 import std.json;
 
 fn text_of(error: JsonError) -> String {

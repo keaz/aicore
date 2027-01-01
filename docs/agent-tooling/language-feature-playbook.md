@@ -1,8 +1,8 @@
 # Agent-First Language Feature Playbook
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
-Purpose: map implemented AICore language features to practical AI-agent authoring loops.
+Purpose: map implemented Liyana language features to practical AI-agent authoring loops.
 
 Primary implementation references:
 - [`README.md`](../../README.md)

@@ -1,6 +1,6 @@
 # IO Runtime Error Model And Remediation
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This document maps compile-time diagnostics and runtime errors to practical remediation actions for agents.
 
@@ -85,7 +85,7 @@ Remediation:
 
 Use deterministic jittered retries with `std.time` + `std.rand`.
 
-```aic
+```liyana
 import std.time;
 import std.rand;
 

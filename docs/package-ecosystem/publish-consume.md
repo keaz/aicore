@@ -1,6 +1,6 @@
 # Publish And Consume Packages
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Create and publish a package (public registry)
 
@@ -17,7 +17,7 @@ module http_client.main;
 fn get() -> Int { 42 }
 AIC
 
-liyana pkg publish /tmp/http_client --registry /tmp/aic-registry
+liyana pkg publish /tmp/http_client --registry /tmp/liyana-registry
 ```
 
 `liyana pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `liyana` writes: `.liyana`, `.liyana-cache`, `.liyana-checkpoints`, `.liyana-replay` and `.liyana-sessions`. It leaves out the files `._*` of macOS and the source files whose names begin with a point. It also leaves out a file that `liyana build` wrote into the folder, such as `main` or `main.o`: `liyana build` keeps a copy with the same name and content in the folder `.liyana` next to it. Every other file goes into the registry. A program goes there too when its copy in `.liyana` is deleted.
@@ -40,8 +40,8 @@ import http_client.main;
 fn main() -> Int { http_client.main.get() }
 AIC
 
-liyana pkg search http --registry /tmp/aic-registry
-liyana pkg install http_client@^1.0.0 --path /tmp/consumer --registry /tmp/aic-registry
+liyana pkg search http --registry /tmp/liyana-registry
+liyana pkg install http_client@^1.0.0 --path /tmp/consumer --registry /tmp/liyana-registry
 liyana check /tmp/consumer
 ```
 

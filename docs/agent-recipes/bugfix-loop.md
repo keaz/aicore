@@ -1,6 +1,6 @@
 # Bugfix Loop Recipe
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Goal
 

@@ -48,7 +48,7 @@ A program can declare a trait with the name of a core trait, such as its own `Eq
 
 `#[derive(..)]` before a struct or enum gives it core traits by its parts, by the same rule as for a tuple or an `Option`:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -105,7 +105,7 @@ A derive adds no code to a program that does not use the trait.
 
 ## Implementing a core trait
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -149,7 +149,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A type that contains itself through a [`Box`](./types.md#box-and-recursive-types) or a `Vec` has `==` by itself, like every other struct or enum. `#[derive(Ord)]` gives it an order by its parts too. An `impl` calls the same method for the parts:
 
-```aic
+```liyana
 import std.box;
 import std.io;
 import std.traits;
@@ -218,7 +218,7 @@ A struct or enum needs `#[derive(Debug)]` or an `impl Debug` to be shown inside 
 
 `x?` on a `Result` returns the error of `x` from the function. When the function returns another error type, an `impl IntoError` says how the error converts:
 
-```aic
+```liyana
 import std.traits;
 
 enum ParseError { Empty, TooLong(Int) }

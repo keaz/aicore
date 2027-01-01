@@ -1,6 +1,6 @@
 # Patch Authoring Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Use `liyana patch` for deterministic symbol-aware edits that can be previewed before they are applied.
 
@@ -115,7 +115,7 @@ No operation renames something everywhere. Replace the item and its uses in one 
 
 ### The layout of the new text
 
-The text that a patch adds gets the layout of [`liyana fmt`](commands/aic-fmt.md), so a document can have it on one line or with any indentation. Comments stay. The edits of a preview show this text, and the apply writes the same.
+The text that a patch adds gets the layout of [`liyana fmt`](commands/liyana-fmt.md), so a document can have it on one line or with any indentation. Comments stay. The edits of a preview show this text, and the apply writes the same.
 
 - A file that passes `liyana fmt --check` also passes after the patch. There is no need for `liyana fmt` after it, which would make the receipt of a later preview old.
 - In a file with another layout, only the lines of the patch change. A new item, body or arm has the layout, and the rest of the file stays. A signature with another layout gets only its new parts.

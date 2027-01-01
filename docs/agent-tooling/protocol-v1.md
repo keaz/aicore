@@ -1,6 +1,6 @@
 # Agent Compiler Protocol v1.0
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 This document defines machine-facing contracts for parse/ast/check/build/fix/testgen/session/patch workflows, context-window and semantic symbol query workflows, and fast API-conformance workflows and their compatibility guarantees.
 
@@ -36,9 +36,9 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - Ownership report: `docs/agent-tooling/schemas/ownership-report.schema.json`, see [The Ownership Report](ownership-report.md)
 - Places that can stop a program: `docs/agent-tooling/schemas/checks-report.schema.json`, see [the reference](../reference/contracts.md#the-places-that-can-stop-a-program)
 - What a program believes without a proof: `docs/agent-tooling/schemas/trust-report.schema.json`, see [the reference](../reference/contracts.md#what-a-program-believes-without-a-proof)
-- Comparison of two ownership reports: `docs/agent-tooling/schemas/ownership-diff.schema.json`, see [the guide](commands/aic-diff.md#compare-two-ownership-reports)
-- Comparison of the results of two versions: `docs/agent-tooling/schemas/behavior-diff.schema.json`, see [the guide](commands/aic-diff.md#compare-the-results-of-functions)
-- Review of a change: `docs/agent-tooling/schemas/review.schema.json`, see [the guide](commands/aic-review.md)
+- Comparison of two ownership reports: `docs/agent-tooling/schemas/ownership-diff.schema.json`, see [the guide](commands/liyana-diff.md#compare-two-ownership-reports)
+- Comparison of the results of two versions: `docs/agent-tooling/schemas/behavior-diff.schema.json`, see [the guide](commands/liyana-diff.md#compare-the-results-of-functions)
+- Review of a change: `docs/agent-tooling/schemas/review.schema.json`, see [the guide](commands/liyana-review.md)
 - Build response: `docs/agent-tooling/schemas/build-response.schema.json`
 - Fix response: `docs/agent-tooling/schemas/fix-response.schema.json`
 - Testgen response: `docs/agent-tooling/schemas/testgen-response.schema.json`

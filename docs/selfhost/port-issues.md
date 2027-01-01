@@ -1,10 +1,10 @@
 # Issues For The Self-Hosted Compiler
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: on GitHub since 2026-12-28. The epic is #659, and SELF-T1 to SELF-T42 are #660 to #701 in the same order (SELF-T*n* is #*659 + n*). The issues on GitHub are the source of truth from now on. This file keeps the first text. #419 has its new text since the same day.
 
-This file has the text of each GitHub issue that is necessary to make the compiler in AICore complete and ready for production. It follows the accepted decision, [The Way To A Self-Hosted Compiler](port-decision.md): the Rust compiler is ported part by part, and the frozen compiler in `compiler/aic/` is not the start.
+This file has the text of each GitHub issue that is necessary to make the compiler in Liyana complete and ready for production. It follows the accepted decision, [The Way To A Self-Hosted Compiler](port-decision.md): the Rust compiler is ported part by part, and the frozen compiler in `compiler/aic/` is not the start.
 
 ## What Was Measured (2026-12-28)
 
@@ -15,7 +15,7 @@ This file has the text of each GitHub issue that is necessary to make the compil
 | C runtime (stays in C) | 34,376 lines | `find src -name '*.c' -o -name '*.h'` |
 | Frozen compiler | 44,132 lines, 5 commands | `find compiler -name '*.liy'` |
 | Commands of `liyana` | 45 | `enum` of commands in `src/main.rs` |
-| AICore files in the repository | 865 | `git ls-files '*.liy'` |
+| Liyana files in the repository | 865 | `git ls-files '*.liy'` |
 | Test files in `tests/` | 129 files, 2,741 tests. 72 files call the Rust library, 57 only start the program | `grep -l "aicore::" tests/*.rs` |
 | Things to be ready first (`port-decision.md`) | all closed: #558, #562, #565, #567, #568, #573, #574 | `gh issue view` |
 | Version 1.0 | not tagged. The newest tag is `v0.1.0` | `git tag` |
@@ -29,7 +29,7 @@ Three gaps of the language are known before the work starts:
 ## Words Of This File
 
 - **Reference:** the Rust compiler, `liyana`.
-- **Candidate:** the new compiler in AICore. Its proposed place is `compiler/liyanac/`, and its program is `liyanac` until it becomes `liyana` (SELF-T36).
+- **Candidate:** the new compiler in Liyana. Its proposed place is `compiler/liyanac/`, and its program is `liyanac` until it becomes `liyana` (SELF-T36).
 - **Corpus:** all inputs of the comparison (SELF-T2).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal. An issue adds pairs. No change removes a pair without a reason in the commit message.
@@ -38,7 +38,7 @@ Three gaps of the language are known before the work starts:
 ## Rules For All Issues Of This List
 
 1. The Definition of Done of `AGENTS.md` is valid for each issue. An issue is closed only when its pairs are on the ratchet list and `make ci` is green.
-2. The candidate has the design of the reference: the same parts, the same order of steps, the same names where AICore allows it. A cleaner design waits until the reference is gone.
+2. The candidate has the design of the reference: the same parts, the same order of steps, the same names where Liyana allows it. A cleaner design waits until the reference is gone.
 3. No part of the candidate knows a name of its own source, of a test or of a package. `make port-names-check` (SELF-T8) proves it.
 4. A change of a Rust file with the state "equal" changes the candidate in the same commit. The ratchet list in `make ci` enforces that.
 5. A gap of the language or of `std` becomes an issue of its own, with the general feature in the title and not the compiler. The rule "Language Features Only" of `AGENTS.md` is valid.
@@ -61,7 +61,7 @@ Sizes are those of the execution plan: S, M, L, XL.
 
 ---
 
-## [EPIC SELF] A compiler for AICore that is written in AICore
+## [EPIC SELF] A compiler for Liyana that is written in Liyana
 
 Labels: `epic`, `self-host`.
 
@@ -100,7 +100,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - **Milestone:** before S1. **Depends on:** nothing. **Size:** M.
 
-**Problem.** "Equal for all AICore files of this repository and for all wrong programs of the tests" has no list. The repository has 865 files, but most wrong programs are text inside 129 Rust test files and 1,176 unit tests. Nobody can give them to a second compiler.
+**Problem.** "Equal for all Liyana files of this repository and for all wrong programs of the tests" has no list. The repository has 865 files, but most wrong programs are text inside 129 Rust test files and 1,176 unit tests. Nobody can give them to a second compiler.
 
 **Scope.**
 
@@ -169,19 +169,19 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - **Milestone:** before S1. **Depends on:** SELF-T1. **Size:** M.
 
-**Problem.** The port needs months. Nobody can say which Rust file has a partner in AICore, and a change of a ported file can go into one compiler only. The tables of the reference would also be written a second time by hand: 480 intrinsic functions, 567 names of runtime functions, the diagnostic codes with their texts, the keywords, and the tables of `src/std_policy.rs`.
+**Problem.** The port needs months. Nobody can say which Rust file has a partner in Liyana, and a change of a ported file can go into one compiler only. The tables of the reference would also be written a second time by hand: 480 intrinsic functions, 567 names of runtime functions, the diagnostic codes with their texts, the keywords, and the tables of `src/std_policy.rs`.
 
 **Scope.**
 
 - `docs/selfhost/port-ledger.json`: each tracked file under `src/` has a state (`not-started`, `in-work`, `equal`, `removed`, `stays-in-rust`), the package of the candidate, and the issue. `make port-ledger-check` fails for a file without an entry. It replaces `docs/selfhost/rust-reference-retirement.v1.json` when SELF-T13 removes the old gates.
-- A hidden command of the reference writes the tables as JSON. `scripts/port/tables.py` writes AICore source from it into `compiler/liyanac/libs/tables/`. `make ci` fails when the generated files are old.
+- A hidden command of the reference writes the tables as JSON. `scripts/port/tables.py` writes Liyana source from it into `compiler/liyanac/libs/tables/`. `make ci` fails when the generated files are old.
 - A short report: lines of Rust in each state, and the share of the ratchet list.
 
 **Acceptance criteria.**
 
 - [ ] Each tracked file under `src/` has an entry. A new file without an entry makes `make ci` fail.
 - [ ] A new diagnostic code in `src/diagnostic_codes.rs` without new generated files makes `make ci` fail. A test proves it.
-- [ ] The generated AICore files pass `liyana check` and `liyana fmt --check`.
+- [ ] The generated Liyana files pass `liyana check` and `liyana fmt --check`.
 - [ ] `make port-status` prints the report.
 
 **Out of scope.** The use of the tables (from SELF-T9 on).
@@ -190,7 +190,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - **Milestone:** before S1. **Depends on:** nothing. **Size:** S to M.
 
-**Problem.** A recursion that is too deep ends an AICore program with exit code 70. A program cannot ask for more stack. The reference compiles on a thread with 64 MiB, and the tests in `tests/deep_code_tests.rs` need it. Each program that walks a deep tree has the same problem: a parser, a JSON reader, a search.
+**Problem.** A recursion that is too deep ends a Liyana program with exit code 70. A program cannot ask for more stack. The reference compiles on a thread with 64 MiB, and the tests in `tests/deep_code_tests.rs` need it. Each program that walks a deep tree has the same problem: a parser, a JSON reader, a search.
 
 **Why a package cannot do it.** The size of a stack is set when the runtime creates the thread.
 
@@ -211,13 +211,13 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - **Milestone:** before S1. **Depends on:** nothing. **Size:** M to L.
 
-**Problem.** A table of a compiler is a map from a name to a large value, often to another map. In AICore, `map.get` returns a copy, and a `Map` as a value is `E1362`. A program has to keep a `Vec` of maps and a map of indexes, and it copies each value that it reads.
+**Problem.** A table of a compiler is a map from a name to a large value, often to another map. In Liyana, `map.get` returns a copy, and a `Map` as a value is `E1362`. A program has to keep a `Vec` of maps and a map of indexes, and it copies each value that it reads.
 
 **Why a package cannot do it.** `Map` is a part of the runtime, and the ownership rules are in the compiler.
 
 **Scope.**
 
-- First a measurement: a program with 100,000 entries of a struct with five `Vec` fields, read one million times, in AICore and in Rust. The issue records time and memory.
+- First a measurement: a program with 100,000 entries of a struct with five `Vec` fields, read one million times, in Liyana and in Rust. The issue records time and memory.
 - A read that borrows the value for the time of a block or a closure, with the rules of `docs/reference/memory.md` for borrows.
 - A `Map` or `Set` as a value of a `Map`, with a clear rule for the owner. If the measurement or the design shows that this is not possible without a change of the memory model, the issue ends with a record that says so, and with the pattern that the candidate uses instead.
 
@@ -655,7 +655,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S5. **Depends on:** SELF-T32. **Size:** M.
 
-**Problem.** The reference catches a panic inside itself (`src/driver.rs`) and reports it. In the candidate, a panic, a stack overflow or the end of the memory is a fault of an AICore program. A user must get a message that says "this is a fault of the compiler", with what to report, and no half-written file.
+**Problem.** The reference catches a panic inside itself (`src/driver.rs`) and reports it. In the candidate, a panic, a stack overflow or the end of the memory is a fault of a Liyana program. A user must get a message that says "this is a fault of the compiler", with what to report, and no half-written file.
 
 **Scope.** One place that catches a panic of the candidate and writes a diagnostic with a code, the version, the command, and a stack trace with files and lines. The same for exit code 70 and for the end of the memory, as far as the runtime allows it. Output files are written to a temporary name and renamed at the end. Limits for the depth and the size of a source give a diagnostic and no fault.
 
@@ -764,7 +764,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 - [ ] The answer time for completion and for diagnostics after a change is at most 1.5 times the one of the reference.
 - [ ] The tests of `tools/vscode-aic` pass with the candidate as the server.
 
-### [SELF-T40] Build AICore from a release, without `cargo`
+### [SELF-T40] Build Liyana from a release, without `cargo`
 
 - **Milestone:** S5. **Depends on:** SELF-T36. **Size:** M.
 
@@ -803,11 +803,11 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 - [ ] A test release (`workflow_dispatch`) passes all steps of `docs/release/matrix.md` without `cargo`.
 - [ ] The time of `make ci` is in the issue, before and after.
 
-### [SELF-T42] Documents for a compiler in AICore
+### [SELF-T42] Documents for a compiler in Liyana
 
 - **Milestone:** S5. **Depends on:** SELF-T41. **Size:** M.
 
-**Problem.** `docs/architecture.md`, `docs/contributing.md`, `docs/llvm-backend.md`, `docs/maintainer/`, `AGENTS.md` and `CONTRIBUTING.md` describe a Rust project. The rule that changes of the compiler from outside wait until version 1.0 needs a new text too, because the compiler is then an AICore program.
+**Problem.** `docs/architecture.md`, `docs/contributing.md`, `docs/llvm-backend.md`, `docs/maintainer/`, `AGENTS.md` and `CONTRIBUTING.md` describe a Rust project. The rule that changes of the compiler from outside wait until version 1.0 needs a new text too, because the compiler is then a Liyana program.
 
 **Scope.** All documents for developers: the parts of the compiler and their packages, how to build, test and debug it, how to add a diagnostic, an intrinsic function and a command, and the rules for a change. The graph of the project (`graphify update .`).
 

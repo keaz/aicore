@@ -1884,7 +1884,7 @@ fn scaffold_help_and_docs_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read playbook");
     let ai_impl = fs::read_to_string(repo_root().join("docs/maintainer/implementation/tools.md"))
         .expect("read ai agent implementation");
@@ -10145,7 +10145,7 @@ fn checkpoint_docs_and_contract_references_are_consistent() {
     );
 
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
     assert!(
         playbook.contains("liyana checkpoint"),
@@ -10204,7 +10204,7 @@ fn session_docs_and_contract_references_are_consistent() {
     );
 
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
     assert!(
         playbook.contains("liyana session"),
@@ -10354,7 +10354,7 @@ fn validate_docs_and_contract_references_are_consistent() {
     );
 
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
     assert!(
         playbook.contains("liyana validate-call"),
@@ -10417,19 +10417,21 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     let tooling_readme = fs::read_to_string(repo_root().join("docs/agent-tooling/README.md"))
         .expect("read agent tooling README");
     let playbook =
-        fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
+        fs::read_to_string(repo_root().join("docs/agent-tooling/liyana-command-playbook.md"))
             .expect("read command playbook");
-    let init_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-init.md"))
-        .expect("read liyana init guide");
-    let lsp_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-lsp.md"))
+    let init_doc =
+        fs::read_to_string(repo_root().join("docs/agent-tooling/commands/liyana-init.md"))
+            .expect("read liyana init guide");
+    let lsp_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/liyana-lsp.md"))
         .expect("read liyana lsp guide");
-    let diff_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-diff.md"))
-        .expect("read liyana diff guide");
+    let diff_doc =
+        fs::read_to_string(repo_root().join("docs/agent-tooling/commands/liyana-diff.md"))
+            .expect("read liyana diff guide");
 
     for path in [
-        "commands/aic-init.md",
-        "commands/aic-lsp.md",
-        "commands/aic-diff.md",
+        "commands/liyana-init.md",
+        "commands/liyana-lsp.md",
+        "commands/liyana-diff.md",
     ] {
         assert!(
             tooling_readme.contains(path),
@@ -10438,9 +10440,9 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     }
 
     for link in [
-        "[`liyana init`](commands/aic-init.md)",
-        "[`liyana lsp`](commands/aic-lsp.md)",
-        "[`liyana diff --semantic`](commands/aic-diff.md)",
+        "[`liyana init`](commands/liyana-init.md)",
+        "[`liyana lsp`](commands/liyana-lsp.md)",
+        "[`liyana diff --semantic`](commands/liyana-diff.md)",
     ] {
         assert!(
             playbook.contains(link),
@@ -10449,7 +10451,7 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     }
 
     for expected in [
-        "[Agent-First aic Command Playbook](../aic-command-playbook.md)",
+        "[Agent-First Liyana Command Playbook](../liyana-command-playbook.md)",
         "`liyana init` never replaces a file.",
         "liyana check src/main.liy --json",
         "liyana run src/main.liy",
@@ -10497,10 +10499,10 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
     for expected in [
         "[Agent tooling docs index](docs/agent-tooling/README.md)",
         "[Language feature playbook](docs/agent-tooling/language-feature-playbook.md)",
-        "[CLI command playbook](docs/agent-tooling/aic-command-playbook.md)",
-        "[liyana init deep dive](docs/agent-tooling/commands/aic-init.md)",
-        "[liyana lsp deep dive](docs/agent-tooling/commands/aic-lsp.md)",
-        "[liyana diff --semantic deep dive](docs/agent-tooling/commands/aic-diff.md)",
+        "[CLI command playbook](docs/agent-tooling/liyana-command-playbook.md)",
+        "[liyana init deep dive](docs/agent-tooling/commands/liyana-init.md)",
+        "[liyana lsp deep dive](docs/agent-tooling/commands/liyana-lsp.md)",
+        "[liyana diff --semantic deep dive](docs/agent-tooling/commands/liyana-diff.md)",
     ] {
         assert!(
             root_readme.contains(expected),
@@ -10513,10 +10515,10 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
         "## Docs Validation Checklist",
         "[protocol-v1.md](protocol-v1.md)",
         "[language-feature-playbook.md](language-feature-playbook.md)",
-        "[aic-command-playbook.md](aic-command-playbook.md)",
-        "[commands/aic-init.md](commands/aic-init.md)",
-        "[commands/aic-lsp.md](commands/aic-lsp.md)",
-        "[commands/aic-diff.md](commands/aic-diff.md)",
+        "[liyana-command-playbook.md](liyana-command-playbook.md)",
+        "[commands/liyana-init.md](commands/liyana-init.md)",
+        "[commands/liyana-lsp.md](commands/liyana-lsp.md)",
+        "[commands/liyana-diff.md](commands/liyana-diff.md)",
     ] {
         assert!(
             tooling_readme.contains(expected),
@@ -10527,10 +10529,10 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
     for path in [
         "docs/agent-tooling/README.md",
         "docs/agent-tooling/language-feature-playbook.md",
-        "docs/agent-tooling/aic-command-playbook.md",
-        "docs/agent-tooling/commands/aic-init.md",
-        "docs/agent-tooling/commands/aic-lsp.md",
-        "docs/agent-tooling/commands/aic-diff.md",
+        "docs/agent-tooling/liyana-command-playbook.md",
+        "docs/agent-tooling/commands/liyana-init.md",
+        "docs/agent-tooling/commands/liyana-lsp.md",
+        "docs/agent-tooling/commands/liyana-diff.md",
     ] {
         assert!(
             repo_root().join(path).exists(),

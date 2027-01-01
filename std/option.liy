@@ -6,7 +6,7 @@
 /// method that takes a function calls it only when it needs the result.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let port = Some(8080);
 /// assert_eq(port.unwrap_or(80), 8080);
 /// let missing: Option[Int] = None;
@@ -27,7 +27,7 @@ impl Option {
     /// computes it only for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     ///
     /// assert_eq(vec.first([7, 8]).unwrap_or(0), 7);
@@ -44,7 +44,7 @@ impl Option {
     /// The result of `mapper` for the value, in a `Some`. `None` stays `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.string;
     /// let name = Some("tea");
     /// assert(name.map(|text: String| -> Int { text.len() }) == Some(3));
@@ -60,7 +60,7 @@ impl Option {
     /// step can have no result either; with `map` the result would be an `Option` in an `Option`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     ///
     /// let rows = [[1, 2], [3]];
@@ -79,7 +79,7 @@ impl Option {
     /// `true` for `Some`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// assert(Some(1).is_some());
     /// ```
     total fn is_some[T](self: Option[T]) -> Bool {
@@ -92,7 +92,7 @@ impl Option {
     /// `true` for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let missing: Option[Int] = None;
     /// assert(missing.is_none());
     /// ```
@@ -106,7 +106,7 @@ impl Option {
     /// The value, or the result of `fallback` for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let missing: Option[Int] = None;
     /// assert_eq(missing.unwrap_or_else(|| -> Int { 7 }), 7);
     /// ```
@@ -120,7 +120,7 @@ impl Option {
     /// The result of `mapper` for the value, or `fallback` for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.string;
     /// let size = Some("milk").map_or(0, |text: String| -> Int { text.len() });
     /// assert_eq(size, 4);
@@ -136,7 +136,7 @@ impl Option {
     /// that returns a `Result`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let checked: Result[Int, String] = Some(2).ok_or("no number");
     /// assert(checked.is_ok());
     /// ```
@@ -150,7 +150,7 @@ impl Option {
     /// A `Result`: `Ok` with the value, or `Err` with the result of `make_err` for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let missing: Option[Int] = None;
     /// let checked = missing.ok_or_else(|| -> String { "no number" });
     /// assert(checked.err() == Some("no number"));
@@ -165,7 +165,7 @@ impl Option {
     /// The option itself when it is `Some`, and `other` for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let missing: Option[Int] = None;
     /// assert(missing.or(Some(3)) == Some(3));
     /// assert(Some(1).or(Some(3)) == Some(1));
@@ -180,7 +180,7 @@ impl Option {
     /// The option itself when it is `Some`, and the result of `fallback` for `None`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let missing: Option[Int] = None;
     /// assert(missing.or_else(|| -> Option[Int] { Some(3) }) == Some(3));
     /// ```
@@ -195,7 +195,7 @@ impl Option {
     /// otherwise.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let even = |n: Int| -> Bool { n % 2 == 0 };
     /// assert(Some(4).filter(even) == Some(4));
     /// assert(Some(5).filter(even) == None);
@@ -210,7 +210,7 @@ impl Option {
     /// Both values as a tuple, or `None` when one of them is missing.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let both = Some(1).zip(Some("a"));
     /// assert(both == Some((1, "a")));
     /// ```

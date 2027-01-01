@@ -3,7 +3,7 @@
 *For AI agents that write Liyana programs.*
 
 Related docs:
-- [Agent-First aic Command Playbook](../aic-command-playbook.md)
+- [Agent-First Liyana Command Playbook](../liyana-command-playbook.md)
 - [`docs/cli-contract.md`](../../cli-contract.md)
 - [`src/project.rs`](../../../src/project.rs)
 

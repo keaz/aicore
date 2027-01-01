@@ -2,7 +2,7 @@ module agent_commands.main;
 
 import agent_commands.users;
 // A small package for the commands that agents run on a project. Its files have
-// `module` lines, and `make cli-smoke` checks what `aic impact` reports here.
+// `module` lines, and `make cli-smoke` checks what `liyana impact` reports here.
 //
 // Prints:
 //   42

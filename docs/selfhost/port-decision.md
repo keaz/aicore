@@ -1,6 +1,6 @@
 # The Way To A Self-Hosted Compiler
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: Accepted (2026-12-26)
 
@@ -16,7 +16,7 @@ This record replaces the decision of 2026-10-11, which froze the self-host compi
 
 1. The Rust compiler in `src/` is the only compiler for programs. It is the reference and the default.
 2. The self-host compiler in `compiler/aic/` is frozen as a bootstrap demonstrator. It is not extended, and it is not a choice for user programs.
-3. After version 1.0, the Rust compiler is ported to AICore part by part. The port does not start from the frozen compiler.
+3. After version 1.0, the Rust compiler is ported to Liyana part by part. The port does not start from the frozen compiler.
 4. The frozen compiler is deleted when the first part of the port (S1) passes its gate.
 5. The C runtime stays in C. "Self-hosted" means the compiler, not the runtime. The formatter, the language server and the other tools come last, or stay in Rust.
 
@@ -31,7 +31,7 @@ What it can and cannot do is in [README.md](https://github.com/keaz/aicore/blob/
 | Way | For | Against | Verdict |
 |---|---|---|---|
 | Extend the frozen compiler | It exists | Almost nothing is usable: names of its own source in the backend, slow lists, an old subset of the language | No |
-| Start again with an own design | A clean design in good AICore | No reference for each step, and two compilers with different decisions for years | No |
+| Start again with an own design | A clean design in good Liyana | No reference for each step, and two compilers with different decisions for years | No |
 | Port the Rust compiler part by part | Each part has an exact reference, and the test programs exist | Needs a stable language, and each change goes into both compilers during the port | **Yes** |
 
 ## Milestones
@@ -45,7 +45,7 @@ What it can and cannot do is in [README.md](https://github.com/keaz/aicore/blob/
 | S4 | Packages, driver, `check`, `build`, `test`, `run` | Stage 2 and stage 3 are equal bytes, and all tests of `make ci` pass with the new compiler |
 | S5 | The new compiler is the default | One release with both compilers and no reported difference. Then `#419` is decided |
 
-"Equal" means the same bytes as the Rust part, for all AICore files of this repository and for all wrong programs of the tests.
+"Equal" means the same bytes as the Rust part, for all Liyana files of this repository and for all wrong programs of the tests.
 
 The issues are in the epic `#659`. What starts when, and the numbers for time and memory of each gate, are in [the plan](port-plan.md#phases).
 
@@ -66,7 +66,7 @@ S1 is the test of the whole plan. After S1, the port stops when one of these is 
 - Equal bytes need so many exceptions that the comparison proves nothing.
 - The work for both compilers delays corrections for users.
 
-Then a new record says so. The work of S1 is not lost: it is the largest real program in AICore, and its tests stay as tests of the Rust compiler. The Rust compiler stays the only compiler, and `#419` is closed as "not planned".
+Then a new record says so. The work of S1 is not lost: it is the largest real program in Liyana, and its tests stay as tests of the Rust compiler. The Rust compiler stays the only compiler, and `#419` is closed as "not planned".
 
 ## The Frozen Feature Subset
 

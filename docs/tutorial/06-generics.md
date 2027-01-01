@@ -11,7 +11,7 @@ Write reusable types and functions with type parameters.
 - Trait-bounded generics use `T: TraitName` when constraints are required.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 struct Pair[T, U] {
@@ -43,7 +43,7 @@ Expected output:
 ## A trait
 A trait is a list of functions that a type promises to have. An `impl` keeps the promise for one type. A generic function with `T: Priced` takes each type that has made the promise, so it can call `price`.
 
-```aic
+```liyana
 import std.io;
 
 trait Priced[T] {

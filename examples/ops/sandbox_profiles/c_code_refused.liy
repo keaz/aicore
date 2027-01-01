@@ -1,7 +1,7 @@
 module examples.ops.sandbox_profiles.c_code_refused;
 
-/// The runtime of AICore cannot check what C code does, so a policy that denies something refuses
-/// this program: `aic run` stops with `E5041` before the program starts. With `profiles/dev.json`,
+/// The runtime of Liyana cannot check what C code does, so a policy that denies something refuses
+/// this program: `liyana run` stops with `E5041` before the program starts. With `profiles/dev.json`,
 /// which denies nothing, it runs.
 extern "C" fn unlink(path: String) -> Int32 effects { fs };
 

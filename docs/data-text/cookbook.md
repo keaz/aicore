@@ -1,6 +1,6 @@
 # Data/Text Cookbook
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This cookbook focuses on high-signal workflows that autonomous agents can implement without guessing runtime behavior.
 

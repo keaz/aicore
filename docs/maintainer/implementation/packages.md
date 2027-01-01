@@ -1,6 +1,6 @@
 # Implementation Notes: Packages
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Manifests, lock files, git, workspaces and native libraries. The [index](../ai-agent-implementation.md) has the other parts.
 

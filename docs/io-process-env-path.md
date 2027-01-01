@@ -1,6 +1,6 @@
 # Process, Environment, and Path APIs (IO-T2)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 See also the complete IO runtime guide: `docs/io-runtime/README.md`.
 
@@ -23,7 +23,7 @@ It covers the richer process/environment API set now used by the IO runtime docs
 
 ## `std.proc`
 
-```aic fragment
+```liyana fragment
 enum ProcError {
     NotFound,
     PermissionDenied,
@@ -84,7 +84,7 @@ Notes:
 
 `run`, `run_with`, `run_timeout`, `pipe`, `pipe_chain` and `spawn` give a text to `/bin/sh -c`. The shell reads it as a program in its own language. With a file name from outside this is dangerous:
 
-```aic fragment
+```liyana fragment
 let name = "photo.png; echo INJECTED";
 run("echo converting " + name)                // The shell runs `echo INJECTED` too.
 run_program("echo", ["converting", name])     // One program, which gets the whole name.
@@ -108,7 +108,7 @@ No quotes around `name` make the first line safe, because the name can have quot
 
 ## `std.env`
 
-```aic fragment
+```liyana fragment
 enum EnvError {
     NotFound,
     PermissionDenied,
@@ -144,7 +144,7 @@ Notes:
 
 ## `std.path`
 
-```aic fragment
+```liyana fragment
 fn join(left: String, right: String) -> String
 fn basename(path: String) -> String
 fn dirname(path: String) -> String

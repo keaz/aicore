@@ -1,7 +1,7 @@
 import std.io;
 import std.vec;
 
-// `aic fmt` writes lines of at most 100 characters. A list that does not fit has a line for each
+// `liyana fmt` writes lines of at most 100 characters. A list that does not fit has a line for each
 // item, and so has a list with a comma after its last item.
 struct Order {
     id: Int,
@@ -25,7 +25,7 @@ fn total(order: Order, shipping: Int) -> Int
     order.price_in_cents * order.count + shipping
 }
 
-// The parentheses around `&&` in `||` are not needed, but `aic fmt` keeps them.
+// The parentheses around `&&` in `||` are not needed, but `liyana fmt` keeps them.
 fn is_first(order: Order) -> Bool {
     (order.is_express && order.count > 0) || (order.is_gift && order.price_in_cents > 5000)
 }

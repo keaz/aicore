@@ -1,4 +1,4 @@
-// Changes of a `Map` that no signature shows. `aic check` reports each of them.
+// Changes of a `Map` that no signature shows. `liyana check` reports each of them.
 
 import std.io;
 import std.map;

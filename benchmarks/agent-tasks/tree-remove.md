@@ -19,7 +19,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.box;
 import std.io;
 import std.traits;
@@ -58,7 +58,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 
@@ -90,7 +90,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.box;
 import std.io;
 import std.traits;
@@ -127,7 +127,7 @@ fn remove_smallest(tree: Tree) -> Tree {
 
 ## Mistake
 
-```aic E1216
+```liyana E1216
 import std.box;
 import std.io;
 import std.traits;

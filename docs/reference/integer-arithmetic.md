@@ -2,7 +2,7 @@
 
 See also: [Expressions](./expressions.md), [Types](./types.md), [Contracts](./contracts.md)
 
-Integer arithmetic in AICore never wraps silently. An operation whose exact
+Integer arithmetic in Liyana never wraps silently. An operation whose exact
 result does not fit its type stops the program with a structured panic, unless
 the code asks for another overflow policy with a method. A
 [shift](#shifts-and-bitwise-operators) by a negative amount, or by at least the
@@ -60,7 +60,7 @@ type (`18446744073709551615u64`), else the type that its context gives it (see
 and range-pattern bounds follow the same rule
 (`9223372036854775808..=18446744073709551615` on a `UInt64`).
 
-```aic
+```liyana
 const U64_MAX: UInt64 = 18446744073709551615;
 
 fn is_int_min(x: Int) -> Bool {
@@ -95,7 +95,7 @@ has the receiver's type (an unsuffixed literal takes it: `x.wrapping_add(1)`).
 | `x.saturating_add(y)`, `saturating_sub`, `saturating_mul` | `T` | clamps to `T`'s minimum or maximum |
 | `x.saturating_neg()` | `T` | clamps (signed types only) |
 
-```aic
+```liyana
 fn fnv1a_step(hash: UInt32, byte: UInt32) -> UInt32 {
     (hash ^ byte).wrapping_mul(16777619u32)
 }
@@ -112,7 +112,7 @@ not overflow), an operand of another integer type, `wrapping_div` /
 `checked_rem` or the operator), or `saturating_neg` on an unsigned type. A wrong
 number of arguments is `E1213`.
 
-```aic error=E1320,E1321
+```liyana error=E1320,E1321
 fn main() -> Int {
     let b: UInt8 = 200 + 100;
     let small: Int8 = 5i8;
@@ -137,7 +137,7 @@ amount is allowed. It knows:
 - `%` and `/` by a literal, `&` with a non-negative operand, `>>` / `>>>` of a
   non-negative value by a literal, lossless `as` casts, and nested `+ - *`.
 
-```aic
+```liyana
 fn area(w: Int, h: Int) -> Int requires w >= 0 && w <= 100000 && h >= 0 && h <= 100000 {
     w * h // no overflow check: the product is at most 10^10
 }
@@ -196,7 +196,7 @@ the fallback, which adds the `LIYANA_BACKTRACE` stack trace. Executables
 
 A module that copies or releases shared values gets weak fallbacks of the
 reference counting functions in the same way (see
-[Memory](./memory.md)). Pass a `String` from C to an exported AICore function
+[Memory](./memory.md)). Pass a `String` from C to an exported Liyana function
 only when its data was allocated by `aic_rt_heap_alloc` or `aic_rt_string_clone`,
 or is empty: the function owns its parameters and releases them, so the block
 needs the runtime's header. A plain C string has none.
@@ -224,7 +224,7 @@ When the amount is made of integer literals only and is not allowed, `liyana che
 reports it: `E1320`, or `E1317` in a `const` initializer and in the default of a
 field.
 
-```aic error=E1320
+```liyana error=E1320
 fn high_bit(x: Int) -> Int {
     x >> 64
 }
@@ -233,7 +233,7 @@ fn high_bit(x: Int) -> Int {
 Some languages use only the low bits of the amount. Say this in the code when it
 is what you want. It has no check:
 
-```aic
+```liyana
 fn rotate_left(x: UInt64, n: UInt64) -> UInt64 {
     (x << (n & 63)) | (x >> ((64 - (n & 63)) & 63))
 }

@@ -1,12 +1,12 @@
-# How AICore Gets the Speed of Rust
+# How Liyana Gets the Speed of Rust
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler. The last one, [a proved step has no overflow check](#the-steps), came on 2026-12-28 and is not in the numbers below. This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They, D, E and F are in the compiler. [What the trials of E and F showed](#what-the-trials-of-e-and-f-showed) has the measurements of the last two.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
-- [Where AICore is today](#where-aicore-is-today)
+- [Where Liyana is today](#where-liyana-is-today)
 - [The causes of what is left](#the-causes-of-what-is-left)
 - [The next steps](#the-next-steps)
 - [What stays slower than Rust](#what-stays-slower-than-rust)
@@ -17,30 +17,30 @@ Status: the user accepted the first plan on 2026-12-26. Its steps are in the com
 
 ## Answer
 
-**AICore needs about 1.14 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the programs that changed since then.
+**Liyana needs about 1.14 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the programs that changed since then.
 
 After the first plan, five programs were faster than Rust, and seven more needed at most 1.2 times its cycles. Nine needed more:
 
 1. **Two of the nine had a cause that was easy to remove.** `sort` (4.8 times) was a merge sort with a branch that the processor often guesses wrong. `files` (3.7 times) took a lock for each character that it reads. Now `sort` needs about 1.9 times the cycles of Rust, and `files` 1.8 times.
 2. **A condition with `n += 1` cost too much.** The check for overflow keeps LLVM from code without a branch. The compiler and `std` write it without one now, which helps `closures` and `sieve`.
 3. **Two are a decision of the language:** `collatz` and `updates` pay only for the check for overflow. Rust with the same check needs nearly the same cycles. The lists between the steps of `closures` are a decision too.
-4. **`bodies` differs only with `opt-level=3`.** Rust then sees that the list has five items and unrolls the loops. When Rust cannot see it, both need the same. With `clang` 21 and 22, AICore had a fault of its own here, and [step H](#what-changed-for-programs) removed it.
+4. **`bodies` differs only with `opt-level=3`.** Rust then sees that the list has five items and unrolls the loops. When Rust cannot see it, both need the same. With `clang` 21 and 22, Liyana had a fault of its own here, and [step H](#what-changed-for-programs) removed it.
 
 ## How It Was Measured
 
 - **Machine:** Apple M4 Max, clang 23.1.7, Rust 1.100.1, the compiler of commit `67215dd2` and `liyana build --release`. The table is from a quiet machine, as the best of all rounds.
 - **The trials** ran next to other work. They are the best of 4 to 15 runs in turn. **Read their cycles as provisional**, with an error of about 5 %. Instructions change by less than 1 %.
 - **Rust** means the release profile of cargo without a change (`opt-level=3`). `make program-speed` uses `opt-level=2`. That changes only `bodies` (1.55 times slower) and `orders` (1.12).
-- **Programs:** the 17 pairs of [`make program-speed`](../verification-quality/program-speed.md), and `shapes` (traits, `dyn` and generic), `grid` (floats), `tasks` (channels and a lock) and `server` (TCP with small requests). The Rust side uses the standard library as a Rust programmer would, for example `BufWriter` and iterators. Both sides print the same. The programs of AICore have 54 to 112 KB, and those of Rust 436 to 579.
+- **Programs:** the 17 pairs of [`make program-speed`](../verification-quality/program-speed.md), and `shapes` (traits, `dyn` and generic), `grid` (floats), `tasks` (channels and a lock) and `server` (TCP with small requests). The Rust side uses the standard library as a Rust programmer would, for example `BufWriter` and iterators. Both sides print the same. The programs of Liyana have 54 to 112 KB, and those of Rust 436 to 579.
 - **A cause counts as proved** when a changed copy of the runtime, of the generated code, of `std` or of the program removes it and the number falls. Where I only have an idea, the text says so.
 - **Average** is the geometric mean of the factors.
 - **To repeat it:** `python3 scripts/ci/rust-comparison.py run --set speed-plan --profile release --statistic best` measures these 21 programs with the same settings of Rust. `--profile checked` is Rust with overflow checks. [Comparing with Rust](../verification-quality/rust-comparison.md) says how to read the numbers. Do not compare a factor of this page with one of another set or profile.
 
-## Where AICore Is Today
+## Where Liyana Is Today
 
 This is the state after the first plan and before the steps A, B and C.
 
-| Program | Million instructions | Million cycles | Instructions, times Rust | Cycles, times Rust | Before the first plan | Cycles, times Rust with overflow checks | Peak memory, MB, AICore / Rust |
+| Program | Million instructions | Million cycles | Instructions, times Rust | Cycles, times Rust | Before the first plan | Cycles, times Rust with overflow checks | Peak memory, MB, Liyana / Rust |
 |---|---|---|---|---|---|---|---|
 | `sort` | 567 | 291 | 2.67 | **4.81** | 9.91 | 4.80 | 26.6 / 19.6 |
 | `files` | 1,860 | 310 | 4.05 | **3.65** | 18.29 | 3.58 | 24.0 / 5.5 |
@@ -69,7 +69,7 @@ Rust with overflow checks needs 1.06 times the cycles of Rust on average. Only `
 
 **Linux** (arm64, a virtual machine, clang 18), in processor time: `closures` needs 2.8 times the time of Rust, `files` 1.7 and `groups` 1.3. I did not measure the others again. `shapes` was 12 % slower there after the step for enums, because LLVM 18 made two tests for each item where LLVM 23 makes one. That is corrected: 83 ms, as before ([#646]). Only 4 % more instructions came with it, so `make program-speed` cannot find such a loss. A unit test of the code generator looks at the optimized code of loops instead.
 
-**Debug builds** need 1.26 times the cycles of a release build of AICore, as an average of 17 programs. It was 5.4 times. Two are above 1.4: `closures` (2.9) and `enums` (2.0).
+**Debug builds** need 1.26 times the cycles of a release build of Liyana, as an average of 17 programs. It was 5.4 times. Two are above 1.4: `closures` (2.9) and `enums` (2.0).
 
 ## The Causes of What Is Left
 
@@ -82,7 +82,7 @@ Also this table is from before the steps A, B and C. Each number is million cycl
 | `closures` | 69 | **A count with a branch** in `vec.count`: `if predicate(value) { total + 1 }`. The processor guesses many of them wrong. LLVM would add 0 or 1 instead, but the check for overflow is in the way. `count` that adds 0 or 1 brings the program to 53. **Lists between the steps** are the rest: the part with `filter_vec`, `map_vec` and `fold_vec` needs 36, and Rust without lists 14, or 29 with overflow checks. | 26; 45 with overflow checks |
 | `tasks` | 1,136 | **Tasks sleep and wake up.** 60 % of the time is in the system. Rust with a channel of the same design (one lock and two conditions, all receivers wait at the condition) needs 672 instead of 504. Each value also goes through a table of its own next to the channel, and that costs another 265 in the Rust copy. Waiting in a loop for a moment before a task sleeps made it slower: 1,718 to 1,851. | 504 |
 | `groups` | 221 | **The key is searched twice**, once by `map.get` and once by `map.insert`. A map has no function that changes a value in place. The Rust program uses `entry` and searches once. Written with a search for each part, it needs 202. The list also has two owners between `get` and `insert`. Without the questions about that, it needs 188. | 164 |
-| `bodies` | 141 | **Rust knows the length.** It sees that the list has five items and unrolls the loops. When its `step` cannot see the length, Rust needs 142. No check matters with `clang` 23: without index checks AICore needs the same. With `clang` 21 the program needed 284, see [step H](#what-changed-for-programs). | 96 |
+| `bodies` | 141 | **Rust knows the length.** It sees that the list has five items and unrolls the loops. When its `step` cannot see the length, Rust needs 142. No check matters with `clang` 23: without index checks Liyana needs the same. With `clang` 21 the program needed 284, see [step H](#what-changed-for-programs). | 96 |
 | `collatz` | 1,903 | **The check for overflow**, and nothing else: without it 1,336. Rust with overflow checks needs 1,911. Two cheaper forms of the check brought nothing. | 1,337 |
 | `sieve` | 56 | Three parts. **`count += 1` in a condition**, as in `closures`: 49 without the branch. **One owner:** the loop that writes asks its mark at each write, 13 instructions instead of 7: 47 without the question. **The check for overflow** in all three loops: 45 without it. Rust with overflow checks needs the same as without, so none of this is a decision. | 42 |
 | `updates` | 54 | **The check for overflow**, and nothing else: without it 40. | 40; 51 with overflow checks |
@@ -157,11 +157,11 @@ Rust has `opt-level=2` here. With `opt-level=3` it needs the same instructions, 
 - **LLVM did not know the length of a list after a push**, because the runtime gave it back. So a later loop over all elements kept its check of the index. Now the generated code adds one itself, and the loop of `verify_updates` needs 7 instructions for an element and not 9, the same as Rust.
 - **A push behind a snapshot in the same buffer** took a new reference and gave the old one back. The last program did this 2.95 million times, and now 3,800 times.
 
-**What is no cause:** `v[i] = v[i] + 1` and `v[i] += 1` need the same instructions. A snapshot costs AICore a counter, and Rust a copy. The first write behind a snapshot copies the list in both languages, for nearly the same price.
+**What is no cause:** `v[i] = v[i] + 1` and `v[i] += 1` need the same instructions. A snapshot costs Liyana a counter, and Rust a copy. The first write behind a snapshot copies the list in both languages, for nearly the same price.
 
 **What is left:** a push needs 14 instructions and 8 in Rust. Four of them handle the elements that were removed at the front, which the list counts in the word with its capacity. Two store the new end in the buffer, so that values with different lengths can share it. Two are for the mark. Rust stores its length and loads its capacity instead. Changing this means another form of the list. A push behind a snapshot still goes to the runtime each time, and the program for it needs two times the cycles of Rust, with less than half of the memory.
 
-The pairs, AICore / Rust, with 33 rounds in 3 batches, before and now in turn. The time is the processor time, as the median and the middle half:
+The pairs, Liyana / Rust, with 33 rounds in 3 batches, before and now in turn. The time is the processor time, as the median and the middle half:
 
 | Program | Instructions, before | Now | Time, before | Time, now | Peak memory, before | Now |
 |---|---|---|---|---|---|---|
@@ -247,7 +247,7 @@ The 15 rounds had more noise: single programs change by up to 8 % between two ru
 | 8 | 193 to 105 | 114 to 107 | 112 | 99 |
 | 50 | 447 to 124 | 133 to 137 | 128 | 121 |
 
-So with a length that nobody knows, AICore needs at most 1.25 times the cycles of the faster Rust. The numbers of the bodies agree with those of Rust in each bit after each turn.
+So with a length that nobody knows, Liyana needs at most 1.25 times the cycles of the faster Rust. The numbers of the bodies agree with those of Rust in each bit after each turn.
 
 ### Risks and acceptance
 
@@ -302,7 +302,7 @@ What is in the compiler now, in million cycles, as the best of 80 rounds in turn
 - **Carry is not worth it.** A thread that uses a channel alone pays up to 22 % more, and the value waits in a place of the thread between two calls of the runtime.
 - **Direct is done.** `send` and `recv` call two new functions of the runtime. They copy the value once into the queue and once out of it. A value above 64 bytes gets a block of its own, and the queue has its address.
 
-Cycles for one message with 32 bytes, now measured in programs with AICore code on a quiet Mac:
+Cycles for one message with 32 bytes, now measured in programs with Liyana code on a quiet Mac:
 
 | Threads | Messages in flight | Table and queue | Direct |
 |---|---|---|---|
@@ -327,7 +327,7 @@ Cycles for one message with 32 bytes, now measured in programs with AICore code 
 | Decision of the language | What it costs today | Who else pays it |
 |---|---|---|
 | Overflow stops the program | `collatz` 1.42, `updates` 1.37, a part of `closures`, nothing in most programs | Rust with `overflow-checks=on` |
-| `filter_vec` and `map_vec` make a list | 36 million cycles in `closures`. Rust without lists needs 14, or 29 with overflow checks. | Rust with `collect` between the steps. The lazy `iter()` of AICore avoids the list and has [a cost of its own](ownership-optimizations.md#5-closures-that-move). |
+| `filter_vec` and `map_vec` make a list | 36 million cycles in `closures`. Rust without lists needs 14, or 29 with overflow checks. | Rust with `collect` between the steps. The lazy `iter()` of Liyana avoids the list and has [a cost of its own](ownership-optimizations.md#5-closures-that-move). |
 | `string.split` gives texts and not views | a block for each part. A loop directly over the call has only one of them at a time ([#704]). | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
 
 - **Leaving out proved checks does not change the first line.** A proved step has no overflow check ([#653]), but the slow steps of these two programs have no proof: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It helps loops with counters, such as `sieve`. That is less than the first plan said.
@@ -336,8 +336,8 @@ Cycles for one message with 32 bytes, now measured in programs with AICore code 
 
 ## What Is Faster Than Rust
 
-- **Programs with many small texts, boxes and trees:** `strings` 0.65, `trees` 0.66, `json` 0.71, `calc` 0.85, `maps` 0.87. The reason is the allocator for small blocks ([#618]). A Rust programmer can choose another allocator too and then gets a similar gain. The advantage of AICore is that every program has it.
-- **Checked block sums stay experimental.** An early C trial took 108 million cycles with one check per block, 217 with a check per step and 49 without checks. The [AICore experiment for #743](../../benchmarks/comparison/reductions/README.md) proves every prefix safe or replays checked additions from the unchanged sum. Long lists of small values benefited on arm64. Short lists and sums near a limit often slowed down, and code size grew on arm64 and x86-64. The compiler keeps the scalar loop.
+- **Programs with many small texts, boxes and trees:** `strings` 0.65, `trees` 0.66, `json` 0.71, `calc` 0.85, `maps` 0.87. The reason is the allocator for small blocks ([#618]). A Rust programmer can choose another allocator too and then gets a similar gain. The advantage of Liyana is that every program has it.
+- **Checked block sums stay experimental.** An early C trial took 108 million cycles with one check per block, 217 with a check per step and 49 without checks. The [Liyana experiment for #743](../../benchmarks/comparison/reductions/README.md) proves every prefix safe or replays checked additions from the unchanged sum. Long lists of small values benefited on arm64. Short lists and sums near a limit often slowed down, and code size grew on arm64 and x86-64. The compiler keeps the scalar loop.
 
 ## The Steps
 

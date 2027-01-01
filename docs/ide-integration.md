@@ -1,14 +1,14 @@
 # IDE Integration Guide (E7)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-AICore exposes an LSP server via:
+Liyana exposes an LSP server via:
 
 ```bash
 liyana lsp
 ```
 
-For interactive expression evaluation, AICore also exposes:
+For interactive expression evaluation, Liyana also exposes:
 
 ```bash
 liyana repl
@@ -24,7 +24,7 @@ For deterministic tooling artifacts:
 Implemented LSP capabilities:
 
 - diagnostics (`textDocument/publishDiagnostics`) for the text in the editor, also when it is not saved, and for `liyana.toml` and `liyana.lock` of the project, which do not have to be open
-- hover (`textDocument/hover`, including `///` markdown docs with fenced `liyana` examples; with the setting `liyana.hover.ownership` also [what a call costs](agent-tooling/commands/aic-lsp.md#costs-in-the-hover-text))
+- hover (`textDocument/hover`, including `///` markdown docs with fenced `liyana` examples; with the setting `liyana.hover.ownership` also [what a call costs](agent-tooling/commands/liyana-lsp.md#costs-in-the-hover-text))
 - go-to-definition (`textDocument/definition`), see [Go to definition](#go-to-definition)
 - find all references (`textDocument/references`), see [Find all references](#find-all-references)
 - help for arguments (`textDocument/signatureHelp`), see [Help for arguments](#help-for-arguments)
@@ -38,7 +38,7 @@ Implemented LSP capabilities:
 
 Each name leads to its declaration: a function, a type, a method, a variant, a field, a variable. On a part of a module path, as in `import std.io;`, `io.print_str("a")` or `shapes.main.area(3)`, the server opens the file of this module at its `module` line. This works for `std`, for the packages of the project and for its own modules.
 
-For `std`, an installed `liyana` opens the file that your program uses, in the folder that all projects share: `~/.liyana/toolchains/<aic-version>/std` (see [the setup guide](local-machine-setup.md#4-the-standard-library-for-all-projects)). The files are read-only. The server writes the folder when it is missing. When the first import of `std` has the warning `E2127`, the folder belongs to another version of `liyana`, and `liyana setup` replaces it.
+For `std`, an installed `liyana` opens the file that your program uses, in the folder that all projects share: `~/.liyana/toolchains/<version>/std` (see [the setup guide](local-machine-setup.md#4-the-standard-library-for-all-projects)). The files are read-only. The server writes the folder when it is missing. When the first import of `std` has the warning `E2127`, the folder belongs to another version of `liyana`, and `liyana setup` replaces it.
 
 To work on `std` itself, start the server from the build folder of the compiler (`target/debug/liyana lsp`), so that it uses the `std/` of the repository.
 

@@ -5,7 +5,7 @@ import screen.view;
 import shop.order;
 
 // `View` and `Entry` both have a method `text` for an `Order`, and this module
-// sees both, so `aic check` reports E2104. A function with a bound says which one:
+// sees both, so `liyana check` reports E2104. A function with a bound says which one:
 // `fn shown[T: View](value: T) -> String { value.text() }`.
 fn main() -> Int {
     let order = Order {name: "cup", cents: 250};

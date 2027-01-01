@@ -16,7 +16,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -42,7 +42,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -80,7 +80,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -109,7 +109,7 @@ fn add_all(from: Map[String, Int], to: RefMut[Map[String, Int]]) -> () {
 
 ## Mistake
 
-```aic E1327
+```liyana E1327
 import std.io;
 import std.map;
 import std.vec;

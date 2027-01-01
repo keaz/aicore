@@ -1,6 +1,6 @@
 # Implementation Notes: Effects And Contracts
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Effects, capabilities, contracts, proofs and panics that a signature names. The [index](../ai-agent-implementation.md) has the other parts.
 
@@ -49,7 +49,7 @@ precondition and a proved postcondition in this program. A native build
 retains the entry check and can use the proof of the result. Changing
 the body to `x` requires a fresh proof.
 
-```aic
+```liyana
 fn nonnegative(x: Int) -> Int requires x != -1 ensures result >= 0 {
     if x < 0 { 0 } else { x }
 }
@@ -115,7 +115,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
   - `Found::proved` is for what the compiler or a run shows. Everything that a good change can have too is `Found::review` or a note.
   - Nothing in the candidate decides about its own check. The policy for the tests comes from the base, `Version::remove_answers` deletes the caches of a commit, and C code waits for `--accept`.
   - `review::regression` (`--bug-fix`, #594) runs the new tests on a copy of the base. `regression/parts.rs` decides which items belong to the tests. In doubt an item belongs to the program, and the base never gets it. Only `Found::open` makes an item without an answer that a person can accept; use it for a result of the base only.
-  - A new `reason` needs a line in `docs/agent-tooling/commands/aic-review.md`, the enum in `review.schema.json`, and a case in `tests/review_tests.rs`.
+  - A new `reason` needs a line in `docs/agent-tooling/commands/liyana-review.md`, the enum in `review.schema.json`, and a case in `tests/review_tests.rs`.
   - `Diagnostic::clause` says who proved a clause and whether the program checks it. It is not in the JSON of `liyana check`.
 - `contracts::check_with_solver` runs only for `liyana check --solver`, on a program without errors and only for the items of its own package. It never changes `lower_runtime_asserts`: a proof by the solver is a note.
 - Files under `src/contracts/solver/`: `walk.rs` follows a function once and writes, for each open clause at each place, the condition under which the clause is not true (`Obligation`). `walk/values.rs` has the values: a struct is its parts, and an enum is the number of its variant and one payload for each variant. `terms.rs` builds these conditions, writes them as SMT-LIB text and reads the answers. `z3.rs` runs `z3 -smt2 -in`, one process for each question, and keeps the answers of a project in `.liyana-cache/solver/`. The name of a file is the SHA-256 of the version and the question, which contains the limits; the file has the text that `z3` wrote, so a kept example goes through the evaluator too. `evaluate.rs` runs the function with the arguments of an example. `program.rs` answers what the type checker knows.

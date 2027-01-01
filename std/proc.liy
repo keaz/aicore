@@ -13,7 +13,7 @@
 /// when the shell did not find a command.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(result) = proc.run_program("echo", ["a file; with (this) name"]) else { panic("echo does not start") };
 /// assert_eq(result.status, 0);
@@ -57,7 +57,7 @@ struct ProcOutput {
 /// call `arc_get` in the task.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(process) = proc.spawn_program("sleep", ["0.1"]) else { panic("no process") };
 /// assert_eq(proc.wait(process).unwrap_or(1), 0);
@@ -80,7 +80,7 @@ struct ProcResult {
 /// How a program runs. Give all four fields.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let options = RunOptions { stdin: "tea", cwd: "", env: ["LANG=C"], timeout_ms: 5000 };
 /// let Ok(result) = proc.run_program_with("cat", [], options) else { panic("cat does not start") };
@@ -136,7 +136,7 @@ intrinsic fn aic_proc_own_handle_intrinsic[T](handle: T) -> T;
 /// starts, and `wait` gives 127.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(process) = proc.spawn("exit 3") else { panic("no process") };
 /// assert_eq(proc.wait(process).unwrap_or(0), 3);
 /// ```
@@ -151,7 +151,7 @@ fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }
 /// an earlier `wait` or `kill` saw the end already.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(process) = proc.spawn_program("true", []) else { panic("no process") };
 /// assert_eq(proc.wait(process).unwrap_or(1), 0);
@@ -169,7 +169,7 @@ fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc 
 /// `UnknownProcess` when an earlier `wait` or `kill` saw the end already.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(process) = proc.spawn_program("sleep", ["60"]) else { panic("no process") };
 /// assert(proc.kill(process).unwrap_or(false));
@@ -184,7 +184,7 @@ fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
 /// `InvalidInput` for an empty command.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(result) = proc.run("echo tea; exit 3") else { panic("no shell") };
 /// assert_eq(result.stdout, "tea\n");
 /// assert_eq(result.status, 3);
@@ -204,7 +204,7 @@ fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } c
 /// `InvalidInput` for an empty command.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(result) = proc.pipe("echo pear; echo apple", "sort") else { panic("no shell") };
 /// assert_eq(result.stdout, "apple\npear\n");
 /// ```
@@ -222,7 +222,7 @@ fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { 
 /// errors are those of `run_program_with`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let options = RunOptions { stdin: "", cwd: "/", env: ["CUP=tea"], timeout_ms: 5000 };
 /// let Ok(result) = proc.run_with("pwd; echo $CUP", options) else { panic("no shell") };
@@ -240,7 +240,7 @@ fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcErro
 /// at once. `UnknownProcess` after a `wait` or `kill` that saw the end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(process) = proc.spawn("exit 3") else { panic("no process") };
 /// while proc.is_running(process).unwrap_or(false) { time.sleep_ms(10); }
@@ -253,7 +253,7 @@ fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
 /// The number of this process in the system.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = proc.current_pid() else { panic("no number") };
 /// assert(number > 0);
 /// ```
@@ -272,7 +272,7 @@ fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { pr
 /// The shell reads `command`. Never put text from outside into it: use `run_program_with`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(result) = proc.run_timeout("echo tea; sleep 60", 200) else { panic("no shell") };
 /// assert_eq(result.status, 124);
 /// assert_eq(result.stdout, "tea\n");
@@ -292,7 +292,7 @@ fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError
 /// `InvalidInput` for an empty list or an empty command.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(result) = proc.pipe_chain(["echo pear; echo apple", "sort", "head -n 1"]) else { panic("no shell") };
 /// assert_eq(result.stdout, "apple\n");
@@ -317,7 +317,7 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
 /// its `status` is not 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(result) = proc.run_program("printf", ["%s", "photo.png; echo INJECTED"]) else { panic("printf does not start") };
 /// assert_eq(result.stdout, "photo.png; echo INJECTED");
@@ -335,7 +335,7 @@ fn run_program(program: String, args: Vec[String]) -> Result[ProcResult, ProcErr
 /// for a `timeout_ms` below 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let options = RunOptions { stdin: "pear\napple\n", cwd: "", env: [], timeout_ms: 5000 };
 /// let Ok(result) = proc.run_program_with("sort", [], options) else { panic("sort does not start") };
@@ -353,7 +353,7 @@ fn run_program_with(program: String, args: Vec[String], options: RunOptions) -> 
 /// others are stopped. A list without a stage and a stage without a word are `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(result) = proc.pipe_programs([["printf", "%s", "pear\napple\n"], ["sort"]]) else { panic("a program does not start") };
 /// assert_eq(result.stdout, "apple\npear\n");
@@ -367,7 +367,7 @@ fn pipe_programs(stages: Vec[Vec[String]]) -> Result[ProcResult, ProcError] effe
 /// and `run_program_with`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let options = RunOptions { stdin: "pear\napple\n", cwd: "", env: [], timeout_ms: 5000 };
 /// let Ok(result) = proc.pipe_programs_with([["sort"], ["head", "-n", "1"]], options) else { panic("a program does not start") };
@@ -385,7 +385,7 @@ fn pipe_programs_with(stages: Vec[Vec[String]], options: RunOptions) -> Result[P
 /// are those of `run_program`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(process) = proc.spawn_program("sleep", ["0.1"]) else { panic("no process") };
 /// println_str("the program goes on");
@@ -401,7 +401,7 @@ fn spawn_program(program: String, args: Vec[String]) -> Result[ProcHandle, ProcE
 /// because nobody watches the program: use `is_running` and `kill`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let options = RunOptions { stdin: "", cwd: "/", env: [], timeout_ms: 0 };
 /// let Ok(process) = proc.spawn_program_with("pwd", [], options) else { panic("no process") };
@@ -428,7 +428,7 @@ pub(crate) fn proc_no_options() -> RunOptions {
 /// `value.checked_to_u32()` does the same with an `Option`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(proc.proc_pid_from_int(42).unwrap_or(0), 42);
 /// assert(proc.proc_pid_from_int(-1).is_err());
 /// ```
@@ -442,7 +442,7 @@ fn proc_pid_from_int(value: Int) -> Result[UInt32, ProcError] {
 /// The number 0. Write `0u32` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(proc.proc_zero_u32(), 0);
 /// ```
 fn proc_zero_u32() -> UInt32 {
@@ -452,7 +452,7 @@ fn proc_zero_u32() -> UInt32 {
 /// The number 1. Write `1u32` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(proc.proc_one_u32(), 1);
 /// ```
 fn proc_one_u32() -> UInt32 {
@@ -463,7 +463,7 @@ fn proc_one_u32() -> UInt32 {
 /// `value.saturating_to_i32()` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(proc.proc_nonnegative_int_to_i32(42), 42);
 /// assert_eq(proc.proc_nonnegative_int_to_i32(5_000_000_000), 2_147_483_647);
 /// ```
@@ -474,7 +474,7 @@ fn proc_nonnegative_int_to_i32(value: Int) -> ProcExitStatus {
 /// `value` as a `ProcExitStatus`. `InvalidInput` when it does not fit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(proc.proc_exit_status_from_int(124).unwrap_or(0), 124);
 /// ```
 fn proc_exit_status_from_int(value: Int) -> Result[ProcExitStatus, ProcError] {
@@ -488,7 +488,7 @@ fn proc_exit_status_from_int(value: Int) -> Result[ProcExitStatus, ProcError] {
 /// themselves. `InvalidInput` when the status does not fit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let raw = ProcOutput { status: 3, stdout: "tea", stderr: "" };
 /// let Ok(result) = proc.proc_result_from_raw(raw) else { panic("no result") };
 /// assert_eq(result.status, 3);

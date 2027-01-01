@@ -1,7 +1,7 @@
 // Adds numbers. A person at a terminal gets a prompt; a pipe gets only the sum:
 //
-//     aic run examples/io/terminal_prompt.liy
-//     printf '40\n2\n' | aic run examples/io/terminal_prompt.liy
+//     liyana run examples/io/terminal_prompt.liy
+//     printf '40\n2\n' | liyana run examples/io/terminal_prompt.liy
 import std.io;
 
 fn next_number(is_person: Bool) -> Option[Int] effects { io } capabilities { io } {

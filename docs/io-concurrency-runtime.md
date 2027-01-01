@@ -1,6 +1,6 @@
 # Concurrency Runtime (IO-T5)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 See also the complete IO runtime guide: `docs/io-runtime/README.md`.
 
@@ -41,7 +41,7 @@ Related runtime note:
 
 ## Types
 
-```aic
+```liyana
 enum ConcurrencyError {
     NotFound,
     Timeout,
@@ -93,7 +93,7 @@ enforce that payload type `T` is `Send` at compile time, while keeping stable pu
 A task runs its closure later, so the effects of the closure count for the function that starts the task, except `panic`: `join` returns a panic as `Err(Panic)` ([Effect variables](reference/effects.md#effect-variables)).
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
-```aic fragment
+```liyana fragment
 fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_spawn_with[V, T, effect E](value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
@@ -363,7 +363,7 @@ write.
 
 Idiomatic shared mutable state uses `Arc[Mutex[T]]`. The task closure can match on `arc_get` and `lock` inline: names bound by `match` arms and `if let` inside a closure are locals of the closure, not captures, and module-qualified calls such as `map.get` work there too.
 
-```aic
+```liyana
 import std.concurrent;
 import std.map;
 
@@ -394,7 +394,7 @@ fn start_counter() -> Result[Task[Int], ConcurrencyError] effects { concurrency,
 
 Use atomics for lock-free counters/flags where shared mutable state does not require compound invariants:
 
-```aic
+```liyana
 import std.concurrent;
 import std.vec;
 
@@ -422,7 +422,7 @@ fn count_in_tasks() -> Result[Vec[Task[Int]], ConcurrencyError] effects { concur
 
 Use `ThreadLocal[T]` when each thread should own an independent copy of state without lock contention:
 
-```aic
+```liyana
 import std.concurrent;
 
 fn thread_local_demo() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {

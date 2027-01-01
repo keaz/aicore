@@ -12,7 +12,7 @@
 /// Each function is also a method: `v.push(x)` is `vec.push(v, x)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut primes = [2, 3, 5];
 /// primes = vec.push(primes, 7);
 /// assert_eq(primes.len(), 4);
@@ -27,7 +27,7 @@ import std.option;
 /// functions of this module change it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let empty: Vec[Int] = [];
 /// assert_eq(empty.len, 0);
 /// assert([1, 2] == vec.push([1], 2));
@@ -62,7 +62,7 @@ struct IndexedValue[T] {
 /// The number of elements. `v.len()` and the field `v.len` are the same number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(vec.vec_len([4, 5, 6]), 3);
 /// assert_eq([4, 5, 6].len(), 3);
 /// ```
@@ -75,7 +75,7 @@ fn vec_len[T](v: Vec[T]) -> Int {
 /// at the memory of a program.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let v: Vec[Int] = vec.new_vec_with_capacity(10);
 /// assert(vec.vec_cap(v) >= 10);
 /// assert_eq(vec.vec_len(v), 0);
@@ -194,7 +194,7 @@ intrinsic fn aic_vec_shrink_to_fit_intrinsic[T](v: Vec[T]) -> Vec[T]
 /// A vector without elements. It needs no memory before the first `push`. `[]` is the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut names: Vec[String] = vec.new_vec();
 /// names = vec.push(names, "Ada");
 /// assert_eq(names[0], "Ada");
@@ -211,7 +211,7 @@ fn new_vec[T]() -> Vec[T] {
 /// comes from outside.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut squares: Vec[Int] = vec.new_vec_with_capacity(3);
 /// for i in 1..4 {
 ///     squares = vec.push(squares, i * i);
@@ -225,7 +225,7 @@ fn new_vec_with_capacity[T](capacity: Int) -> Vec[T] {
 /// A vector with one element. `[value]` is the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.vec_of(7) == [7]);
 /// ```
 fn vec_of[T](value: T) -> Vec[T] {
@@ -236,7 +236,7 @@ fn vec_of[T](value: T) -> Vec[T] {
 /// the length on. `v[index]` panics there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let colors = ["red", "green"];
 /// assert(vec.get(colors, 1) == Some("green"));
 /// assert(vec.get(colors, 2) == None);
@@ -249,7 +249,7 @@ fn get[T](v: Vec[T], index: Int) -> Option[T] {
 /// The first element, or `None` for an empty vector.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let empty: Vec[Int] = [];
 /// assert(vec.first([4, 5, 6]) == Some(4));
 /// assert(vec.first(empty) == None);
@@ -262,7 +262,7 @@ fn first[T](v: Vec[T]) -> Option[T] {
 /// does both in one step.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let empty: Vec[Int] = [];
 /// assert(vec.last([4, 5, 6]) == Some(6));
 /// assert(vec.last(empty) == None);
@@ -275,7 +275,7 @@ fn last[T](v: Vec[T]) -> Option[T] {
 /// full, so many calls in a row copy each element only a few times.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let before = [1, 2];
 /// let after = vec.push(before, 3);
 /// assert(after == [1, 2, 3]);
@@ -289,7 +289,7 @@ fn push[T](v: Vec[T], value: T) -> Vec[T] {
 /// read it with `last` before, or use `take_at`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let empty: Vec[Int] = [];
 /// assert(vec.pop([1, 2, 3]) == [1, 2]);
 /// assert(vec.pop(empty) == empty);
@@ -303,7 +303,7 @@ fn pop[T](v: Vec[T]) -> Vec[T] {
 /// there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.set([1, 2, 3], 1, 9) == [1, 9, 3]);
 /// assert(vec.set([1, 2, 3], 3, 9) == [1, 2, 3]);
 /// ```
@@ -316,7 +316,7 @@ fn set[T](v: Vec[T], index: Int, value: T) -> Vec[T] {
 /// above the length, the vector stays the same, without an error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.insert([1, 3], 1, 2) == [1, 2, 3]);
 /// assert(vec.insert([1, 3], 2, 4) == [1, 3, 4]);
 /// assert(vec.insert([1, 3], 5, 4) == [1, 3]);
@@ -329,7 +329,7 @@ fn insert[T](v: Vec[T], index: Int, value: T) -> Vec[T] {
 /// the same, without an error. `take_at` also returns the element.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.remove_at([1, 2, 3], 0) == [2, 3]);
 /// assert(vec.remove_at([1, 2, 3], 3) == [1, 2, 3]);
 /// ```
@@ -345,7 +345,7 @@ fn remove_at[T](v: Vec[T], index: Int) -> Vec[T] {
 /// index, the elements behind it move.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let (job, rest) = vec.take_at(["wash", "dry", "fold"], 0);
 /// assert(job == Some("wash"));
 /// assert(rest == ["dry", "fold"]);
@@ -359,7 +359,7 @@ fn take_at[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]) {
 /// the result is `None` and the whole vector.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let (taken, rest) = vec.swap_remove([1, 2, 3, 4], 0);
 /// assert(taken == Some(1));
 /// assert(rest == [4, 2, 3]);
@@ -372,7 +372,7 @@ fn swap_remove[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]) {
 /// `==` does.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.contains(["tea", "milk"], "milk"));
 /// assert(!vec.contains(["tea", "milk"], "Milk"));
 /// ```
@@ -383,7 +383,7 @@ fn contains[T](v: Vec[T], value: T) -> Bool {
 /// The index of the first element that is equal to `value`, or `None`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.index_of([5, 8, 5], 5) == Some(0));
 /// assert(vec.index_of([5, 8, 5], 9) == None);
 /// ```
@@ -394,7 +394,7 @@ fn index_of[T](v: Vec[T], value: T) -> Option[Int] {
 /// `true` for a vector without elements.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.is_empty(vec.pop([1])));
 /// assert(!vec.is_empty([0]));
 /// ```
@@ -405,7 +405,7 @@ fn is_empty[T](v: Vec[T]) -> Bool {
 /// The elements in the opposite order.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.reverse([1, 2, 3]) == [3, 2, 1]);
 /// ```
 fn reverse[T](v: Vec[T]) -> Vec[T] {
@@ -417,7 +417,7 @@ fn reverse[T](v: Vec[T]) -> Vec[T] {
 /// expected, or empty, and there is no error. It copies the elements.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let v = [10, 20, 30, 40];
 /// assert(vec.slice(v, 1, 3) == [20, 30]);
 /// assert(vec.slice(v, 2, 100) == [30, 40]);
@@ -430,7 +430,7 @@ fn slice[T](v: Vec[T], start: Int, end: Int) -> Vec[T] {
 /// The elements of `left`, and then those of `right`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.append([1, 2], [3]) == [1, 2, 3]);
 /// ```
 fn append[T](left: Vec[T], right: Vec[T]) -> Vec[T] {
@@ -440,7 +440,7 @@ fn append[T](left: Vec[T], right: Vec[T]) -> Vec[T] {
 /// A vector without elements. It gives the memory back, so a `push` after it asks for a new block.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.is_empty(vec.clear([1, 2, 3])));
 /// ```
 fn clear[T](v: Vec[T]) -> Vec[T] {
@@ -454,7 +454,7 @@ fn clear[T](v: Vec[T]) -> Vec[T] {
 /// comes from outside.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let v = vec.reserve([1, 2], 100);
 /// assert(v == [1, 2]);
 /// assert(vec.vec_cap(v) >= 102);
@@ -471,7 +471,7 @@ fn reserve[T](v: Vec[T], additional: Int) -> Vec[T] {
 /// Use it for a number that comes from outside, such as a length at the start of a message.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let start: Vec[Int] = [];
 /// let Ok(items) = vec.try_reserve(start, 1000) else { panic("no room for 1000 numbers") };
 /// assert(vec.vec_cap(items) >= 1000);
@@ -495,7 +495,7 @@ fn try_reserve[T](v: Vec[T], additional: Int) -> Result[Vec[T], ReserveError] {
 /// The same elements in a block without free room. It copies them when there was free room.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let v = vec.shrink_to_fit(vec.reserve([1, 2], 100));
 /// assert(v == [1, 2]);
 /// assert_eq(vec.vec_cap(v), 2);
@@ -508,7 +508,7 @@ fn shrink_to_fit[T](v: Vec[T]) -> Vec[T] {
 /// `start`. A loop does not need the vector: write `for i in start..end`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.range(2, 5) == [2, 3, 4]);
 /// assert(vec.is_empty(vec.range(5, 2)));
 /// ```
@@ -525,7 +525,7 @@ fn range(start: Int, end: Int) -> Vec[Int] {
 /// A new vector with the result of `mapper` for each element, in the same order.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.string;
 /// let lengths = vec.map_vec(["tea", "milk"], |word: String| -> Int { word.len() });
 /// assert(lengths == [3, 4]);
@@ -554,7 +554,7 @@ fn map_vec[T, U, effect E](v: Vec[T], mapper: Fn(T) -> U effects { E }) -> Vec[U
 /// A new vector with the elements for which `predicate` returns `true`, in the same order.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let even = vec.filter_vec([1, 2, 3, 4], |n: Int| -> Bool { n % 2 == 0 });
 /// assert(even == [2, 4]);
 /// ```
@@ -576,7 +576,7 @@ fn filter_vec[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) ->
 /// `init`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let total = vec.fold_vec([1, 2, 3], 10, |sum: Int, n: Int| -> Int { sum + n });
 /// assert_eq(total, 16);
 /// ```
@@ -601,7 +601,7 @@ fn fold_vec[T, S, effect E](v: Vec[T], init: S, reducer: Fn(S, T) -> S effects {
 /// When `less` contradicts itself, the result has all elements, but their order has no meaning.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.string;
 /// let sorted = vec.sort([3, 1, 2], |a: Int, b: Int| -> Bool { a < b });
 /// assert(sorted == [1, 2, 3]);
@@ -922,7 +922,7 @@ pub(crate) fn sort_merge[T, effect E](from: Vec[T], from_at: Int, to: Vec[T], to
 /// result is not either.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let merged = vec.merge_sorted([1, 4], [2, 3, 5], |a: Int, b: Int| -> Bool { a < b });
 /// assert(merged == [1, 2, 3, 4, 5]);
 /// ```
@@ -965,7 +965,7 @@ fn merge_sorted[T, effect E](left: Vec[T], right: Vec[T], less: Fn(T, T) -> Bool
 /// elements after it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let large = vec.find([5, 12, 20], |n: Int| -> Bool { n > 10 });
 /// assert(large == Some(12));
 /// ```
@@ -992,7 +992,7 @@ fn find[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Optio
 /// an empty vector it is `false`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.any([1, 2, 3], |n: Int| -> Bool { n > 2 }));
 /// ```
 fn any[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool effects { E } {
@@ -1012,7 +1012,7 @@ fn any[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool e
 /// empty vector it is `true`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(vec.all([1, 2, 3], |n: Int| -> Bool { n > 0 }));
 /// assert(!vec.all([1, 2, 3], |n: Int| -> Bool { n > 1 }));
 /// ```
@@ -1032,7 +1032,7 @@ fn all[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool e
 /// The number of elements for which `predicate` returns `true`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(vec.count([1, 2, 3], |n: Int| -> Bool { n > 1 }), 2);
 /// ```
 fn count[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Int effects { E } {
@@ -1054,7 +1054,7 @@ fn count[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Int 
 /// other elements of the longer one are left out.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let pairs = vec.zip(["a", "b"], [1, 2, 3]);
 /// assert_eq(pairs.len(), 2);
 /// assert_eq(pairs[1].left, "b");
@@ -1084,7 +1084,7 @@ fn zip[T, U](left: Vec[T], right: Vec[U]) -> Vec[ZipPair[T, U]] {
 /// Each element with its index, from 0 on.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// for entry in vec.enumerate(["tea", "milk"]) {
 ///     println_str(f"{entry.index}: {entry.value}");
 /// }

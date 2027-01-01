@@ -386,7 +386,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     },
     CommandContract {
         name: "test",
-        description: "Run AIC fixture/attribute/property test categories",
+        description: "Run Liyana fixture/attribute/property test categories",
         stable_flags: &[
             "--mode",
             "--filter",

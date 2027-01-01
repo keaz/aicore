@@ -1,6 +1,6 @@
 # AI Agent REST Implementation Guide (REST-T9)
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 HTTP and routing are packages, not parts of the language:
 
@@ -9,7 +9,7 @@ HTTP and routing are packages, not parts of the language:
 | `http` | <https://github.com/keaz/aicore-http> | the messages of HTTP/1.1, a server, a client, limits and timeouts, bodies in parts, TLS |
 | `routing` | <https://github.com/keaz/aicore-routing> | finds the target for a method and a path |
 
-Both are written in AICore, without intrinsic functions and without C code. Their documents, tests and examples are in their repositories. This guide tells an agent which part of this repository a service uses, and where a change belongs. The former modules `std.http`, `std.http_server` and `std.router` are gone; [HTTP and routing are packages](../io-migration.md#14-http-and-routing-are-packages) has a table with the old and the new calls.
+Both are written in Liyana, without intrinsic functions and without C code. Their documents, tests and examples are in their repositories. This guide tells an agent which part of this repository a service uses, and where a change belongs. The former modules `std.http`, `std.http_server` and `std.router` are gone; [HTTP and routing are packages](../io-migration.md#14-http-and-routing-are-packages) has a table with the old and the new calls.
 
 ## 1. Non-Negotiable Delivery Rules
 

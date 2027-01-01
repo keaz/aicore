@@ -1,9 +1,9 @@
 # `liyana fmt` Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Related docs:
-- [Agent-First aic Command Playbook](../aic-command-playbook.md)
+- [Agent-First Liyana Command Playbook](../liyana-command-playbook.md)
 - [Syntax reference](../../reference/syntax.md)
 - [`src/formatter.rs`](../../../src/formatter.rs), [`src/formatter/layout.rs`](../../../src/formatter/layout.rs), [`src/format_files.rs`](../../../src/format_files.rs)
 
@@ -57,7 +57,7 @@ for each item and a comma after the last one. It has a line for each item when
 2. the source has a comma after the last item, or
 3. there is a comment between its items.
 
-```aic fragment
+```liyana fragment
 let p = P {
     a: 1,
     b: 2,
@@ -67,7 +67,7 @@ let p = P {
 stays as it is because of the comma after `b: 2`. Take the comma away, and it becomes
 `let p = P {a: 1, b: 2};`. The outer list breaks before the lists in it:
 
-```aic fragment
+```liyana fragment
 send(
     first_long_argument,
     [1, 2, 3],
@@ -80,7 +80,7 @@ list has the lines: `Some(P {`, then the fields, then `})`.
 **Chains** of operators and of method calls (three calls or more) that do not fit start
 a new line before each operator, or before each `.` after the first call:
 
-```aic fragment
+```liyana fragment
 let total = first_long_operand
     + second_long_operand
     - third_long_operand;
@@ -90,7 +90,7 @@ let total = first_long_operand
 `decreases`) and of a loop (`invariant`, `decreases`) are on the line of the head when
 all of them fit. Otherwise each clause has its own line, and so has the `{`:
 
-```aic fragment
+```liyana fragment
 fn middle(low: Int, high: Int) -> Int
     requires low >= 0
     requires low <= high

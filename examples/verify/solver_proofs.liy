@@ -2,8 +2,8 @@ module examples.solver_proofs;
 
 import std.io;
 
-// `aic check` keeps the clauses of these functions as checks at run time, because they
-// need more than the limits of one value. `aic check --solver` proves them all: it
+// `liyana check` keeps the clauses of these functions as checks at run time, because they
+// need more than the limits of one value. `liyana check --solver` proves them all: it
 // follows the conditions, the calls and the parts of structs and enums.
 
 struct Account {

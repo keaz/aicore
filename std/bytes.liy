@@ -5,7 +5,7 @@
 /// from one to the other.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let data = bytes.from_string("né");
 /// assert_eq(bytes.byte_len(data), 3);
 /// assert_eq(bytes.to_string(data).unwrap_or(""), "né");
@@ -37,7 +37,7 @@ struct Bytes {
 /// The number 0 as a `UInt8`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let zero: UInt8 = 0;
 /// assert_eq(bytes.zero_u8(), zero);
 /// ```
@@ -73,7 +73,7 @@ intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: 
 /// characters instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(bytes.byte_substring("report.txt", 0, 6), "report");
 /// assert_eq(bytes.byte_substring("abc", 1, 100), "bc");
 /// assert_eq(bytes.byte_substring("abc", 2, 1), "");
@@ -101,7 +101,7 @@ intrinsic fn aic_bytes_to_string_lossy_intrinsic(data: String) -> String;
 /// No bytes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(bytes.byte_len(bytes.empty()), 0);
 /// ```
 fn empty() -> Bytes {
@@ -111,7 +111,7 @@ fn empty() -> Bytes {
 /// The bytes of a text in UTF-8. A character outside of ASCII has two to four of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(bytes.byte_len(bytes.from_string("a")), 1);
 /// assert_eq(bytes.byte_len(bytes.from_string("€")), 3);
 /// ```
@@ -122,7 +122,7 @@ fn from_string(s: String) -> Bytes {
 /// How many bytes there are.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(bytes.byte_len(bytes.from_string("hello")), 5);
 /// ```
 fn byte_len(data: Bytes) -> Int {
@@ -132,7 +132,7 @@ fn byte_len(data: Bytes) -> Int {
 /// Whether there are no bytes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(bytes.is_empty(bytes.from_string("")));
 /// assert(!bytes.is_empty(bytes.from_string("a")));
 /// ```
@@ -143,7 +143,7 @@ fn is_empty(data: Bytes) -> Bool {
 /// The bytes of `left` and then those of `right`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let both = bytes.concat(bytes.from_string("ab"), bytes.from_string("cd"));
 /// assert(both == bytes.from_string("abcd"));
 /// ```
@@ -157,7 +157,7 @@ fn concat(left: Bytes, right: Bytes) -> Bytes {
 /// outside.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// assert_eq(bytes.to_string(bytes.from_string("abc")).unwrap_or(""), "abc");
 /// let wrong: Vec[UInt8] = [255];
@@ -178,7 +178,7 @@ fn to_string(data: Bytes) -> Result[String, BytesError] {
 /// data, and `to_string` to work with it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let values: Vec[UInt8] = [97, 255, 98];
 /// let data = bytes.from_byte_values(values).unwrap_or(bytes.empty());
@@ -191,7 +191,7 @@ fn to_string_lossy(data: Bytes) -> String {
 /// Whether the bytes are UTF-8, so that `to_string` gives a text. No bytes are valid, too.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let values: Vec[UInt8] = [195];
 /// assert(bytes.is_valid_utf8(bytes.from_string("é")));
@@ -205,7 +205,7 @@ fn is_valid_utf8(data: Bytes) -> Bool {
 /// not below `byte_len`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let data = bytes.from_string("AB");
 /// let second: UInt8 = 66;
 /// assert_eq(bytes.byte_at(data, 1).unwrap_or(0), second);
@@ -227,7 +227,7 @@ fn byte_at(data: Bytes, index: Int) -> Result[UInt8, BytesError] {
 /// takes such numbers for a `String`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let data = bytes.from_string("GET /");
 /// assert(bytes.byte_slice(data, 0, 3).unwrap_or(bytes.empty()) == bytes.from_string("GET"));
 /// assert(bytes.byte_slice(data, 0, 6).is_err());
@@ -248,7 +248,7 @@ fn byte_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, BytesError] {
 /// The index of the first byte with this value, or `None` when no byte has it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let line_end: UInt8 = 10;
 /// assert_eq(bytes.find_byte(bytes.from_string("ab\ncd\n"), line_end).unwrap_or(-1), 2);
 /// assert(bytes.find_byte(bytes.from_string("ab"), line_end).is_none());
@@ -260,7 +260,7 @@ fn find_byte(data: Bytes, value: UInt8) -> Option[Int] {
 /// Whether the bytes begin with those of `prefix`. This is true for an empty `prefix`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let header = bytes.from_string("%PDF-1.7");
 /// assert(bytes.starts_with(header, bytes.from_string("%PDF")));
 /// ```
@@ -271,7 +271,7 @@ fn starts_with(data: Bytes, prefix: Bytes) -> Bool {
 /// Whether the bytes end with those of `suffix`. This is true for an empty `suffix`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let message = bytes.from_string("QUIT\r\n");
 /// assert(bytes.ends_with(message, bytes.from_string("\r\n")));
 /// ```
@@ -285,7 +285,7 @@ fn ends_with(data: Bytes, suffix: Bytes) -> Bool {
 /// Neither input needs to be UTF-8.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(bytes.compare_bytes(bytes.from_string("abc"), bytes.from_string("abd")), -1);
 /// assert_eq(bytes.compare_bytes(bytes.from_string("abc"), bytes.from_string("ab")), 1);
 /// assert_eq(bytes.compare_bytes(bytes.from_string("abc"), bytes.from_string("abc")), 0);
@@ -342,7 +342,7 @@ fn compare_bytes(a: Bytes, b: Bytes) -> Int {
 /// The bytes with these values. Each `UInt8` is a byte, so the result is always `Ok`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let values: Vec[UInt8] = [72, 105];
 /// let data = bytes.from_byte_values(values).unwrap_or(bytes.empty());
@@ -358,7 +358,7 @@ fn from_byte_values(values: Vec[UInt8]) -> Result[Bytes, BytesError] {
 /// The bytes as a list of numbers from 0 to 255.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let values: Vec[UInt8] = [72, 105];
 /// assert(bytes.to_byte_values(bytes.from_string("Hi")) == values);

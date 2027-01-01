@@ -9,7 +9,7 @@ fn count_down(start: Int, step: Int) -> Int {
     left
 }
 
-// `aic test --timeout 2` stops this test after two seconds.
+// `liyana test --timeout 2` stops this test after two seconds.
 #[test]
 fn test_count_down_without_a_step() -> () {
     assert_eq(count_down(3, 0), 0);

@@ -100,7 +100,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
 
 Place assignment, compound assignment on a `Vec` element, a destructuring `let`, and `let ... else`. `main` returns `0` (`4 + 0 - 1 - 3`):
 
-```aic
+```liyana
 import std.vec;
 
 struct Item { qty: Int }
@@ -121,7 +121,7 @@ fn main() -> Int {
 
 `let _` and `for _`. `main` returns `0`:
 
-```aic
+```liyana
 fn next_id(last: Int) -> Int { last + 1 }
 
 fn main() -> Int {
@@ -137,7 +137,7 @@ fn main() -> Int {
 
 `_` binds no name, so it cannot be mutable:
 
-```aic error=E1031
+```liyana error=E1031
 fn main() -> Int {
     let mut _ = 1;
     0
@@ -146,7 +146,7 @@ fn main() -> Int {
 
 Assignment needs `let mut`:
 
-```aic error=E1266
+```liyana error=E1266
 fn main() -> Int {
     let total = 1;
     total = 2;

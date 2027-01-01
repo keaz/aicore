@@ -41,7 +41,7 @@ body:
       label: Versions
       description: The output of `liyana --version` (or the commit), your system, and the output of `clang --version`.
       value: |
-        aic:
+        liyana:
         System:
         clang:
     validations:

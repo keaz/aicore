@@ -14,7 +14,7 @@ The three functions need `import std.testing;`.
 ## Runnable snippet
 `boxes_for` says how many boxes you need for your eggs. Three tests check it:
 
-```aic
+```liyana
 import std.io;
 import std.testing;
 

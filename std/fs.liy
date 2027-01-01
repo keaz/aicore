@@ -17,7 +17,7 @@
 /// after a time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.string;
 /// assert(fs.write_text("shopping.txt", "bread\nmilk\n").is_ok());
 /// let text = fs.read_text("shopping.txt").unwrap_or("");
@@ -157,7 +157,7 @@ struct FileHandle {
 /// goes away.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let save = |dir: Dir, text: String| -> Bool {
 ///     dir.write_text("notes.txt", text).is_ok()
 /// };
@@ -411,7 +411,7 @@ intrinsic fn aic_fs_async_pressure_intrinsic() -> Result[FsAsyncRuntimePressure,
 /// the error when it matters.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(!fs.exists("exists.txt"));
 /// assert(fs.write_text("exists.txt", "here").is_ok());
 /// assert(fs.exists("exists.txt"));
@@ -426,7 +426,7 @@ fn exists(path: String) -> Bool effects { fs } capabilities { fs } {
 /// `NotFound` when there is no such file, and `Io` when the path is a directory.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("greeting.txt", "Hello").is_ok());
 /// assert_eq(fs.read_text("greeting.txt").unwrap_or("?"), "Hello");
 /// match fs.read_text("no-such-file.txt") {
@@ -443,7 +443,7 @@ fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilitie
 /// content. `NotFound` when the directory is missing.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("settings.txt", "size=1").is_ok());
 /// assert(fs.write_text("settings.txt", "size=2").is_ok());
 /// assert_eq(fs.read_text("settings.txt").unwrap_or(""), "size=2");
@@ -456,7 +456,7 @@ fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { 
 /// line end of its own.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.append_text("app.log", "start\n").is_ok());
 /// assert(fs.append_text("app.log", "stop\n").is_ok());
 /// assert_eq(fs.read_text("app.log").unwrap_or(""), "start\nstop\n");
@@ -478,7 +478,7 @@ fn append_text(path: String, content: String) -> Result[Bool, FsError] effects {
 /// same directory, and use `move` to give it the right name.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("report.txt", "final").is_ok());
 /// assert(fs.copy("report.txt", "report.old").is_ok());
 /// assert_eq(fs.read_text("report.old").unwrap_or(""), "final");
@@ -495,7 +495,7 @@ fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { f
 /// paths are on different disks: then use `copy` and `delete`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("draft.txt", "text").is_ok());
 /// assert(fs.move("draft.txt", "done.txt").is_ok());
 /// assert(!fs.exists("draft.txt"));
@@ -510,7 +510,7 @@ fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { f
 /// empty.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("old.txt", "").is_ok());
 /// assert(fs.delete("old.txt").is_ok());
 /// assert(fs.delete("old.txt").is_err());
@@ -523,7 +523,7 @@ fn delete(path: String) -> Result[Bool, FsError] effects { fs } capabilities { f
 /// target.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("five.txt", "12345").is_ok());
 /// let Ok(info) = fs.metadata("five.txt") else { panic("no metadata") };
 /// assert(info.is_file && !info.is_dir);
@@ -542,7 +542,7 @@ fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabili
 /// cannot be read, the walk ends with its error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// assert(fs.mkdir_all("tree/src").is_ok());
 /// assert(fs.write_text("tree/src/main.liy", "").is_ok());
@@ -560,7 +560,7 @@ fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabil
 /// The file stays until somebody deletes it. A `scratch_dir` goes away on its own.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(path) = fs.temp_file("upload_") else { panic("no file") };
 /// assert(fs.write_text(path, "data").is_ok());
 /// assert(fs.delete(path).is_ok());
@@ -574,7 +574,7 @@ fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilit
 /// on its own.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(path) = fs.temp_dir("build_") else { panic("no directory") };
 /// assert(fs.exists(path));
 /// assert(fs.rmdir(path).is_ok());
@@ -587,7 +587,7 @@ fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabiliti
 /// `read_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.write_bytes("raw.bin", bytes.from_string("abc")).is_ok());
 /// let Ok(data) = fs.read_bytes("raw.bin") else { panic("no file") };
@@ -606,7 +606,7 @@ fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilitie
 /// are those of `read_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.secret;
 /// assert(fs.write_text("secret.key", "green tea").is_ok());
 /// let Ok(key) = fs.read_secret("secret.key", 4096) else { panic("no key") };
@@ -623,7 +623,7 @@ fn read_secret(path: String, max_bytes: Int) -> Result[Secret, FsError] effects 
 /// Writes a file with these bytes and returns `Ok(true)`, as `write_text` does for a text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.write_bytes("pixel.bin", bytes.from_string("RGB")).is_ok());
 /// assert_eq(fs.read_text("pixel.bin").unwrap_or(""), "RGB");
@@ -635,7 +635,7 @@ fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { 
 /// Adds the bytes to the end of a file and returns `Ok(true)`. A missing file is made.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.append_bytes("parts.bin", bytes.from_string("ab")).is_ok());
 /// assert(fs.append_bytes("parts.bin", bytes.from_string("cd")).is_ok());
@@ -653,7 +653,7 @@ fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects {
 /// of `read_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// assert(fs.write_text("task-in.txt", "hello").is_ok());
 /// let Ok(task) = fs.spawn_read_text("task-in.txt") else { panic("no task") };
@@ -672,7 +672,7 @@ fn spawn_read_text(
 /// second one is the result of `write_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// let Ok(task) = fs.spawn_write_text("task-out.txt", "hello") else { panic("no task") };
 /// let Ok(written) = concurrent.join_value(task) else { panic("the task failed") };
@@ -691,7 +691,7 @@ fn spawn_write_text(
 /// second one is the result of `append_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// let Ok(task) = fs.spawn_append_text("task.log", "one line\n") else { panic("no task") };
 /// let Ok(written) = concurrent.join_value(task) else { panic("the task failed") };
@@ -710,7 +710,7 @@ fn spawn_append_text(
 /// second one is the result of `read_bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.concurrent;
 /// assert(fs.write_text("task-in.bin", "abc").is_ok());
@@ -730,7 +730,7 @@ fn spawn_read_bytes(
 /// second one is the result of `write_bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.concurrent;
 /// let data = bytes.from_string("abc");
@@ -751,7 +751,7 @@ fn spawn_write_bytes(
 /// second one is the result of `append_bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.concurrent;
 /// let data = bytes.from_string("abc");
@@ -771,7 +771,7 @@ fn spawn_append_bytes(
 /// `FsError.Timeout`, for code that returns the same error as the functions with a timeout.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match fs.fs_timeout_error() {
 ///     Timeout => println_str("too late"),
 ///     _ => panic("expected Timeout"),
@@ -784,7 +784,7 @@ fn fs_timeout_error() -> FsError {
 /// `FsError.Cancelled`, for code that returns the same error as a cancelled operation.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match fs.fs_cancelled_error() {
 ///     Cancelled => println_str("cancelled"),
 ///     _ => panic("expected Cancelled"),
@@ -798,7 +798,7 @@ fn fs_cancelled_error() -> FsError {
 /// their name, `NotFound` becomes `InvalidInput`, and all others become `Io`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// match fs.fs_map_concurrency_error(ConcurrencyError::NotFound) {
 ///     InvalidInput => println_str("no such operation"),
@@ -821,7 +821,7 @@ fn fs_map_concurrency_error(err: ConcurrencyError) -> FsError {
 /// owner, so the task is good for as long as `op` is there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// let Ok(op) = fs.async_write_text_submit("task-bool.txt", "a") else { panic("no operation") };
 /// let Ok(written) = concurrent.join_value(fs.fs_async_bool_task(op)) else { panic("no result") };
@@ -835,7 +835,7 @@ fn fs_async_bool_task(op: AsyncFsBoolOp) -> Task[Result[Bool, FsError]] {
 /// owner, so the task is good for as long as `op` is there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// assert(fs.write_text("task-text.txt", "a").is_ok());
 /// let Ok(op) = fs.async_read_text_submit("task-text.txt") else { panic("no operation") };
@@ -850,7 +850,7 @@ fn fs_async_text_task(op: AsyncFsTextOp) -> Task[Result[String, FsError]] {
 /// owner, so the task is good for as long as `op` is there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// assert(fs.write_text("task-bytes.bin", "a").is_ok());
 /// let Ok(op) = fs.async_read_bytes_submit("task-bytes.bin") else { panic("no operation") };
@@ -864,7 +864,7 @@ fn fs_async_bytes_task(op: AsyncFsBytesOp) -> Task[Result[Bytes, FsError]] {
 /// What `async_poll_bool` does, for a task from `spawn_write_text` and the like.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(task) = fs.spawn_write_text("poll-bool.txt", "a") else { panic("no task") };
 /// let mut done = false;
@@ -894,7 +894,7 @@ fn fs_async_poll_bool_task(
 /// What `async_poll_text` does, for a task from `spawn_read_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// assert(fs.write_text("poll-text.txt", "a").is_ok());
 /// let Ok(task) = fs.spawn_read_text("poll-text.txt") else { panic("no task") };
@@ -926,7 +926,7 @@ fn fs_async_poll_text_task(
 /// What `async_poll_bytes` does, for a task from `spawn_read_bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// assert(fs.write_text("poll-bytes.bin", "a").is_ok());
 /// let Ok(task) = fs.spawn_read_bytes("poll-bytes.bin") else { panic("no task") };
@@ -957,7 +957,7 @@ fn fs_async_poll_bytes_task(
 /// What `async_wait_bool` does, for a task from `spawn_write_text` and the like.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = fs.spawn_append_text("wait.log", "one line\n") else { panic("no task") };
 /// assert(fs.fs_async_wait_bool_task(task, 5000).is_ok());
 /// ```
@@ -1012,7 +1012,7 @@ fn fs_async_wait_bool_task(
 /// What `async_wait_text` does, for a task from `spawn_read_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("wait-text.txt", "a").is_ok());
 /// let Ok(task) = fs.spawn_read_text("wait-text.txt") else { panic("no task") };
 /// assert_eq(fs.fs_async_wait_text_task(task, 5000).unwrap_or(""), "a");
@@ -1068,7 +1068,7 @@ fn fs_async_wait_text_task(
 /// What `async_wait_bytes` does, for a task from `spawn_read_bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("wait-bytes.bin", "a").is_ok());
 /// let Ok(task) = fs.spawn_read_bytes("wait-bytes.bin") else { panic("no task") };
 /// assert(fs.fs_async_wait_bytes_task(task, 5000).is_ok());
@@ -1129,7 +1129,7 @@ fn fs_async_wait_bytes_task(
 /// `FsAsyncRuntimePressure`).
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("large.txt", "text").is_ok());
 /// let Ok(op) = fs.async_read_text_submit("large.txt") else { panic("not started") };
 /// println_str("something else, while the other thread reads");
@@ -1159,7 +1159,7 @@ fn async_read_text_submit(
 /// end and says how it went. The errors are those of `async_read_text_submit`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(op) = fs.async_write_text_submit("saved.txt", "text") else { panic("not started") };
 /// assert(fs.async_wait_bool(op, 5000).is_ok());
 /// assert_eq(fs.read_text("saved.txt").unwrap_or(""), "text");
@@ -1190,7 +1190,7 @@ fn async_write_text_submit(
 /// first one before the second one starts. The errors are those of `async_read_text_submit`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(op) = fs.async_append_text_submit("events.log", "start\n") else { panic("not started") };
 /// assert(fs.async_wait_bool(op, 5000).is_ok());
 /// ```
@@ -1219,7 +1219,7 @@ fn async_append_text_submit(
 /// for the bytes. The errors are those of `async_read_text_submit`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("image.bin", "RGB").is_ok());
 /// let Ok(op) = fs.async_read_bytes_submit("image.bin") else { panic("not started") };
 /// assert(fs.async_wait_bytes(op, 5000).is_ok());
@@ -1248,7 +1248,7 @@ fn async_read_bytes_submit(
 /// for the end and says how it went. The errors are those of `async_read_text_submit`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let data = bytes.from_string("RGB");
 /// let Ok(op) = fs.async_write_bytes_submit("copy.bin", data) else { panic("not started") };
@@ -1279,7 +1279,7 @@ fn async_write_bytes_submit(
 /// the end and says how it went. The errors are those of `async_read_text_submit`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let data = bytes.from_string("RGB");
 /// let Ok(op) = fs.async_append_bytes_submit("rows.bin", data) else { panic("not started") };
@@ -1314,7 +1314,7 @@ fn async_append_bytes_submit(
 /// a timeout of 0 it looks once and does not wait.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(op) = fs.async_write_text_submit("wait-bool.txt", "a") else { panic("not started") };
 /// assert(fs.async_wait_bool(op, 5000).is_ok());
 /// assert(fs.async_wait_bool(op, 5000).is_err());
@@ -1330,7 +1330,7 @@ fn async_wait_bool(
 /// `read_text` and of `async_wait_bool`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(op) = fs.async_read_text_submit("not-there.txt") else { panic("not started") };
 /// match fs.async_wait_text(op, 5000) {
 ///     Err(NotFound) => println_str("not there"),
@@ -1348,7 +1348,7 @@ fn async_wait_text(
 /// `read_bytes` and of `async_wait_bool`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.write_text("wait.bin", "abc").is_ok());
 /// let Ok(op) = fs.async_read_bytes_submit("wait.bin") else { panic("not started") };
@@ -1366,7 +1366,7 @@ fn async_wait_bytes(
 /// then one time its result. After that, the operation is over and the answer is `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(op) = fs.async_write_text_submit("poll.txt", "a") else { panic("not started") };
 /// let mut done = false;
@@ -1387,7 +1387,7 @@ fn async_poll_bool(op: AsyncFsBoolOp) -> Result[Option[Bool], FsError] effects {
 /// `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// assert(fs.write_text("poll-in.txt", "a").is_ok());
 /// let Ok(op) = fs.async_read_text_submit("poll-in.txt") else { panic("not started") };
@@ -1410,7 +1410,7 @@ fn async_poll_text(op: AsyncFsTextOp) -> Result[Option[String], FsError] effects
 /// `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// assert(fs.write_text("poll-in.bin", "a").is_ok());
 /// let Ok(op) = fs.async_read_bytes_submit("poll-in.bin") else { panic("not started") };
@@ -1434,7 +1434,7 @@ fn async_poll_bytes(op: AsyncFsBytesOp) -> Result[Option[Bytes], FsError] effect
 /// A write that has begun is not stopped, so the file can still change after this call.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(op) = fs.async_write_text_submit("cancel.txt", "a") else { panic("not started") };
 /// let Ok(was_running) = fs.async_cancel_bool(op) else { panic("cannot cancel") };
 /// match fs.async_wait_bool(op, 5000) {
@@ -1455,7 +1455,7 @@ fn async_cancel_bool(op: AsyncFsBoolOp) -> Result[Bool, FsError] effects { concu
 /// its result was taken.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("cancel-text.txt", "a").is_ok());
 /// let Ok(op) = fs.async_read_text_submit("cancel-text.txt") else { panic("not started") };
 /// assert(fs.async_cancel_text(op).is_ok());
@@ -1472,7 +1472,7 @@ fn async_cancel_text(op: AsyncFsTextOp) -> Result[Bool, FsError] effects { concu
 /// its result was taken.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("cancel.bin", "a").is_ok());
 /// let Ok(op) = fs.async_read_bytes_submit("cancel.bin") else { panic("not started") };
 /// assert(fs.async_cancel_bytes(op).is_ok());
@@ -1493,7 +1493,7 @@ fn async_cancel_bytes(op: AsyncFsBytesOp) -> Result[Bool, FsError] effects { con
 /// list or a negative timeout.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(first) = fs.async_write_text_submit("many-1.txt", "1") else { panic("not started") };
 /// let Ok(second) = fs.async_write_text_submit("many-2.txt", "2") else { panic("not started") };
@@ -1563,7 +1563,7 @@ fn async_wait_many_bool(
 /// `text` its content. The rest is as for `async_wait_many_bool`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// assert(fs.write_text("many-in.txt", "text").is_ok());
 /// let Ok(first) = fs.async_read_text_submit("many-in.txt") else { panic("not started") };
@@ -1634,7 +1634,7 @@ fn async_wait_many_text(
 /// `payload` its content. The rest is as for `async_wait_many_bool`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.vec;
 /// assert(fs.write_text("many-in.bin", "abc").is_ok());
@@ -1705,7 +1705,7 @@ fn async_wait_many_bytes(
 /// `async_wait_many_bool` for two operations. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(first) = fs.async_write_text_submit("any-1.txt", "1") else { panic("not started") };
 /// let Ok(second) = fs.async_write_text_submit("any-2.txt", "2") else { panic("not started") };
 /// assert(fs.async_wait_any_bool(first, second, 5000).is_ok());
@@ -1722,7 +1722,7 @@ fn async_wait_any_bool(
 /// `async_wait_many_text` for two operations. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("any-in.txt", "text").is_ok());
 /// let Ok(first) = fs.async_read_text_submit("any-in.txt") else { panic("not started") };
 /// let Ok(second) = fs.async_read_text_submit("any-in.txt") else { panic("not started") };
@@ -1741,7 +1741,7 @@ fn async_wait_any_text(
 /// `async_wait_many_bytes` for two operations. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("any-in.bin", "abc").is_ok());
 /// let Ok(first) = fs.async_read_bytes_submit("any-in.bin") else { panic("not started") };
 /// let Ok(second) = fs.async_read_bytes_submit("any-in.bin") else { panic("not started") };
@@ -1761,7 +1761,7 @@ fn async_wait_any_bytes(
 /// there is no way back.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// import std.time;
 /// assert(fs.async_shutdown().is_ok());
@@ -1777,7 +1777,7 @@ fn async_shutdown() -> Result[Bool, FsError] effects { concurrency } capabilitie
 /// How many async operations run now, and how many can run at the same time. It never fails.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(pressure) = fs.async_runtime_pressure() else { panic("no numbers") };
 /// assert(pressure.active_ops <= pressure.op_limit);
 /// ```
@@ -1790,7 +1790,7 @@ fn async_runtime_pressure() -> Result[FsAsyncRuntimePressure, FsError] effects {
 /// and `async_wait_text`. After a `Timeout`, the other thread goes on, and nobody sees its result.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("slow.txt", "text").is_ok());
 /// assert_eq(fs.async_read_text("slow.txt", 5000).unwrap_or(""), "text");
 /// ```
@@ -1806,7 +1806,7 @@ fn async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] eff
 /// of `async_write_text_submit` and `write_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.async_write_text("slow-out.txt", "text", 5000).is_ok());
 /// ```
 fn async_write_text(
@@ -1825,7 +1825,7 @@ fn async_write_text(
 /// could be there twice.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.async_append_text("slow.log", "start\n", 5000).is_ok());
 /// ```
 fn async_append_text(
@@ -1843,7 +1843,7 @@ fn async_append_text(
 /// The rest is as for `async_read_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("slow.bin", "abc").is_ok());
 /// assert(fs.async_read_bytes("slow.bin", 5000).is_ok());
 /// ```
@@ -1858,7 +1858,7 @@ fn async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] eff
 /// milliseconds. The rest is as for `async_write_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.async_write_bytes("slow-out.bin", bytes.from_string("abc"), 5000).is_ok());
 /// ```
@@ -1877,7 +1877,7 @@ fn async_write_bytes(
 /// The rest is as for `async_append_text`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.async_append_bytes("slow-parts.bin", bytes.from_string("abc"), 5000).is_ok());
 /// ```
@@ -1896,7 +1896,7 @@ fn async_append_bytes(
 /// file. The file is closed when the owner of the handle goes away.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("two-lines.txt", "one\ntwo\n").is_ok());
 /// let Ok(file) = fs.open_read("two-lines.txt") else { panic("no file") };
 /// while let Ok(Some(line)) = fs.file_read_line(file) {
@@ -1911,7 +1911,7 @@ fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabil
 /// file that is there is empty after this call.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(file) = fs.open_write("table.csv") else { panic("no file") };
 /// for number in [1, 2, 3] {
@@ -1927,7 +1927,7 @@ fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabi
 /// Opens a file to add to its end with `file_write_str`. A missing file is made.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(log) = fs.open_append("server.log") else { panic("no file") };
 /// assert(fs.file_write_str(log, "start\n").is_ok());
 /// assert(fs.file_write_str(log, "stop\n").is_ok());
@@ -1940,7 +1940,7 @@ fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capab
 /// Options for reading and writing. A missing file is made with the usual permissions.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut options = fs.open_options();
 /// options.private = true;
 /// let Ok(file) = fs.open_with("passwords.db", options) else { panic("no file") };
@@ -1973,7 +1973,7 @@ pub(crate) fn open_numbers(options: OpenOptions) -> (Int, Int) {
 /// `InvalidInput` for an empty path, and for `CreateEmpty` with `ReadOnly`. On Windows, it is `Io`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// // Changes the second of three records of 4 bytes, and leaves the others.
 /// assert(fs.write_text("records.bin", "aaaabbbbcccc").is_ok());
@@ -1996,7 +1996,7 @@ fn open_with(path: String, options: OpenOptions) -> Result[FileHandle, FsError] 
 /// it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("lines.txt", "one\n\nthree").is_ok());
 /// let Ok(file) = fs.open_read("lines.txt") else { panic("no file") };
 /// let mut count = 0;
@@ -2017,7 +2017,7 @@ fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects {
 /// `open_write` or `open_append`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.write_text("four.txt", "abcd").is_ok());
 /// let Ok(file) = fs.open_read("four.txt") else { panic("no file") };
@@ -2043,7 +2043,7 @@ fn file_read_bytes(file: FileHandle, max_bytes: Int) -> Result[Bytes, FsError] e
 /// `open_write` or `open_append`, and for a pipe.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert(fs.write_text("letters.txt", "abcdef").is_ok());
 /// let Ok(file) = fs.open_read("letters.txt") else { panic("no file") };
@@ -2070,7 +2070,7 @@ fn file_read_at(file: FileHandle, offset: Int, max_bytes: Int) -> Result[Bytes, 
 /// `InvalidInput` for a file that is closed. For a file from `open_read`, it is an error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(file) = fs.open_write("pieces.txt") else { panic("no file") };
 /// assert(fs.file_write_str(file, "one ").is_ok());
 /// assert(fs.file_write_str(file, "two").is_ok());
@@ -2085,7 +2085,7 @@ fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] ef
 /// `Ok(true)`. They can wait in the same buffer, and the errors are the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.vec;
 /// let Ok(file) = fs.open_append("events.bin") else { panic("no file") };
@@ -2112,7 +2112,7 @@ fn file_write_bytes(file: FileHandle, data: Bytes) -> Result[Bool, FsError] effe
 /// pipe.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok(file) = fs.open_with("page.bin", fs.open_options()) else { panic("no file") };
 /// assert(fs.file_write_at(file, 2, bytes.from_string("cd")).is_ok());
@@ -2127,7 +2127,7 @@ fn file_write_at(file: FileHandle, offset: Int, data: Bytes) -> Result[Bool, FsE
 /// something without a length, such as a pipe or a directory, and for a file that is closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(file) = fs.open_with("log.txt", fs.open_options()) else { panic("no file") };
 /// assert(fs.file_write_str(file, "hello").is_ok());
 /// assert(fs.file_length(file) == Ok(5));
@@ -2142,7 +2142,7 @@ fn file_length(file: FileHandle) -> Result[Int, FsError] effects { fs } {
 /// `InvalidInput` for a negative `length`, for a file from `open_read` and for one that is closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(file) = fs.open_with("short.txt", fs.open_options()) else { panic("no file") };
 /// assert(fs.file_write_str(file, "hello").is_ok());
 /// assert(fs.file_set_length(file, 2).is_ok());
@@ -2178,7 +2178,7 @@ pub(crate) fn lock_result(result: Result[Bool, FsError]) -> Result[Bool, LockErr
 /// on Windows.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(file) = fs.open_with("server.lock", fs.open_options()) else { panic("no file") };
 /// assert(fs.file_try_lock(file).is_ok());
 /// let Ok(second) = fs.open_read("server.lock") else { panic("no file") };
@@ -2199,7 +2199,7 @@ fn file_try_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs } {
 /// waits forever.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(file) = fs.open_with("counter.txt", fs.open_options()) else { panic("no file") };
 /// assert(fs.file_lock(file).is_ok());
 /// assert(fs.file_write_str(file, "+1\n").is_ok());
@@ -2214,7 +2214,7 @@ fn file_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs } {
 /// cannot, this is the error, and the handle keeps the lock.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(first) = fs.open_with("a.lock", fs.open_options()) else { panic("no file") };
 /// let Ok(second) = fs.open_with("a.lock", fs.open_options()) else { panic("no file") };
 /// assert(fs.file_lock(first).is_ok());
@@ -2234,7 +2234,7 @@ fn file_unlock(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
 /// file that is closed. For a file without writes it does nothing and returns `Ok(true)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(log) = fs.open_append("work.log") else { panic("no file") };
 /// assert(fs.file_write_str(log, "start\n").is_ok());
 /// assert(fs.file_flush(log).is_ok());
@@ -2267,7 +2267,7 @@ fn file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
 /// pipe.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn save(name: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
 ///     let file = fs.open_write(f"{name}.new")?;
 ///     fs.file_write_str(file, content)?;
@@ -2291,7 +2291,7 @@ fn file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
 /// The call uses `file` up: a later use is the error `E1277`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(file) = fs.open_write("closed.txt") else { panic("no file") };
 /// assert(fs.file_write_str(file, "done").is_ok());
 /// assert(fs.file_close(file).is_ok());
@@ -2308,7 +2308,7 @@ fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
 /// `Io`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.mkdir_private("keys").is_ok());
 /// assert(fs.write_text("keys/server.key", "secret").is_ok());
 /// ```
@@ -2320,7 +2320,7 @@ fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilit
 /// `NotFound`. `AlreadyExists` when something has this name.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.mkdir("photos").is_ok());
 /// assert(fs.mkdir("photos").is_err());
 /// ```
@@ -2332,7 +2332,7 @@ fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs
 /// A directory that is there already is fine. A file in its place is an error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.mkdir_all("music/2026/live").is_ok());
 /// assert(fs.mkdir_all("music/2026/live").is_ok());
 /// assert(fs.exists("music/2026"));
@@ -2345,7 +2345,7 @@ fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities 
 /// for a file, and `NotFound` when nothing is there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.mkdir_all("full/inner").is_ok());
 /// assert(fs.rmdir("full").is_err());
 /// assert(fs.rmdir("full/inner").is_ok());
@@ -2361,7 +2361,7 @@ fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs
 /// `NotFound` when there is no such directory, and `Io` for a file.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// assert(fs.mkdir("box").is_ok());
 /// assert(fs.write_text("box/a.txt", "").is_ok());
@@ -2379,7 +2379,7 @@ fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabil
 /// On Windows, it can need more rights, and the result is then `PermissionDenied` or `Io`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("version-2.txt", "two").is_ok());
 /// assert(fs.create_symlink("version-2.txt", "current.txt").is_ok());
 /// assert_eq(fs.read_text("current.txt").unwrap_or(""), "two");
@@ -2392,7 +2392,7 @@ fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsErro
 /// link, and `NotFound` when nothing is there. On Windows it is always `Io`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.create_symlink("target.txt", "link.txt").is_ok());
 /// assert_eq(fs.read_symlink("link.txt").unwrap_or(""), "target.txt");
 /// ```
@@ -2405,7 +2405,7 @@ fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabili
 /// write all the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.write_text("fixed.txt", "a").is_ok());
 /// assert(fs.set_readonly("fixed.txt", true).is_ok());
 /// assert(fs.set_readonly("fixed.txt", false).is_ok());
@@ -2429,7 +2429,7 @@ fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects {
 /// `file_sync`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.mkdir("mail").is_ok());
 /// assert(fs.write_text("mail/1.new", "hello").is_ok());
 /// assert(fs.move("mail/1.new", "mail/1.txt").is_ok());
@@ -2447,7 +2447,7 @@ fn sync_dir(path: String) -> Result[Bool, FsError] effects { fs } capabilities {
 /// of macOS.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(fs.mkdir("data").is_ok());
 /// let Ok(data) = fs.open_dir("data") else { panic("no directory") };
 /// assert(data.write_text("app.conf", "port=80").is_ok());
@@ -2471,7 +2471,7 @@ fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { 
 /// files (`TMPDIR`, or `/tmp`).
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
 /// assert(dir.write_text("notes.txt", "hello").is_ok());
 /// assert(dir.exists("notes.txt"));
@@ -2490,7 +2490,7 @@ impl Dir {
     /// for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.create_dir("logs").is_ok());
     /// let Ok(logs) = dir.subdir("logs") else { panic("no logs") };
@@ -2509,7 +2509,7 @@ impl Dir {
     /// `scratch_dir` still goes away with the first value.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("app.conf", "port=80").is_ok());
     /// let Ok(view) = dir.read_only() else { panic("no view") };
@@ -2526,7 +2526,7 @@ impl Dir {
     /// the directory, `InvalidInput` for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "hello").is_ok());
     /// assert_eq(dir.read_text("a.txt").unwrap_or(""), "hello");
@@ -2543,7 +2543,7 @@ impl Dir {
     /// `read_text`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "one\ntwo\n").is_ok());
     /// let Ok(file) = dir.open_read("a.txt") else { panic("no file") };
@@ -2558,7 +2558,7 @@ impl Dir {
     /// `false`, whether there is something or not.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(!dir.exists("a.txt"));
     /// assert(dir.write_text("a.txt", "").is_ok());
@@ -2573,7 +2573,7 @@ impl Dir {
     /// for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "").is_ok());
@@ -2588,7 +2588,7 @@ impl Dir {
     /// out of the directory, `InvalidInput` for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "old").is_ok());
     /// assert(dir.write_text("a.txt", "new").is_ok());
@@ -2602,7 +2602,7 @@ impl Dir {
     /// errors are those of `write_text`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.append_text("a.log", "start\n").is_ok());
     /// assert(dir.append_text("a.log", "stop\n").is_ok());
@@ -2616,7 +2616,7 @@ impl Dir {
     /// errors are those of `write_text`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// let Ok(file) = dir.open_write("a.txt") else { panic("no file") };
     /// assert(fs.file_write_str(file, "one").is_ok());
@@ -2631,7 +2631,7 @@ impl Dir {
     /// `PermissionDenied` for a name that leads out of the directory.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// let mut options = fs.open_options();
     /// options.create = CreateNew;
@@ -2652,7 +2652,7 @@ impl Dir {
     /// `subdir(".")` or a second `fs.open_dir` does not get it.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// assert(fs.mkdir("store").is_ok());
     /// let Ok(first) = fs.open_dir("store") else { panic("no directory") };
     /// assert(first.try_lock().is_ok());
@@ -2667,7 +2667,7 @@ impl Dir {
     /// and `fs.file_lock`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.lock().is_ok());
     /// ```
@@ -2679,7 +2679,7 @@ impl Dir {
     /// have it.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.lock().is_ok());
     /// assert(dir.unlock().is_ok());
@@ -2692,7 +2692,7 @@ impl Dir {
     /// `fs.mkdir_private` for a name in this directory. The errors are those of `create_dir`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.create_private_dir("keys").is_ok());
     /// assert(dir.write_text("keys/server.key", "secret").is_ok());
@@ -2706,7 +2706,7 @@ impl Dir {
     /// directory, `InvalidInput` for an empty name or one that ends with `.` or `..`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.create_dir("logs").is_ok());
     /// assert(dir.create_dir("logs/old").is_ok());
@@ -2722,7 +2722,7 @@ impl Dir {
     /// and `Io` for a directory that is not empty.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "").is_ok());
     /// assert(dir.delete("a.txt").is_ok());
@@ -2738,7 +2738,7 @@ impl Dir {
     /// leads out of the directory, `InvalidInput` for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// let Ok(file) = dir.open_write("a.txt") else { panic("no file") };
     /// assert(fs.file_write_str(file, "one").is_ok());
@@ -2757,7 +2757,7 @@ impl ReadDir {
     /// `InvalidInput` for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.create_dir("logs").is_ok());
     /// let Ok(view) = dir.read_only() else { panic("no view") };
@@ -2775,7 +2775,7 @@ impl ReadDir {
     /// the directory, `InvalidInput` for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "hello").is_ok());
     /// let Ok(view) = dir.read_only() else { panic("no view") };
@@ -2789,7 +2789,7 @@ impl ReadDir {
     /// `read_text`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "one\n").is_ok());
     /// let Ok(view) = dir.read_only() else { panic("no view") };
@@ -2804,7 +2804,7 @@ impl ReadDir {
     /// `false`, whether there is something or not.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// let Ok(view) = dir.read_only() else { panic("no view") };
     /// assert(view.exists("."));
@@ -2819,7 +2819,7 @@ impl ReadDir {
     /// for an empty name.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// assert(dir.write_text("a.txt", "").is_ok());

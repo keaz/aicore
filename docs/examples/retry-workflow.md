@@ -15,7 +15,7 @@ retry = { git = "https://github.com/keaz/aicore-retry", tag = "v0.1.0" }
 
 For one place in a program, a loop is enough:
 
-```aic
+```liyana
 import std.io;
 import std.net;
 import std.time;

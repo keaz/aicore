@@ -1,6 +1,6 @@
 # Incremental Daemon Protocol (AG-T4)
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 `liyana daemon` exposes a line-delimited JSON-RPC 2.0 interface over stdio for long-lived check/build and collaboration-session workflows.
 

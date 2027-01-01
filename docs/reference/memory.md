@@ -57,7 +57,7 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **The end of a shared value.** `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get, because no other call with it makes sense afterwards. Using it again is `E1277`, as for a value that moved:
 
-```aic error=E1277
+```liyana error=E1277
 import std.concurrent;
 
 fn finish(tx: Sender[Int]) -> () effects { concurrency } {
@@ -83,7 +83,7 @@ A copy that was made before (`let other = tx;`) stays valid, as the copies in ot
 
 **One handle in several tasks.** Put it into an `Arc`, and give each task an owner of its own:
 
-```aic fragment
+```liyana fragment
 let shared = try_arc_new(listener)?;
 let mine = try_arc_clone(shared)?;
 let task = try_spawn(|| -> Int { serve(mine) })?;
@@ -146,7 +146,7 @@ A copy on another thread is as independent as any other copy. What it costs depe
 
 A value that contains a resource handle, a future or a value of a type with a `drop` method, directly or in any part, has a single owner. Such a value *moves* where a shared value would be copied, and using it after the move is `E1277`. All other values are shared: they are never moved, and no use of them is an error. This section says "handle" for all three; the rules are the same.
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -215,7 +215,7 @@ The end of a value has to see its changes: `drop` runs with the parts that the v
 
 - **A parameter.** A function that changes a parameter through a `let mut` takes it over. The value ends in this function, with the change:
 
-  ```aic
+  ```liyana
   import std.concurrent;
 
   fn add(guard: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } {
@@ -244,7 +244,7 @@ The end of a value has to see its changes: `drop` runs with the parts that the v
 
 **Types with a `drop` method.** The message of each of these errors says which type has the method and which part of the value has that type:
 
-```aic error=E1277
+```liyana error=E1277
 trait Drop[T] { fn drop(self: T) -> (); }
 
 struct Lease { id: Int }
@@ -268,7 +268,7 @@ A `Map` can have values with one owner, and `m[k]` is a name for the value in th
 
 A `drop` method ends a value by itself, and always in the same way. Some values need a decision of the program: a transaction is committed or rolled back. `#[must_end(..)]` before a struct or enum names the methods that end a value of it. A way out of a function that forgets such a value is an error:
 
-```aic
+```liyana
 #[must_end(commit, rollback)]
 struct Transaction { id: Int, amount: Int }
 
@@ -343,7 +343,7 @@ The attribute changes no generated code. See [`examples/verify/must_end.liy`](..
 
 A type parameter can say in which state a value is. An `impl` block for one state has the methods of this state, and a method that changes the state takes the old value and returns the new one:
 
-```aic
+```liyana
 struct Closed {}
 struct Open {}
 
@@ -463,7 +463,7 @@ So `shares: none` does not mean that a function is free of allocations or copies
 
 `#[no_share]` before a function or method with a body makes every share in this body an error, `E1372`. The error names what keeps the value, the later use, and the reason of the table above. Use it for a function in which a copy would be too slow. `liyana diff --semantic` reports it as a breaking change when the attribute is gone.
 
-```aic
+```liyana
 import std.vec;
 
 #[no_share]
@@ -483,7 +483,7 @@ fn append(lines: Vec[String], line: String) -> Int {
 
 `#[no_alloc]` before a function or method with a body is a promise: a call of it never asks for heap memory. The compiler checks this for the function and for everything that it calls, also in other modules, in `std` and in the C code of the runtime.
 
-```aic
+```liyana
 import std.vec;
 
 struct Reading { sensor: Int, value: Int }
@@ -561,7 +561,7 @@ The compiler does not prove that a `Vec` has one owner, so a change counts also 
 | A call of an `async fn`: the frame goes away at the end. So an `async fn` itself cannot keep the promise | `E1384` |
 | Code that the compiler does not see | `E1385`, not proven |
 
-```aic
+```liyana
 import std.string;
 
 struct Entry { name: String, weight: Int }
@@ -580,7 +580,7 @@ A function can have all three attributes. Each one is checked alone, so a place 
 
 `#[allocation_limit(N)]` before a `#[test]` makes the test fail when it requests more than `N` bytes of heap memory. Use it to keep a function cheap after somebody made it cheap.
 
-```aic
+```liyana
 import std.testing;
 import std.vec;
 
@@ -646,7 +646,7 @@ The mode says whether a function borrows or takes a parameter. No signature has 
 
 For a parameter with one owner, the mode says whether the caller loses the value. For data it says whether a second owner is needed when the caller uses the value again. When the result contains the parameter, as in `map.insert`, a value is only lost when the caller keeps the result. The mode of a trait method covers the implementations in the program. A mode of data describes what the body does, as in the report of the shares; an `async fn` and a call through a function value still take every argument.
 
-`liyana diff --semantic` compares two versions of a program. It reports a parameter that a function takes now and borrowed before, and a share that is new in a function (see [its guide](../agent-tooling/commands/aic-diff.md#ownership)). The first one is breaking when the caller loses the value. For data it is a cost only.
+`liyana diff --semantic` compares two versions of a program. It reports a parameter that a function takes now and borrowed before, and a share that is new in a function (see [its guide](../agent-tooling/commands/liyana-diff.md#ownership)). The first one is breaking when the caller loses the value. For data it is a cost only.
 
 The mode of a `std` parameter that can hold a value with one owner is part of the API: `liyana std-compat --check` fails when a function takes a parameter that it borrowed before (see [Std Compatibility](../std-compatibility.md)).
 
@@ -664,7 +664,7 @@ Assignment to places (`p.x = 1`, `v[i] += 1`) is described in [Statements](./sta
 
 A `Map` or `Set` is an object with one owner, so a function that gets one can change it for its caller. The signature has to show such a change. There are two ways:
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -685,7 +685,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Every other change of a parameter is `E1378`:
 
-```aic error=E1378
+```liyana error=E1378
 import std.map;
 
 fn has_stock(stock: Map[String, Int], name: String) -> Bool {
@@ -727,7 +727,7 @@ Examples: [`changed_maps.liy`](../../examples/core/changed_maps.liy), [`changed_
 
 - `Vec[T]` is a value. Every `std.vec` operation that "changes" a vector (`push`, `pop`, `set`, `insert`, `remove_at`, `reverse`, `append`, `clear`, `reserve`, `shrink_to_fit`, `sort`, ...) returns a new `Vec` and leaves its argument, and every other `Vec` value derived from the same base, unchanged:
 
-```aic
+```liyana
 import std.vec;
 
 fn value_semantics() -> Bool {
@@ -779,7 +779,7 @@ fn value_semantics() -> Bool {
 
 `vec.take_at(v, i)` returns the element at `i` and the vector without it, and the order of the others stays. `vec.swap_remove(v, i)` does the same, but the last element moves to the free place. Both work for every element type, also for a handle or a type with a `drop` method, because the element moves out:
 
-```aic
+```liyana
 import std.map;
 import std.vec;
 
@@ -816,7 +816,7 @@ A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with 
 
 `&x` lends the place `x` to a `Ref[T]`, which reads the value. `&mut x` lends it to a `RefMut[T]`, which can also change it. A reference is the address of the place, so a function with a `RefMut` parameter changes the value of its caller:
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -908,7 +908,7 @@ Examples: [`references.liy`](../../examples/core/references.liy), [`change_behin
   - a `drop` method can have effects. The function that lets the value go needs them (`E2001`), see [Effects of `drop` methods](./effects.md#effects-of-drop-methods)
 - Resource handle pattern:
 
-```aic
+```liyana
 import std.fs;
 
 fn open_for_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
@@ -926,7 +926,7 @@ fn append_once(path: String, text: String) -> Result[Int, FsError] effects { fs 
 
 - `Drop` runs for the owner. `liyana run` prints `replaced`, `drop first`, `end of scope`, then `drop second`:
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -955,7 +955,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - `Drop` order. `liyana run` prints `end of scope`, then `drop second`, then `drop first`:
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -987,7 +987,7 @@ Only the owner of a value runs its `drop` method. A call in the program would ru
 - To end a value earlier, put its local into a block of its own: `{ let x = ..; .. }`. `let _ = x;` does not end it (see [Discarded values](#discarded-values)).
 - To do the work at a chosen point, write a method with another name that `drop` can also call. The owner still runs `drop` later, so record that the work is done. `liyana run` prints `finish first`, `end of main`, then `finish second`:
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -1045,7 +1045,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `liyana run` prints `drop temporary`, `still named`, then `drop named`:
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -1114,7 +1114,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Counts of the work, not of errors: `liyana run --count-memory <input>` writes how many blocks and bytes the program asks for, how much it copies and how often it counts a reference, see [Counts of Memory Operations](memory-counts.md).
 - ThreadSanitizer path:
   - `liyana run --tsan <input>`, and `LIYANA_TSAN=1` for direct build/codegen compile paths. Not together with `--asan`.
-  - It reports two threads that use the same memory at the same time without a lock. AICore code alone cannot do that, so a report is a bug in the compiler, the runtime or your own C code.
+  - It reports two threads that use the same memory at the same time without a lock. Liyana code alone cannot do that, so a report is a bug in the compiler, the runtime or your own C code.
 
 ## Vec Capacity APIs
 
@@ -1138,7 +1138,7 @@ To find the loops where `reserve` helps, use `liyana check --report-ownership=fu
 
 AI-friendly pattern:
 
-```aic
+```liyana
 import std.vec;
 
 fn demo() -> Int {
@@ -1155,7 +1155,7 @@ fn demo() -> Int {
 
 A panic is an error that the code does not expect: an index outside of a vector, an integer overflow, a failed contract, `panic(msg)`. It writes its message and place to standard error. Then it leaves one function after the other, and each of them releases what it owns, the newest value first:
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -1207,7 +1207,7 @@ Runnable example: [`examples/core/drop_on_panic.liy`](../../examples/core/drop_o
 
 `panic.catch` from `std.panic` runs a closure and returns `Ok(result)`, or `Err(info)` when the closure panics. Use it around a piece of work that must not end the rest, such as one order of many. For an error that the caller should handle, use `Result`.
 
-```aic
+```liyana
 import std.io;
 import std.panic;
 
@@ -1276,7 +1276,7 @@ Liyana runtime: out of memory: cannot allocate 40000000000000000 bytes
 - `TooLarge`: no vector can have so many elements. A vector has at most 2^40 - 1.
 - `OutOfMemory`: there is not enough memory now.
 
-```aic
+```liyana
 import std.vec;
 
 fn read_items(claimed: Int) -> Result[Vec[Int], ReserveError] {
@@ -1316,7 +1316,7 @@ A small function needs about 30 to 50 bytes for each call, so the main thread ha
 
 **A larger stack.** `concurrent.try_spawn_with_stack(stack_bytes, f)` starts a task that has the room for a deeper recursion:
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 

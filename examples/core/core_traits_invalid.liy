@@ -1,7 +1,7 @@
 module examples.core.core_traits_invalid;
 
 // Uses of types without the core trait that the operation needs.
-// `aic check` reports each one, and the help names the missing part.
+// `liyana check` reports each one, and the help names the missing part.
 import std.io;
 import std.map;
 import std.traits;

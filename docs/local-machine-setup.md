@@ -1,6 +1,6 @@
 # Local Machine Setup
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide shows how to build `liyana` from the source on a local development machine. For the finished program of a release, see [Check And Install A Download](release/verify-download.md).
 
@@ -98,16 +98,16 @@ liyana setup
 The path of the folder:
 
 ```text
-~/.liyana/toolchains/<aic-version>/std
+~/.liyana/toolchains/<version>/std
 ```
 
 Optional overrides:
 
-- `LIYANA_HOME`: changes base directory (`<LIYANA_HOME>/toolchains/<aic-version>/std`)
+- `LIYANA_HOME`: changes base directory (`<LIYANA_HOME>/toolchains/<version>/std`)
 - `LIYANA_STD_ROOT`: sets an explicit std directory
 - `liyana setup --std-root /absolute/path/to/std`
 
-Until version 1.0, each setting also has the name `AIC_*` that it had before, such as `LIYANA_HOME`. The new name counts when both are set. Without a setting, `liyana` leaves `~/.aic` as it is, and older versions can go on with it. Delete that folder when no older version and no project needs it any more.
+Until version 1.0, each setting also has the name `AIC_*` that it had before, such as `AIC_HOME`. The new name counts when both are set. Without a setting, `liyana` leaves `~/.aic` as it is, and older versions can go on with it. Delete that folder when no older version and no project needs it any more.
 
 An installed `liyana` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/liyana`) is not installed: it needs its source folder, and says so when the folder is gone.
 
@@ -127,7 +127,7 @@ liyana setup --std-root "$(mktemp -d)/std"
 The `setup` command should print:
 
 ```text
-installed AICore standard library at <path>
+installed Liyana standard library at <path>
 ```
 
 ## 6. Create and run a project
@@ -143,9 +143,11 @@ The package has the name of the folder. A name that no module can have is change
 
 `liyana init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
 
+[Your First Project](first-project.md) goes on from here, with a module, tests and a package.
+
 ## Troubleshooting
 
-### `aic: command not found`
+### `liyana: command not found`
 
 - Re-open the terminal after install.
 - Confirm `cargo bin` is in `PATH` (typically `~/.cargo/bin`).

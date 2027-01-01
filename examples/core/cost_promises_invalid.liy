@@ -1,4 +1,4 @@
-// Functions that break `#[no_copy]` and `#[no_rc]`. `aic check` names each place.
+// Functions that break `#[no_copy]` and `#[no_rc]`. `liyana check` names each place.
 
 import std.string;
 import std.vec;

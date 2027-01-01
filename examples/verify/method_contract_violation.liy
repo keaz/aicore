@@ -2,7 +2,7 @@ module examples.verify.method_contract_violation;
 import std.io;
 
 // Withdrawing more than the balance violates the method's `requires`
-// contract. `aic check` sees no error, because `pay` can get any amount, so the
+// contract. `liyana check` sees no error, because `pay` can get any amount, so the
 // run panics with contract_violation{kind:requires,owner:Account::withdraw}.
 // For a call that is always wrong, see `checked_calls_invalid.liy`.
 struct Account {

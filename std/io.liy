@@ -5,7 +5,7 @@
 /// `from_fs_error` and its siblings. An `IoErrorContext` keeps the cause as text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.io;
 ///
 /// io.println_str("Hello");
@@ -36,7 +36,7 @@ enum IoError {
 /// An `IoError`, the step that failed (`context`), and all steps with the cause (`chain`).
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let failed = io.from_fs_error_with_context(PermissionDenied(), "open the config");
 /// assert_eq(failed.context, "open the config");
 /// assert_eq(failed.chain, "open the config -> fs.PermissionDenied -> io.Io");
@@ -58,7 +58,7 @@ struct TcpReader {
 /// A place to read from. `stdin_reader`, `file_reader` and `tcp_reader` make one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
@@ -77,7 +77,7 @@ enum Reader {
 /// `tcp_writer` make one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.write_stream(io.stdout_writer(), "tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
 enum Writer {
@@ -94,7 +94,7 @@ enum Writer {
 /// Lines that a test gives to the program as its standard input.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// assert_eq(io.mock_reader_from_lines(["green", "tea"]).lines, "green\ntea\n");
@@ -115,7 +115,7 @@ enum MockWriter {
 /// same name.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(io.io_error_name(io.io_end_of_input()), "io.EndOfInput");
 /// ```
 fn io_end_of_input() -> IoError {
@@ -127,7 +127,7 @@ fn io_end_of_input() -> IoError {
 /// a variant with the same name.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(io.io_error_name(io.io_invalid_input()), "io.InvalidInput");
 /// ```
 fn io_invalid_input() -> IoError {
@@ -139,7 +139,7 @@ fn io_invalid_input() -> IoError {
 /// with the same name.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(io.io_error_name(io.io_other()), "io.Io");
 /// ```
 fn io_other() -> IoError {
@@ -150,7 +150,7 @@ fn io_other() -> IoError {
 /// `Err(Io)` for a function that returns a `String`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_err_string_result() { Err(Io) => true, _ => false });
 /// ```
 fn io_err_string_result() -> Result[String, IoError] {
@@ -161,7 +161,7 @@ fn io_err_string_result() -> Result[String, IoError] {
 /// `Err(Io)` for a function that returns a `Reader`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_err_reader_result() { Err(Io) => true, _ => false });
 /// ```
 fn io_err_reader_result() -> Result[Reader, IoError] {
@@ -172,7 +172,7 @@ fn io_err_reader_result() -> Result[Reader, IoError] {
 /// `Err(Io)` for a function that returns a `Writer`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_err_writer_result() { Err(Io) => true, _ => false });
 /// ```
 fn io_err_writer_result() -> Result[Writer, IoError] {
@@ -183,7 +183,7 @@ fn io_err_writer_result() -> Result[Writer, IoError] {
 /// `Err(Io)` for a function that returns an `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_err_int_result() { Err(Io) => true, _ => false });
 /// ```
 fn io_err_int_result() -> Result[Int, IoError] {
@@ -194,7 +194,7 @@ fn io_err_int_result() -> Result[Int, IoError] {
 /// `Err(err)` for a function that returns an `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_err_int_result_with(io.io_end_of_input()) { Err(EndOfInput) => true, _ => false });
 /// ```
 fn io_err_int_result_with(err: IoError) -> Result[Int, IoError] {
@@ -205,7 +205,7 @@ fn io_err_int_result_with(err: IoError) -> Result[Int, IoError] {
 /// `Ok(0)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_int_zero() { Ok(count) => count == 0, Err(_) => false });
 /// ```
 fn io_ok_int_zero() -> Result[Int, IoError] {
@@ -216,7 +216,7 @@ fn io_ok_int_zero() -> Result[Int, IoError] {
 /// `Ok(1)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_int_one() { Ok(count) => count == 1, Err(_) => false });
 /// ```
 fn io_ok_int_one() -> Result[Int, IoError] {
@@ -227,7 +227,7 @@ fn io_ok_int_one() -> Result[Int, IoError] {
 /// `Ok(value)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_int(7) { Ok(count) => count == 7, Err(_) => false });
 /// ```
 fn io_ok_int(value: Int) -> Result[Int, IoError] {
@@ -238,7 +238,7 @@ fn io_ok_int(value: Int) -> Result[Int, IoError] {
 /// `Ok(true)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_bool_true() { Ok(done) => done, Err(_) => false });
 /// ```
 fn io_ok_bool_true() -> Result[Bool, IoError] {
@@ -249,7 +249,7 @@ fn io_ok_bool_true() -> Result[Bool, IoError] {
 /// `Ok(false)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_bool_false() { Ok(done) => !done, Err(_) => false });
 /// ```
 fn io_ok_bool_false() -> Result[Bool, IoError] {
@@ -260,7 +260,7 @@ fn io_ok_bool_false() -> Result[Bool, IoError] {
 /// `Ok(None)`: there is no more text, and that is no error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_none_string() { Ok(text) => text == None(), Err(_) => false });
 /// ```
 fn io_ok_none_string() -> Result[Option[String], IoError] {
@@ -271,7 +271,7 @@ fn io_ok_none_string() -> Result[Option[String], IoError] {
 /// `Ok(Some(value))`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_ok_some_string("tea") { Ok(text) => text == Some("tea"), Err(_) => false });
 /// ```
 fn io_ok_some_string(value: String) -> Result[Option[String], IoError] {
@@ -282,7 +282,7 @@ fn io_ok_some_string(value: String) -> Result[Option[String], IoError] {
 /// `Err(err)` for a function that returns an `Option[String]`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.io_err_option_string(io.io_other()) { Err(Io) => true, _ => false });
 /// ```
 fn io_err_option_string(err: IoError) -> Result[Option[String], IoError] {
@@ -294,7 +294,7 @@ fn io_err_option_string(err: IoError) -> Result[Option[String], IoError] {
 /// error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.io_is_end_of_input(io.io_end_of_input()));
 /// assert(!io.io_is_end_of_input(io.io_other()));
 /// ```
@@ -375,7 +375,7 @@ intrinsic fn aic_io_mock_writer_take_stderr_intrinsic() -> Result[String, IoErro
 /// stays, and each other one becomes `Io`. `from_fs_error_with_context` keeps the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// assert_eq(io.io_error_name(io.from_fs_error(AlreadyExists())), "io.Io");
@@ -395,7 +395,7 @@ fn from_fs_error(err: FsError) -> IoError {
 /// `from_net_error_with_context` keeps the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// assert_eq(io.io_error_name(io.from_net_error(ConnectionClosed())), "io.EndOfInput");
@@ -415,7 +415,7 @@ fn from_net_error(err: NetError) -> IoError {
 /// the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.proc;
 ///
 /// assert_eq(io.io_error_name(io.from_proc_error(UnknownProcess())), "io.EndOfInput");
@@ -432,7 +432,7 @@ fn from_proc_error(err: ProcError) -> IoError {
 /// stays, and each other one becomes `Io`. `from_env_error_with_context` keeps the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.env;
 ///
 /// let error: EnvError = NotFound();
@@ -450,7 +450,7 @@ fn from_env_error(err: EnvError) -> IoError {
 /// `io.Io`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(io.io_error_name(io.io_other()), "io.Io");
 /// ```
 fn io_error_name(err: IoError) -> String {
@@ -464,7 +464,7 @@ fn io_error_name(err: IoError) -> String {
 /// An error with the step that failed. The chain begins with this step.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let failed = io.io_error_context(io.io_other(), "save the notes");
 /// assert_eq(io.error_chain(failed), "save the notes");
 /// ```
@@ -480,7 +480,7 @@ fn io_error_context(error: IoError, context: String) -> IoErrorContext {
 /// `context`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let failed = io.io_error_context(io.io_other(), "save the notes");
 /// assert_eq(io.error_chain(io.with_context(failed, "stop")), "save the notes -> stop");
 /// ```
@@ -496,7 +496,7 @@ fn with_context(context: IoErrorContext, next_context: String) -> IoErrorContext
 /// All steps and the cause as one text, with ` -> ` between them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let failed = io.from_fs_error_with_context(PermissionDenied(), "open the config");
@@ -509,7 +509,7 @@ fn error_chain(context: IoErrorContext) -> String {
 /// The name of an error of `std.fs` as it is in an error chain, for example `fs.NotFound`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// assert_eq(io.fs_error_name(AlreadyExists()), "fs.AlreadyExists");
@@ -529,7 +529,7 @@ fn fs_error_name(err: FsError) -> String {
 /// The name of an error of `std.net` as it is in an error chain, for example `net.Timeout`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// assert_eq(io.net_error_name(Refused()), "net.Refused");
@@ -552,7 +552,7 @@ fn net_error_name(err: NetError) -> String {
 /// `proc.UnknownProcess`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.proc;
 ///
 /// assert_eq(io.proc_error_name(UnknownProcess()), "proc.UnknownProcess");
@@ -570,7 +570,7 @@ fn proc_error_name(err: ProcError) -> String {
 /// The name of an error of `std.env` as it is in an error chain, for example `env.NotFound`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.env;
 ///
 /// let error: EnvError = NotFound();
@@ -588,7 +588,7 @@ fn env_error_name(err: EnvError) -> String {
 /// The error without its steps, for a `match`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let failed = io.io_error_context(io.io_end_of_input(), "read the notes");
 /// assert(io.io_is_end_of_input(io.io_error(failed)));
 /// ```
@@ -600,7 +600,7 @@ fn io_error(context: IoErrorContext) -> IoError {
 /// module; `from_fs_error_with_context` and its siblings do the same for `std`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let failed = io.mapped_error_with_context(io.io_other(), "load the page", "cache.Full");
 /// assert_eq(io.error_chain(failed), "load the page -> cache.Full -> io.Io");
 /// ```
@@ -616,7 +616,7 @@ fn mapped_error_with_context(mapped: IoError, context: String, source: String) -
 /// The same as `from_fs_error`, with the step that failed and the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let failed = io.from_fs_error_with_context(AlreadyExists(), "make the folder");
@@ -637,7 +637,7 @@ fn from_fs_error_with_context(err: FsError, context: String) -> IoErrorContext {
 /// The same as `from_net_error`, with the step that failed and the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// let failed = io.from_net_error_with_context(Refused(), "call the server");
@@ -660,7 +660,7 @@ fn from_net_error_with_context(err: NetError, context: String) -> IoErrorContext
 /// The same as `from_proc_error`, with the step that failed and the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.proc;
 ///
 /// let failed = io.from_proc_error_with_context(UnknownProcess(), "wait for git");
@@ -679,7 +679,7 @@ fn from_proc_error_with_context(err: ProcError, context: String) -> IoErrorConte
 /// The same as `from_env_error`, with the step that failed and the cause.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.env;
 ///
 /// let error: EnvError = NotFound();
@@ -698,7 +698,7 @@ fn from_env_error_with_context(err: EnvError, context: String) -> IoErrorContext
 /// The standard input as a `Reader`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
@@ -711,7 +711,7 @@ fn stdin_reader() -> Reader {
 /// The standard output as a `Writer`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.write_stream(io.stdout_writer(), "tea\n").is_ok());
 /// ```
 fn stdout_writer() -> Writer {
@@ -721,7 +721,7 @@ fn stdout_writer() -> Writer {
 /// The standard error stream as a `Writer`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.write_stream(io.stderr_writer(), "no tea\n").is_ok());
 /// ```
 fn stderr_writer() -> Writer {
@@ -732,7 +732,7 @@ fn stderr_writer() -> Writer {
 /// waits at most `timeout_ms` for it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
@@ -753,7 +753,7 @@ fn tcp_reader(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Reader {
 /// A TCP connection as a `Writer`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
@@ -771,7 +771,7 @@ fn tcp_writer(stream: TcpStream) -> Writer {
 /// empty path is `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let _ = fs.write_text("tea.txt", "green\nblack\n");
@@ -789,7 +789,7 @@ fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } capabilit
 /// that does not exist is the error `EndOfInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let Ok(writer) = io.file_writer("tea.txt") else { return };
@@ -808,7 +808,7 @@ fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilit
 /// created.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let _ = fs.write_text("tea.txt", "green\nblack\n");
@@ -829,7 +829,7 @@ fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } capabil
 /// `EndOfInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
@@ -850,7 +850,7 @@ fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[R
 /// timeout is the error `EndOfInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
@@ -870,7 +870,7 @@ fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] 
 /// `EndOfInput`, and so is a timeout of a connection.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["green", "tea"]));
@@ -895,7 +895,7 @@ fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } capabil
 /// The same as `read_stream`, but the end of the input is `Ok(None)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let _ = fs.write_text("tea.txt", "green\nblack\n");
@@ -919,7 +919,7 @@ fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effec
 /// `Io` if the stream refused part of the text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.write_stdout_stream("tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
 fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
@@ -930,7 +930,7 @@ fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } c
 /// `Io` if the stream refused part of the text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.write_stderr_stream("no tea\n") { Ok(count) => count == 7, Err(_) => false });
 /// ```
 fn write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
@@ -942,7 +942,7 @@ fn write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } c
 /// says when the text reaches the file.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let Ok(file) = fs.open_write("tea.txt") else { return };
@@ -955,7 +955,7 @@ fn write_file_stream(file: FileHandle, content: String) -> Result[Int, IoError] 
 /// Sends a text over a TCP connection and returns the number of its bytes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 ///
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
@@ -973,7 +973,7 @@ fn write_tcp_stream(stream: TcpStream, content: String) -> Result[Int, IoError] 
 /// wait in a buffer until `flush_stream`, `close_writer` or the end of the program.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.write_stream(io.stdout_writer(), "tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
 fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
@@ -988,7 +988,7 @@ fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects
 /// Writes out what the program has printed so far. The result is always `Ok(true)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.print_str("50 %");
 /// assert(io.flush_stdout_stream().is_ok());
 /// ```
@@ -1001,7 +1001,7 @@ fn flush_stdout_stream() -> Result[Bool, IoError] effects { io } capabilities { 
 /// always `Ok(true)`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.flush_stderr_stream().is_ok());
 /// ```
 fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } capabilities { io } {
@@ -1013,7 +1013,7 @@ fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } capabilities { 
 /// `file_flush` in `std.fs`. A connection gets each text at once.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.flush_stream(io.stdout_writer()).is_ok());
 /// ```
 fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io } {
@@ -1029,7 +1029,7 @@ fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
 /// input.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let _ = fs.write_text("tea.txt", "green\nblack\n");
@@ -1047,7 +1047,7 @@ fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } capabili
 /// Writes out what the program has printed so far. The standard output stays open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.close_stdout_writer().is_ok());
 /// io.println_str("tea");
 /// ```
@@ -1060,7 +1060,7 @@ fn close_stdout_writer() -> Result[Bool, IoError] effects { io } capabilities { 
 /// stays open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.close_stderr_writer().is_ok());
 /// ```
 fn close_stderr_writer() -> Result[Bool, IoError] effects { io } capabilities { io } {
@@ -1072,7 +1072,7 @@ fn close_stderr_writer() -> Result[Bool, IoError] effects { io } capabilities { 
 /// text is written out.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(writer) = io.file_writer("tea.txt") else { return };
 /// assert(io.write_stream(writer, "green\n").is_ok());
 /// assert(io.close_writer(writer).is_ok());
@@ -1093,7 +1093,7 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
 /// of at most 64 KiB. A line on stdin can be sent before the rest of the input arrives.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 ///
 /// let _ = fs.write_text("tea.txt", "green\nblack\n");
@@ -1158,7 +1158,7 @@ fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects {
 /// them makes two lines.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["7", "tea"]));
@@ -1179,7 +1179,7 @@ fn mock_reader_from_lines(lines: Vec[String]) -> MockReader {
 /// there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
@@ -1192,7 +1192,7 @@ fn install_mock_reader(reader: MockReader) -> Result[Bool, IoError] effects { io
 /// The standard output for `mock_write` and `mock_writer_take`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.mock_write(io.mock_stdout_writer(), "tea\n").is_ok());
 /// ```
 fn mock_stdout_writer() -> MockWriter {
@@ -1202,7 +1202,7 @@ fn mock_stdout_writer() -> MockWriter {
 /// The standard error stream for `mock_write` and `mock_writer_take`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(io.mock_write(io.mock_stderr_writer(), "no tea\n").is_ok());
 /// ```
 fn mock_stderr_writer() -> MockWriter {
@@ -1212,7 +1212,7 @@ fn mock_stderr_writer() -> MockWriter {
 /// Writes a text to the stream, without a line end, and returns the number of its bytes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(match io.mock_write(io.mock_stdout_writer(), "tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
 fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
@@ -1226,7 +1226,7 @@ fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effec
 /// it; in a normal run the text is empty.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.println_str("tea");
 /// assert(match io.mock_writer_take(io.mock_stdout_writer()) { Ok(text) => text == "tea\n" || text == "", Err(_) => false });
 /// ```
@@ -1240,7 +1240,7 @@ fn mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io 
 /// Prints a number and a line end, the same as `println_int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.print_int(42);
 /// ```
 fn print_int(x: Int) -> () effects { io } capabilities { io } {
@@ -1250,7 +1250,7 @@ fn print_int(x: Int) -> () effects { io } capabilities { io } {
 /// Prints a text without a line end. `println_str` adds one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.print_str("green ");
 /// io.print_str("tea\n");
 /// ```
@@ -1262,7 +1262,7 @@ fn print_str(x: String) -> () effects { io } capabilities { io } {
 /// `NaN`, `inf`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.print_float(2.5);
 /// ```
 fn print_float(x: Float) -> () effects { io } capabilities { io } {
@@ -1273,7 +1273,7 @@ fn print_float(x: Float) -> () effects { io } capabilities { io } {
 /// the end of the input is the error `EndOfInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
@@ -1288,7 +1288,7 @@ fn read_line() -> Result[String, IoError] effects { io } capabilities { io } {
 /// the end of the input is `EndOfInput`. The line is used up in each case.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines([" 42 ", "tea"]));
@@ -1304,7 +1304,7 @@ fn read_int() -> Result[Int, IoError] effects { io } capabilities { io } {
 /// each case.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["é", "yes"]));
@@ -1318,7 +1318,7 @@ fn read_char() -> Result[String, IoError] effects { io } capabilities { io } {
 /// Prints a message without a line end, and reads one line as `read_line` does.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 ///
 /// let _ = io.install_mock_reader(io.mock_reader_from_lines(["Ada"]));
@@ -1331,7 +1331,7 @@ fn prompt(message: String) -> Result[String, IoError] effects { io } capabilitie
 /// Writes a text to the standard error stream, without a line end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.eprint_str("no tea\n");
 /// ```
 fn eprint_str(x: String) -> () effects { io } capabilities { io } {
@@ -1341,7 +1341,7 @@ fn eprint_str(x: String) -> () effects { io } capabilities { io } {
 /// Writes a number to the standard error stream, without a line end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.eprint_int(42);
 /// io.eprint_str("\n");
 /// ```
@@ -1352,7 +1352,7 @@ fn eprint_int(x: Int) -> () effects { io } capabilities { io } {
 /// Prints a text and a line end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.println_str("tea");
 /// ```
 fn println_str(x: String) -> () effects { io } capabilities { io } {
@@ -1362,7 +1362,7 @@ fn println_str(x: String) -> () effects { io } capabilities { io } {
 /// Prints a number and a line end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.println_int(42);
 /// ```
 fn println_int(x: Int) -> () effects { io } capabilities { io } {
@@ -1372,7 +1372,7 @@ fn println_int(x: Int) -> () effects { io } capabilities { io } {
 /// Prints `true` or `false` without a line end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.print_bool(true);
 /// io.print_str("\n");
 /// ```
@@ -1383,7 +1383,7 @@ fn print_bool(x: Bool) -> () effects { io } capabilities { io } {
 /// Prints `true` or `false` and a line end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.println_bool(false);
 /// ```
 fn println_bool(x: Bool) -> () effects { io } capabilities { io } {
@@ -1394,7 +1394,7 @@ fn println_bool(x: Bool) -> () effects { io } capabilities { io } {
 /// end of the program does it too.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.print_str("50 %");
 /// io.flush_stdout();
 /// ```
@@ -1405,7 +1405,7 @@ fn flush_stdout() -> () effects { io } capabilities { io } {
 /// Writes out what the program has written to the standard error stream so far.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.eprint_str("no tea\n");
 /// io.flush_stderr();
 /// ```
@@ -1418,7 +1418,7 @@ fn flush_stderr() -> () effects { io } capabilities { io } {
 /// `install_mock_reader`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// if io.stdin_is_terminal() { io.println_str("Type a sum:"); };
 /// ```
 fn stdin_is_terminal() -> Bool effects { io } capabilities { io } {
@@ -1430,7 +1430,7 @@ fn stdin_is_terminal() -> Bool effects { io } capabilities { io } {
 /// `liyana test`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// io.println_str(if io.stdout_is_terminal() { "a person reads this" } else { "a program reads this" });
 /// ```
 fn stdout_is_terminal() -> Bool effects { io } capabilities { io } {
@@ -1442,7 +1442,7 @@ fn stdout_is_terminal() -> Bool effects { io } capabilities { io } {
 /// `liyana test`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// if io.stderr_is_terminal() { io.eprint_str("50 %"); };
 /// ```
 fn stderr_is_terminal() -> Bool effects { io } capabilities { io } {
@@ -1454,7 +1454,7 @@ fn stderr_is_terminal() -> Bool effects { io } capabilities { io } {
 /// handle.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// if 1 + 1 != 2 { io.panic("the numbers are broken"); };
 /// ```
 fn panic(message: String) -> () effects { panic } {

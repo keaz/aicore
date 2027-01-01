@@ -1,6 +1,6 @@
 module examples.core.drop_single_owner_invalid;
 
-// Uses of a value with a `drop` method after it moved (MEM-T8). `aic check`
+// Uses of a value with a `drop` method after it moved (MEM-T8). `liyana check`
 // reports each marked line with E1277. The message says which part of the value
 // has the `drop` method.
 import std.io;

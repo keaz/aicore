@@ -280,7 +280,7 @@ compiler proves. When a proved one fails, the program ends with `Liyana compiler
 a proof is wrong at FILE:LINE`, and `catch` does not stop this. This is a defect of the
 compiler, never of the program. `make proofs-check-nightly` also compares the output of
 each example with a normal build, and runs the execution tests and more random
-programs. No workflow runs it yet, so start it after a change of the proofs. The variable works for `liyana build`, `aic
+programs. No workflow runs it yet, so start it after a change of the proofs. The variable works for `liyana build`, `liyana
 run` and `liyana test`, and only for programs, not for libraries. It has one limit: when a
 call of an `async` function breaks a `requires` clause, the message does not say whether
 the call was proved. `LIYANA_CHECK_PROOFS=wrong` says that each place is proved. Use it to
@@ -323,6 +323,6 @@ The work of the maintainer needs no pull request for each commit.
 
 - The Windows compatibility shim (pthread, clock, socket and `sys/stat.h` macros) lives near the top of `src/codegen/runtime/part01.c` under `#ifdef _WIN32`. It must stay outside the POSIX `#else` branch of the platform include block; `runtime_windows_shim_is_active_only_under_win32` in `src/codegen/tests.rs` enforces this.
 - The `liyana` CLI runs on a dedicated thread with a 64 MiB stack (`src/main.rs`) because the default 1 MiB Windows main-thread stack is too small for the compiler.
-- The runtime uses fixed-width `int64_t`/`uint64_t` for AICore `Int` values, never `long`: Windows is LLP64, so `long` is 32-bit there while LLVM declares runtime functions with `i64`.
+- The runtime uses fixed-width `int64_t`/`uint64_t` for Liyana `Int` values, never `long`: Windows is LLP64, so `long` is 32-bit there while LLVM declares runtime functions with `i64`.
 - Generated programs put stdout/stderr in binary mode on Windows so program output is byte-identical (`\n`, not `\r\n`) across platforms.
 - `std.proc` `run_with` passes environment overrides through the `CreateProcessA` environment block, so `%NAME%` expansion inside the command sees them.

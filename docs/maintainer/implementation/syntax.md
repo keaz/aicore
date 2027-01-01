@@ -1,6 +1,6 @@
 # Implementation Notes: Syntax
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Lexer, parser, formatter, statements, expressions and patterns. The [index](../ai-agent-implementation.md) has the other parts.
 
@@ -19,7 +19,7 @@ Lexer, parser, formatter, statements, expressions and patterns. The [index](../a
 - `format_source` re-parses its output and compares comment texts plus the span-free, canonicalized AST (`verify_formatted`). Any mismatch returns `FormatError::Verification`, and `liyana fmt` exits `3` without writing.
 - `formatter::format_program(&ir)` remains the trivia-free printer for generated code (synthesize, scaffold, differential, fuzzing).
 - When adding syntax that the parser lowers, extend the printer to re-sugar it; `tests/formatter_tests.rs` formats every checked-in `.liy` file and fails on a guard trip, a changed comment, or a non-idempotent result.
-- User guide: [`docs/agent-tooling/commands/aic-fmt.md`](../../agent-tooling/commands/aic-fmt.md).
+- User guide: [`docs/agent-tooling/commands/liyana-fmt.md`](../../agent-tooling/commands/liyana-fmt.md).
 
 ## Text ownership during parsing and IR construction
 
@@ -31,7 +31,7 @@ Lexer, parser, formatter, statements, expressions and patterns. The [index](../a
 
 This program shadows `value` in a tuple binding and returns zero. The original `value` is still in scope on the right-hand side.
 
-```aic
+```liyana
 // Keep λ in the original byte positions.
 fn main() -> Int {
     let value = 41;
@@ -61,7 +61,7 @@ fn main() -> Int {
 - Lowering contract: `src/driver.rs` applies `call_arg_orders` after typecheck so downstream passes/codegen receive parameter-order arguments.
 - Current limitation: named arguments are rejected for method syntax and first-class `Fn(...)` values because parameter names are not preserved in those call paths.
 
-```aic
+```liyana
 fn connect(host: Int, port: Int, timeout_ms: Int, retry: Bool) -> Int {
     if retry { host + port + timeout_ms } else { 0 }
 }
@@ -287,7 +287,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 
 The following example returns zero. The nested interpolation uses both a generic function and a closure in a function with entry and exit checks.
 
-```aic
+```liyana
 fn identity[T](a: T) -> T { a }
 fn render(n: Int) -> String requires n >= 0 ensures result != "" {
     let fun = |x: Int| -> String { f"{{n}}:{x}" };

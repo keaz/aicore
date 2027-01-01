@@ -3,8 +3,8 @@ module examples.tried_calls;
 import std.io;
 import std.vec;
 
-// The right versions of the functions in `tried_calls_invalid.liy`. `aic check` runs them
-// too and reports nothing. That is no proof: `aic check --show-panics` says how many calls
+// The right versions of the functions in `tried_calls_invalid.liy`. `liyana check` runs them
+// too and reports nothing. That is no proof: `liyana check --show-panics` says how many calls
 // it tried.
 
 fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {

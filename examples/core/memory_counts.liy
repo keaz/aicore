@@ -1,12 +1,12 @@
 module examples.core.memory_counts;
 
-// How many memory operations a program does, with `aic run --count-memory`.
+// How many memory operations a program does, with `liyana run --count-memory`.
 //
 // `sum` only reads the vector, so it borrows it: no reference is counted. The first
 // write to `next` finds that `values` has the same block. So it copies the block
 // (`detach`), and the other writes change it in place.
 //
-// Run: cargo run --quiet --bin aic -- run --count-memory examples/core/memory_counts.liy
+// Run: cargo run --quiet --bin liyana -- run --count-memory examples/core/memory_counts.liy
 //
 // `memory-counts.json` then has these operations, among others:
 //   "allocate": {"count": 3, "bytes": 165}    `values`, the block that `next` got, and

@@ -53,7 +53,7 @@ impl_decl        = "impl" generics? type where_clause? (";" | "{" (impl_method |
 - A text shows values of many types, so it decides a type only when no other use does. In `let v = mk(); let s = f"{v}"; half(v)` for `fn mk[T]() -> T`, `v` has the type of the parameter of `half`, wherever the text stands. With the text alone, `v` is a `String`. The same holds for the names of a pattern and for a parameter with the type `_`.
   For example, `liyana check --show-holes example.liy` reports `Int` for `p` in this program. The addition and the call agree on its type.
 
-  ```aic
+  ```liyana
   fn next(p: _) -> Int {
       let shown = f"{p}";
       p + 1
@@ -108,7 +108,7 @@ impl_decl        = "impl" generics? type where_clause? (";" | "{" (impl_method |
 
 The type parameters of an `impl` come right after the word: `impl[T] Stack[T]`. They hold for the whole block, so the block is for every `Stack`.
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -212,7 +212,7 @@ When the header of a block of the type fits the value and the block has the meth
 
 A method in a `trait` can have a body. An `impl` that leaves the method out takes this body; an `impl` that has the method uses its own.
 
-```aic
+```liyana
 import std.io;
 
 trait Shape[T] {
@@ -258,7 +258,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A trait can name supertraits after a colon. A type that implements the trait must implement the supertraits too, so everything that has the trait has their methods.
 
-```aic
+```liyana
 import std.io;
 
 trait Shape[T] {
@@ -311,7 +311,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A trait can declare constants. Each `impl` gives them a value, and a generic function uses the one of its type parameter.
 
-```aic
+```liyana
 import std.io;
 
 trait Packet[T] {
@@ -383,7 +383,7 @@ A path names a constant or a function without `self`:
 
 A trait can declare types. Each `impl` says what they are, and a generic function names the one of its type parameter.
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 
@@ -501,7 +501,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A bound trait takes the implementing type as its type parameter. The bounded function parameter can have any name (`T` in `eval`, `X` in `eval_where`):
 
-```aic
+```liyana
 import std.vec;
 
 trait Score[T] {

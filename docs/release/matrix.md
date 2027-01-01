@@ -1,8 +1,8 @@
 # Release Files And Systems
 
-*For users of AICore.*
+*For users of Liyana.*
 
-This page is for the people who make a release of AICore. The page for users is [Check And Install A Download](verify-download.md).
+This page is for the people who make a release of Liyana. The page for users is [Check And Install A Download](verify-download.md).
 
 ## Systems
 

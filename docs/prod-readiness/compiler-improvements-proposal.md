@@ -1,6 +1,6 @@
 # Which Improvements Can The Compiler Make: Study And Proposal
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: proposal of 2026-12-26. Nothing here is implemented, unless it says "today". No issue exists for these ideas yet. The user decides about them. The measurements ran with the compiler of commit `48a89e36`, and the trials with changed copies of the compiler of `baa30326`. Numbers such as `#565` are issues of this repository.
 
@@ -222,7 +222,7 @@ This shows three things:
 
 **Today.** This function forgets the first value:
 
-```aic error=E4027
+```liyana error=E4027
 import std.vec;
 
 fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {

@@ -6,7 +6,7 @@
 //! | `E1234` | Mode | Description | Trigger | Fix |
 //! ```
 //!
-//! For the runnable modes the trigger and fix columns are single-file AIC
+//! For the runnable modes the trigger and fix columns are single-file Liyana
 //! programs, and this test runs them:
 //!
 //! - `check`: the frontend, or the unused variables that `liyana check` adds, must

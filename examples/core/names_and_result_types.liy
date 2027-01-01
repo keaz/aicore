@@ -1,12 +1,12 @@
 module examples.core.names_and_result_types;
 
-// Two rules for names and types that `aic check` and `aic build` share.
+// Two rules for names and types that `liyana check` and `liyana build` share.
 //
 // 1. A local wins over a function with the same name, also in a closure that
 //    captures the local.
 // 2. A call whose type arguments only its result names (`empty`, `try_channel`)
 //    takes them from a written type, also through `?` and `match`. Without a
-//    written type or a later use, `aic check` reports `E1212`: then write the
+//    written type or a later use, `liyana check` reports `E1212`: then write the
 //    type arguments, `try_channel::[Int]()`.
 //
 // Prints:

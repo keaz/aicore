@@ -6,7 +6,7 @@
 /// method that takes a function calls it only when it needs the result.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let good: Result[Int, String] = Ok(8080);
 /// assert_eq(good.unwrap_or(80), 8080);
 /// let bad: Result[Int, String] = Err("no number");
@@ -27,7 +27,7 @@ impl Result {
     /// cases; `unwrap_or_else` computes it only for an error.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.string;
     ///
     /// assert_eq(string.parse_int("42").unwrap_or(0), 42);
@@ -43,7 +43,7 @@ impl Result {
     /// The result of `mapper` for the value, in an `Ok`. An error stays the same.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let good: Result[Int, String] = Ok(4);
     /// assert(good.map(|n: Int| -> Int { n * 2 }).ok() == Some(8));
     /// ```
@@ -58,7 +58,7 @@ impl Result {
     /// called. Use it when the next step can fail too.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let half = |n: Int| -> Result[Int, String] {
     ///     if n % 2 == 0 { Ok(n / 2) } else { Err("an odd number") }
     /// };
@@ -76,7 +76,7 @@ impl Result {
     /// `true` for `Ok`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let good: Result[Int, String] = Ok(1);
     /// assert(good.is_ok());
     /// ```
@@ -90,7 +90,7 @@ impl Result {
     /// `true` for `Err`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let bad: Result[Int, String] = Err("closed");
     /// assert(bad.is_err());
     /// ```
@@ -104,7 +104,7 @@ impl Result {
     /// The value as an `Option`: `None` for an error, which is lost.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let good: Result[Int, String] = Ok(1);
     /// assert(good.ok() == Some(1));
     /// ```
@@ -118,7 +118,7 @@ impl Result {
     /// The error as an `Option`: `None` when the operation worked.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let bad: Result[Int, String] = Err("closed");
     /// assert(bad.err() == Some("closed"));
     /// ```
@@ -133,7 +133,7 @@ impl Result {
     /// when the function around it has another type of error.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.string;
     /// let bad: Result[Int, String] = Err("closed");
     /// let coded = bad.map_err(|text: String| -> Int { text.len() });
@@ -149,7 +149,7 @@ impl Result {
     /// The result of `mapper` for the value, or `fallback` for an error, which is lost.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let good: Result[Int, String] = Ok(4);
     /// assert_eq(good.map_or(0, |n: Int| -> Int { n * 2 }), 8);
     /// ```
@@ -163,7 +163,7 @@ impl Result {
     /// The value, or the result of `fallback` for the error.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.string;
     /// let bad: Result[Int, String] = Err("closed");
     /// assert_eq(bad.unwrap_or_else(|text: String| -> Int { text.len() }), 6);
@@ -179,7 +179,7 @@ impl Result {
     /// can fail too, also with another type of error.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// let bad: Result[Int, String] = Err("closed");
     /// let second = bad.or_else(|_text: String| -> Result[Int, Int] { Ok(0) });
     /// assert(second.ok() == Some(0));

@@ -8,7 +8,7 @@ import std.vec;
 // such programs at random, and runs each one also in a build that counts every
 // copy:
 //
-//     aic run examples/core/names_keep_their_value.liy --asan
+//     liyana run examples/core/names_keep_their_value.liy --asan
 
 struct User {
     name: String,

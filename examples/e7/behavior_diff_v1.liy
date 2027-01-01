@@ -1,5 +1,5 @@
 // The first version of a program. The second one is `behavior_diff_v2.liy`, and
-// `behavior_diff.txt` has what `aic diff --behavior` says about the two.
+// `behavior_diff.txt` has what `liyana diff --behavior` says about the two.
 module examples.e7.behavior_diff;
 
 import std.io;

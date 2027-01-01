@@ -76,7 +76,7 @@ fn main() -> Int effects { concurrency, fs, io, net, time } capabilities { concu
         Ok(pressure) => pressure.active_ops + pressure.queue_depth,
         Err(_) => -1,
     };
-    let written = match temp_file("aic-forgotten-") {
+    let written = match temp_file("liyana-forgotten-") {
         Ok(path) => {
             let size = match write_without_waiting(path) {
                 Ok(size) => size,

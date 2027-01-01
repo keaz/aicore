@@ -4,7 +4,7 @@ See also: [Core Traits and Derive](./core-traits.md), [Types](./types.md), [`std
 
 `std.json` writes a value of any plain type as JSON and reads it back. The form follows the parts of the type. An `impl` of `Serialize` and `Deserialize` gives a type another form. The rules are in `src/typecheck/core_traits.rs` and `src/typecheck/json_types.rs`; `src/codegen/generator_json_write.rs`, `generator_json_read.rs` and `generator_json_schema.rs` make the functions, and `generator_json_path.rs` the path of an error.
 
-```aic
+```liyana
 import std.io;
 import std.json;
 import std.map;
@@ -49,7 +49,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 
 Use `object_get` for one lookup and `object_set` for one change. Both check the whole object for repeated keys. Each `object_set` also writes a new object. When the next step needs many keys, use a `Map[String, JsonValue]` to read the object once.
 
-```aic
+```liyana
 import std.json;
 import std.map;
 
@@ -100,7 +100,7 @@ fn update(doc: JsonValue) -> Result[JsonValue, JsonError] {
 
 `#[name("userId")]` before a field gives it another name in written data. `Serialize`, `Deserialize`, `encode`, `decode_with` and `schema` use this name, and the program uses the name of the source.
 
-```aic
+```liyana
 import std.io;
 import std.json;
 
@@ -160,7 +160,7 @@ Values that are nested too deep are `Err(InvalidInput(path))` for `encode` and `
 
 ## An `impl` for a form of its own
 
-```aic
+```liyana
 import std.io;
 import std.json;
 

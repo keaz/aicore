@@ -1,6 +1,6 @@
 # The Ownership Report
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 `liyana check --report-ownership` says what each function of a package can cost: memory, copies and owners. The compiler finds this without running the program. The terms come from [ADR 0004](../adr/0004-cost-model.md).
 
@@ -23,7 +23,7 @@ A check without the option does no work for it.
 | Does a list grow in a loop although its length is known before? | `lists` in the full form of this report, see [below](#lists-that-a-loop-fills) |
 | Can a map or set be emptied with one snapshot? | [`drains`](#loops-that-empty-a-map-or-set) in the full form |
 | Does a function take or borrow its parameter? | `liyana context --for function <name>`, `liyana symbols --json`, and `parameters` in this report |
-| What did a change of the source do to the owners? | `liyana diff --semantic`, see [its guide](commands/aic-diff.md#ownership) |
+| What did a change of the source do to the owners? | `liyana diff --semantic`, see [its guide](commands/liyana-diff.md#ownership) |
 | A function must never get a second owner of data | [`#[no_share]`](../reference/memory.md#no_share) |
 | A function must never ask for memory, copy or count references | [`#[no_alloc]`](../reference/memory.md#no_alloc), [`#[no_copy]`](../reference/memory.md#no_copy) and [`#[no_rc]`](../reference/memory.md#no_rc) |
 
@@ -95,7 +95,7 @@ A name that the program does not have gives `ok: false` and `error` with `code: 
 
 A list that grows asks for memory several times: 9 times for 1,000 elements. When the number of elements is known before the loop, one request is enough. The full form names each loop that fills a list with `push`, says how many elements it adds, and gives the statement to write before the loop:
 
-```aic
+```liyana
 import std.vec;
 
 fn squares(n: Int) -> Vec[Int] {
@@ -188,7 +188,7 @@ src/main.liy:35: shop.main::receipt: worse
 ownership: 3 worse, 4 equal
 ```
 
-[The guide of the command](commands/aic-diff.md#compare-two-ownership-reports) has the kinds of changes, the exit codes and the limits. Use the full form for both reports: the short one has the answers of each function, but no places and no ways.
+[The guide of the command](commands/liyana-diff.md#compare-two-ownership-reports) has the kinds of changes, the exit codes and the limits. Use the full form for both reports: the short one has the answers of each function, but no places and no ways.
 
 A tool that compares reports itself can only do it when these fields are equal in both:
 

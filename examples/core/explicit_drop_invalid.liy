@@ -1,7 +1,7 @@
 module examples.core.explicit_drop_invalid;
 
 // The owner of a value runs its `drop` method, exactly once. A call in the
-// program would run it a second time, so `aic check` reports each marked line
+// program would run it a second time, so `liyana check` reports each marked line
 // with E1374.
 import std.io;
 import std.vec;

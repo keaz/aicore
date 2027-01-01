@@ -1,6 +1,6 @@
 """Prints all callers of a function, with the pages of `liyana context`.
 
-usage: python3 all_callers.py <aic> <project> <function> <depth> <limit>
+usage: python3 all_callers.py <liyana> <project> <function> <depth> <limit>
 
 Each answer has at most <limit> callers, so it fits into a small context window. The
 cursor of an answer gives the next one. When the project changes between two pages, the
@@ -14,8 +14,8 @@ import sys
 ATTEMPTS = 3
 
 
-def context(aic, project, function, depth, limit, cursor):
-    command = [aic, "context", "--project", project, "--for", "function", function]
+def context(liyana, project, function, depth, limit, cursor):
+    command = [liyana, "context", "--project", project, "--for", "function", function]
     command += ["--depth", depth, "--limit", limit, "--protocol", "1.1", "--json"]
     if cursor:
         command += ["--cursor", cursor]

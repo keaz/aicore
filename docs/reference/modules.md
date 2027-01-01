@@ -49,7 +49,7 @@ A source file ends in `.liy`. The ending `.aic`, from before the language had th
   - modules already loaded, and modules declared by resolved package dependencies (not for `std.*` imports)
   - for `std.*` imports, the std roots (first match wins):
     - `LIYANA_STD_ROOT` when set
-    - for an installed compiler, the shared std: `$LIYANA_HOME/toolchains/<aic-version>/std`, with `LIYANA_HOME` defaulting to `~/.liyana`. All projects use this folder, and "go to definition" opens its files. When it is missing or empty, the compiler writes it from the files that it was built with
+    - for an installed compiler, the shared std: `$LIYANA_HOME/toolchains/<version>/std`, with `LIYANA_HOME` defaulting to `~/.liyana`. All projects use this folder, and "go to definition" opens its files. When it is missing or empty, the compiler writes it from the files that it was built with
     - for a compiler that still runs from its build folder (`cargo run`, `cargo test`, `target/release/liyana`), the `std/` directory of its source tree. It does not look into `LIYANA_HOME`: when the source tree is gone, an import of `std` is the error `E2100`, which says so. An installed compiler never reads its source tree
   - The files of a std root can have each of the [two endings](#the-ending-of-a-source), also mixed. A file with `.liy` comes first in its folder. Two files of one module in the same folder are `E2105`
   - A std file that is not the one that the compiler was built with is reported as `E2127`. For the shared std it is an error, because nobody chose this std. For the other folders, which somebody named or edits, it is a warning. The text counts, and not the ending. No command but `liyana setup` replaces a std that is there
@@ -135,7 +135,7 @@ A type can have several methods with one name: an inherent one, and one of each 
 
 A project with a `liyana.toml` (`main = "src/main.liy"`) and two files. Run it with `liyana run .` from the project directory:
 
-```aic fragment
+```liyana fragment
 // src/util/math.liy
 module util.math;
 
@@ -143,7 +143,7 @@ pub fn triple(x: Int) -> Int { x * 3 }
 fn helper(x: Int) -> Int { x }
 ```
 
-```aic fragment
+```liyana fragment
 // src/main.liy
 import util.math;
 
@@ -158,7 +158,7 @@ fn main() -> Int {
 
 Two modules that end in the same segment are called by their full paths. `examples/core/shared_import_tails/` is a runnable project (`geometry.util` and `text.util`, both with a `scale` function); its `main_invalid.liy` shows the `E2104` for the short alias:
 
-```aic fragment
+```liyana fragment
 // src/main.liy
 import geometry.util;
 import text.util;
@@ -172,7 +172,7 @@ fn main() -> Int {
 
 Each module has its own imports. `examples/core/imports_per_module/` is a runnable project in which two modules have a function `price`; `main_invalid.liy` imports a module that uses `price` without an import, which is `E2102` in that module:
 
-```aic fragment
+```liyana fragment
 // order_invalid.liy
 module order_invalid;
 
@@ -181,7 +181,7 @@ pub fn total() -> Int { price(5) }   // E2102: add `import retail;`
 
 An import that no file provides is `E2100`:
 
-```aic error=E2100
+```liyana error=E2100
 import missing.part;
 
 fn main() -> Int { 0 }

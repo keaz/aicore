@@ -38,7 +38,7 @@ fn answer(head: String) -> String {
         return response("400 Bad Request", "only GET");
     };
     match request[1] {
-        "/hello" => response("200 OK", "hello from AICore"),
+        "/hello" => response("200 OK", "hello from Liyana"),
         path => response("404 Not Found", f"nothing at {path}"),
     }
 }

@@ -1,6 +1,6 @@
 # Fixed-Width Primitives Migration Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide covers practical migration from `Int`/`Float` usage to fixed-width primitives:
 
@@ -117,7 +117,7 @@ Wave 5D examples:
 
 Before (legacy string endpoint API):
 
-```aic
+```liyana
 import std.net;
 
 fn connect_legacy(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
@@ -127,7 +127,7 @@ fn connect_legacy(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net 
 
 After (typed host/port wrapper API with compatibility bridge retained):
 
-```aic
+```liyana
 import std.net;
 
 fn connect_typed(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
@@ -150,7 +150,7 @@ Wave 5C ABI/compatibility contract:
 
 Before (typed payloads, but capacity/cursor/count still `Int`):
 
-```aic
+```liyana
 import std.buffer;
 
 fn main() -> Int {
@@ -166,7 +166,7 @@ fn main() -> Int {
 
 After (Wave 5B wrapper adoption for capacity/cursor/count domains):
 
-```aic
+```liyana
 import std.buffer;
 
 fn read_u32_or(v: Result[UInt32, BufferError], fallback: UInt32) -> UInt32 {
@@ -203,7 +203,7 @@ Wave 5B conversion policy notes:
 
 Before (rejected today with `E1214`, because `from_byte_values` takes `Vec[UInt8]`):
 
-```aic error=E1214
+```liyana error=E1214
 import std.bytes;
 import std.vec;
 
@@ -217,7 +217,7 @@ fn legacy_payload() -> Result[Bytes, BytesError] {
 
 After:
 
-```aic
+```liyana
 import std.bytes;
 import std.vec;
 
@@ -241,7 +241,7 @@ Scenario: process emits a one-byte status code in stdout.
 
 Before (rejected today with `E1204`, because `to_byte_values` returns `Vec[UInt8]` and type arguments do not widen):
 
-```aic error=E1204
+```liyana error=E1204
 import std.proc;
 import std.bytes;
 import std.string;
@@ -259,7 +259,7 @@ fn status_code(out: ProcResult) -> Int {
 
 After:
 
-```aic
+```liyana
 import std.proc;
 import std.bytes;
 import std.string;

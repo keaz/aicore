@@ -8,7 +8,7 @@
 /// can predict them, and nobody can repeat them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// rand.seed(7);
 /// let first = rand.random_range(1, 7);
 /// assert(first >= 1 && first <= 6);
@@ -47,7 +47,7 @@ intrinsic fn aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) ->
 /// and the variable `LIYANA_TEST_SEED` chooses another one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// rand.seed(7);
 /// let first = rand.random_int();
 /// rand.seed(7);
@@ -61,7 +61,7 @@ fn seed(seed_value: Int) -> () effects { rand } capabilities { rand } {
 /// negative numbers.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(rand.random_int() >= 0);
 /// ```
 fn random_int() -> Int effects { rand } capabilities { rand } {
@@ -71,7 +71,7 @@ fn random_int() -> Int effects { rand } capabilities { rand } {
 /// `true` or `false`, each as likely as the other.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let side = if rand.random_bool() { "heads" } else { "tails" };
 /// println_str(side);
 /// ```
@@ -83,7 +83,7 @@ fn random_bool() -> Bool effects { rand } capabilities { rand } {
 /// result is `min_inclusive` when `max_exclusive` is not above it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let die = rand.random_range(1, 7);
 /// assert(die >= 1 && die <= 6);
 /// assert_eq(rand.random_range(5, 5), 5);
@@ -107,7 +107,7 @@ intrinsic fn aic_rand_secure_range_intrinsic(min_inclusive: Int, max_exclusive: 
 /// `InvalidInput` for a negative number, and `Unavailable` when the system has no random values.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok(key) = rand.secure_bytes(32) else { panic("no random values") };
 /// assert_eq(bytes.byte_len(key), 32);
@@ -120,7 +120,7 @@ fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabil
 /// `Unavailable` when the system has no random values.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(id) = rand.secure_int() else { panic("no random values") };
 /// println_int(id);
 /// ```
@@ -135,7 +135,7 @@ fn secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand }
 /// system has no random values.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(digit) = rand.secure_range(0, 10) else { panic("no random values") };
 /// assert(digit >= 0 && digit <= 9);
 /// assert(rand.secure_range(5, 5).is_err());

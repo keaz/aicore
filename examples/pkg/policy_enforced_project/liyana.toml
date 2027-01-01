@@ -5,4 +5,4 @@ main = "src/main.liy"
 # The version of the language that this package is written in.
 language = 1
 # The versions of `liyana` that this package works with.
-aic = ">=0.1.0"
+liyana = ">=0.1.0"

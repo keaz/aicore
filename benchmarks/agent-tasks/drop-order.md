@@ -23,7 +23,7 @@ done
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -61,7 +61,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
@@ -94,7 +94,7 @@ done
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -133,7 +133,7 @@ fn transfer(from: String, to: String) -> () effects { io } capabilities { io } {
 
 ## Mistake
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 
 trait Drop[T] {
@@ -168,7 +168,7 @@ fn transfer(from: String, to: String) -> () effects { io } capabilities { io } {
 }
 ```
 
-```aic E1374
+```liyana E1374
 import std.io;
 
 trait Drop[T] {

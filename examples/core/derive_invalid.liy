@@ -1,6 +1,6 @@
 module examples.core.derive_invalid;
 
-// Derives that are not possible. `aic check` reports each one. A wrong attribute,
+// Derives that are not possible. `liyana check` reports each one. A wrong attribute,
 // such as `#[derive(Debgu)]`, is `E1358` and is reported before these.
 import std.io;
 import std.traits;

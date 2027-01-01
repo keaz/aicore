@@ -1,6 +1,6 @@
 // Places that can stop a program, and what the compiler proves about them.
 //
-//     aic check examples/verify/show_checks.liy --show-checks
+//     liyana check examples/verify/show_checks.liy --show-checks
 //
 // lists the places without a proof, and `--show-checks=all` also the others.
 module verify.show_checks;

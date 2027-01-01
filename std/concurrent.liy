@@ -17,7 +17,7 @@
 ///   work instead of an error. Use the ones with `try_`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok((tx, rx)) = concurrent.try_buffered_channel::[Int](4) else { panic("no channel") };
 /// let Ok(task) = concurrent.try_spawn(|| -> Bool {
@@ -303,7 +303,7 @@ intrinsic fn aic_conc_tl_set_intrinsic[T](handle: Int, value: T) -> Result[Bool,
 /// days.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.default_blocking_timeout_ms(), 2_147_483_647);
 /// ```
 fn default_blocking_timeout_ms() -> Int {
@@ -313,7 +313,7 @@ fn default_blocking_timeout_ms() -> Int {
 /// 0 as a `UInt32`. Write `0u32` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.conc_zero_u32(), 0u32);
 /// ```
 fn conc_zero_u32() -> UInt32 {
@@ -323,7 +323,7 @@ fn conc_zero_u32() -> UInt32 {
 /// 1 as a `UInt32`. Write `1u32` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.conc_one_u32(), 1u32);
 /// ```
 fn conc_one_u32() -> UInt32 {
@@ -334,7 +334,7 @@ fn conc_one_u32() -> UInt32 {
 /// `value.checked_to_u32()` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.conc_int_to_u32(7).unwrap_or(0u32), 7u32);
 /// assert(concurrent.conc_int_to_u32(-1).is_none());
 /// ```
@@ -345,7 +345,7 @@ fn conc_int_to_u32(value: Int) -> Option[UInt32] {
 /// The number as a `UInt32`, or `InvalidInput` when it is negative or too large.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(concurrent.conc_int_to_u32_result(7).is_ok());
 /// assert(concurrent.conc_int_to_u32_result(-1).is_err());
 /// ```
@@ -359,7 +359,7 @@ fn conc_int_to_u32_result(value: Int) -> Result[UInt32, ConcurrencyError] {
 /// The largest number that `conc_u32_to_int` takes: 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.conc_u32_int_max(), 2_147_483_647u32);
 /// ```
 fn conc_u32_int_max() -> UInt32 {
@@ -370,7 +370,7 @@ fn conc_u32_int_max() -> UInt32 {
 /// numbers, write `value as Int` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.conc_u32_to_int_result(7u32).unwrap_or(0), 7);
 /// assert(concurrent.conc_u32_to_int_result(3_000_000_000u32).is_err());
 /// ```
@@ -385,7 +385,7 @@ fn conc_u32_to_int_result(value: UInt32) -> Result[Int, ConcurrencyError] {
 /// write `value as Int` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(concurrent.conc_u32_to_int(7u32).unwrap_or(0), 7);
 /// assert(concurrent.conc_u32_to_int(3_000_000_000u32).is_none());
 /// ```
@@ -400,7 +400,7 @@ fn conc_u32_to_int(value: UInt32) -> Option[Int] {
 /// The error `Closed` of a channel.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match concurrent.channel_closed() {
 ///     Closed => println_str("no more values"),
 ///     _ => panic("another error"),
@@ -414,7 +414,7 @@ fn channel_closed() -> ChannelError {
 /// The error `Timeout` of a channel.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match concurrent.channel_timeout() {
 ///     Timeout => println_str("too late"),
 ///     _ => panic("another error"),
@@ -428,7 +428,7 @@ fn channel_timeout() -> ChannelError {
 /// The error `Timeout` of a task or a lock.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match concurrent.concurrency_timeout() {
 ///     Timeout => println_str("too late"),
 ///     _ => panic("another error"),
@@ -442,7 +442,7 @@ fn concurrency_timeout() -> ConcurrencyError {
 /// The error `Closed` of a lock.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match concurrent.concurrency_closed() {
 ///     Closed => println_str("the lock is closed"),
 ///     _ => panic("another error"),
@@ -456,7 +456,7 @@ fn concurrency_closed() -> ConcurrencyError {
 /// The same error for a channel: `Timeout` stays, and all others are `Closed`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match concurrent.map_concurrency_to_channel_error(concurrent.concurrency_timeout()) {
 ///     Timeout => println_str("too late"),
 ///     _ => panic("another error"),
@@ -474,7 +474,7 @@ fn map_concurrency_to_channel_error(err: ConcurrencyError) -> ChannelError {
 /// others keep their names.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match concurrent.map_channel_to_concurrency_error(concurrent.channel_timeout()) {
 ///     Timeout => println_str("too late"),
 ///     _ => panic("another error"),
@@ -492,7 +492,7 @@ fn map_channel_to_concurrency_error(err: ChannelError) -> ConcurrencyError {
 /// The result `Timeout` of `select2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let result: SelectResult[Int, String] = concurrent.select_timeout();
 /// match result {
 ///     Timeout => println_str("too late"),
@@ -507,7 +507,7 @@ fn select_timeout[A, B]() -> SelectResult[A, B] {
 /// The result `Closed` of `select2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let result: SelectResult[Int, String] = concurrent.select_closed();
 /// match result {
 ///     Closed => println_str("no more values"),
@@ -523,7 +523,7 @@ fn select_closed[A, B]() -> SelectResult[A, B] {
 /// says why.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.json;
 /// let text = concurrent.json_stringify_payload(json.encode_int(7));
 /// assert_eq(text.unwrap_or(""), "7");
@@ -540,7 +540,7 @@ fn json_stringify_payload(encoded: JsonValue) -> Result[String, ChannelError] {
 /// value itself. Call `json.encode` and `json.stringify` instead, which say why.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let text = concurrent.json_encode_payload(7);
 /// assert_eq(text.unwrap_or(""), "7");
 /// ```
@@ -562,7 +562,7 @@ fn json_encode_payload[T](value: T) -> Result[String, ChannelError] {
 /// needs.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((_tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.none_from_receiver(rx).is_none());
 /// ```
@@ -575,7 +575,7 @@ fn none_from_receiver[T](hint: Receiver[T]) -> Option[T] {
 /// needs.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(counter) = concurrent.try_new_mutex(0) else { panic("no lock") };
 /// assert(concurrent.none_from_mutex(counter).is_none());
 /// ```
@@ -588,7 +588,7 @@ fn none_from_mutex[T](hint: Mutex[T]) -> Option[T] {
 /// needs.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(settings) = concurrent.try_new_rwlock("fast") else { panic("no lock") };
 /// assert(concurrent.none_from_rwlock(settings).is_none());
 /// ```
@@ -601,7 +601,7 @@ fn none_from_rwlock[T](hint: RwLock[T]) -> Option[T] {
 /// needs.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(names) = concurrent.try_arc_new(["Ada", "Lin"]) else { panic("no room") };
 /// assert(concurrent.none_from_arc(names).is_none());
@@ -693,7 +693,7 @@ pub(crate) fn decode_rwlock_write_payload[T](
 /// when there are too many channels.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_channel::[String]() else { panic("no channel") };
 /// assert(concurrent.send(tx, "hello").is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(""), "hello");
@@ -706,7 +706,7 @@ fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effect
 /// returns two ends that are closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let (tx, rx): (Sender[Int], Receiver[Int]) = concurrent.channel();
 /// assert(concurrent.send(tx, 42).is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(0), 42);
@@ -719,7 +719,7 @@ fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } capabilities
 /// this function returns two ends that are closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let (tx, rx) = concurrent.buffered_channel::[Int](2);
 /// assert(concurrent.send(tx, 42).is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(0), 42);
@@ -742,7 +742,7 @@ fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { conc
 /// channels.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok((tx, rx)) = concurrent.try_buffered_channel::[Int](8) else { panic("no channel") };
 /// for number in [1, 2, 3] {
@@ -768,7 +768,7 @@ fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), Co
 /// The same as `try_buffered_channel`, for a capacity that is a `UInt32`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_buffered_channel_u32::[Int](2u32) else { panic("no channel") };
 /// assert(concurrent.send(tx, 42).is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(0), 42);
@@ -786,7 +786,7 @@ fn try_buffered_channel_u32[T](
 /// instead: when it fails, this function returns two ends that are closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let (tx, rx) = concurrent.buffered_channel_u32::[Int](2u32);
 /// assert(concurrent.send(tx, 42).is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(0), 42);
@@ -807,7 +807,7 @@ fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Rece
 /// The call uses `tx` up: a later use is the error `E1277`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_buffered_channel::[Int](2) else { panic("no channel") };
 /// assert(concurrent.send(tx, 7).is_ok());
 /// assert(concurrent.close_sender(tx).is_ok());
@@ -824,7 +824,7 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 /// The call uses `rx` up: a later use is the error `E1277`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.close_receiver(rx).is_ok());
 /// assert(concurrent.send(tx, 7).is_err());
@@ -844,7 +844,7 @@ fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects 
 /// type.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let (tx, rx) = concurrent.bytes_channel();
 /// assert(concurrent.send(tx, bytes.from_string("ab")).is_ok());
@@ -858,7 +858,7 @@ fn bytes_channel() -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } c
 /// can have each type.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let (tx, rx) = concurrent.buffered_bytes_channel(2);
 /// assert(concurrent.send(tx, bytes.from_string("ab")).is_ok());
@@ -872,7 +872,7 @@ fn buffered_bytes_channel(capacity: Int) -> (Sender[Bytes], Receiver[Bytes]) eff
 /// can have each type.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let (tx, rx) = concurrent.buffered_bytes_channel_u32(2u32);
 /// assert(concurrent.send(tx, bytes.from_string("ab")).is_ok());
@@ -892,7 +892,7 @@ fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes
 /// nobody can receive, and the value is gone.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_channel::[String]() else { panic("no channel") };
 /// assert(concurrent.send(tx, "hello").is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(""), "hello");
@@ -904,7 +904,7 @@ fn send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { conc
 /// The same as `send`, for `Bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok((tx, rx)) = concurrent.try_channel::[Bytes]() else { panic("no channel") };
 /// assert(concurrent.send_bytes(tx, bytes.from_string("ab")).is_ok());
@@ -919,7 +919,7 @@ fn send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] eff
 /// `try_send` again and again keeps a core busy.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, _rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.try_send(tx, 1).is_ok());
 /// match concurrent.try_send(tx, 2) {
@@ -934,7 +934,7 @@ fn try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { 
 /// The same as `try_send`, for `Bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok((tx, _rx)) = concurrent.try_channel::[Bytes]() else { panic("no channel") };
 /// assert(concurrent.try_send_bytes(tx, bytes.from_string("ab")).is_ok());
@@ -948,7 +948,7 @@ fn try_send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError]
 /// and the channel is empty. `Timeout` can only come after almost 25 days.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.send(tx, 7).is_ok());
 /// assert_eq(concurrent.recv(rx).unwrap_or(0), 7);
@@ -960,7 +960,7 @@ fn recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
 /// The same as `recv`, for `Bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok((tx, rx)) = concurrent.try_channel::[Bytes]() else { panic("no channel") };
 /// assert(concurrent.send(tx, bytes.from_string("ab")).is_ok());
@@ -976,7 +976,7 @@ fn recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { conc
 /// `try_recv` again and again keeps a core busy.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// match concurrent.try_recv(rx) {
 ///     Err(Empty) => println_str("nothing yet"),
@@ -992,7 +992,7 @@ fn try_recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency
 /// The same as `try_recv`, for `Bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok((_tx, rx)) = concurrent.try_channel::[Bytes]() else { panic("no channel") };
 /// assert(concurrent.try_recv_bytes(rx).is_err());
@@ -1005,7 +1005,7 @@ fn try_recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { 
 /// returns `Timeout`. `Closed` when none can come, and also for a negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((_tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// match concurrent.recv_timeout(rx, 5) {
 ///     Err(Timeout) => println_str("too late"),
@@ -1022,7 +1022,7 @@ fn recv_timeout[T](rx: Receiver[T], timeout_ms: Int) -> Result[T, ChannelError] 
 /// The same as `recv_timeout`, for `Bytes`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok((_tx, rx)) = concurrent.try_channel::[Bytes]() else { panic("no channel") };
 /// assert(concurrent.recv_bytes_timeout(rx, 5).is_err());
@@ -1041,7 +1041,7 @@ fn recv_bytes_timeout(
 /// time. The error is `Io` when no other can start.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = concurrent.try_spawn(|| -> Int { 20 + 22 }) else { panic("no thread") };
 /// assert_eq(concurrent.join(task).unwrap_or(0), 42);
 /// ```
@@ -1057,7 +1057,7 @@ fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], 
 /// closes then.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.map;
 /// let ages: Map[String, Int] = map.new_map();
 /// let Ok(task) = concurrent.try_spawn_with(ages, |mine| -> Int {
@@ -1094,7 +1094,7 @@ pub(crate) fn run_with_value[V, T, effect E](taken: Receiver[V], f: Fn(V) -> T e
 /// function returns a task that does not exist, and `join` returns `NotFound`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let task = concurrent.spawn(|| -> Int { 42 });
 /// assert_eq(concurrent.join(task).unwrap_or(0), 42);
 /// ```
@@ -1112,7 +1112,7 @@ fn spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { co
 /// of a copy returns `NotFound` after it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = concurrent.try_spawn(|| -> String { "done" }) else { panic("no thread") };
 /// assert_eq(concurrent.join(task).unwrap_or(""), "done");
 /// ```
@@ -1123,7 +1123,7 @@ fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 /// The same as `join`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = concurrent.try_spawn(|| -> Int { 42 }) else { panic("no thread") };
 /// assert_eq(concurrent.join_value(task).unwrap_or(0), 42);
 /// ```
@@ -1135,7 +1135,7 @@ fn join_value[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurr
 /// The errors are those of `join`, and `NotFound` also comes when a poll got the result before.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(task) = concurrent.try_spawn(|| -> Int { 42 }) else { panic("no thread") };
 /// let mut result = 0;
@@ -1157,7 +1157,7 @@ fn poll_value_task[T](task: Task[T]) -> Result[Option[T], ConcurrencyError] effe
 /// more than 4,096 of them are open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = concurrent.try_spawn(|| -> Int { 42 }) else { panic("no thread") };
 /// assert(concurrent.task_handle_u32(task).is_ok());
 /// assert(concurrent.join(task).is_ok());
@@ -1171,7 +1171,7 @@ fn task_handle_u32[T](task: Task[T]) -> Result[ConcurrencyHandleU32, Concurrency
 /// more than 4,096 of them are open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let result = concurrent.try_scoped(|scope: Scope| -> Bool { concurrent.scope_handle_u32(scope).is_ok() });
 /// assert(result.unwrap_or(false));
 /// ```
@@ -1184,7 +1184,7 @@ fn scope_handle_u32(scope: Scope) -> Result[ConcurrencyHandleU32, ConcurrencyErr
 /// more than 4,096 of them are open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.sender_handle_u32(tx).unwrap_or(0u32) == concurrent.receiver_handle_u32(rx).unwrap_or(1u32));
 /// ```
@@ -1197,7 +1197,7 @@ fn sender_handle_u32[T](tx: Sender[T]) -> Result[ConcurrencyHandleU32, Concurren
 /// more than 4,096 of them are open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((_tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.receiver_handle_u32(rx).is_ok());
 /// ```
@@ -1210,7 +1210,7 @@ fn receiver_handle_u32[T](rx: Receiver[T]) -> Result[ConcurrencyHandleU32, Concu
 /// when more than 4,096 of them are open.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(shared) = concurrent.try_arc_new(42) else { panic("no room") };
 /// assert(concurrent.arc_handle_u32(shared).is_ok());
 /// ```
@@ -1222,7 +1222,7 @@ fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError
 /// it. A system can cut a long name.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = concurrent.try_spawn_named("worker", || -> Int { 42 }) else { panic("no thread") };
 /// assert_eq(concurrent.join(task).unwrap_or(0), 42);
 /// ```
@@ -1243,7 +1243,7 @@ fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E })
 /// it is `Io` for every size above zero.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }
 ///
 /// let mib = 1024 * 1024;
@@ -1262,7 +1262,7 @@ fn try_spawn_with_stack[T, effect E](stack_bytes: Int, f: Fn() -> T effects { pa
 /// start, this function returns a task that does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let task = concurrent.spawn_named("worker", || -> Int { 42 });
 /// assert_eq(concurrent.join(task).unwrap_or(0), 42);
 /// ```
@@ -1280,7 +1280,7 @@ fn spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> 
 /// `Io` when there is no room for another scope. `f` does not run then.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(total) = concurrent.try_scoped(|scope: Scope| -> Int {
 ///     let left = concurrent.try_scope_spawn(scope, || -> Int { 20 });
 ///     let right = concurrent.try_scope_spawn(scope, || -> Int { 22 });
@@ -1302,7 +1302,7 @@ fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, Concurr
 /// another scope, this function calls `f` with a scope that starts no tasks.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let total = concurrent.scoped(|scope: Scope| -> Int {
 ///     match concurrent.try_scope_spawn(scope, || -> Int { 42 }) {
 ///         Ok(task) => concurrent.join(task).unwrap_or(0),
@@ -1322,7 +1322,7 @@ fn scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurren
 /// `try_scoped`: call that instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let result = concurrent.scoped(|scope: Scope| -> Int {
 ///     concurrent.scoped_run_with_scope(scope, |_inner: Scope| -> Int { 42 })
 /// });
@@ -1344,7 +1344,7 @@ fn scoped_run_with_scope[T, effect E](created_scope: Scope, f: Fn(Scope) -> T ef
 /// when it is closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let result = concurrent.try_scoped(|scope: Scope| -> Int {
 ///     match concurrent.try_scope_spawn(scope, || -> Int { 42 }) {
 ///         Ok(task) => concurrent.join(task).unwrap_or(0),
@@ -1361,7 +1361,7 @@ fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E })
 /// to the task. It ends when the task cannot start.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.map;
 /// let result = concurrent.try_scoped(|scope: Scope| -> Int {
 ///     match concurrent.try_scope_spawn_with(scope, map.new_map::[String, Int](), |mine| -> Int {
@@ -1382,7 +1382,7 @@ fn try_scope_spawn_with[V, T, effect E](scope: Scope, value: V, f: Fn(V) -> T ef
 /// can start, this function returns a task that does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let result = concurrent.try_scoped(|scope: Scope| -> Int {
 ///     let task = concurrent.scope_spawn(scope, || -> Int { 42 });
 ///     concurrent.join(task).unwrap_or(0)
@@ -1402,7 +1402,7 @@ fn scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> 
 /// after it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let is_cancelled = concurrent.try_scoped(|scope: Scope| -> Bool {
 ///     let _ = concurrent.scope_cancel(scope);
 ///     match concurrent.try_scope_spawn(scope, || -> Int { 42 }) {
@@ -1420,7 +1420,7 @@ fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concur
 /// first error of such a task: `Panic` or `Cancelled`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let is_done = concurrent.try_scoped(|scope: Scope| -> Bool {
 ///     for number in [1, 2, 3] {
@@ -1437,7 +1437,7 @@ fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { conc
 /// The same as `join`, for a task with an `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(task) = concurrent.try_spawn(|| -> Int { 42 }) else { panic("no thread") };
 /// assert_eq(concurrent.join_task(task).unwrap_or(0), 42);
 /// ```
@@ -1450,7 +1450,7 @@ fn join_task(task: Task[Int]) -> Result[Int, ConcurrencyError] effects { concurr
 /// holds this function. `InvalidInput` for a negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(task) = concurrent.try_spawn(|| -> Int {
 ///     time.sleep_ms(50);
@@ -1469,7 +1469,7 @@ fn timeout_task(task: Task[Int], timeout_ms: Int) -> Result[Int, ConcurrencyErro
 /// is the error `E1277`. To wait for the end of the task, make a copy before and join it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(task) = concurrent.try_spawn(|| -> Int {
 ///     time.sleep_ms(50);
@@ -1491,7 +1491,7 @@ fn cancel_task(task: Task[Int]) -> Result[Bool, ConcurrencyError] effects { conc
 /// when its result is taken already. A task of a scope cancels the whole scope.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(task) = concurrent.try_spawn(|| -> String {
 ///     time.sleep_ms(50);
@@ -1514,7 +1514,7 @@ fn cancel_value_task[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects
 /// `Closed` when both channels are closed and empty, and for a negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok((_numbers, left)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// let Ok((words, right)) = concurrent.try_channel::[String]() else { panic("no channel") };
 /// assert(concurrent.send(words, "hello").is_ok());
@@ -1570,7 +1570,7 @@ fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectR
 /// closed and empty, or there is no receiver.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok((_left_tx, left)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// let Ok((tx, right)) = concurrent.try_channel::[Int]() else { panic("no channel") };
@@ -1614,7 +1614,7 @@ fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T
 /// The same as `select_any`, with the index as a `UInt32`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok((tx, rx)) = concurrent.try_channel::[Int]() else { panic("no channel") };
 /// assert(concurrent.send(tx, 42).is_ok());
@@ -1641,7 +1641,7 @@ fn select_any_u32[T](
 /// `Io` when the system or `LIYANA_RT_LIMIT_CONC_ARCS` allows no more of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(names) = concurrent.try_arc_new(["Ada", "Lin"]) else { panic("no room") };
 /// let Ok(task) = concurrent.try_spawn(|| -> Int {
@@ -1663,7 +1663,7 @@ fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concur
 /// `Arc` without a value.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let shared = concurrent.arc_new(42);
 /// assert_eq(concurrent.arc_get(shared).unwrap_or(0), 42);
 /// ```
@@ -1678,7 +1678,7 @@ fn arc_new[T](value: T) -> Arc[T] effects { concurrency } capabilities { concurr
 /// `a` has no value.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(shared) = concurrent.try_arc_new(42) else { panic("no room") };
 /// let Ok(other) = concurrent.try_arc_clone(shared) else { panic("no value") };
 /// assert_eq(concurrent.arc_get(other).unwrap_or(0), 42);
@@ -1694,7 +1694,7 @@ fn try_arc_clone[T](a: Arc[T]) -> Result[Arc[T], ConcurrencyError] effects { con
 /// `Arc` without a value.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let shared = concurrent.arc_new(42);
 /// let other = concurrent.arc_clone(shared);
 /// assert_eq(concurrent.arc_get(other).unwrap_or(0), 42);
@@ -1710,7 +1710,7 @@ fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency } {
 /// when it is a `Map` or `Set`. `NotFound` when `a` has no value.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(shared) = concurrent.try_arc_new("hello") else { panic("no room") };
 /// assert_eq(concurrent.arc_get(shared).unwrap_or(""), "hello");
 /// ```
@@ -1722,7 +1722,7 @@ fn arc_get[T](a: Arc[T]) -> Result[T, ConcurrencyError] effects { concurrency } 
 /// any time, so use it only for messages and tests.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(shared) = concurrent.try_arc_new(42) else { panic("no room") };
 /// assert_eq(concurrent.arc_strong_count(shared), 1);
 /// ```
@@ -1736,7 +1736,7 @@ fn arc_strong_count[T](a: Arc[T]) -> Int effects { concurrency } {
 /// The same as `arc_strong_count`, as a `UInt32`. `NotFound` when `a` has no value.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(shared) = concurrent.try_arc_new(42) else { panic("no room") };
 /// assert_eq(concurrent.arc_strong_count_u32(shared).unwrap_or(0u32), 1u32);
 /// ```
@@ -1751,7 +1751,7 @@ fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, Concurrency
 /// them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(count) = concurrent.try_atomic_int(0) else { panic("no room") };
 /// let _ = concurrent.try_scoped(|scope: Scope| -> Bool {
@@ -1773,7 +1773,7 @@ fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects {
 /// fails, this function returns a number that is always 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let count = concurrent.atomic_int(5);
 /// assert_eq(concurrent.atomic_load(count), 5);
 /// ```
@@ -1787,7 +1787,7 @@ fn atomic_int(initial: Int) -> AtomicInt effects { concurrency } capabilities { 
 /// The number at this moment.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_atomic_int(5) else { panic("no room") };
 /// assert_eq(concurrent.atomic_load(count), 5);
 /// ```
@@ -1801,7 +1801,7 @@ fn atomic_load(a: AtomicInt) -> Int effects { concurrency } {
 /// Puts `value` in the place of the number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_atomic_int(5) else { panic("no room") };
 /// concurrent.atomic_store(count, 9);
 /// assert_eq(concurrent.atomic_load(count), 9);
@@ -1814,7 +1814,7 @@ fn atomic_store(a: AtomicInt, value: Int) -> () effects { concurrency } {
 /// the smallest one and does not panic.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_atomic_int(5) else { panic("no room") };
 /// assert_eq(concurrent.atomic_add(count, 2), 5);
 /// assert_eq(concurrent.atomic_load(count), 7);
@@ -1830,7 +1830,7 @@ fn atomic_add(a: AtomicInt, delta: Int) -> Int effects { concurrency } {
 /// with the largest one and does not panic.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_atomic_int(5) else { panic("no room") };
 /// assert_eq(concurrent.atomic_sub(count, 2), 5);
 /// assert_eq(concurrent.atomic_load(count), 3);
@@ -1846,7 +1846,7 @@ fn atomic_sub(a: AtomicInt, delta: Int) -> Int effects { concurrency } {
 /// it did. With a loop around it, a program can do each calculation as one step.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(largest) = concurrent.try_atomic_int(5) else { panic("no room") };
 /// assert(concurrent.atomic_cas(largest, 5, 8));
 /// assert(!concurrent.atomic_cas(largest, 5, 9));
@@ -1863,7 +1863,7 @@ fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concu
 /// them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.time;
 /// let Ok(stop) = concurrent.try_atomic_bool(false) else { panic("no room") };
 /// let Ok(task) = concurrent.try_spawn(|| -> Bool {
@@ -1886,7 +1886,7 @@ fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effect
 /// fails, this function returns a value that is always `false`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let ready = concurrent.atomic_bool(true);
 /// assert(concurrent.atomic_load_bool(ready));
 /// ```
@@ -1900,7 +1900,7 @@ fn atomic_bool(initial: Bool) -> AtomicBool effects { concurrency } capabilities
 /// The value at this moment.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(ready) = concurrent.try_atomic_bool(true) else { panic("no room") };
 /// assert(concurrent.atomic_load_bool(ready));
 /// ```
@@ -1914,7 +1914,7 @@ fn atomic_load_bool(a: AtomicBool) -> Bool effects { concurrency } {
 /// Puts `value` in the place of the old one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(ready) = concurrent.try_atomic_bool(false) else { panic("no room") };
 /// concurrent.atomic_store_bool(ready, true);
 /// assert(concurrent.atomic_load_bool(ready));
@@ -1927,7 +1927,7 @@ fn atomic_store_bool(a: AtomicBool, value: Bool) -> () effects { concurrency } {
 /// threads sees the change, and can do a work that must happen once.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(started) = concurrent.try_atomic_bool(false) else { panic("no room") };
 /// assert(!concurrent.atomic_swap_bool(started, true));
 /// assert(concurrent.atomic_swap_bool(started, true));
@@ -1943,7 +1943,7 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
 /// when the system allows no more of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(depth) = concurrent.try_thread_local(|| -> Int { 0 }) else { panic("no room") };
 /// concurrent.tl_set(depth, 5);
 /// let Ok(task) = concurrent.try_spawn(|| -> Int { concurrent.tl_get(depth) }) else { panic("no thread") };
@@ -1961,7 +1961,7 @@ fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[Thread
 /// of the result panics.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let depth = concurrent.thread_local(|| -> Int { 7 });
 /// assert_eq(concurrent.tl_get(depth), 7);
 /// ```
@@ -1978,7 +1978,7 @@ fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] ef
 /// false for a `thread_local` that failed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(name) = concurrent.try_thread_local(|| -> String { "none" }) else { panic("no room") };
 /// assert_eq(concurrent.tl_get(name), "none");
 /// ```
@@ -1994,7 +1994,7 @@ fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency } requires tl.handle
 /// Puts `value` in the place of the value of this thread. The other threads keep theirs.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(name) = concurrent.try_thread_local(|| -> String { "none" }) else { panic("no room") };
 /// concurrent.tl_set(name, "Ada");
 /// assert_eq(concurrent.tl_get(name), "Ada");
@@ -2006,7 +2006,7 @@ fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency } {
 /// An old lock around an `Int`. Use `try_new_mutex` instead: its guard cannot be forgotten.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.mutex_int(5) else { panic("no lock") };
 /// assert_eq(concurrent.lock_int(count, 100).unwrap_or(0), 5);
 /// assert(concurrent.unlock_int(count, 6).is_ok());
@@ -2020,7 +2020,7 @@ fn mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concu
 /// instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.mutex_int(5) else { panic("no lock") };
 /// assert_eq(concurrent.lock_int(count, 100).unwrap_or(0), 5);
 /// assert(concurrent.lock_int(count, 0).is_err());
@@ -2033,7 +2033,7 @@ fn lock_int(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] e
 /// `Mutex` instead, whose guard does it by itself.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.mutex_int(5) else { panic("no lock") };
 /// assert(concurrent.unlock_int(count, 6).is_err());
 /// assert(concurrent.lock_int(count, 100).is_ok());
@@ -2047,7 +2047,7 @@ fn unlock_int(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] eff
 /// Closes an `IntMutex`. A thread that waits for it gets `Closed`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.mutex_int(5) else { panic("no lock") };
 /// assert(concurrent.close_mutex(count).is_ok());
 /// ```
@@ -2061,7 +2061,7 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 /// `Io` when the system or `LIYANA_RT_LIMIT_CONC_MUTEXES` allows no more of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(names) = concurrent.try_new_mutex(["Ada"]) else { panic("no lock") };
 /// let Ok(task) = concurrent.try_spawn(|| -> Bool {
@@ -2094,7 +2094,7 @@ fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { co
 /// lock that does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let count = concurrent.new_mutex(5);
 /// let Ok(guard) = concurrent.lock(count) else { panic("no guard") };
 /// assert_eq(guard.value, 5);
@@ -2116,7 +2116,7 @@ fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } capabilities { con
 /// - `Timeout`: only after almost 25 days. For a shorter time, call `lock_timeout`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// if true {
 ///     let Ok(held) = concurrent.lock(count) else { panic("no guard") };
@@ -2133,7 +2133,7 @@ fn lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { con
 /// The same as `lock`, but it does not wait: `Timeout` when somebody has the lock.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// let Ok(guard) = concurrent.try_lock(count) else { panic("no guard") };
 /// assert(concurrent.try_lock(count).is_err());
@@ -2148,7 +2148,7 @@ fn try_lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects {
 /// `InvalidInput` for a negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// let Ok(guard) = concurrent.lock_timeout(count, 100) else { panic("no guard") };
 /// assert_eq(guard.value, 5);
@@ -2163,7 +2163,7 @@ fn lock_timeout[T](m: Mutex[T], ms: Int) -> Result[MutexGuard[T], ConcurrencyErr
 /// The value of the guard. Write `guard.value` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// let Ok(guard) = concurrent.lock(count) else { panic("no guard") };
 /// assert_eq(concurrent.guard_value(guard), 5);
@@ -2176,7 +2176,7 @@ fn guard_value[T](g: MutexGuard[T]) -> T {
 /// with `mut`, `guard.value = value;` is shorter.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// let Ok(guard) = concurrent.lock(count) else { panic("no guard") };
 /// concurrent.unlock_guard(concurrent.guard_set(guard, 6));
@@ -2195,7 +2195,7 @@ fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T] {
 /// call this only to open the lock earlier.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// let Ok(guard) = concurrent.lock(count) else { panic("no guard") };
 /// concurrent.unlock_guard(guard);
@@ -2214,7 +2214,7 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
 /// `Closed` when the lock is closed, and `NotFound` when it does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// let Ok(task) = concurrent.try_spawn(|| -> Int {
 ///     let Ok(held) = concurrent.lock(count) else { return 0 };
@@ -2240,7 +2240,7 @@ fn clear_panic[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concu
 /// `NotFound` when the lock does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(count) = concurrent.try_new_mutex(5) else { panic("no lock") };
 /// assert(concurrent.close_lock(count).is_ok());
 /// ```
@@ -2255,7 +2255,7 @@ fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concur
 /// `Io` when the system or a limit variable allows no more of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(settings) = concurrent.try_new_rwlock("slow") else { panic("no lock") };
 /// if true {
 ///     let Ok(held) = concurrent.write_lock(settings) else { panic("no guard") };
@@ -2284,7 +2284,7 @@ fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { 
 /// this function returns a lock that does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let settings = concurrent.new_rwlock("slow");
 /// assert_eq(concurrent.read_lock(settings).unwrap_or(""), "slow");
 /// ```
@@ -2302,7 +2302,7 @@ fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } capabilities { c
 /// The errors are those of `lock`. After a panic, see `clear_rwlock_panic`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let Ok(settings) = concurrent.try_new_rwlock(["slow"]) else { panic("no lock") };
 /// let Ok(value) = concurrent.read_lock(settings) else { panic("no value") };
@@ -2324,7 +2324,7 @@ fn read_lock[T](rw: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurre
 /// The errors are those of `lock`. After a panic, see `clear_rwlock_panic`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(settings) = concurrent.try_new_rwlock(1) else { panic("no lock") };
 /// let Ok(held) = concurrent.write_lock(settings) else { panic("no guard") };
 /// let mut guard = held;
@@ -2348,7 +2348,7 @@ fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effec
 /// `Closed` when the lock is closed, and `NotFound` when it does not exist.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(settings) = concurrent.try_new_rwlock(1) else { panic("no lock") };
 /// assert(!concurrent.clear_rwlock_panic(settings).unwrap_or(true));
 /// ```
@@ -2359,7 +2359,7 @@ fn clear_rwlock_panic[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effect
 /// Closes a `RwLock` for all its copies and drops its value, as `close_lock` does for a `Mutex`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(settings) = concurrent.try_new_rwlock(1) else { panic("no lock") };
 /// assert(concurrent.close_rwlock(settings).is_ok());
 /// ```

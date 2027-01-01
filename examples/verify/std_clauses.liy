@@ -5,7 +5,7 @@ import std.string;
 import std.time;
 
 // A function of `std` that cannot use each argument says so in a `requires` clause.
-// `aic check` finds a call that always breaks one; see `std_clauses_invalid.liy`.
+// `liyana check` finds a call that always breaks one; see `std_clauses_invalid.liy`.
 // Here the program checks the numbers that it does not know before.
 
 /// A line of the table: the name, filled up with dots. A long name gets none.

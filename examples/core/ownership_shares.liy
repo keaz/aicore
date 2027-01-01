@@ -1,4 +1,4 @@
-// Borrow, take and share (ADR 0002). `aic check --report-shares` shows where a
+// Borrow, take and share (ADR 0002). `liyana check --report-shares` shows where a
 // value gets a second owner. Here that is one place.
 
 import std.io;

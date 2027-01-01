@@ -5,7 +5,7 @@
 /// place.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut waiting: Queue[String] = deque.new_queue();
 /// waiting = deque.enqueue(waiting, "Ada");
 /// waiting = deque.enqueue(waiting, "Lin");
@@ -36,7 +36,7 @@ struct Queue[T] {
 /// An empty deque.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let numbers: Deque[Int] = deque.new_deque();
 /// assert_eq(deque.deque_len(numbers), 0);
 /// ```
@@ -52,7 +52,7 @@ fn new_deque[T]() -> Deque[T] {
 /// The number of items.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let numbers = deque.push_back(deque.new_deque(), 7);
 /// assert_eq(deque.deque_len(numbers), 1);
 /// ```
@@ -63,7 +63,7 @@ fn deque_len[T](d: Deque[T]) -> Int {
 /// The deque with `value` before all others.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let numbers = deque.push_front(deque.push_back(deque.new_deque(), 2), 1);
 /// let (first, _) = deque.pop_front(numbers);
 /// assert(first == Some(1));
@@ -78,7 +78,7 @@ fn push_front[T](d: Deque[T], value: T) -> Deque[T] {
 /// The deque with `value` after all others.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
 /// let (last, _) = deque.pop_back(numbers);
 /// assert(last == Some(2));
@@ -118,7 +118,7 @@ pub(crate) fn split_deque_side[T](full: Vec[T], empty: Vec[T]) -> (Option[T], Ve
 /// The first item, and the deque without it. For an empty deque, `None` and the empty deque.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
 /// let (first, rest) = deque.pop_front(numbers);
 /// assert(first == Some(1));
@@ -149,7 +149,7 @@ fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
 /// The last item, and the deque without it. For an empty deque, `None` and the empty deque.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
 /// let (last, rest) = deque.pop_back(numbers);
 /// assert(last == Some(2));
@@ -180,7 +180,7 @@ fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
 /// An empty queue.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let jobs: Queue[String] = deque.new_queue();
 /// assert_eq(deque.queue_len(jobs), 0);
 /// ```
@@ -193,7 +193,7 @@ fn new_queue[T]() -> Queue[T] {
 /// The queue with `value` after all others.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let jobs = deque.enqueue(deque.new_queue(), "print");
 /// assert_eq(deque.queue_len(jobs), 1);
 /// ```
@@ -207,7 +207,7 @@ fn enqueue[T](q: Queue[T], value: T) -> Queue[T] {
 /// queue.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut jobs = deque.enqueue(deque.enqueue(deque.new_queue(), "print"), "send");
 /// let mut done = "";
 /// loop {
@@ -233,7 +233,7 @@ fn dequeue[T](q: Queue[T]) -> (Option[T], Queue[T]) {
 /// The number of items that wait.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let jobs = deque.enqueue(deque.new_queue(), "print");
 /// assert_eq(deque.queue_len(jobs), 1);
 /// ```

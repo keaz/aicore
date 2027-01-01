@@ -4,7 +4,7 @@
 
 ## Types
 
-```aic
+```liyana
 import std.bytes;
 import std.net;
 
@@ -98,7 +98,7 @@ enum ByteStreamError {
 
 ## API
 
-```aic fragment
+```liyana fragment
 fn default_tls_config() -> TlsConfig
 fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig
 
@@ -184,7 +184,7 @@ fn tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net 
 
 ## Client Example
 
-```aic
+```liyana
 module docs.std_api.tls_client;
 
 import std.tls;
@@ -208,7 +208,7 @@ fn main() -> Int effects { net } capabilities { net } {
 
 ## ByteStream Adapter Example
 
-```aic
+```liyana
 module docs.std_api.tls_byte_stream;
 
 import std.net;
@@ -244,7 +244,7 @@ fn main() -> Int effects { net } capabilities { net } {
 
 ## Upgrade Example (StartTLS-style)
 
-```aic
+```liyana
 module docs.std_api.tls_upgrade;
 
 import std.net;
@@ -299,7 +299,7 @@ A client that comes back can continue its session, which saves the slow part of 
 
 The loop only accepts connections. Each client makes its handshake in a task of its own, so one that sends nothing holds nobody else. `try_spawn_with` gives the connection to the task for good. The settings are the same for all tasks, so they are in an `Arc`.
 
-```aic
+```liyana
 module docs.std_api.tls_server;
 
 import std.concurrent;
@@ -331,7 +331,7 @@ fn main() -> Int effects { net, fs, concurrency, diverge } capabilities { net, f
 
 ## Server Example (accept wrapper)
 
-```aic
+```liyana
 module docs.std_api.tls_accept;
 
 import std.fs;

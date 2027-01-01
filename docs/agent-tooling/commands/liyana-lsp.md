@@ -1,16 +1,16 @@
 # `liyana lsp` Agent Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Related docs:
-- [Agent-First aic Command Playbook](../aic-command-playbook.md)
+- [Agent-First Liyana Command Playbook](../liyana-command-playbook.md)
 - [`docs/cli-contract.md`](../../cli-contract.md)
 - [`examples/agent/lsp_workflow.json`](../../../examples/agent/lsp_workflow.json)
 - [`src/lsp.rs`](../../../src/lsp.rs)
 
 ## What it does
 
-`liyana lsp` starts the AICore language server over stdio using JSON-RPC 2.0.
+`liyana lsp` starts the Liyana language server over stdio using JSON-RPC 2.0.
 
 Implementation source: [`src/lsp.rs`](../../../src/lsp.rs).
 

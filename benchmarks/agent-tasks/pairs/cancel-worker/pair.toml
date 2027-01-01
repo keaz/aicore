@@ -1,6 +1,6 @@
 title = "Stop a worker early"
 kind = "async cancellation"
-cost_note = "AICore uses a `Task` of its runtime and a channel with 16 places. Rust uses a thread and a channel without a limit. Both start a thread of the system, but the work around it is not the same, so the two numbers do not belong next to each other"
+cost_note = "Liyana uses a `Task` of its runtime and a channel with 16 places. Rust uses a thread and a channel without a limit. Both start a thread of the system, but the work around it is not the same, so the two numbers do not belong next to each other"
 
 [aic]
 start = "wrong-output"

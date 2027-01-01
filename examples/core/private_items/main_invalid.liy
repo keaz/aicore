@@ -9,7 +9,7 @@ fn forged(text: String) -> Result[Account, JsonError] {
     json.decode_with(json.parse(text)?, None())
 }
 
-// `Entry` and `Account::add` are private in module `account`, so `aic check`
+// `Entry` and `Account::add` are private in module `account`, so `liyana check`
 // reports E2102 for both.
 fn main() -> Int {
     let entry = Entry { amount: 1 };

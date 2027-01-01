@@ -1,6 +1,6 @@
 # Prove At Compile Time That A Program Does Not Stop: Study And Proposal
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: proposal of 2026-12-26, accepted on the same day with all [five decisions](#decisions-for-the-user) as proposed. Nothing here is implemented, unless it says "today". The steps 1 to 9 are #607 to #615, and [the execution plan](execution-plan.md#wave-7-programs-that-cannot-stop) has their order. The measurements ran with changed copies of the compiler of commit `da32ce3a`. Numbers such as `#565` are issues of this repository.
 
@@ -268,7 +268,7 @@ So "verify unsafe code" means: verify each call.
 
 - **Some of them panic without a clause.** `string.repeat("a", 0 - 1)` stops the program, and the signature does not say so. The formatting of a `Float` with a number of digits has the same gap *(read)*. In all of `std` only two functions, both in `std.testing`, have a `requires` clause.
 - **The proofs need facts about lengths.** In the trial I put them into a table in the compiler. The right place is an `ensures` clause in `std`, checked against the body where there is one, and tested with random values where the body is C.
-- **Less C is the real answer.** Each function that moves from C to AICore leaves the trusted part. The self-host plan goes this way. Until then, the runs with the sanitizers and the random programs are the evidence for the C part.
+- **Less C is the real answer.** Each function that moves from C to Liyana leaves the trusted part. The self-host plan goes this way. Until then, the runs with the sanitizers and the random programs are the evidence for the C part.
 
 ### The trust report
 

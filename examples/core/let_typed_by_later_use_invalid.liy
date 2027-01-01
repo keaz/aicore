@@ -8,7 +8,7 @@ import std.vec;
 
 fn hidden() -> Int {
     // The second `v` hides the first before any use: E1204. Before #513
-    // this passed `aic check` and `aic build` failed with E5012.
+    // this passed `liyana check` and `liyana build` failed with E5012.
     let v = vec.new_vec();
     let v = 5;
     v

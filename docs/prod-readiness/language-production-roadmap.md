@@ -1,6 +1,6 @@
-# AICore Language Production-Readiness Roadmap
+# Liyana Language Production-Readiness Roadmap
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Tracking epic: [#420](https://github.com/keaz/aicore/issues/420). Label: `lang-prod-readiness`.
 

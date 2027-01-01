@@ -1,6 +1,6 @@
-# What Is Missing Before AICore Is Production Ready: Study And Plan
+# What Is Missing Before Liyana Is Production Ready: Study And Plan
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: proposal of 2026-12-26. The user has made the decisions 1, 3, 4, 6, 8 and 9 and approved the proposed issues 1 to 6 and 18 for the first release. These are #557 to #562 and #563 now. The proposed issues 7 to 17 for version 1.0 are #564 to #574. They start after the first release. The rest is a proposal, and no issue exists for it yet. The programs ran with a compiler of 2026-12-25. Numbers such as `#476` are issues of this repository.
 
@@ -22,7 +22,7 @@ Each statement comes from a program that I ran or a measurement, unless it has t
 The five most important results:
 
 1. **Packages cannot be shared between computers.** A dependency can only be a folder. Issues #554 to #556 move HTTP, routing, pools, retry, configuration and logs out of `std` before the first release. Then a user of the first release has no web server, if there is no way to fetch a package. So dependencies from git must come before the first release.
-2. **The language is ready for such packages.** I wrote the HTTP server, the router and the logger the way a package must do it, in plain AICore without intrinsic functions. It answers as many requests per second as the server in `std` today, for 44 % more processor time. No gap of the language stops it.
+2. **The language is ready for such packages.** I wrote the HTTP server, the router and the logger the way a package must do it, in plain Liyana without intrinsic functions. It answers as many requests per second as the server in `std` today, for 44 % more processor time. No gap of the language stops it.
 3. **The compiler sends all functions to clang, also those that nothing calls.** Of the 2,757 functions in a program with the Postgres client, `main` reaches 344. With only these, clang needs 1.4 s instead of 13.1 s in a debug build.
 4. **Loops over integers and floats are as fast as Rust. Collections are not:** a sort is 26 times slower, `Vec` 7 times, enums and structs 5.6 times. One cause explains most of it: each `v[i]` calls a C function. In a trial with an inline check, the enum program became as fast as Rust.
 5. **The self-host compiler is not a start for a real one.** It accepts 16 of the 132 valid core examples and builds 1 of these 16. It cannot build a program that prints a number. Its backend knows functions of its own source by name. I recommend a new port of the Rust compiler, part by part, after version 1.0.
@@ -139,7 +139,7 @@ The language contains only language features, and a web framework is a package. 
 - At a stop, 11 of 40 running requests lost their answer. The program must count its connections itself.
 - A log entry has one text and no fields, and no number for each request. The log writes one character at a time while it holds a lock. In a test with 16 connections, most threads waited there.
 
-### Can a package do this in plain AICore?
+### Can a package do this in plain Liyana?
 
 Yes. I wrote the parts of #554 and #556 the way a package must do it, without intrinsic functions and without C code. About 150 lines compiled at the first try.
 
@@ -157,11 +157,11 @@ Measured in turns with the server in `std` and a small server in Rust, best of 4
 
 | Server | Requests per second | Processor time for one request |
 |---|---|---|
-| Package form, plain AICore | 65,415 | 33 microseconds |
+| Package form, plain Liyana | 65,415 | 33 microseconds |
 | `std.http_server`, C code | 63,725 | 23 microseconds |
 | Rust, standard library | 72,269 | 13 microseconds |
 
-So the limit of 20 % in #554 is reachable for requests per second. The processor time grows by 44 %. Issue 8 reduces that, because the package reads each byte in AICore: to read a request with 9 lines takes 7 microseconds, and Rust needs 1.4.
+So the limit of 20 % in #554 is reachable for requests per second. The processor time grows by 44 %. Issue 8 reduces that, because the package reads each byte in Liyana: to read a request with 9 lines takes 7 microseconds, and Rust needs 1.4.
 
 **No general gap stops these packages.** Two gaps make them harder: a package cannot be fetched (issue 1, now #557), and a TLS server cannot limit the handshake (defect). The features of the handler that were missing in the notes application are work for the package and need no issue for the language.
 
@@ -192,7 +192,7 @@ That does not matter for the goal. A server sends HTML and JavaScript, as most w
 
 Processor time in seconds, `liyana build --release` against `rustc -C opt-level=2`. Both programs of a pair print the same result. Each number is the best of 3 to 5 runs that took turns, because the machine was busy.
 
-| Program | AICore | Rust | Factor | AICore with `-flto` |
+| Program | Liyana | Rust | Factor | Liyana with `-flto` |
 |---|---|---|---|---|
 | Integers (Collatz) | 0.956 | 0.683 (0.965 with overflow checks) | 1.4 (1.0) | 0.958 |
 | Floats (Mandelbrot) | 0.333 | 0.329 | 1.0 | – |
@@ -244,7 +244,7 @@ So functions that nothing calls are still sent to clang. The program with the Po
 | `liyana test` and threads | The same results. The notes application answered 30,000 requests |
 | `--artifact lib` and `obj` | They must keep visible names. Today a library shows more than 500 functions, among them all of `std`, and no document says which names are for users. The rule could be: the `pub` functions of the entry package. The weak `aic_rt_panic` and its group must stay weak and visible |
 | Functions that only data refers to | Tables for `Box`, `dyn` and closures hold pointers to functions. My first count missed them, and clang refused the text. The search must follow data too |
-| `extern` | AICore calls C, and C does not call AICore by name *(read)*. So nothing breaks today |
+| `extern` | Liyana calls C, and C does not call Liyana by name *(read)*. So nothing breaks today |
 | Errors of code generation | A function that nothing calls gives no `E5xxx` any more in `liyana build`. The tests that compare `check` and `build` need a mode that writes all functions |
 
 **Inline access to vectors and bytes** (issue 8):
@@ -300,10 +300,10 @@ Its slowness is a fault of its design and not of the language: it searches for e
 | Way | For | Against | Verdict |
 |---|---|---|---|
 | Extend the frozen compiler | It exists | Almost nothing of it is usable: shapes and names of its own source in the backend, slow lists, a language subset of last year | no |
-| Start again with an own design | A clean design in good AICore | No reference for each step. Two compilers with different decisions for years | no |
+| Start again with an own design | A clean design in good Liyana | No reference for each step. Two compilers with different decisions for years | no |
 | **Port the Rust compiler part by part** | Each part has an exact reference, and the test programs exist already | Needs a stable language, and changes must go into both during the port | **recommended** |
 
-A part-by-part port is possible, because the parts have clear results that can be compared. I ran `liyana ast --json` and `liyana ir --emit json` twice on 320 files, and all results were equal. The LLVM text of the web application was equal too, byte for byte. So the gate of each step is simple: **the new part gives the same bytes as the Rust part, for all 708 AICore files of the repository and for all wrong programs of the tests.**
+A part-by-part port is possible, because the parts have clear results that can be compared. I ran `liyana ast --json` and `liyana ir --emit json` twice on 320 files, and all results were equal. The LLVM text of the web application was equal too, byte for byte. So the gate of each step is simple: **the new part gives the same bytes as the Rust part, for all 708 Liyana files of the repository and for all wrong programs of the tests.**
 
 ### Milestones
 
@@ -328,7 +328,7 @@ The C runtime (33,043 lines) stays in C. "Self-hosting" means the compiler, not 
 |---|---|
 | The language changes during the port | Start only after version 1.0, when the language has a version policy (issue 16) |
 | The new compiler is too slow | Do issues 6, 8, 9 and 11 first. The gate of S1 stops the work early if it is not enough |
-| Nobody needs the result | S1 is useful alone: it is the largest real program in AICore, and it will find defects |
+| Nobody needs the result | S1 is useful alone: it is the largest real program in Liyana, and it will find defects |
 | First build without an older `liyana` | Keep the last Rust compiler as a tagged release for the first stage |
 
 ### What must be ready first
@@ -483,7 +483,7 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 
 - **Problem:** Part 4.
 - **Scope:** Milestones S1 (19), S2 (20), S3 (21), and S4 with S5 (22).
-- **Acceptance criteria:** The gate of each milestone in part 4: equal bytes for all AICore files of the repository and for all wrong programs of the tests, and the limit for the time.
+- **Acceptance criteria:** The gate of each milestone in part 4: equal bytes for all Liyana files of the repository and for all wrong programs of the tests, and the limit for the time.
 - **Priority:** low until version 1.0. **Size:** L, XL, XL, L. **Depends on:** 18, and 2, 6, 8, 10, 11, 16, 17. Each one needs the one before it. The end of 22 is the condition of #419.
 
 #### 23. `[WASM-T1]` WebAssembly modules that run in a browser

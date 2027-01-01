@@ -211,7 +211,7 @@
         "id": 9,
         "result": [
           {
-            "title": "aic: insert ';' after let binding",
+            "title": "liyana: insert ';' after let binding",
             "kind": "quickfix"
           }
         ]

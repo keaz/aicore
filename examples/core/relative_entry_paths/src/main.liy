@@ -7,11 +7,11 @@ import std.io;
 // indexing the project, so it has to find the project root first. These all
 // name this file and print 42:
 //
-//   aic run                      (in the project directory)
-//   aic run src/main.liy
-//   aic run main.liy             (in `src/`)
-//   aic run ../src/main.liy      (in `lib/`)
-//   aic run <project directory>  (anywhere)
+//   liyana run                      (in the project directory)
+//   liyana run src/main.liy
+//   liyana run main.liy             (in `src/`)
+//   liyana run ../src/main.liy      (in `lib/`)
+//   liyana run <project directory>  (anywhere)
 fn main() -> Int effects { io } capabilities { io } {
     print_int(area.rectangle(6, 7));
     0

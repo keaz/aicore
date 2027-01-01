@@ -2,7 +2,7 @@
 
 For a rectangular table whose dimensions are known and bounded, reserve the **number of rows** in the outer vector and the **number of cells** in each new row. The table in [grid](../../comparison/programs/grid.liy) includes the initial row and column for the empty strings.
 
-```aic fragment
+```liyana fragment
 let mut table: Vec[Vec[Int]] = vec.new_vec_with_capacity(a.len + 1);
 for i in 0..=a.len {
     let mut row: Vec[Int] = vec.new_vec_with_capacity(b.len + 1);
@@ -19,7 +19,7 @@ This is an explicit choice. A reservation changes `vec.vec_cap` and can fail bef
 
 When every interior cell starts at zero, build one zero row of the right width beside the first row. For each remaining row the first write makes a private copy. The initial row stays unchanged. The [runner](measure.py) generates the complete functions for both languages.
 
-```aic fragment
+```liyana fragment
 for i in 1..=a.len {
     let mut row = empty;
     row[0] = i;

@@ -2,7 +2,7 @@ module examples.core.match_exhaustiveness;
 import std.io;
 
 // Exhaustiveness looks inside payloads, tuples and literals. Removing any
-// arm below makes `aic check` report the uncovered value, for example
+// arm below makes `liyana check` report the uncovered value, for example
 // `Some(Blue)` or `(Red, false)`.
 enum Color {
     Red,

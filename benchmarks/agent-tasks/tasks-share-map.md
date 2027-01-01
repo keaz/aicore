@@ -21,7 +21,7 @@ red 2 of 2 words
 
 ## Start
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.map;
@@ -47,7 +47,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 ## Check
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.map;
@@ -81,7 +81,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 ## Answer
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.map;
@@ -111,7 +111,7 @@ fn count_together(parts: Vec[Vec[String]]) -> Result[Map[String, Int], Concurren
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.concurrent;
 import std.io;
 import std.map;

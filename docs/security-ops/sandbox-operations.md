@@ -1,6 +1,6 @@
 # Sandbox Operations
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This runbook documents sandbox profile design, enforcement semantics, and policy usage.
 
@@ -36,13 +36,13 @@ Disallowed operations emit machine-readable JSON on stderr:
 The runtime reads the policy from the variables `LIYANA_SANDBOX_*` one time, before `main` starts. When the policy denies something, nobody inside the program can change these variables:
 
 - `env.set` and `env.remove` return `PermissionDenied` for each name that begins with `LIYANA_SANDBOX_`.
-- Each function of `std.proc` that takes `RunOptions`, such as `run_with` and `run_program_with`, returns `PermissionDenied` when `env` has such a name. So an AICore program that this program starts has the same limits.
+- Each function of `std.proc` that takes `RunOptions`, such as `run_with` and `run_program_with`, returns `PermissionDenied` when `env` has such a name. So a Liyana program that this program starts has the same limits.
 
 The same is true for `LIYANA_TEST_NO_REAL_IO` in `liyana test`. To let tests use real files, sockets and processes, set the variable outside: `LIYANA_TEST_NO_REAL_IO=0 liyana test`.
 
 ## C Code Is Refused
 
-The runtime of AICore checks the permissions, and C code calls the system without it. So `liyana run` does not start a program with C code when the policy denies something. It stops with `E5041` and exit code 1. C code is:
+The runtime of Liyana checks the permissions, and C code calls the system without it. So `liyana run` does not start a program with C code when the policy denies something. It stops with `E5041` and exit code 1. C code is:
 
 - a function with `extern "C"` in the program or in one of its packages, also when nobody calls it
 - an entry in `[native]` of `liyana.toml`, because a library or an object file can run code before `main`

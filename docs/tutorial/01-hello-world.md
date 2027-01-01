@@ -1,7 +1,7 @@
 # 01 Hello World
 
 ## Goal
-Write and run a minimal AIC program, and understand the entry point shape.
+Write and run a minimal Liyana program, and understand the entry point shape.
 
 ## Syntax you need
 - `import std.io;` brings IO APIs like `print_int` into scope.
@@ -10,7 +10,7 @@ Write and run a minimal AIC program, and understand the entry point shape.
 - The last expression in a block is the return value when it has no trailing `;`.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
@@ -29,6 +29,8 @@ Expected output:
 42
 ```
 
+To write the program in a project of your own, see [Your First Project](../first-project.md).
+
 ## What to remember
-- AIC functions are pure by default.
+- Liyana functions are pure by default.
 - Any call to `std.io` requires both `effects { io }` and `capabilities { io }` on the caller.

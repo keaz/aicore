@@ -1,8 +1,8 @@
 # Package Ecosystem Agent Guide (PKG-T6)
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
-This guide is machine-first documentation for AICore package workflows.
+This guide is machine-first documentation for Liyana package workflows.
 
 Use this when an agent must:
 

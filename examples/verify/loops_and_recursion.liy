@@ -5,7 +5,7 @@ import std.vec;
 
 // A `while` loop can say what is true each time before its condition
 // (`invariant`), and which number gets smaller in each pass (`decreases`). A
-// recursive function names its number in the head. `aic check` proves what it can;
+// recursive function names its number in the head. `liyana check` proves what it can;
 // the rest is checked when the program runs. See `loops_and_recursion_invalid.liy`
 // for clauses that are always wrong.
 fn position(sorted: Vec[Int], wanted: Int) -> Int {

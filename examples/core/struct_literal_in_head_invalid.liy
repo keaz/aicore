@@ -1,6 +1,6 @@
 // The `{` after a name in the head of a `for`, `if let` or `while let` starts the
 // block. A struct literal there needs parentheses (`E1377`), and
-// `aic diag apply-fixes` adds them.
+// `liyana diag apply-fixes` adds them.
 import std.string;
 import std.vec;
 

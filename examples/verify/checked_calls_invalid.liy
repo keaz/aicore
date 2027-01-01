@@ -2,7 +2,7 @@ module examples.verify.checked_calls_invalid;
 
 import std.io;
 
-// Each call here always breaks a `requires` clause, so `aic check` reports
+// Each call here always breaks a `requires` clause, so `liyana check` reports
 // `E4006` with the values. The program that is right is `checked_calls.liy`.
 const LIMIT: Int = 100;
 

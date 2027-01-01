@@ -3,7 +3,7 @@ module examples.core.integer_width_type_arguments_invalid;
 import std.vec;
 
 // Type arguments are invariant in their integer width. Each marked line
-// passed `aic check` before and failed in `aic build`; now `aic check`
+// passed `liyana check` before and failed in `liyana build`; now `liyana check`
 // rejects it. Widening applies to a value (`UInt8` to `Int`), never to the
 // type argument of a `Vec`, `Option`, `Result`, tuple or `Fn`.
 

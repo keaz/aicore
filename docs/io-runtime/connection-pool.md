@@ -1,6 +1,6 @@
 # Connection Pools
 
-*For users of AICore.*
+*For users of Liyana.*
 
 A pool of connections is a package, not a part of `std`: <https://github.com/keaz/aicore-pool>. The module was `std.pool` before ([#555](https://github.com/keaz/aicore/issues/555)). An `import std.pool;` is `E2100` now, and its help names the package.
 
@@ -9,7 +9,7 @@ A pool of connections is a package, not a part of `std`: <https://github.com/kea
 pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }
 ```
 
-```aic fragment
+```liyana fragment
 import pool;
 ```
 

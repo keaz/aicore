@@ -1,6 +1,6 @@
 # Diagnostic Catalog: Remaining Work
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Hand-off notes from the catalog rewrite (`Give every diagnostic code a verified trigger and fix in
 the catalog`). Read [`catalog.md`](../errors/catalog.md) and the "Diagnostic catalog contract" section of
@@ -35,7 +35,7 @@ execution plan cites them.
 Closed by #499: instantiation mangling (`src/mangle.rs`) is injective and shared by the checker and
 code generation; `E1255` is an `internal` backstop.
 
-## 3. Codes of the first compiler in AICore (done)
+## 3. Codes of the first compiler in Liyana (done)
 
 That compiler used some codes with other meanings, and the catalog had a table for them (#467).
 #672 removed the compiler and the table.
@@ -53,7 +53,7 @@ failures while rewriting `[dependencies]`, which need a file-permission failure.
 
 ## 5. Unverified non-snippet claims (done)
 
-Settled in Wave 2, item 2.5 (#467). The claims about the first compiler in AICore went away with it
+Settled in Wave 2, item 2.5 (#467). The claims about the first compiler in Liyana went away with it
 (#672). One claim is left:
 
 - `E5034`: probed; a `&mut self` method used as a value reports `E1303` first.

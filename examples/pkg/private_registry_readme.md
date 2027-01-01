@@ -8,13 +8,13 @@ This example shows a reproducible CI-friendly private registry flow.
 {
   "default": "public",
   "registries": {
-    "public": { "path": "/tmp/aic/public" },
+    "public": { "path": "/tmp/liyana/public" },
     "private": {
-      "path": "/tmp/aic/private",
+      "path": "/tmp/liyana/private",
       "private": true,
       "token_env": "AIC_PRIVATE_TOKEN",
-      "token_file": "/tmp/aic/private.token",
-      "mirrors": ["/tmp/aic/private-mirror"]
+      "token_file": "/tmp/liyana/private.token",
+      "mirrors": ["/tmp/liyana/private-mirror"]
     }
   },
   "scopes": {

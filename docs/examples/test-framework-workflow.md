@@ -7,7 +7,7 @@ Use `liyana test` to run fixture categories plus source-local attribute/property
 Import `std.testing` for `assert`, `assert_eq`, `assert_ne`, their `_msg`
 forms and `fail`:
 
-```aic
+```liyana
 import std.testing;
 
 fn share(total: Int, parts: Int) -> Int {
@@ -109,7 +109,7 @@ The tests with an `#[allocation_limit(N)]` are a second program, which counts.
 
 ## Property tests
 
-```aic
+```liyana
 import std.string;
 import std.testing;
 
@@ -138,7 +138,7 @@ A parameter can have every type with the trait `Arbitrary`: also `Vec`, `Option`
 
 ## Mock IO tests
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 import std.testing;
@@ -181,10 +181,10 @@ cargo run --quiet --bin liyana -- test examples/test --filter mock --seed 123 --
 `liyana test --json` now emits a `replay` object when failures occur.
 
 ```bash
-! cargo run --quiet --bin liyana -- test examples/test/replay_failure.liy --seed 777 --json > /tmp/aic-replay-report.json
+! cargo run --quiet --bin liyana -- test examples/test/replay_failure.liy --seed 777 --json > /tmp/liyana-replay-report.json
 python3 - <<'PY'
 import json
-report = json.load(open("/tmp/aic-replay-report.json"))
+report = json.load(open("/tmp/liyana-replay-report.json"))
 print(report["replay"]["replay_id"])
 PY
 ```
@@ -194,7 +194,7 @@ Re-run with replay metadata:
 ```bash
 REPLAY_ID="$(python3 - <<'PY'
 import json
-report = json.load(open("/tmp/aic-replay-report.json"))
+report = json.load(open("/tmp/liyana-replay-report.json"))
 print(report["replay"]["replay_id"])
 PY
 )"

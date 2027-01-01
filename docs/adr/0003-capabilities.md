@@ -16,7 +16,7 @@ capability.
 
 So the two clauses are no longer equal, and the shorter signature is the safer one:
 
-```aic fragment
+```liyana fragment
 // Can read every file.
 fn load(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 

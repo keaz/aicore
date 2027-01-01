@@ -1,8 +1,8 @@
 # Memory And Ownership Recipe
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
-How to write AICore code that passes the ownership checks at the first try. CI compiles every program on this page (`tests/doc_code_blocks_tests.rs`, part of `make docs-check`). The full rules are in the [Memory reference](../reference/memory.md).
+How to write Liyana code that passes the ownership checks at the first try. CI compiles every program on this page (`tests/doc_code_blocks_tests.rs`, part of `make docs-check`). The full rules are in the [Memory reference](../reference/memory.md).
 
 ## The Short Version
 
@@ -23,7 +23,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 
 One unique field makes the whole struct unique.
 
-```aic
+```liyana
 import std.map;
 import std.string;
 import std.vec;
@@ -48,7 +48,7 @@ A `Map` is an object with one owner. `map.insert(m, key, value)` changes `m` and
 
 ## Loops, Errors And Library Calls
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.vec;
@@ -144,7 +144,7 @@ A parameter that is not listed is plain. When `parameters` is missing, the modes
 
 The error has three places: the use, the call or statement that moved the value, and the line in the called function that keeps it. Read the last one first: it says why the function takes the value.
 
-```aic error=E1277
+```liyana error=E1277
 import std.map;
 
 fn finish(scores: Map[String, Int]) -> Int {
@@ -167,7 +167,7 @@ Use the first of these that fits:
 3. **The caller goes on with the value.** Return it from the function, and use the result.
 4. **Both need a value of their own.** Create a second one. For a map this is a new map with the `map.entries` of the first one.
 
-```aic
+```liyana
 import std.map;
 
 // 1. Only reads `scores` now, so the caller keeps it.
@@ -197,7 +197,7 @@ A `for` loop takes a vector of unique values: after `for m in maps { .. }`, `map
 
 An element of a `Vec` also belongs to the `Vec`: `let m = maps[0];` only borrows it, and `map.close_map(m)` is then `E1327`. Take it out with a call that returns the element and the rest:
 
-```aic
+```liyana
 import std.map;
 import std.vec;
 
@@ -226,7 +226,7 @@ fn main() -> Int {
 
 This program prints `drop inner`, `drop temporary`, `end of main`, `drop second`, `drop first`:
 
-```aic
+```liyana
 import std.io;
 
 trait Drop[T] {
@@ -257,7 +257,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Use `#[must_end(..)]` for a value that needs a decision at its end, such as a transaction, and a `drop` method for one that always ends in the same way. The compiler then reports every path that forgets the value:
 
-```aic error=E2025
+```liyana error=E2025
 #[must_end(commit, rollback)]
 struct Txn { id: Int }
 
@@ -279,7 +279,7 @@ fn main() -> Int { 0 }
 
 Write the code of the help in the place of the `?`:
 
-```aic
+```liyana
 #[must_end(commit, rollback)]
 struct Txn { id: Int }
 
@@ -311,7 +311,7 @@ All rules: [Values that must be ended](../reference/memory.md#values-that-must-b
 
 A type that contains itself needs a `Box` (or a `Vec`) at that place. The error `E1294` shows the field to change.
 
-```aic
+```liyana
 import std.box;
 import std.io;
 import std.vec;
@@ -371,7 +371,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 A method with `&mut self` changes its receiver, and a function with a `RefMut[T]` parameter changes the place that the caller lends with `&mut`:
 
-```aic
+```liyana
 import std.vec;
 
 struct Cart { items: Vec[String], total: Int }
@@ -401,7 +401,7 @@ fn main() -> Int {
 
 A function that changes a `Map` or `Set` of its caller needs a `RefMut` too, or it returns the map. Otherwise it is `E1378`:
 
-```aic error=E1378
+```liyana error=E1378
 import std.map;
 
 fn has_stock(stock: Map[String, Int], name: String) -> Bool {
@@ -422,7 +422,7 @@ Ask first whether the caller should see the change:
 3. **Yes.** Write `stock: RefMut[Map[String, Int]]`, use `*stock` in the body, and call `add(&mut stock, "pear")`. A method takes `&mut self`. The name at the call needs `let mut`.
 4. **Yes, and the caller goes on with the result.** Return the map: `stock = with(stock, "pear");`.
 
-```aic
+```liyana
 import std.map;
 
 fn add(stock: RefMut[Map[String, Int]], name: String) -> () { map.insert(*stock, name, 1); }
@@ -454,7 +454,7 @@ An index outside of a vector, an integer overflow, a division by zero, a failed 
 - A panic that ends the guard of a lock marks the lock, because its value can be half changed. `lock` returns `Err(Panic)` until you call `clear_panic(mutex)`. Lock it again then, and check or replace the value.
 - A function that calls `io.panic`, or a function with the effect `panic`, declares `effects { panic }`, also when it catches the panic.
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -486,7 +486,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 
 ## Tasks, Locks And Channels
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -538,7 +538,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 
 A `TcpStream` has one owner, and a program cannot make a second handle for it (`E2102`). When several values use one connection, such as the copies of a database client, keep it in a `Mutex`. The copies share the lock, and the connection closes when the last one goes away.
 
-```aic
+```liyana
 import std.bytes;
 import std.concurrent;
 import std.io;
@@ -591,7 +591,7 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
 
 ## Rust Habits That Are Not Needed
 
-| Rust | AICore |
+| Rust | Liyana |
 |---|---|
 | `fn show(user: &User)`, `show(&user)` | `fn show(user: User)`, `show(user)`. A function that only reads the parameter borrows it, without a count or a copy. `&User` is not a type (`E1325`), and `&user` for a `User` parameter is `E1214`. |
 | `user.clone()`, `clone(user)` | Use `user` again; a copy shares the storage. `clone` is only a method of the trait `Clone` of `std.traits`, for generic code. Without it `user.clone()` is `E1228`, and `clone(user)` is `E1218`. |
@@ -603,7 +603,7 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
 
 `&x` creates a `Ref[T]`, the address of `x`. A parameter of type `T` that is only read is passed in the same way, so do not write `Ref` to save a copy.
 
-```aic
+```liyana
 import std.string;
 import std.vec;
 
@@ -640,9 +640,9 @@ liyana check --report-ownership=full --json > after.json
 liyana diff --ownership --before before.json --after after.json --json
 ```
 
-Go through `functions` in their order, and start with the function in `begins_in`: when it is as before, its callers are too. A change of `kind` `share_added` has `later_use` and `hints`. An answer that changed from `absent` to `unknown` is worse, and not the same. Exit code `2` means that nothing was compared. See [the guide](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports).
+Go through `functions` in their order, and start with the function in `begins_in`: when it is as before, its callers are too. A change of `kind` `share_added` has `later_use` and `hints`. An answer that changed from `absent` to `unknown` is worse, and not the same. Exit code `2` means that nothing was compared. See [the guide](../agent-tooling/commands/liyana-diff.md#compare-two-ownership-reports).
 
-```aic error=E1372
+```liyana error=E1372
 import std.vec;
 
 #[no_share]
@@ -656,7 +656,7 @@ fn main() -> Int { append([], "a") }
 
 Read the value before the call that keeps it:
 
-```aic
+```liyana
 import std.vec;
 
 #[no_share]
@@ -688,7 +688,7 @@ Follow a hint only when the program still does the same in the same order. Movin
 
 `#[no_alloc]` before a function is checked together with everything that it calls. Use it for a reader or a step of a loop that runs very often.
 
-```aic error=E1382
+```liyana error=E1382
 import std.string;
 
 fn label(number: Int) -> String { f"row {number}" }
@@ -701,7 +701,7 @@ fn main() -> Int { width(1) }
 
 The spans of the error are the calls from the function to the memory. Let the caller make the value, and only read it here:
 
-```aic
+```liyana
 import std.string;
 
 fn label(number: Int) -> String { f"row {number}" }

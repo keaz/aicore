@@ -1,5 +1,5 @@
-// `aic fmt` keeps every comment in this file where it is.
-// Run `aic fmt examples/core/formatter_comments.liy --check` to confirm.
+// `liyana fmt` keeps every comment in this file where it is.
+// Run `liyana fmt examples/core/formatter_comments.liy --check` to confirm.
 module examples.core.formatter_comments;
 
 import std.io; // print_int

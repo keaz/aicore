@@ -19,7 +19,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;
@@ -49,7 +49,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;
@@ -81,7 +81,7 @@ a,c,a
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 import std.string;
@@ -110,7 +110,7 @@ fn order_total(prices: Map[String, Int], names: Vec[String], other: Int) -> Int 
 
 ## Mistake
 
-```aic E1378
+```liyana E1378
 import std.io;
 import std.map;
 import std.string;

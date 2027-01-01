@@ -1,6 +1,6 @@
 # Workspaces And Lockfiles
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Workspace manifest
 

@@ -2,7 +2,7 @@
 
 Functions and constants for numbers. All of them are free of effects. `Float` is `Float64`.
 
-```aic
+```liyana
 import std.io;
 import std.math;
 

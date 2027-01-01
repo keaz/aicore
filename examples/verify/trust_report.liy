@@ -1,6 +1,6 @@
 // What a program believes without a proof.
 //
-//     aic check examples/verify/trust_report.liy --trust
+//     liyana check examples/verify/trust_report.liy --trust
 //
 // names the C functions with their clauses and calls, the `unsafe` code, the accepted places
 // and the checks that stay. `--json` has the same for a tool.

@@ -446,7 +446,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E1051",
             mode: "check",
-            description: "The `null` keyword is used as a value; AIC has no null and uses `Option` (`None`/`Some`) instead.",
+            description: "The `null` keyword is used as a value; Liyana has no null and uses `Option` (`None`/`Some`) instead.",
             trigger: "`fn main() -> Int { let x = null; 0 }`",
             fix: "`fn main() -> Int { let x = 0; x }`",
         },
@@ -909,7 +909,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             code: "E1206",
             mode: "internal",
             description: "A compiler-synthesized `assert` statement has a non-`Bool` condition.",
-            trigger: "AIC source has no `assert` statement syntax; assert statements are only synthesized from `requires`/`ensures`/`invariant` contracts during runtime-contract lowering, after type checking, and the checker already rejects a non-`Bool` contract with `E1200`, `E1201` or `E1203`.",
+            trigger: "Liyana source has no `assert` statement syntax; assert statements are only synthesized from `requires`/`ensures`/`invariant` contracts during runtime-contract lowering, after type checking, and the checker already rejects a non-`Bool` contract with `E1200`, `E1201` or `E1203`.",
             fix: "Make the contract expression `Bool` (fix the `E1200`/`E1201`/`E1203` reported instead).",
         },
         DiagnosticCode {

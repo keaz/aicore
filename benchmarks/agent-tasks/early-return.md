@@ -20,7 +20,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 import std.string;
@@ -49,7 +49,7 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
 
 ## Check
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 
@@ -95,7 +95,7 @@ no file
 
 ## Answer
 
-```aic
+```liyana
 import std.fs;
 import std.io;
 import std.string;
@@ -118,7 +118,7 @@ fn read_total(path: String) -> Result[Int, String] effects { fs } capabilities {
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.fs;
 import std.io;
 import std.string;

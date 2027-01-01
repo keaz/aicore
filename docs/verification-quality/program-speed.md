@@ -28,7 +28,7 @@
 
 The numbers are from an Apple M4 Max with clang 23.1.7 and Rust 1.100.1 with `-C opt-level=2`, on 2026-12-26. With `-C opt-level=3`, Rust needs a third fewer cycles for `bodies`, and the others change by less than 15%.
 
-[How AICore gets the speed of Rust](../prod-readiness/rust-speed-plan.md) has the cause of each factor above 1.2, and a plan. Before generated code read and wrote the elements of a `Vec` itself (#565), `enums` needed 3.68 times the cycles of Rust, `sieve` 7.09, `sort` 23.0 and `updates` 9.76.
+[How Liyana gets the speed of Rust](../prod-readiness/rust-speed-plan.md) has the cause of each factor above 1.2, and a plan. Before generated code read and wrote the elements of a `Vec` itself (#565), `enums` needed 3.68 times the cycles of Rust, `sieve` 7.09, `sort` 23.0 and `updates` 9.76.
 
 ## Results
 

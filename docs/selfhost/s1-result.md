@@ -1,10 +1,10 @@
-# The Result Of S1: The Lexer And The Parser In AICore
+# The Result Of S1: The Lexer And The Parser In Liyana
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 S1 is the first part of [the port](port-plan.md) and the test of the whole plan ([decision](port-decision.md#when-the-port-stops)). This record has the numbers, what the port found, and the decision (`#671`).
 
-**In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong at first. It is corrected, and all pairs are [equal there too](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
+**In short:** the lexer and the parser in Liyana write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong at first. It is corrected, and all pairs are [equal there too](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
 
 ## What Was Measured
 

@@ -2546,7 +2546,7 @@ fn a_bug_fix_review_that_is_stopped_leaves_nothing() {
 
 #[test]
 fn the_guide_explains_each_reason() {
-    let guide = include_str!("../docs/agent-tooling/commands/aic-review.md");
+    let guide = include_str!("../docs/agent-tooling/commands/liyana-review.md");
     let schema: Value = serde_json::from_str(SCHEMA).expect("schema");
     let reasons = &schema["definitions"]["item"]["properties"]["reason"]["enum"];
     let reasons = reasons.as_array().expect("the reasons");

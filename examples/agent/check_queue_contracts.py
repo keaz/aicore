@@ -1,7 +1,7 @@
 """Run the queue examples and reproduce each failure without changing the originals.
 
 From the repository root, run python3 examples/agent/check_queue_contracts.py
-with aic on PATH.
+with liyana on PATH.
 """
 
 import json

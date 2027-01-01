@@ -1,6 +1,6 @@
 # Data/Text Stack Guide (DT-T6)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This is the agent-facing contract for `std.regex`, `std.json` (including serde helpers), and `std.time`.
 
@@ -47,7 +47,7 @@ Core APIs:
 
 Rules:
 
-- `parse` accepts the runtime JSON subset used by AICore and returns typed `JsonError` variants for malformed input.
+- `parse` accepts the runtime JSON subset used by Liyana and returns typed `JsonError` variants for malformed input.
 - `decode_*` validates kind strictly and returns `Err(InvalidType(""))` on kind mismatch.
 - `object_get` returns `Result[Option[JsonValue], JsonError]`.
 - `object_get` null handling:

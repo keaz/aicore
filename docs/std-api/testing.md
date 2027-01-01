@@ -4,7 +4,7 @@
 [property tests](#property-tests). A failed assertion panics
 (`effects { panic }`) with a structured report.
 
-```aic fragment
+```liyana fragment
 fn assert(condition: Bool) -> () effects { panic }
 fn assert_msg(condition: Bool, message: String) -> () effects { panic }
 fn assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic }
@@ -53,7 +53,7 @@ same text without panicking.
 
 A test file that imports `std.testing` uses these functions:
 
-```aic
+```liyana
 import std.testing;
 
 fn half(n: Int) -> Int { n / 2 }
@@ -97,7 +97,7 @@ A failed `assert` that the test calls through a function value
 
 A test that cannot fail finds no mistake. `liyana check` and `liyana test` warn about it. The test still passes:
 
-```aic
+```liyana
 import std.testing;
 
 fn half(n: Int) -> Int { n / 2 }
@@ -132,7 +132,7 @@ Example: `examples/verify/says_nothing.liy`.
 
 A test or property can return a `Result`, so that `?` works in it. An `Err` is a failure:
 
-```aic
+```liyana
 import std.string;
 
 fn port_of(text: String) -> Result[Int, String] {
@@ -158,7 +158,7 @@ The report shows the `debug()` text of the error, or `<Type>` for a type without
 
 `liyana test` runs a function with `#[property]` many times (100, or `#[property(iterations = N)]`), each time with other arguments. A parameter can have every type with the trait `Arbitrary`:
 
-```aic
+```liyana
 import std.iterator;
 import std.testing;
 
@@ -204,7 +204,7 @@ The edges are the values where most mistakes are:
 
 So a property about a sum fails when the sum can overflow:
 
-```aic
+```liyana
 import std.testing;
 
 #[property]
@@ -235,7 +235,7 @@ Write an `impl` when a type allows only some values, or when a test needs other 
 
 `T::arbitrary(gen)` makes a part. For a type with type arguments, write `Arbitrary::arbitrary::[Vec[Int]](gen)`.
 
-```aic
+```liyana
 import std.testing;
 
 #[derive(Debug)]

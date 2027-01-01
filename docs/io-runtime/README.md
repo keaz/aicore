@@ -1,8 +1,8 @@
 # IO Runtime Guide (IO-T6)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-This guide is the agent-facing entrypoint for the complete IO runtime surface in AICore.
+This guide is the agent-facing entrypoint for the complete IO runtime surface in Liyana.
 
 Use this when building CLI tools, network services, scheduled jobs, and concurrent workers.
 
@@ -70,7 +70,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 
 ### CLI pipeline skeleton
 
-```aic
+```liyana
 import std.io;
 import std.fs;
 import std.path;
@@ -88,7 +88,7 @@ fn main() -> Int effects { io, fs, env } capabilities { io, fs, env } {
 
 ### TCP loopback service skeleton
 
-```aic
+```liyana
 import std.io;
 import std.net;
 

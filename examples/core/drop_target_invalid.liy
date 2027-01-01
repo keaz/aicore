@@ -1,7 +1,7 @@
 module examples.core.drop_target_invalid;
 
 // `Drop` is for the structs and enums of a program, and for handles such as
-// `Map`. `aic check` reports E1375 for the other types: `drop` would never run
+// `Map`. `liyana check` reports E1375 for the other types: `drop` would never run
 // for a `Vec` or a `String`, and `Option` belongs to the standard library.
 import std.io;
 import std.vec;

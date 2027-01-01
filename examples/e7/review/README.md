@@ -18,4 +18,4 @@ cp -R <this folder>/candidate/. .
 liyana review --base HEAD
 ```
 
-`review.txt` has the answer without the names of the commits and without the ids. The exit code is 1. [The guide](../../../docs/agent-tooling/commands/aic-review.md) explains the reasons.
+`review.txt` has the answer without the names of the commits and without the ids. The exit code is 1. [The guide](../../../docs/agent-tooling/commands/liyana-review.md) explains the reasons.

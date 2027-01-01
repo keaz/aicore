@@ -7,7 +7,7 @@ module examples.core.box_map_in_place;
 // by);` hands the contents over to `add` and puts the result back. A cell that has a second
 // owner is copied first, so nobody sees a change of a value that it still has.
 //
-//     aic run --count-memory examples/core/box_map_in_place.liy
+//     liyana run --count-memory examples/core/box_map_in_place.liy
 
 import std.box;
 import std.io;

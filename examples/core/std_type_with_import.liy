@@ -4,8 +4,8 @@ import std.io;
 import std.vec;
 
 // With `import std.vec;` the Vec layout is available, so a program
-// that `aic check` accepts also builds and runs. Without the import,
-// `aic check` reports E1313 (see std_type_without_import_invalid.liy).
+// that `liyana check` accepts also builds and runs. Without the import,
+// `liyana check` reports E1313 (see std_type_without_import_invalid.liy).
 struct Counter {
     n: Int,
 }

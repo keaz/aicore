@@ -130,7 +130,7 @@ if [[ "$TARGET" != windows-* ]]; then
   cp "$EXAMPLE" "$SOURCE"
   liyana build --release "$SOURCE" -o http-exchange
   ./http-exchange | tee http-exchange.txt
-  grep -qx "/hello: HTTP/1.1 200 OK: hello from AICore" http-exchange.txt
+  grep -qx "/hello: HTTP/1.1 200 OK: hello from Liyana" http-exchange.txt
   grep -qx "served 2" http-exchange.txt
 fi
 echo "$ARCHIVE: ok"

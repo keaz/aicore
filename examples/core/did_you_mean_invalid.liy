@@ -1,5 +1,5 @@
-// Misspelled and guessed names. `aic check` reports each one with a
-// "did you mean" help line, and `aic diag apply-fixes` rewrites the file:
+// Misspelled and guessed names. `liyana check` reports each one with a
+// "did you mean" help line, and `liyana diag apply-fixes` rewrites the file:
 // `p.agee` -> `p.age`, `count` -> `countr`, `to_uppercase` -> `to_upper`,
 // `println` -> `println_str`, and it adds `import std.io;` and
 // `import std.string;`.

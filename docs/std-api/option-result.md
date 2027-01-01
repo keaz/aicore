@@ -36,7 +36,7 @@
 - `result?` on `Result[T, E]` has type `T`; on `Err(e)` it returns `Err(e)` from the enclosing function or closure, whose return type must be a `Result` (`E1261`). When that `Result` has another error type, an `impl IntoError[E, Target]` converts the error (see [Error conversion](../reference/core-traits.md#error-conversion)). Without one the error is `E1262`, also for a `Result[T, Int8]` in a function returning `Result[_, Int]`. Convert it first with `map_err`: `parsed.map_err(|e: Int8| -> Int { e as Int })?`.
 - `option?` on `Option[T]` has type `T`; on `None` it returns `None` from the enclosing function or closure, whose return type must be `Option[_]` (`E1261`). To use an `Option` in a function that returns `Result`, convert it first: `value.ok_or(err)?`.
 
-```aic
+```liyana
 fn add(a: Option[Int], b: Option[Int]) -> Option[Int] {
     let x = a?;
     let y = b?;

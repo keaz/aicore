@@ -1,4 +1,4 @@
-// No file of this package imports this one. `aic check examples/pkg/library_package`
+// No file of this package imports this one. `liyana check examples/pkg/library_package`
 // checks it all the same, because it is under `src`.
 module library_package.square;
 

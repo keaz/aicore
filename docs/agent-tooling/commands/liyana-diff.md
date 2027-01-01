@@ -1,6 +1,6 @@
 # `liyana diff` Agent Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 `liyana diff` compares two versions of a program in one of three ways:
 
@@ -9,13 +9,13 @@
 - `--behavior` runs the functions of both versions: which one returns something else now? See [Compare the results of functions](#compare-the-results-of-functions).
 
 Related docs:
-- [Agent-First aic Command Playbook](../aic-command-playbook.md)
+- [Agent-First Liyana Command Playbook](../liyana-command-playbook.md)
 - [`docs/cli-contract.md`](../../cli-contract.md)
 - [`src/semantic_diff.rs`](../../../src/semantic_diff.rs)
 
 ## What it does
 
-`liyana diff --semantic <old-file> <new-file>` compares the API of two AIC inputs and emits deterministic JSON: functions and methods, structs, enums and type aliases, traits and `impl` blocks, constants, associated types and declared effects.
+`liyana diff --semantic <old-file> <new-file>` compares the API of two Liyana inputs and emits deterministic JSON: functions and methods, structs, enums and type aliases, traits and `impl` blocks, constants, associated types and declared effects.
 
 Implementation source: [`src/semantic_diff.rs`](../../../src/semantic_diff.rs).
 

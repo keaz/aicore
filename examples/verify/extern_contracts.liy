@@ -15,7 +15,7 @@ extern "C" fn putchar(byte: Int32) -> Int32 effects { io }
     ensures result == byte;
 
 // The check of `abs` makes `abs(x) >= 0` a fact, so the compiler knows that this
-// division is right. `aic check --show-checks=all` says that it is proved.
+// division is right. `liyana check --show-checks=all` says that it is proved.
 fn share(total: Int, x: Int32) -> Int requires x > -100 {
     let distance = unsafe {
         abs(x)

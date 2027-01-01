@@ -10,7 +10,7 @@
 /// An error is a text for people, such as `invalid decimal: malformed`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(price) = numeric.parse_decimal("19.90") else { panic("no number") };
 /// let Ok(total) = numeric.decimal_mul(price, numeric.decimal_from_int(3)) else { panic("no number") };
 /// assert_eq(numeric.decimal_to_string(total), "59.7");
@@ -86,7 +86,7 @@ intrinsic fn aic_numeric_decimal_div_intrinsic(lhs: String, rhs: String) -> Resu
 /// runtime. It does not check the text: use `parse_big_int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.map_big_int_result(Ok("42")) else { panic("no number") };
 /// assert_eq(numeric.big_int_to_string(number), "42");
 /// ```
@@ -101,7 +101,7 @@ fn map_big_int_result(raw: Result[String, String]) -> Result[BigInt, String] {
 /// runtime. It does not check the text: use `parse_big_uint`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.map_big_uint_result(Ok("42")) else { panic("no number") };
 /// assert_eq(numeric.big_uint_to_string(number), "42");
 /// ```
@@ -116,7 +116,7 @@ fn map_big_uint_result(raw: Result[String, String]) -> Result[BigUInt, String] {
 /// runtime. It does not check the text: use `parse_decimal`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.map_decimal_result(Ok("42")) else { panic("no number") };
 /// assert_eq(numeric.decimal_to_string(number), "42");
 /// ```
@@ -131,7 +131,7 @@ fn map_decimal_result(raw: Result[String, String]) -> Result[Decimal, String] {
 /// does not count. All other texts are an error, also `1_000` and `1e3`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.parse_big_int("-123456789012345678901234567890") else { panic("no number") };
 /// assert_eq(numeric.big_int_to_string(number), "-123456789012345678901234567890");
 /// assert(numeric.parse_big_int("1.5").is_err());
@@ -143,7 +143,7 @@ fn parse_big_int(text: String) -> Result[BigInt, String] {
 /// `value` as a `BigInt`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(numeric.big_int_to_string(numeric.big_int_from_int(-7)), "-7");
 /// ```
 fn big_int_from_int(value: Int) -> BigInt {
@@ -155,7 +155,7 @@ fn big_int_from_int(value: Int) -> BigInt {
 /// The number as a text, with a `-` when it is negative and without zeros before the first digit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.parse_big_int(" +007 ") else { panic("no number") };
 /// assert_eq(numeric.big_int_to_string(number), "7");
 /// ```
@@ -166,7 +166,7 @@ fn big_int_to_string(value: BigInt) -> String {
 /// The sum of the two numbers. It always fits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_big_int("99999999999999999999") else { panic("no number") };
 /// let Ok(result) = numeric.big_int_add(left, numeric.big_int_from_int(1)) else { panic("no result") };
 /// assert_eq(numeric.big_int_to_string(result), "100000000000000000000");
@@ -178,7 +178,7 @@ fn big_int_add(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
 /// `lhs` minus `rhs`. It always fits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(result) = numeric.big_int_sub(numeric.big_int_from_int(5), numeric.big_int_from_int(8)) else { panic("no result") };
 /// assert_eq(numeric.big_int_to_string(result), "-3");
 /// ```
@@ -190,7 +190,7 @@ fn big_int_sub(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
 /// of digits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_big_int("99999999999999999999") else { panic("no number") };
 /// let Ok(right) = numeric.parse_big_int("99999999999999999999") else { panic("no number") };
 /// let Ok(result) = numeric.big_int_mul(left, right) else { panic("no result") };
@@ -204,7 +204,7 @@ fn big_int_mul(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
 /// -3. An error when `rhs` is 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(result) = numeric.big_int_div(numeric.big_int_from_int(-7), numeric.big_int_from_int(2)) else { panic("no result") };
 /// assert_eq(numeric.big_int_to_string(result), "-3");
 /// assert(numeric.big_int_div(numeric.big_int_from_int(7), numeric.big_int_from_int(0)).is_err());
@@ -217,7 +217,7 @@ fn big_int_div(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
 /// not count. All other texts are an error, also one with a `-`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.parse_big_uint("123456789012345678901234567890") else { panic("no number") };
 /// assert_eq(numeric.big_uint_to_string(number), "123456789012345678901234567890");
 /// assert(numeric.parse_big_uint("-1").is_err());
@@ -229,7 +229,7 @@ fn parse_big_uint(text: String) -> Result[BigUInt, String] {
 /// The number as a text, without zeros before the first digit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.parse_big_uint("007") else { panic("no number") };
 /// assert_eq(numeric.big_uint_to_string(number), "7");
 /// ```
@@ -240,7 +240,7 @@ fn big_uint_to_string(value: BigUInt) -> String {
 /// The sum of the two numbers. It always fits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_big_uint("99999999999999999999") else { panic("no number") };
 /// let Ok(right) = numeric.parse_big_uint("1") else { panic("no number") };
 /// let Ok(result) = numeric.big_uint_add(left, right) else { panic("no result") };
@@ -253,7 +253,7 @@ fn big_uint_add(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
 /// `lhs` minus `rhs`. An error when `rhs` is larger, because the result cannot be negative.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_big_uint("8") else { panic("no number") };
 /// let Ok(right) = numeric.parse_big_uint("5") else { panic("no number") };
 /// let Ok(result) = numeric.big_uint_sub(left, right) else { panic("no result") };
@@ -268,7 +268,7 @@ fn big_uint_sub(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
 /// of digits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_big_uint("99999999999999999999") else { panic("no number") };
 /// let Ok(right) = numeric.parse_big_uint("2") else { panic("no number") };
 /// let Ok(result) = numeric.big_uint_mul(left, right) else { panic("no result") };
@@ -281,7 +281,7 @@ fn big_uint_mul(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
 /// `lhs` divided by `rhs`, without the part after the point. An error when `rhs` is 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_big_uint("7") else { panic("no number") };
 /// let Ok(right) = numeric.parse_big_uint("2") else { panic("no number") };
 /// let Ok(result) = numeric.big_uint_div(left, right) else { panic("no result") };
@@ -296,7 +296,7 @@ fn big_uint_div(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
 /// `1,5`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.parse_decimal("1.50") else { panic("no number") };
 /// assert_eq(numeric.decimal_to_string(number), "1.5");
 /// assert(numeric.parse_decimal("1,5").is_err());
@@ -308,7 +308,7 @@ fn parse_decimal(text: String) -> Result[Decimal, String] {
 /// `value` as a `Decimal`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(numeric.decimal_to_string(numeric.decimal_from_int(-7)), "-7");
 /// ```
 fn decimal_from_int(value: Int) -> Decimal {
@@ -321,7 +321,7 @@ fn decimal_from_int(value: Int) -> Decimal {
 /// money, add the zeros that you need.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(number) = numeric.parse_decimal("007.10") else { panic("no number") };
 /// assert_eq(numeric.decimal_to_string(number), "7.1");
 /// ```
@@ -332,7 +332,7 @@ fn decimal_to_string(value: Decimal) -> String {
 /// The exact sum of the two numbers.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_decimal("0.1") else { panic("no number") };
 /// let Ok(right) = numeric.parse_decimal("0.2") else { panic("no number") };
 /// let Ok(result) = numeric.decimal_add(left, right) else { panic("no result") };
@@ -345,7 +345,7 @@ fn decimal_add(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
 /// The exact value of `lhs` minus `rhs`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_decimal("1") else { panic("no number") };
 /// let Ok(right) = numeric.parse_decimal("0.9") else { panic("no number") };
 /// let Ok(result) = numeric.decimal_sub(left, right) else { panic("no result") };
@@ -359,7 +359,7 @@ fn decimal_sub(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
 /// together, so round after many of them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_decimal("1.25") else { panic("no number") };
 /// let Ok(right) = numeric.parse_decimal("0.5") else { panic("no number") };
 /// let Ok(result) = numeric.decimal_mul(left, right) else { panic("no result") };
@@ -373,7 +373,7 @@ fn decimal_mul(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
 /// and not rounded, so a very small result is 0. An error when `rhs` is 0.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(left) = numeric.parse_decimal("2") else { panic("no number") };
 /// let Ok(right) = numeric.parse_decimal("3") else { panic("no number") };
 /// let Ok(result) = numeric.decimal_div(left, right) else { panic("no result") };

@@ -1,6 +1,6 @@
 # Implementation Notes: Standard Library
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 The modules of `std` and their documentation. The [index](../ai-agent-implementation.md) has the other parts.
 
@@ -97,7 +97,7 @@ Notes:
 
 ## Enum method chaining example (Option/Result)
 
-```aic
+```liyana
 import std.option;
 import std.result;
 
@@ -201,12 +201,12 @@ Diagnostics:
 
 - `math.name(x)` in `std/math.liy` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, the name of the function of the C library in `WITHOUT_MEMORY` of `src/cost/c_source.rs`, and `docs/std-api-baseline.json`.
 - `min`, `max`, `min_float` and `max_float` are instructions of LLVM and no calls (#566). `min_float` and `max_float` use compares and selects: `llvm.minnum` becomes a call of `fmin` for WebAssembly, and it does not say which zero is the smaller one.
-- `is_nan` and `is_infinite` are written in AICore. The help of `E1230` for `%` with two floats names `math.rem`.
+- `is_nan` and `is_infinite` are written in Liyana. The help of `E1230` for `%` with two floats names `math.rem`.
 - Tests: `exec_math_float_functions_equal_the_ones_of_the_system` in `tests/execution_tests.rs` compares about 2,000 results with the ones of Rust, or of the C library for `asinh`, `acosh` and `atanh`, for NaN, the infinities, `-0.0` and the limits too. Page for users: `docs/std-api/math.md`. Example: `examples/data/math_functions.liy`.
 
 ## `vec.sort` (#571, #649, #707)
 
-- `sort` is a merge sort in AICore. `sort_fours` brings each 4 elements in order, and `sort_merge` merges each two neighbors of one width. Both read one list and write another, and the lists take turns. No branch depends on the result of `less`: the result chooses an index.
+- `sort` is a merge sort in Liyana. `sort_fours` brings each 4 elements in order, and `sort_merge` merges each two neighbors of one width. Both read one list and write another, and the lists take turns. No branch depends on the result of `less`: the result chooses an index.
 - Up to 512 elements, the second list has the size of the first one. A program sorts short lists often, and this way has the fewest steps.
 - `sort_long` sorts more elements with room for half of them. It sorts each half in turns between the list and the room, so that the first half ends in the list and the second one in the room. The last merge fills the list from its end. It writes at `i + j`, so it never writes an element of the first half that it did not read yet. The number of steps of a half says whether it starts in the list or in the room; in one of the two cases, the second half is copied to the room first.
 - A list that nothing else uses is changed in its own memory: `let mut items = v` moves it, and the check of the owner at the first write copies a list with another owner. So the caller's list never changes, also when `less` panics.

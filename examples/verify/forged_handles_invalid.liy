@@ -1,6 +1,6 @@
 // A handle names something that the runtime keeps: an open file, a socket, a lock. Only
 // a function of `std` can make one, and the number inside of it belongs to `std`. Each
-// line with a mark is E2102. `aic diag apply-fixes` changes the first one to
+// line with a mark is E2102. `liyana diag apply-fixes` changes the first one to
 // `Err(_) => return 1`.
 
 import std.concurrent;

@@ -1,6 +1,6 @@
 # Implementation Notes: Code Generator
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 LLVM IR, layouts, artifacts and debug builds. The [index](../ai-agent-implementation.md) has the other parts.
 
@@ -104,7 +104,7 @@ In `src/codegen/`:
 
 Example source (standard-library code: user programs cannot call `aic_*` intrinsic symbols, rule `E2102`):
 
-```aic fragment
+```liyana fragment
 intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
 
 fn exists(path: String) -> Bool effects { fs } capabilities { fs } {

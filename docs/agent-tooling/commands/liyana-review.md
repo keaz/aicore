@@ -1,6 +1,6 @@
 # `liyana review` Agent Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 `liyana review --base <commit>` compares a change with a commit and says what the change does to contracts, tests, callers and to what the code may do. It has one verdict, for a person and for a program.
 
@@ -8,7 +8,7 @@ Tests show that a change works. They do not show that somebody deleted a test, t
 
 Related docs:
 
-- [`liyana diff`](aic-diff.md): the comparisons of two versions that the review uses
+- [`liyana diff`](liyana-diff.md): the comparisons of two versions that the review uses
 - [Contracts](../../reference/contracts.md)
 - [The schema of the report](../schemas/review.schema.json)
 - [The CLI contract](../../cli-contract.md#liyana-review-output-modes)
@@ -166,7 +166,7 @@ A change must not choose the rules for its own check.
 
 A new test can pass and still not find the defect. With `--bug-fix`, the review also runs the new and the changed tests on the base:
 
-```aic
+```liyana
 module calc.eval;
 
 enum Op {

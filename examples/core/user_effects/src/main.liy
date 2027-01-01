@@ -5,7 +5,7 @@ import user_effects.audit;
 import user_effects.storage;
 
 // The effects say what a call touches: `total_of_orders` can use the database,
-// and nothing else. `aic check` holds it to that.
+// and nothing else. `liyana check` holds it to that.
 fn total_of_orders(orders: Orders) -> Int effects { db } capabilities { db } {
     orders.sum()
 }

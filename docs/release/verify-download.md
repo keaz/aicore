@@ -1,8 +1,8 @@
 # Check And Install A Download
 
-*For users of AICore.*
+*For users of Liyana.*
 
-This page is for a release of AICore on the [release page](https://github.com/keaz/aicore/releases). It shows how you can prove that a file is the one that this repository built, with public information only, and how you install it.
+This page is for a release of Liyana on the [release page](https://github.com/keaz/aicore/releases). It shows how you can prove that a file is the one that this repository built, with public information only, and how you install it.
 
 There are two checks:
 
@@ -93,7 +93,7 @@ Add the line with `export` to the file of your shell, for example `~/.zshrc` or 
 
 `liyana` needs `clang` to build programs. On macOS, `xcode-select --install` installs it. For Linux, and for programs that open TLS connections, see the [setup guide](../local-machine-setup.md#1-prerequisites).
 
-The folder also has the licenses: `LICENSE-MIT` and `LICENSE-APACHE` for AICore, and `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` for software of other authors in the program `liyana`. [COPYRIGHT.md](../../COPYRIGHT.md) explains them, also for the programs that you build. When you give `liyana` to other people, give them these files too.
+The folder also has the licenses: `LICENSE-MIT` and `LICENSE-APACHE` for Liyana, and `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` for software of other authors in the program `liyana`. [COPYRIGHT.md](../../COPYRIGHT.md) explains them, also for the programs that you build. When you give `liyana` to other people, give them these files too.
 
 ## 5. Try it
 
@@ -102,6 +102,8 @@ liyana init hello
 liyana check hello
 liyana run hello
 ```
+
+[Your First Project](../first-project.md) goes on from here. A project from AICore, with `aic.toml`, works as it is: [upgrade](../upgrade-to-liyana.md).
 
 ## Windows
 

@@ -270,7 +270,7 @@ case "$1" in
   --version) echo "aic 0.1.0" ;;
   build)
     for output; do :; done
-    printf '#!/bin/sh\necho "/hello: HTTP/1.1 200 OK: hello from AICore"\necho "served 2"\n' > "$output"
+    printf '#!/bin/sh\necho "/hello: HTTP/1.1 200 OK: hello from Liyana"\necho "served 2"\n' > "$output"
     chmod +x "$output" ;;
 esac
 "#;

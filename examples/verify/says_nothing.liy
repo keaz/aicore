@@ -1,5 +1,5 @@
 // Contracts and tests that say nothing. Each one passes, and nobody would see a mistake
-// in `half`. `aic check` and `aic test` have a warning for each of them.
+// in `half`. `liyana check` and `liyana test` have a warning for each of them.
 module nothing;
 
 import std.testing;

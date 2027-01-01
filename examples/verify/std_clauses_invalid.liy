@@ -4,7 +4,7 @@ import std.io;
 import std.string;
 import std.time;
 
-// Each call here always breaks a `requires` clause of a function of `std`, so `aic check`
+// Each call here always breaks a `requires` clause of a function of `std`, so `liyana check`
 // reports `E4006` with the clause and the value. The program that is right is
 // `std_clauses.liy`.
 fn underline(title: String, more: Int) -> String {

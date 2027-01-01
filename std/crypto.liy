@@ -6,7 +6,7 @@
 /// compare a secret, use `secure_eq`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let message = bytes.from_string("pay 5");
 /// let key = bytes.from_string("a shared key");
@@ -63,7 +63,7 @@ intrinsic fn aic_crypto_secure_eq_intrinsic(a: String, b: String) -> Bool;
 /// one. Use it only where an old format asks for it, and `sha256` for everything else.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(crypto.md5("hello"), "5d41402abc4b2a76b9719d911017c592");
 /// ```
 fn md5(data: String) -> String {
@@ -73,7 +73,7 @@ fn md5(data: String) -> String {
 /// The MD5 checksum of the bytes, as 32 hexadecimal digits. See `md5` for its limits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert_eq(crypto.md5_bytes(bytes.from_string("hello")), "5d41402abc4b2a76b9719d911017c592");
 /// ```
@@ -85,7 +85,7 @@ fn md5_bytes(data: Bytes) -> String {
 /// It says nothing about who made them: see `hmac_sha256`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(
 ///     crypto.sha256("hello"),
 ///     "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
@@ -98,7 +98,7 @@ fn sha256(data: String) -> String {
 /// The SHA-256 checksum of the text, as 32 bytes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let sum = crypto.sha256_raw("hello");
 /// assert_eq(bytes.byte_len(sum), 32);
@@ -114,7 +114,7 @@ fn sha256_raw(data: String) -> Bytes {
 /// with SHA-256). Compare two signatures with `secure_eq`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(
 ///     crypto.hmac_sha256("key", "The quick brown fox jumps over the lazy dog"),
 ///     "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
@@ -127,7 +127,7 @@ fn hmac_sha256(key: String, message: String) -> String {
 /// The same signature as `hmac_sha256`, as 32 bytes, and for a key and a message of any bytes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let key = bytes.from_string("key");
 /// let signature = crypto.hmac_sha256_raw(key, bytes.from_string("pay 5"));
@@ -149,7 +149,7 @@ fn hmac_sha256_raw(key: Bytes, message: Bytes) -> Bytes {
 /// `InvalidInput` when `iterations` or `key_length` is 0 or less, and for a key that is too long.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let salt = bytes.from_string("salt");
 /// let Ok(key) = crypto.pbkdf2_sha256("password", salt, 2, 32) else { panic("no key") };
@@ -169,7 +169,7 @@ fn pbkdf2_sha256(password: String, salt: Bytes, iterations: Int, key_length: Int
 /// The same as `hmac_sha256_raw`, with a key that the program erases.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.secret;
 /// let key = bytes.from_string("key");
@@ -187,7 +187,7 @@ fn hmac_sha256_raw_secret(key: Secret, message: Bytes) -> Bytes {
 /// password without a copy of it in the rest of its memory.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.secret;
 /// let salt = bytes.from_string("salt");
@@ -206,7 +206,7 @@ fn pbkdf2_sha256_secret(password: Secret, salt: Bytes, iterations: Int, key_leng
 /// The bytes as hexadecimal digits, two for each byte, with small letters.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert_eq(crypto.hex_encode(bytes.from_string("tea")), "746561");
 /// ```
@@ -218,7 +218,7 @@ fn hex_encode(data: Bytes) -> String {
 /// `InvalidInput` for an odd number of digits and for any other character, also a space.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok(data) = crypto.hex_decode("746561") else { panic("no hex") };
 /// assert_eq(bytes.to_string_lossy(data), "tea");
@@ -236,7 +236,7 @@ fn hex_decode(hex: String) -> Result[Bytes, CryptoError] {
 /// it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert_eq(crypto.base64_encode(bytes.from_string("teas")), "dGVhcw==");
 /// ```
@@ -248,7 +248,7 @@ fn base64_encode(data: Bytes) -> String {
 /// `=`, with a space or a line end, and for the form with `-` and `_` that URLs use.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let Ok(data) = crypto.base64_decode("dGVhcw==") else { panic("no base64") };
 /// assert_eq(bytes.to_string_lossy(data), "teas");
@@ -267,7 +267,7 @@ fn base64_decode(b64: String) -> Result[Bytes, CryptoError] {
 /// which returns an error then.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// assert_eq(bytes.byte_len(crypto.random_bytes(16)), 16);
 /// ```
@@ -281,7 +281,7 @@ fn random_bytes(count: Int) -> Bytes effects { rand } capabilities { rand } {
 /// so nobody can find a secret byte by byte with many tries. The length is not secret.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let expected = bytes.from_string("s3cret");
 /// assert(crypto.secure_eq(expected, bytes.from_string("s3cret")));

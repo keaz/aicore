@@ -1,6 +1,6 @@
 // What the compiler knows about loops, `Bool` results, operators and structs.
 //
-//     aic check examples/verify/known_limits.liy --show-checks
+//     liyana check examples/verify/known_limits.liy --show-checks
 //
 // says that all places have a proof. No loop here needs an `invariant` clause for it. The
 // proof in `part_of` counts on the invariant of `Volume`, and the list names it. The checks

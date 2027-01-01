@@ -1,6 +1,6 @@
 # Bytes data API
 
-*For users of AICore.*
+*For users of Liyana.*
 
 `std.bytes` provides binary-safe payload handling for filesystem and networking APIs.
 
@@ -8,7 +8,7 @@
 
 `Bytes` is the standard payload container:
 
-```aic
+```liyana
 struct Bytes {
   data: String,
 }
@@ -44,7 +44,7 @@ Indexing/slicing semantics:
 
 Boundary example:
 
-```aic
+```liyana
 import std.bytes;
 import std.vec;
 

@@ -8,7 +8,7 @@ This guide defines how to implement and verify runtime-bound standard-library AP
 
 Use declaration-only intrinsics:
 
-```aic
+```liyana
 intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
 ```
 
@@ -25,13 +25,13 @@ Every `intrinsic fn` in `std` has exactly one backend lowering, of one of two ki
 - **Runtime binding**: the call becomes one call to a C runtime symbol. The declaration must match an entry in `INTRINSIC_BINDING_EXPECTATIONS` (`src/codegen/mod.rs`): the runtime symbol mapping exists and is non-empty, and the declared signature matches the expected lowering signature.
 - **Builtin lowering**: the code generator lowers the call by name with dedicated code (element sizes, struct layouts, handles), for example `aic_vec_push_intrinsic[T]`. The name must be listed in `BUILTIN_INTRINSIC_LOWERINGS` (`src/codegen/mod.rs`); a codegen unit test checks that the generator dispatches every listed name. Builtin intrinsics may be generic.
 
-No std function that the backend lowers has an AICore body: a declaration with a missing lowering, or with a signature its runtime binding does not expect, fails `liyana check` with `E1315` instead of running a placeholder body, and `liyana verify-intrinsics` reports it as `VI1002`/`VI1003`.
+No std function that the backend lowers has a Liyana body: a declaration with a missing lowering, or with a signature its runtime binding does not expect, fails `liyana check` with `E1315` instead of running a placeholder body, and `liyana verify-intrinsics` reports it as `VI1002`/`VI1003`.
 
 ## Clauses about C code
 
 In `std`, an intrinsic can have `ensures` clauses about its result:
 
-```aic fragment
+```liyana fragment
 intrinsic fn aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T]
     ensures vec_len(result) == vec_len(v) + 1;
 ```

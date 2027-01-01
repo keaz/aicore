@@ -70,7 +70,7 @@ A task is never left out:
 
 `DIR/run.json` says what the run is made of, and `DIR/results.json` has this and the results. Both have a `schema_version`; it is 1. `scripts/ci/agent_task_record.py` has the format.
 
-- `run`: the ID of the run and the date; the version, the Git revision and the SHA-256 of the compiler, of `std`, of the guide and of the tasks, and of each task file; the runner, the model and its settings. `changed` says that files differed from the revision. A compiler from `--aic` has the revision `"unknown"`.
+- `run`: the ID of the run and the date; the version, the Git revision and the SHA-256 of the compiler, of `std`, of the guide and of the tasks, and of each task file; the runner, the model and its settings. `changed` says that files differed from the revision. A compiler from `--liyana` has the revision `"unknown"`.
 - `minimum`, `score`, `verdict` and `problem`: the result.
 - `trials`: for each task the outcome, its reason and error codes, `first_pass`, the state of the answer, the commands of `./liyana`, the errors of each version, and in `agent` the start, the seconds, the end and the exit code of the agent.
 

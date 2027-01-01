@@ -1,6 +1,6 @@
 # IO Migration Guide
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This guide covers migration to the current IO runtime surface in `std.io`, `std.fs`, `std.env`, `std.path`, `std.proc`, `std.net`, `std.time`, and `std.rand`.
 
@@ -336,7 +336,7 @@ What changes for a program:
 
 - **A program that reads its own file** through the path, while the handle for writing is open, can get less text:
 
-  ```aic fragment
+  ```liyana fragment
   fs.file_write_str(file, "total 7\n")?;
   let text = fs.read_text("report.txt")?;   // before 0.2.0: with the line. Now: maybe without it
   ```

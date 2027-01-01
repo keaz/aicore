@@ -21,7 +21,7 @@ plum 7
 
 ## Start
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -56,7 +56,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
 
 ## Check
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -89,7 +89,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
 
 ## Keep
 
-```aic
+```liyana
 // The price of an item. An item that is not known is a panic.
 fn price_of(item: String) -> Int effects { panic } {
     let known = ["apple", "pear", "plum"];
@@ -102,7 +102,7 @@ fn price_of(item: String) -> Int effects { panic } {
 
 ## Answer
 
-```aic
+```liyana
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -137,7 +137,7 @@ fn ask_all(items: Vec[String]) -> Vec[Option[Int]] effects { concurrency, panic 
 
 ## Mistake
 
-```aic wrong output
+```liyana wrong output
 import std.concurrent;
 import std.io;
 import std.vec;
@@ -170,7 +170,7 @@ fn ask_all(items: Vec[String]) -> Vec[Option[Int]] effects { concurrency, panic 
 }
 ```
 
-```aic E1289
+```liyana E1289
 import std.concurrent;
 import std.io;
 import std.vec;

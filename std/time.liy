@@ -9,7 +9,7 @@
 /// that only calculate need no capability, so tests can use them with fixed times.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let start = time.from_utc_millis(1_767_225_600_000, 0);
 /// let later = time.add_days(start, 31);
 /// assert_eq(time.format_custom(later, "%d.%m.%Y").unwrap_or(""), "01.02.2026");
@@ -80,7 +80,7 @@ intrinsic fn aic_time_string_replace_intrinsic(s: String, from: String, to: Stri
 /// The string with `to` in place of each `from`. Call `string.replace` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.str_replace("a.b", ".", "-"), "a-b");
 /// ```
 fn str_replace(s: String, from: String, to: String) -> String {
@@ -91,7 +91,7 @@ fn str_replace(s: String, from: String, to: String) -> String {
 /// the clock, so use `monotonic_ms` to measure a time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let today = time.from_utc_millis(time.now_ms(), 0);
 /// assert(time.valid_datetime(today));
 /// ```
@@ -102,7 +102,7 @@ fn now_ms() -> Int effects { time } capabilities { time } {
 /// The same as `now_ms`, for old programs. Call `now_ms` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(time.now() <= time.now_ms());
 /// ```
 fn now() -> Int effects { time } capabilities { time } {
@@ -113,7 +113,7 @@ fn now() -> Int effects { time } capabilities { time } {
 /// difference of two of its times does. It can stand still while the computer sleeps.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let start = time.monotonic_ms();
 /// time.sleep_ms(5);
 /// assert(time.monotonic_ms() - start >= 4);
@@ -126,7 +126,7 @@ fn monotonic_ms() -> Int effects { time } capabilities { time } {
 /// once.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// time.sleep_ms(1);
 /// time.sleep_ms(-1);
 /// ```
@@ -142,7 +142,7 @@ fn sleep_ms(ms: Int) -> () effects { time } capabilities { time } {
 /// number that cannot be. An empty text is `InvalidInput`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(value) = time.parse_rfc3339("2026-02-01T08:30:00.25+01:00") else { panic("no time") };
 /// assert_eq(value.day, 1);
 /// assert_eq(value.millisecond, 250);
@@ -159,7 +159,7 @@ fn parse_rfc3339(text: String) -> Result[DateTime, TimeError] effects { time } {
 /// `parse_rfc3339`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(day) = time.parse_iso8601("2026-02-01") else { panic("no date") };
 /// assert_eq(day.hour, 0);
 /// let Ok(value) = time.parse_iso8601("2026-02-01 08:30+0530") else { panic("no time") };
@@ -176,7 +176,7 @@ fn parse_iso8601(text: String) -> Result[DateTime, TimeError] effects { time } {
 /// to be from 0 to 9999.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.from_utc_millis(951_868_800_000, 0);
 /// assert_eq(time.format_rfc3339(value).unwrap_or(""), "2000-03-01T00:00:00.000Z");
 /// ```
@@ -188,7 +188,7 @@ fn format_rfc3339(value: DateTime) -> Result[String, TimeError] effects { time }
 /// length.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.from_utc_millis(951_868_800_000, 0);
 /// assert_eq(time.format_iso8601(value).unwrap_or(""), "2000-03-01T00:00:00.000+00:00");
 /// ```
@@ -200,7 +200,7 @@ fn format_iso8601(value: DateTime) -> Result[String, TimeError] effects { time }
 /// at once, and one that is too long for the clock gives the last time that it can show.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let deadline = time.deadline_after_ms(1000);
 /// assert(!time.timeout_expired(deadline));
 /// assert(time.timeout_expired(time.deadline_after_ms(-1)));
@@ -212,7 +212,7 @@ fn deadline_after_ms(timeout_ms: Int) -> Int effects { time } capabilities { tim
 /// The milliseconds until a deadline of `deadline_after_ms`, and 0 when it is over.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let left = time.remaining_ms(time.deadline_after_ms(1000));
 /// assert(left > 0 && left <= 1000);
 /// assert_eq(time.remaining_ms(time.monotonic_ms() - 5), 0);
@@ -224,7 +224,7 @@ fn remaining_ms(deadline_ms: Int) -> Int effects { time } capabilities { time } 
 /// Whether a deadline of `deadline_after_ms` is over.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(time.timeout_expired(time.deadline_after_ms(0)));
 /// assert(!time.timeout_expired(time.deadline_after_ms(1000)));
 /// ```
@@ -236,7 +236,7 @@ fn timeout_expired(deadline_ms: Int) -> Bool effects { time } capabilities { tim
 /// returns at once. In a loop, each round begins at a fixed time, however long the work takes.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut next = time.monotonic_ms();
 /// for _ in [1, 2, 3] {
@@ -279,7 +279,7 @@ pub(crate) fn own_pause() -> () effects { time } {
 /// The number without its sign. There is no `Int` for the smallest one without its sign.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.abs_int(-7), 7);
 /// ```
 fn abs_int(value: Int) -> Int requires value > -9_223_372_036_854_775_808 {
@@ -293,7 +293,7 @@ fn abs_int(value: Int) -> Int requires value > -9_223_372_036_854_775_808 {
 /// The two texts, one after the other. Use `f"{left}{right}"` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.concat2("a", "b"), "ab");
 /// ```
 fn concat2(left: String, right: String) -> String {
@@ -304,7 +304,7 @@ fn concat2(left: String, right: String) -> String {
 /// The three texts, one after the other. Use `f"{first}{second}{third}"` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.concat3("a", "b", "c"), "abc");
 /// ```
 fn concat3(first: String, second: String, third: String) -> String {
@@ -316,7 +316,7 @@ fn concat3(first: String, second: String, third: String) -> String {
 /// The text of a number from 0 on, with zeros in front of it until it has `width` digits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.pad_unsigned(7, 2), "07");
 /// ```
 fn pad_unsigned(value: Int, width: Int) -> String {
@@ -335,7 +335,7 @@ pub(crate) fn pad_text(digits: String, width: Int) -> String {
 /// The text of a year with at least four digits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.pad_year(33), "0033");
 /// assert_eq(time.pad_year(-33), "-0033");
 /// ```
@@ -351,7 +351,7 @@ fn pad_year(value: Int) -> String {
 /// 366 for a leap year, and 365 for all others.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.days_in_year(2024), 366);
 /// assert_eq(time.days_in_year(2026), 365);
 /// ```
@@ -367,7 +367,7 @@ fn days_in_year(year: Int) -> Int {
 /// 12.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.days_in_month(2024, 2), 29);
 /// assert_eq(time.days_in_month(2026, 2), 28);
 /// assert_eq(time.days_in_month(2026, 13), 0);
@@ -429,7 +429,7 @@ fn days_in_month(year: Int, month: Int) -> Int {
 /// functions that write a time as text also need a year from 0 to 9999, except `format_custom`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut value = time.from_utc_millis(0, 0);
 /// assert(time.valid_datetime(value));
 /// value.month = 2;
@@ -451,7 +451,7 @@ fn valid_datetime(value: DateTime) -> Bool {
 /// The quotient, rounded down. It has no result for the smallest `Int` and the divisor -1.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.floor_div(7, 2), 3);
 /// assert_eq(time.floor_div(-7, 2), -4);
 /// ```
@@ -471,7 +471,7 @@ fn floor_div(value: Int, divisor: Int) -> Int
 /// What `floor_div` leaves over. It has the sign of the divisor.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.floor_mod(7, 2), 1);
 /// assert_eq(time.floor_mod(-7, 12), 5);
 /// ```
@@ -495,7 +495,7 @@ fn floor_mod(value: Int, divisor: Int) -> Int requires divisor != 0 {
 /// 1 counts as January, and one above 12 as the January of the next year.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.to_epoch_days(2000, 3, 1), 11_017);
 /// assert_eq(time.to_epoch_days(1969, 12, 31), -1);
 /// ```
@@ -532,7 +532,7 @@ pub(crate) fn days_before_month(year: Int, month: Int) -> Int {
 /// number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let date = time.date_from_epoch_days(11_017);
 /// assert_eq(date.year, 2000);
 /// assert_eq(date.month, 3);
@@ -574,7 +574,7 @@ fn date_from_epoch_days(epoch_days: Int) -> DateTime {
 /// times there is a result.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.from_utc_millis(951_868_800_000, 60);
 /// assert_eq(time.to_utc_millis(value), 951_868_800_000);
 /// ```
@@ -592,7 +592,7 @@ fn to_utc_millis(value: DateTime) -> Int
 /// next day. When such a part is so large that it does not fit alone, the answer is `None`, too.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.from_utc_millis(0, 0);
 /// assert(time.checked_utc_millis(value) == Some(0));
 /// ```
@@ -624,7 +624,7 @@ fn checked_utc_millis(value: DateTime) -> Option[Int] {
 /// is `offset_minutes` ahead of UTC. It has a result for each two numbers.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.from_utc_millis(951_868_800_000, 60);
 /// assert_eq(value.year, 2000);
 /// assert_eq(value.month, 3);
@@ -653,7 +653,7 @@ pub(crate) fn date_time_at(utc_days: Int, utc_ms: Int, offset_minutes: Int) -> D
 /// of days.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.add_days(time.from_utc_millis(0, 0), 59);
 /// assert_eq(value.month, 3);
 /// assert_eq(value.day, 1);
@@ -673,7 +673,7 @@ fn add_days(value: DateTime, days: Int) -> DateTime
 /// Add whole hours while preserving offset. It has a result for each number of hours.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.add_hours(time.from_utc_millis(0, 0), -1);
 /// assert_eq(value.year, 1969);
 /// assert_eq(value.hour, 23);
@@ -692,7 +692,7 @@ fn add_hours(value: DateTime, hours: Int) -> DateTime
 /// so it is the real time between the two. A rest below one second is left out.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let a = time.from_utc_millis(90_000, 60);
 /// let b = time.from_utc_millis(0, 0);
 /// assert_eq(time.diff_seconds(a, b), 90);
@@ -714,7 +714,7 @@ fn diff_seconds(a: DateTime, b: DateTime) -> Int
 /// count: from 23:59 to 00:01 it is one day.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let evening = time.from_utc_millis(86_399_000, 0);
 /// let night = time.from_utc_millis(86_401_000, 0);
 /// assert_eq(time.diff_days(night, evening), 1);
@@ -734,7 +734,7 @@ fn diff_days(a: DateTime, b: DateTime) -> Int
 /// It is also 0 when `valid_datetime` is false, so check that first for numbers from outside.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(value) = time.parse_iso8601("2026-02-01") else { panic("no date") };
 /// assert_eq(time.day_of_week(value), 6);
 /// ```
@@ -752,7 +752,7 @@ fn day_of_week(value: DateTime) -> Int {
 /// only each fourth.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(time.is_leap_year(2024));
 /// assert(!time.is_leap_year(1900));
 /// assert(time.is_leap_year(2000));
@@ -772,7 +772,7 @@ fn is_leap_year(year: Int) -> Bool {
 /// An offset as text, such as `+01:00`. Hours above 99 have more digits.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(time.format_offset(60), "+01:00");
 /// assert_eq(time.format_offset(-330), "-05:30");
 /// ```
@@ -803,7 +803,7 @@ fn format_offset(offset_minutes: Int) -> String {
 /// false. The names of months and days depend on a language, so there is no part for them.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let value = time.from_utc_millis(951_868_800_000, 60);
 /// assert_eq(time.format_custom(value, "%d/%m/%Y %H:%M").unwrap_or(""), "01/03/2000 01:00");
 /// assert(time.format_custom(value, "%B").is_err());

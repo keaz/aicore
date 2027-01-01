@@ -1,10 +1,10 @@
-# Contributing to AICore
+# Contributing to Liyana
 
 Thank you for your interest. This page says which help is useful now, and how your change gets into the project.
 
 ## What is welcome now
 
-AICore is not at version 1.0 yet, and one person maintains it.
+Liyana is not at version 1.0 yet, and one person maintains it.
 
 | | Before version 1.0 |
 |---|---|
@@ -56,7 +56,7 @@ Run the smallest check for your change, in the folder of this repository:
 
 The first of these tests builds for some minutes and needs about 8 GB of memory. After that, it takes seconds. You do not need `make init` or `make ci`: they are for the maintainer, and GitHub runs the full checks for your pull request.
 
-The repository has a list of all AICore programs of its documents, examples and tests, in `tests/port/`. When you add or change one, GitHub shows a failed check "Corpus of the port" with the command that updates the list. Run it and commit `tests/port/`, or write in the pull request that you cannot run it, and the maintainer does it.
+The repository has a list of all Liyana programs of its documents, examples and tests, in `tests/port/`. When you add or change one, GitHub shows a failed check "Corpus of the port" with the command that updates the list. Run it and commit `tests/port/`, or write in the pull request that you cannot run it, and the maintainer does it.
 
 [The detailed guide](docs/contributing.md) explains the tests and the rules for code in documents, and [the architecture](docs/architecture.md) shows where each part of the compiler is.
 

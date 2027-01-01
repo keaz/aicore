@@ -1,6 +1,6 @@
 // The first version of a program with two closures on one line. In the second one,
 // `ownership_diff_closures_v2.liy`, their bodies changed places, so a text is made on
-// every turn of the loop. `ownership_diff_closures.txt` has what `aic diff --ownership`
+// every turn of the loop. `ownership_diff_closures.txt` has what `liyana diff --ownership`
 // says about the two.
 module examples.e7.ownership_diff_closures;
 

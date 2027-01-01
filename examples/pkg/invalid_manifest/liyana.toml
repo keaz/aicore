@@ -4,7 +4,7 @@
 [package]
 name = "invalid_manifest"
 main = "src/main.liy"
-aic = ">=0.1.0"
+liyana = ">=0.1.0"
 
 [dependencies]
 util = { git = "https://example.com/util", branch = "main" }

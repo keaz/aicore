@@ -1,6 +1,6 @@
 # Scaffold Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Reference guide for `liyana scaffold` happy-path usage.
 
@@ -14,7 +14,7 @@ liyana scaffold struct User --field name:String --field age:Int --with-invariant
 
 Output:
 
-```aic
+```liyana
 struct User {
     name: String,
     age: Int,
@@ -31,7 +31,7 @@ liyana scaffold enum AppError --variant NotFound --variant "InvalidInput:String"
 
 Output:
 
-```aic
+```liyana
 enum AppError {
     NotFound,
     InvalidInput(String),
@@ -48,7 +48,7 @@ liyana scaffold fn process_user --param u:User --return "Result[Int, AppError]" 
 
 Output (it uses `User` and `AppError` from the sections above, so it is not a whole program):
 
-```aic fragment
+```liyana fragment
 fn process_user(u: User) -> Result[Int, AppError]
     effects { io }
     capabilities { io }
@@ -87,7 +87,7 @@ liyana scaffold match maybe_user --arm "Some(v)=>v.age" --arm "None=>0" --exhaus
 
 Output (a `match` expression, shown outside a function):
 
-```aic fragment
+```liyana fragment
 match maybe_user {
     Some(v) => v.age,
     None => 0,
@@ -106,7 +106,7 @@ liyana scaffold test --for process_user
 
 Output (the generated test calls the plain `assert`, which a test has without an import, see [`std.testing`](../std-api/testing.md#with-liyana-test)):
 
-```aic fragment
+```liyana fragment
 #[test]
 fn test_process_user_run_pass() -> () {
     // add a valid process_user invocation when fixture inputs are available

@@ -5,7 +5,7 @@ import std.io;
 import std.vec;
 
 // Two values get lost here. `push` returns the new vector, so `found.push(n);` does
-// nothing (E6008); `aic diag apply-fixes` writes `found = found.push(n);`. The write
+// nothing (E6008); `liyana diag apply-fixes` writes `found = found.push(n);`. The write
 // fails, and nobody sees it (E6009).
 
 fn save(text: String) -> () effects { fs } capabilities { fs } {

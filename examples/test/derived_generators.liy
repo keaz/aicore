@@ -1,6 +1,6 @@
 /// Property tests with values of the types of the program.
 ///
-/// `aic test examples/test --filter derived_generators --seed 123` runs each property with
+/// `liyana test examples/test --filter derived_generators --seed 123` runs each property with
 /// many values. When one fails, the report shows the smallest values that still fail.
 module examples.test.derived_generators;
 
@@ -79,7 +79,7 @@ fn prop_the_order_of_the_lines_does_not_matter(lines: Vec[Line], last: Line) -> 
     assert_eq(total(vec.push(lines, last)), total(other));
 }
 
-/// A recursive type: the values stay small, because deep in a value `aic test` chooses
+/// A recursive type: the values stay small, because deep in a value `liyana test` chooses
 /// only the variant that ends. With `Int` numbers the property would fail: some values are
 /// at the edges of their type, and the sum of two such numbers does not fit into an `Int`.
 #[derive(Debug, Arbitrary)]

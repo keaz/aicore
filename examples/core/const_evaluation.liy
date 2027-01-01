@@ -2,10 +2,10 @@ module examples.core.const_evaluation;
 
 import std.io;
 
-// `aic check` evaluates every const initializer and field default with the
+// `liyana check` evaluates every const initializer and field default with the
 // evaluator code generation uses. Integer constants take their declared
 // type, so sized integer constants and defaults build. A value that does
-// not fit its type, a division by zero, or a const cycle fails `aic check`
+// not fit its type, a division by zero, or a const cycle fails `liyana check`
 // (E1317, E1316; see const_evaluation_invalid.liy).
 const SMALL: Int8 = -100;
 

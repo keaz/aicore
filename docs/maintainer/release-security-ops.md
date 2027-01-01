@@ -1,8 +1,8 @@
 # Release Security and Operations (E9)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
-This document defines the production release controls for AICore.
+This document defines the production release controls for Liyana.
 
 ## Scope
 
@@ -18,7 +18,7 @@ E9 covers:
 
 ## Commands
 
-The commands for the release of AICore itself are scripts of this repository, in `scripts/release/`. `liyana` has no commands for them.
+The commands for the release of Liyana itself are scripts of this repository, in `scripts/release/`. `liyana` has no commands for them.
 
 ### Reproducibility manifest
 

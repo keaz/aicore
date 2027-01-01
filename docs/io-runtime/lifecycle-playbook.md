@@ -1,6 +1,6 @@
 # IO Runtime Lifecycle And Service Playbook
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This document provides agent-focused lifecycle rules, capability boundaries, and long-running service constraints.
 
@@ -43,7 +43,7 @@ This document provides agent-focused lifecycle rules, capability boundaries, and
 
 ### Template: process fallback
 
-```aic
+```liyana
 import std.proc;
 import std.vec;
 
@@ -57,7 +57,7 @@ fn run_or_fallback() -> ProcResult effects { proc, env } capabilities { proc, en
 
 ### Template: network timeout policy
 
-```aic
+```liyana
 import std.bytes;
 import std.net;
 
@@ -74,7 +74,7 @@ fn recv_or_empty(conn: TcpStream) -> Bytes effects { net } capabilities { net } 
 
 ### Template: cooperative task cancellation
 
-```aic
+```liyana
 import std.concurrent;
 
 fn stop_task(task: Task[Int]) -> Bool effects { concurrency } capabilities { concurrency } {
@@ -87,7 +87,7 @@ fn stop_task(task: Task[Int]) -> Bool effects { concurrency } capabilities { con
 
 `cancel_task` uses the task up. Joining the same variable afterwards is `E1277`:
 
-```aic error=E1277
+```liyana error=E1277
 import std.concurrent;
 
 fn stop_and_join(task: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
@@ -99,7 +99,7 @@ fn stop_and_join(task: Task[Int]) -> () effects { concurrency } capabilities { c
 
 To wait until a cancelled task has ended, make a copy first and join the copy. The join returns `Cancelled`:
 
-```aic
+```liyana
 import std.concurrent;
 
 fn stop_and_wait(task: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {

@@ -13,7 +13,7 @@ struct Stack[T] {
 }
 
 // E1345: the traits had the type of the items in the head before they had associated
-// types. `aic diag apply-fixes` writes the form of today.
+// types. `liyana diag apply-fixes` writes the form of today.
 impl[T] Iterator[Stack[T], T] {
     fn next[A, B](self: Stack[T]) -> IterStep[T, Stack[T]] {
         let step = self.items.next();

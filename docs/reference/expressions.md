@@ -201,7 +201,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 
 A labeled `loop` with a value, a diverging `match` arm, and a closure that captures by value. `main` returns `0` (`5 + 0 + 1 - 6`):
 
-```aic
+```liyana
 fn first_square_over(limit: Int) -> Int {
     let found = 'search: loop {
         for x in 0..100 {
@@ -230,7 +230,7 @@ fn main() -> Int {
 
 A struct has `==` when all its fields have it. A function value has none:
 
-```aic error=E1291
+```liyana error=E1291
 struct Button { name: String, on_click: Fn(Int) -> Int }
 
 fn same(a: Button, b: Button) -> Bool {

@@ -10,7 +10,7 @@ fn with_discount(price: Price, percent: Int) -> Price requires percent >= 0 && p
     Price {cents: price.cents - price.cents * percent / 100}
 }
 
-// `aic check` checks these tests, `aic test` runs them, and `aic build` and `aic run` leave
+// `liyana check` checks these tests, `liyana test` runs them, and `liyana build` and `liyana run` leave
 // them out. Without `import std.testing;` a test can call the plain `assert`, `assert_eq`
 // and `assert_ne`, and it needs no `effects { panic }`.
 #[test]

@@ -1,6 +1,6 @@
 # AI Agent Implementation Guide (E4 + E5 + E6 + E7 + E8 + E9)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This document is implementation-oriented and intended for autonomous contributors working on compiler/runtime/package changes.
 
@@ -24,7 +24,7 @@ Each part of the compiler has its own page. Write about a change on the page of 
 | [Standard Library](implementation/std.md) | The modules of `std` and their documentation. |
 | [Packages](implementation/packages.md) | Manifests, lock files, git, workspaces and native libraries. |
 | [Commands And Tools](implementation/tools.md) | CLI, diagnostics, editor support and the commands for agents. |
-| [Checks And Releases](implementation/checks.md) | Gates, fuzzing, speed, releases and the port of the compiler to AICore. |
+| [Checks And Releases](implementation/checks.md) | Gates, fuzzing, speed, releases and the port of the compiler to Liyana. |
 
 ## Wave 5D Migration Markers (`#333`)
 

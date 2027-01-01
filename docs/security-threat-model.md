@@ -1,6 +1,6 @@
-# AICore Threat Model
+# Liyana Threat Model
 
-*For users of AICore.*
+*For users of Liyana.*
 
 ## Scope
 
@@ -14,7 +14,7 @@ In scope:
 
 Out of scope:
 
-- Third-party registry or package trust decisions outside AICore controls
+- Third-party registry or package trust decisions outside Liyana controls
 - Host OS/kernel hardening controls not configured by this repository
 
 ## Assets
@@ -38,7 +38,7 @@ Primary assets:
 1. Source tampering between review and release
 2. Supply-chain drift from lockfile changes or floating workflow action refs
 3. Release artifact substitution after build
-4. Running untrusted AIC programs without resource isolation
+4. Running untrusted Liyana programs without resource isolation
 5. Silent compatibility break that bypasses migration policy
 
 ## Mitigations

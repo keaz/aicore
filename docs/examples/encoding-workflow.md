@@ -31,7 +31,7 @@ Expected output: `42`.
 
 ## Failure Example (Deterministic Diagnostics)
 
-```aic error=E4006
+```liyana error=E4006
 import std.string;
 
 fn main() -> Int {

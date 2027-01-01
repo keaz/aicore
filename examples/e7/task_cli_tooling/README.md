@@ -1,6 +1,6 @@
 # Task CLI Tooling Demo
 
-This project is a small AIC CLI application that stores tasks in a newline-delimited text file.
+This project is a small Liyana CLI application that stores tasks in a newline-delimited text file.
 
 Commands:
 - `help`

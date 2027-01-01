@@ -2,7 +2,7 @@
 ///
 /// Each `Port` fulfills its condition at each time. So a `total fn`, which cannot panic, can
 /// make such values and calculate with them. Without the types, each of these functions
-/// would need a check at run time, and `aic check` would report `E2015`.
+/// would need a check at run time, and `liyana check` would report `E2015`.
 module examples.verify.refinement_facts;
 
 import std.io;

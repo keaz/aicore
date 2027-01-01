@@ -1,6 +1,6 @@
 # Network, Time And Random APIs
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This document provides the detailed contract for `std.net`, `std.time` and `std.rand`.
 
@@ -8,7 +8,7 @@ This document provides the detailed contract for `std.net`, `std.time` and `std.
 
 ### Types
 
-```aic
+```liyana
 import std.bytes;
 
 enum NetError {
@@ -94,7 +94,7 @@ struct AsyncRuntimePressure {
 
 ### API
 
-```aic fragment
+```liyana fragment
 fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net }
 fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }
 fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
@@ -262,7 +262,7 @@ Programs on one computer can talk through a file. No port is open, the rights of
 can connect, and the system tells each side which user is at the other one. So a tool for the
 administrator of a server needs no password.
 
-```aic
+```liyana
 import std.bytes;
 import std.net;
 
@@ -294,7 +294,7 @@ fn stop_server() -> Result[Int, NetError] effects { fs, net } capabilities { fs,
 
 ### API
 
-```aic fragment
+```liyana fragment
 fn now_ms() -> Int effects { time } capabilities { time }
 fn monotonic_ms() -> Int effects { time } capabilities { time }
 fn sleep_ms(ms: Int) -> () effects { time } capabilities { time }
@@ -321,7 +321,7 @@ fn sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time }
 
 ### API
 
-```aic fragment
+```liyana fragment
 enum RandError { InvalidInput, Unavailable, Internal }
 
 // Pseudo-random: fast, seedable, reproducible. Not for secrets.

@@ -24,7 +24,7 @@ ready
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -58,7 +58,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 
 fn try_it(name: String, parts: Vec[String]) -> () effects { io } capabilities { io } {
@@ -93,7 +93,7 @@ ready
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -129,7 +129,7 @@ fn upload(name: String, parts: Vec[String]) -> Result[Int, String] effects { io 
 
 ## Mistake
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 import std.string;
 import std.vec;
@@ -161,7 +161,7 @@ fn upload(name: String, parts: Vec[String]) -> Result[Int, String] effects { io 
 }
 ```
 
-```aic E1374
+```liyana E1374
 import std.io;
 import std.string;
 import std.vec;

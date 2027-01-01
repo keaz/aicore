@@ -1,6 +1,6 @@
 # Features That Help AI Agents Write Correct Code: Proposal
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Status: proposal of 2026-12-25. The user accepted proposals 1, 2, 3a and 6 for the first release on the same day; they are items 2.9 to 2.12 of the [execution plan](execution-plan.md), issues #549 to #552. The other proposals are open. Nothing in this document is implemented, unless it says "today". The tests ran with the compiler of commit `5e6001b9`. Numbers such as `#541` are issues of this repository.
 
@@ -15,7 +15,7 @@ Status: proposal of 2026-12-25. The user accepted proposals 1, 2, 3a and 6 for t
 
 ## Summary
 
-AICore was started as an agent-native and verifiable language: its main author is an AI agent, effects are explicit, and everything is verified "compile-time when possible, otherwise runtime checks" ([the first brief](../archive/OriginalPrompt.md)). So one question decides about each idea here: **does it find a mistake earlier than today?** The best place is the compiler. The second best is a test run that nobody had to write. The worst is silence.
+Liyana was started as an agent-native and verifiable language: its main author is an AI agent, effects are explicit, and everything is verified "compile-time when possible, otherwise runtime checks" ([the first brief](../archive/OriginalPrompt.md)). So one question decides about each idea here: **does it find a mistake earlier than today?** The best place is the compiler. The second best is a test run that nobody had to write. The worst is silence.
 
 Silence is still common. I wrote 41 small programs with one typical mistake each. The compiler reported 5 as errors and 2 as warnings. For 6 it printed only a note, and for 28 nothing.
 
@@ -68,7 +68,7 @@ The change of the calculator shows such a mistake. I added `log2` to the list of
 
 ### Six fresh agents
 
-Six agents (Sonnet, no knowledge of AICore) got a task and hidden tests. Three had the documents of the repository. Three had one file: a page of rules and the signatures of the modules they needed. "Tokens read" is what came on top of the start.
+Six agents (Sonnet, no knowledge of Liyana) got a task and hidden tests. Three had the documents of the repository. Three had one file: a page of rules and the signatures of the modules they needed. "Tokens read" is what came on top of the start.
 
 | Task | Help | Rounds with errors | Tokens read | Time | Hidden tests |
 |---|---|---|---|---|---|
@@ -109,7 +109,7 @@ The goals are: **(1)** correct code at the first try, **(2)** understand existin
 
 **What happens today.** `Map` and `Set` change in place, and this needs no effect and no mark:
 
-```aic fragment
+```liyana fragment
 /// Looks like a question. It has no effect in its signature.
 fn has_stock(stock: Map[String, Int], name: String) -> Bool {
     match map.get(stock, name) {
@@ -129,7 +129,7 @@ fn take(stock: Map[String, Int], name: String) -> Int requires has_stock(stock, 
 
 **Proposal.** A function that changes a `Map` or `Set` of its caller takes a `RefMut`. This is the form that all other types have today, and it works for maps already:
 
-```aic fragment
+```liyana fragment
 fn remember(stock: RefMut[Map[String, Int]], name: String) -> () { map.insert(*stock, name, 100); }
 
 remember(&mut stock, "tea");      // the call shows the change too
@@ -162,7 +162,7 @@ error[E13xx]: `has_stock` changes its parameter `stock`, and its signature does 
 
 **What happens today.**
 
-```aic fragment
+```liyana fragment
 fn save(text: String) -> () effects { fs } capabilities { fs } { fs.write_text("out.txt", text); }  // nothing
 for n in all { if n != "" { found.push(n); }; };                                                   // warning E6008
 ```
@@ -334,7 +334,7 @@ error[E1218]: `map` has no function 'has'
 1. The compiler looks into all of `std` before it compares letters. When the name exists there, the answer is the import.
 2. For a known module it lists the nearest functions with their signatures, three at most.
 3. A table has the usual names of other languages (`len`, `has`, `put`, `println`, `dumps`). A test checks that each target exists.
-4. A second table has the foreign forms, each with the AICore form.
+4. A second table has the foreign forms, each with the Liyana form.
 5. Each fix has a field `confidence`: `certain` or `guess`. `apply-fixes` applies only `certain`. A similar spelling is always a `guess`.
 
 **Fit.** It adds nothing to the language. The foreign forms stay errors.
@@ -459,13 +459,13 @@ A failed property test has its values today. New is `liyana testgen --from-repla
 
 **Depends on:** nothing.
 
-### 11. `aic mutate`
+### 11. `liyana mutate`
 
 **Goal:** 4. **Step:** shows gaps in tests.
 
 **What happens today.** `liyana coverage` says which functions the tests call. It does not say whether a test would notice a mistake. In the calculator all lines around `log2` ran, and the wrong result stayed.
 
-**Proposal.** `aic mutate --for lookup` or `--base main` changes one operator, constant or condition at a time and runs the tests that call the function:
+**Proposal.** `liyana mutate --for lookup` or `--base main` changes one operator, constant or condition at a time and runs the tests that call the function:
 
 ```text
 cache.aic:41:21   `clock + 1` -> `clock - 1`   nothing notices it
@@ -515,7 +515,7 @@ cache.aic:41:21   `clock + 1` -> `clock - 1`   nothing notices it
 | 7 | [Error paths are tried](#7-error-paths-are-tried) | 4, 1 | medium | after #497 | nothing else finds hidden errors |
 | 9 | [All errors in one round](#9-all-errors-in-one-round-one-message-for-one-cause) | 3 | medium | after | saves rounds |
 | 10 | [A failure shows its values](#10-a-failure-shows-its-values) | 3, 4 | small to medium | after | saves runs |
-| 11 | [`aic mutate`](#11-aic-mutate) | 4 | medium | after #541 | useful, but slow until then |
+| 11 | [`liyana mutate`](#11-liyana-mutate) | 4 | medium | after #541 | useful, but slow until then |
 | 12 | [`todo`](#12-todo-an-open-part-that-the-compiler-knows) | 1, 4 | medium | wait for evidence | nobody needed it in the trials |
 
 These ideas are sound, but they are not worth a place in the plan yet:
@@ -579,7 +579,7 @@ Decided on 2026-12-25: question 3 as recommended. The accepted proposals also an
 
 ## Method, limits and sources
 
-**Method.** I read the documents, the open issues and two larger AICore programs, and worked on copies. I did not build or change the compiler. Counts of source text come from scripts that read text, so they are close and not exact. Measure proposals with `benchmarks/agent-tasks`: it gives tasks to agents and judges the answers. It needs tasks for `std`, errors and changes of existing code.
+**Method.** I read the documents, the open issues and two larger Liyana programs, and worked on copies. I did not build or change the compiler. Counts of source text come from scripts that read text, so they are close and not exact. Measure proposals with `benchmarks/agent-tasks`: it gives tasks to agents and judges the answers. It needs tasks for `std`, errors and changes of existing code.
 
 **Limits.** Six agents are few. Two agents with the same task and the same help had 2 rounds and 0 rounds with errors, so a comparison needs at least five runs for each side. My own programs are from one author who had read the documents. The faults of proposal 7 were tried in examples, which are simpler than real programs.
 

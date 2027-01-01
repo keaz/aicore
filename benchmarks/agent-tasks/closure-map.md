@@ -17,7 +17,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -45,7 +45,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -77,7 +77,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.map;
 
@@ -95,7 +95,7 @@ fn catalog(prices: Map[String, Int]) -> (Int, Fn(String) -> Int) {
 
 ## Mistake
 
-```aic E1277
+```liyana E1277
 import std.io;
 import std.map;
 

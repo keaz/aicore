@@ -5,7 +5,7 @@
 /// character can be several of them: some emoji and letters with marks are.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let letters = char.chars("né!");
 /// assert(letters == ['n', 'é', '!']);
@@ -40,7 +40,7 @@ intrinsic fn aic_char_from_chars_intrinsic(cs: Vec[Char]) -> String;
 /// Whether `c` is one of the digits `0` to `9`. Digits of other scripts are not.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(char.is_digit('7'));
 /// assert(!char.is_digit('x'));
 /// ```
@@ -51,7 +51,7 @@ fn is_digit(c: Char) -> Bool {
 /// Whether `c` is a letter from `a` to `z` or from `A` to `Z`. Other letters, such as `é`, are not.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(char.is_alpha('q'));
 /// assert(!char.is_alpha('é'));
 /// ```
@@ -63,7 +63,7 @@ fn is_alpha(c: Char) -> Bool {
 /// space, such as the no-break space.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(char.is_whitespace('\t'));
 /// assert(!char.is_whitespace('_'));
 /// ```
@@ -74,7 +74,7 @@ fn is_whitespace(c: Char) -> Bool {
 /// The number of `c` in Unicode. `int_to_char` is the way back.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(char.char_to_int('A'), 65);
 /// assert_eq(char.char_to_int('😀'), 128512);
 /// ```
@@ -86,7 +86,7 @@ fn char_to_int(c: Char) -> Int {
 /// below 0, above 1,114,111, and from 55,296 to 57,343.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(char.int_to_char(65) == Some('A'));
 /// assert(char.int_to_char(-1) == None);
 /// assert(char.int_to_char(55_296) == None);
@@ -102,7 +102,7 @@ fn int_to_char(n: Int) -> Option[Char] {
 /// stop early. Bind the result to a variable for a vector you can index or use again.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let letters = char.chars("né");
 /// assert_eq(letters.len, 2);
@@ -115,7 +115,7 @@ fn chars(s: String) -> Vec[Char] {
 /// The text of the characters, in their order. An empty vector gives an empty text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// assert_eq(char.from_chars(['n', 'é']), "né");
 /// ```

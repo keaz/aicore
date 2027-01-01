@@ -1,7 +1,7 @@
 /// Property tests try the edges of a type too: the largest and smallest numbers, `-0.0`,
 /// and characters with more than one byte.
 ///
-/// `aic test examples/test --filter edge_values --seed 123` runs the properties. Each
+/// `liyana test examples/test --filter edge_values --seed 123` runs the properties. Each
 /// function here had a mistake that small numbers and ASCII texts do not show.
 module examples.test.edge_values;
 

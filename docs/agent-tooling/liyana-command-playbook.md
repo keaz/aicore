@@ -1,6 +1,6 @@
 # Agent-First `liyana` Command Playbook
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Purpose: choose the right `liyana` command at the right stage of an autonomous workflow.
 
@@ -19,7 +19,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 9. Need structured symbol-aware edits: use `liyana patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `liyana fmt` and `liyana ir --emit json`.
 11. Need executable artifact: use `liyana build` (or `liyana run` for compile+execute).
-12. Need semantic compatibility gate: use `liyana diff --semantic --fail-on-breaking`. Need to know what a whole change does to tests, contracts and callers: use `liyana review --base <commit> --json` (see [the guide](commands/aic-review.md)). Need to know whether the new test of a bug fix finds the defect: add `--bug-fix` (see [the guide](commands/aic-review.md#a-bug-fix)). Need to know whether a refactoring changed what a function returns: use `liyana diff --behavior <old> <new> --json` (see [the guide](commands/aic-diff.md#compare-the-results-of-functions)). Need to know whether a change makes a function copy or allocate more: save two reports, and use `liyana diff --ownership` (see [the guide](commands/aic-diff.md#compare-two-ownership-reports)). A patch to a function where speed matters needs both, see [the steps](../agent-recipes/memory-ownership.md#check-the-costs-of-a-patch).
+12. Need semantic compatibility gate: use `liyana diff --semantic --fail-on-breaking`. Need to know what a whole change does to tests, contracts and callers: use `liyana review --base <commit> --json` (see [the guide](commands/liyana-review.md)). Need to know whether the new test of a bug fix finds the defect: add `--bug-fix` (see [the guide](commands/liyana-review.md#a-bug-fix)). Need to know whether a refactoring changed what a function returns: use `liyana diff --behavior <old> <new> --json` (see [the guide](commands/liyana-diff.md#compare-the-results-of-functions)). Need to know whether a change makes a function copy or allocate more: save two reports, and use `liyana diff --ownership` (see [the guide](commands/liyana-diff.md#compare-two-ownership-reports)). A patch to a function where speed matters needs both, see [the steps](../agent-recipes/memory-ownership.md#check-the-costs-of-a-patch).
 13. Need interactive editor integration: use `liyana lsp`.
 
 ## Decision matrix for autonomous loops
@@ -39,7 +39,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 | Canonical source shape | `liyana fmt <entry> --check` | Exit `0` | Run `liyana fmt <entry>`, re-check |
 | Semantic compatibility gate | `liyana diff --semantic <old> <new> --fail-on-breaking` | Exit `0`, `summary.breaking == 0` | Inspect `changes[]`, adjust API/contracts/effects |
 | Same results after a refactoring | `liyana diff --behavior <old> <new> --json` | No entry with `different`; only `equal` is a proof | Take the arguments in `example` as a test, repair the code and compare again. Test each function with `no_difference` or `not_compared` |
-| Safe to hand over a change | `liyana review --base <commit> --json` | `verdict` is `pass` | `incomplete`: read `unknown` first. `findings`: repair each one with `proved`, and decide about those with `review` ([steps](commands/aic-review.md#steps-for-an-agent)) |
+| Safe to hand over a change | `liyana review --base <commit> --json` | `verdict` is `pass` | `incomplete`: read `unknown` first. `findings`: repair each one with `proved`, and decide about those with `review` ([steps](commands/liyana-review.md#steps-for-an-agent)) |
 | Build artifact production | `liyana build <entry> ...` | Exit `0`, artifact emitted | Re-run `liyana check --json`; fix frontend/backend diagnostics |
 | Runtime confirmation | `liyana run <entry> ...` | Exit `0` | Use sandbox/profile flags + `liyana check --json` for root cause |
 | Memory cost of a change | `liyana run --count-memory --count-memory-output <file> <entry>` before and after | `complete: true` in both reports, and the same `build` options | Compare `counts`: a `detach` or a `copy` that is new needs a look with `liyana check --report-shares`, and `vector_growth` says [why a vector got another buffer](../reference/memory-counts.md#why-a-vector-got-another-buffer). The counts are exact, so one run is enough |
@@ -106,7 +106,7 @@ Reasoning metadata notes:
 | `liyana diag [input] --json` | Diagnostics stream without full check wrapper | Diagnostics JSON |
 | `liyana diag apply-fixes [input] --dry-run --json` | Planning safe automated edits | Planned edit JSON |
 | `liyana explain <code> [--json]` | Translating error codes into fix intent | Text/JSON explanation |
-| `liyana fmt [file or folder] [--check]` | Deterministic formatting gate; keeps comments, typed holes, and literal spellings; lines of at most 100 characters; a folder means each `.liy` file below it ([guide](commands/aic-fmt.md)) | Exit code + file rewrite/check |
+| `liyana fmt [file or folder] [--check]` | Deterministic formatting gate; keeps comments, typed holes, and literal spellings; lines of at most 100 characters; a folder means each `.liy` file below it ([guide](commands/liyana-fmt.md)) | Exit code + file rewrite/check |
 | `liyana ir [input] --emit json|text` | Inspecting canonical frontend IR | IR JSON/text |
 | `liyana impact <function> [input]` | Blast-radius estimation for refactors | JSON impact report |
 | `liyana suggest-effects <input>` | Inferring missing effects/capabilities | JSON suggestions |
@@ -193,11 +193,11 @@ liyana fmt src/main.liy --check
 
 ## Deep dives
 
-- [`liyana init`](commands/aic-init.md)
-- [`liyana lsp`](commands/aic-lsp.md)
-- [`liyana diff --semantic`](commands/aic-diff.md)
-- [`liyana diff --ownership`](commands/aic-diff.md#compare-two-ownership-reports)
-- [`liyana diff --behavior`](commands/aic-diff.md#compare-the-results-of-functions)
-- [`liyana review`](commands/aic-review.md)
-- [`liyana fmt`](commands/aic-fmt.md)
+- [`liyana init`](commands/liyana-init.md)
+- [`liyana lsp`](commands/liyana-lsp.md)
+- [`liyana diff --semantic`](commands/liyana-diff.md)
+- [`liyana diff --ownership`](commands/liyana-diff.md#compare-two-ownership-reports)
+- [`liyana diff --behavior`](commands/liyana-diff.md#compare-the-results-of-functions)
+- [`liyana review`](commands/liyana-review.md)
+- [`liyana fmt`](commands/liyana-fmt.md)
 - [`liyana check --report-ownership`](ownership-report.md)

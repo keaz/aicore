@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "description": "What the AICore project supports. docs/release/lts-policy.md explains it, and `scripts/release/release_ops.py policy` checks it.",
+  "description": "What the Liyana project supports. docs/release/lts-policy.md explains it, and `scripts/release/release_ops.py policy` checks it.",
   "branches": [
     {
       "name": "main",

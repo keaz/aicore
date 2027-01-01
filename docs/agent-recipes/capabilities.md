@@ -1,6 +1,6 @@
 # Capability-Safe Effects And Resource Protocols
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 This guide says when a function needs a `capabilities` clause, and how the compiler checks the end of handles. The rules are in [Capabilities](../reference/effects.md#capabilities).
 
@@ -21,7 +21,7 @@ Each effect that a program declares (`effect db;`) is a capability token too: se
 
 Use them in function signatures:
 
-```aic
+```liyana
 fn run() -> Int effects { fs, net } capabilities { fs, net } {
     0
 }

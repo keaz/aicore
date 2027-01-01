@@ -1,5 +1,5 @@
 // Syntax carried over from other languages. Each line reports a parse error
-// with a fix, and `aic diag apply-fixes` rewrites the file into valid AICore:
+// with a fix, and `liyana diag apply-fixes` rewrites the file into valid Liyana:
 // `println!` -> `println`, `Option<Int>` -> `Option[Int]`, `var` -> `let mut`,
 // `count++` -> `count += 1`, `for (i in ..)` -> `for i in ..`.
 fn main() -> Int {

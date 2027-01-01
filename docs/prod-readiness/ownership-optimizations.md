@@ -1,6 +1,6 @@
 # Ownership Optimizations That Are Left (MEM-T12)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 Decided on 2026-12-26 for [#585]. This page says what the compiler does already, where programs spend memory operations, what each remaining optimization would bring, and whether to build it. The numbers are instructions of `--release` programs (M: million), because other work ran on the machine and made times useless.
 
@@ -335,7 +335,7 @@ Depths 14 and 16, and the nodes with three numbers or a text, show no clear diff
 
 **`Option` stays as it was** when the address is only in a part of its payload. The answers of lists, maps and iterators get their variant at run time, and the rule with the zeros needs a variant that the compiler knows. Whether a change there is worth it was not measured. Most of these values exist only for a moment, so they need little memory.
 
-**No** for a header of 8 bytes, which would bring the node to 24 or 32 bytes. The second word of the header is in use: a list keeps its number of elements there, and a box the routines that end its value. A count of 32 bits next to it could overflow, or needs a check at each share. The compiler in AICore writes the header of 16 bytes into its own output and uses the same runtime, so both had to change together.
+**No** for a header of 8 bytes, which would bring the node to 24 or 32 bytes. The second word of the header is in use: a list keeps its number of elements there, and a box the routines that end its value. A count of 32 bits next to it could overflow, or needs a check at each share. The compiler in Liyana writes the header of 16 bytes into its own output and uses the same runtime, so both had to change together.
 
 **Not now** for sizes in steps of 8 instead of 16 bytes. A trial changed one constant of the pool. Nodes with a number then need 6.6 instead of 7.6 MB, and those with three numbers or a text 8.6 instead of 9.6. The node with two boxes, the list and the number of instructions stay the same. But each thread then has twice as many sizes with a page of their own. That needs a measurement with many threads first.
 
@@ -355,7 +355,7 @@ A copy of a vector costs a share for each element with data in it. None of the c
 
 ## What It Cost the Compiler
 
-The first compiler in AICore, with 44,000 lines, was the largest program in the repository until `#672` removed it. `liyana check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
+The first compiler in Liyana, with 44,000 lines, was the largest program in the repository until `#672` removed it. `liyana check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
 
 The prototypes for the candidates 4 and 5 were not measured here, because they are not finished. They look at the type of each called function value once.
 

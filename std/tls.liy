@@ -11,7 +11,7 @@
 /// each one that runs it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn first_line(host: String) -> Result[String, TlsError] effects { net } capabilities { net } {
 ///     let server = tls.tls_connect_addr(f"{host}:443", tls.default_tls_config(), 5000)?;
 ///     tls.tls_send(server, f"HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")?;
@@ -95,7 +95,7 @@ enum TlsVersion {
 /// meaning.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 /// fn trust_only(path: String) -> Result[TlsConfig, FsError] effects { fs } capabilities { fs } {
 ///     let certificates = fs.read_text(path)?;
@@ -171,7 +171,7 @@ struct TlsStream {
 /// A connection with or without TLS. It has one owner, and it closes when the owner goes away.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// fn greet(stream: ByteStream) -> Result[Int, ByteStreamError] effects { net } {
@@ -363,7 +363,7 @@ intrinsic fn aic_tls_version_intrinsic(handle: Int) -> Result[Int, TlsError] eff
 /// `tls_upgrade` from a parameter.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let config = tls.default_tls_config();
 /// assert(config.verify_server);
 /// assert(config.server_name == None);
@@ -385,7 +385,7 @@ fn default_tls_config() -> TlsConfig {
 /// `server_name` is only the name that the server gets.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let config = tls.unsafe_insecure_tls_config(None);
 /// assert(!config.verify_server);
 /// ```
@@ -402,7 +402,7 @@ fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig {
 /// The text, or an empty one for `None`. `value.unwrap_or("")` does the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.option_text(Some("tea")), "tea");
 /// assert_eq(tls.option_text(None), "");
 /// ```
@@ -416,7 +416,7 @@ fn option_text(value: Option[String]) -> String {
 /// Whether there is a text. `value.is_some()` does the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(tls.option_present(Some("tea")));
 /// assert(!tls.option_present(None));
 /// ```
@@ -438,7 +438,7 @@ fn option_present(value: Option[String]) -> Bool {
 /// why the certificate is not good.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn secure(stream: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
 ///     let mut config = tls.default_tls_config();
@@ -469,7 +469,7 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
 /// time limit; `tls_connect_timeout` has one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn secure(stream: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_connect(stream, "example.com", tls.default_tls_config())
@@ -490,7 +490,7 @@ fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
 /// handshake has no time limit; `tls_connect_timeout` has one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn start_tls(mail: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
 ///     // After the command STARTTLS and the answer of the server.
@@ -512,7 +512,7 @@ fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
 /// nothing. The others say why there is no connection, or why the certificate is not good.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn is_secure(host: String) -> Bool effects { net } capabilities { net } {
 ///     match tls.tls_connect_addr(f"{host}:443", tls.default_tls_config(), 5000) {
 ///         Ok(_) => true,
@@ -548,7 +548,7 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
 /// is `ProtocolError`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn secure(stream: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
 ///     let mut config = tls.default_tls_config();
@@ -589,7 +589,7 @@ fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) ->
 /// a negative limit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// import std.net;
 /// // Accepts `count` clients. Each one gets a task of its own.
@@ -624,7 +624,7 @@ fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> R
 /// Settings for a server that asks no client for a certificate, with sessions of two hours.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let config = tls.tls_server_config("the certificate", "the key");
 /// assert_eq(config.session_seconds, 7200);
 /// ```
@@ -655,7 +655,7 @@ fn tls_server_config(certificate_pem: String, key_pem: String) -> TlsServerConfi
 /// of this value belong to.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 /// fn start() -> Result[TlsServer, TlsError] effects { net, fs } capabilities { fs } {
 ///     let certificate = fs.read_text("server.crt").unwrap_or("");
@@ -696,7 +696,7 @@ fn tls_server(config: TlsServerConfig) -> Result[TlsServer, TlsError] effects { 
 /// `ProtocolError` for a negative limit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.concurrent;
 /// import std.net;
 /// // Accepts `count` clients. Each one gets a task of its own.
@@ -723,7 +723,7 @@ fn tls_server_accept(server: TlsServer, stream: TcpStream, timeout_ms: Int) -> R
 /// Whether the client continued an earlier session, so that both sides made no full handshake.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn is_new(peer: TlsStream) -> Bool effects { net } capabilities { net } {
 ///     tls.tls_session_reused(peer) == Ok(false)
 /// }
@@ -744,7 +744,7 @@ fn tls_session_reused(stream: TlsStream) -> Result[Bool, TlsError] effects { net
 /// `ProtocolError` for a wrong configuration.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 /// import std.net;
 /// fn greet_one(listener: TcpListener) -> Result[Int, TlsError] effects { net, fs } capabilities { net, fs } {
@@ -781,7 +781,7 @@ fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int)
 /// handshake. A server for more than one client uses `tcp_accept` and `tls_accept_stream`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.fs;
 /// import std.net;
 /// fn greet_one(listener: TcpListener) -> Result[Int, TlsError] effects { net, fs } capabilities { net, fs } {
@@ -807,7 +807,7 @@ fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, Tls
 /// `ConnectionClosed` when the connection is over.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_send(peer, "hello")
 /// }
@@ -819,7 +819,7 @@ fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects
 /// The same as `tls_send`, for bytes that are no text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_send_bytes(peer, bytes.from_string("hello"))
@@ -836,7 +836,7 @@ fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effec
 /// knows how many, so close the stream. `ProtocolError` for a negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_send_timeout(peer, "hello", 5000)
 /// }
@@ -848,7 +848,7 @@ fn tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Resu
 /// The same as `tls_send_timeout`, for bytes that are no text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_send_bytes_timeout(peer, bytes.from_string("hello"), 5000)
@@ -870,7 +870,7 @@ fn tls_send_bytes_timeout(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Re
 /// result is empty.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn answer(server: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_send(server, "PING\n")?;
 ///     tls.tls_recv(server, 1024, 5000)
@@ -884,7 +884,7 @@ fn tls_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[String
 /// above 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn answer(server: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_recv_u32(server, 1024, 5000)
 /// }
@@ -903,7 +903,7 @@ fn tls_recv_u32(
 /// The same as `tls_recv`, for bytes that are no text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn all_bytes(server: TlsStream) -> Int effects { net } capabilities { net } {
 ///     let mut received = 0;
@@ -925,7 +925,7 @@ fn tls_recv_bytes(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[
 /// number above 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(server: TlsStream) -> Result[Bytes, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_recv_bytes_u32(server, 4096, 5000)
@@ -950,7 +950,7 @@ fn tls_recv_bytes_u32(
 /// operations are open. The errors of the connection come from the wait.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
@@ -969,7 +969,7 @@ fn tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Res
 /// operations are open. The errors of the connection come from the wait.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
@@ -985,7 +985,7 @@ fn tls_async_recv_submit(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> 
 /// a number above 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_recv_submit_u32(peer, 1024, 5000)?;
@@ -1010,7 +1010,7 @@ fn tls_async_recv_submit_u32(
 /// negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
@@ -1028,7 +1028,7 @@ fn tls_async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] 
 /// result and for a negative time.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
@@ -1048,7 +1048,7 @@ fn tls_async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, Tl
 /// for it returns `Cancelled`. `ProtocolError` when a call took its result already.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn give_up(peer: TlsStream) -> Result[Bool, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
@@ -1064,7 +1064,7 @@ fn tls_async_cancel_int(op: AsyncIntOp) -> Result[Bool, TlsError] effects { net,
 /// `ProtocolError` when a call took its result already.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn give_up(peer: TlsStream) -> Result[Bool, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
 ///     tls.tls_async_cancel_string(op)
@@ -1079,7 +1079,7 @@ fn tls_async_cancel_string(op: AsyncStringOp) -> Result[Bool, TlsError] effects 
 /// so give the loop a limit of its own.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn is_sent(op: AsyncIntOp) -> Bool effects { net, concurrency } capabilities { net, concurrency } {
 ///     tls.tls_async_poll_int(op) == Ok(Some(5))
@@ -1102,7 +1102,7 @@ fn tls_async_poll_int(op: AsyncIntOp) -> Result[Option[Int], TlsError] effects {
 /// so give the loop a limit of its own.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn has_answer(op: AsyncStringOp) -> Bool effects { net, concurrency } capabilities { net, concurrency } {
 ///     match tls.tls_async_poll_string(op) {
@@ -1131,7 +1131,7 @@ fn tls_async_poll_string(op: AsyncStringOp) -> Result[Option[Bytes], TlsError] e
 /// next call: it would return `ProtocolError`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// import std.vec;
 /// fn first_sent(ops: Vec[AsyncIntOp]) -> Result[Int, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
@@ -1172,7 +1172,7 @@ fn tls_async_wait_many_int(
 /// The same as `tls_async_wait_many_int`, with `UInt32` numbers in the result.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// import std.vec;
 /// fn first_sent(ops: Vec[AsyncIntOp]) -> Result[UInt32, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
@@ -1207,7 +1207,7 @@ fn tls_async_wait_many_int_u32(
 /// next call: it would return `ProtocolError`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// import std.vec;
@@ -1249,7 +1249,7 @@ fn tls_async_wait_many_string(
 /// The same as `tls_async_wait_many_string`, with a `UInt32` as the place.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// import std.vec;
@@ -1277,7 +1277,7 @@ fn tls_async_wait_many_string_u32(
 /// The same as `tls_async_wait_many_int`, for two sends. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn faster(one: AsyncIntOp, two: AsyncIntOp) -> Result[Int, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
 ///     let first = tls.tls_async_wait_any_int(one, two, 5000)?;
@@ -1297,7 +1297,7 @@ fn tls_async_wait_any_int(
 /// `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// fn faster(one: AsyncIntOp, two: AsyncIntOp) -> Result[UInt32, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
 ///     let first = tls.tls_async_wait_any_int_u32(one, two, 5000)?;
@@ -1317,7 +1317,7 @@ fn tls_async_wait_any_int_u32(
 /// `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// fn faster(one: AsyncStringOp, two: AsyncStringOp) -> Result[Bytes, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
@@ -1338,7 +1338,7 @@ fn tls_async_wait_any_string(
 /// for `op2`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// fn faster(one: AsyncStringOp, two: AsyncStringOp) -> Result[Bytes, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
@@ -1360,7 +1360,7 @@ fn tls_async_wait_any_string_u32(
 /// `tls_send_timeout`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     tls.tls_async_send(peer, bytes.from_string("hello"), 5000)
@@ -1378,7 +1378,7 @@ fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int
 /// same errors.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     tls.tls_async_recv(peer, 1024, 5000)
@@ -1396,7 +1396,7 @@ fn tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[
 /// number above 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     tls.tls_async_recv_u32(peer, 1024, 5000)
@@ -1418,7 +1418,7 @@ fn tls_async_recv_u32(
 /// send, so nothing goes on in the background.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
@@ -1445,7 +1445,7 @@ fn tls_async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError
 /// the receive, so nothing goes on in the background.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
 ///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
@@ -1472,7 +1472,7 @@ fn tls_async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, 
 /// does not have to call this.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(tls.tls_async_shutdown().is_ok());
 /// ```
 fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
@@ -1485,7 +1485,7 @@ fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } c
 /// `LIYANA_RT_LIMIT_TLS_ASYNC_OPS` sets.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(pressure) = tls.tls_async_runtime_pressure() else { panic("no numbers") };
 /// assert(pressure.active_ops <= pressure.op_limit);
 /// ```
@@ -1496,7 +1496,7 @@ fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effect
 /// The same as `tls_async_runtime_pressure`, with `UInt32` numbers.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let Ok(pressure) = tls.tls_async_runtime_pressure_u32() else { panic("no numbers") };
 /// assert(pressure.active_ops <= pressure.op_limit);
 /// ```
@@ -1527,7 +1527,7 @@ fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError]
 /// The number 0. Write `0u8` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_zero_u8(), 0);
 /// ```
 fn tls_zero_u8() -> UInt8 {
@@ -1537,7 +1537,7 @@ fn tls_zero_u8() -> UInt8 {
 /// The number 1. Write `1u8` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_one_u8(), 1);
 /// ```
 fn tls_one_u8() -> UInt8 {
@@ -1547,7 +1547,7 @@ fn tls_one_u8() -> UInt8 {
 /// The number 0. Write `0u32` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_zero_u32(), 0);
 /// ```
 fn tls_zero_u32() -> UInt32 {
@@ -1557,7 +1557,7 @@ fn tls_zero_u32() -> UInt32 {
 /// The number 1. Write `1u32` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_one_u32(), 1);
 /// ```
 fn tls_one_u32() -> UInt32 {
@@ -1567,7 +1567,7 @@ fn tls_one_u32() -> UInt32 {
 /// `value` as a `UInt32`. `ProtocolError` when it is negative or above 4,294,967,295.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_int_to_u32(80).unwrap_or(0), 80);
 /// assert(tls.tls_int_to_u32(-1).is_err());
 /// ```
@@ -1581,7 +1581,7 @@ fn tls_int_to_u32(value: Int) -> Result[UInt32, TlsError] {
 /// The largest number that the functions with `_u32` in their name accept: 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_u32_int_max(), 2_147_483_647);
 /// ```
 fn tls_u32_int_max() -> UInt32 {
@@ -1592,7 +1592,7 @@ fn tls_u32_int_max() -> UInt32 {
 /// limit.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_u32_to_int(80).unwrap_or(0), 80);
 /// assert(tls.tls_u32_to_int(4_000_000_000).is_err());
 /// ```
@@ -1607,7 +1607,7 @@ fn tls_u32_to_int(value: UInt32) -> Result[Int, TlsError] {
 /// The error `Io`. Write `TlsError::Io` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match tls.tls_io_error() {
 ///     Io => println_str("no connection"),
 ///     _ => panic("another error"),
@@ -1620,7 +1620,7 @@ fn tls_io_error() -> TlsError {
 /// The error `Timeout`. Write `TlsError::Timeout` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(tls.tls_is_timeout_error(tls.tls_timeout_error()));
 /// ```
 fn tls_timeout_error() -> TlsError {
@@ -1630,7 +1630,7 @@ fn tls_timeout_error() -> TlsError {
 /// Whether the error is `Timeout`, after which a receive can start again.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(tls.tls_is_timeout_error(TlsError::Timeout));
 /// assert(!tls.tls_is_timeout_error(TlsError::Io));
 /// ```
@@ -1644,7 +1644,7 @@ fn tls_is_timeout_error(err: TlsError) -> Bool {
 /// The error `ConnectionClosed`. Write `TlsError::ConnectionClosed` instead.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match tls.tls_connection_closed_error() {
 ///     ConnectionClosed => println_str("the end"),
 ///     _ => panic("another error"),
@@ -1659,7 +1659,7 @@ fn tls_connection_closed_error() -> TlsError {
 /// still takes what is there already, but it does not wait.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.time;
 /// fn two_parts(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
@@ -1679,7 +1679,7 @@ fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: 
 /// for a number above 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.time;
 /// fn two_parts(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
@@ -1710,7 +1710,7 @@ fn tls_recv_exact_deadline_u32(
 /// came or the program closed the stream, and `ProtocolError` for a negative number.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn header(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
 ///     tls.tls_recv_exact(server, 8, 5000)
@@ -1726,7 +1726,7 @@ fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Re
 /// that came stay in the stream, and the next read or the end of the stream erases them there.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.secret;
 /// fn password(server: TlsStream) -> Result[Secret, TlsError] effects { net, time } capabilities { net, time } {
 ///     tls.tls_recv_secret(server, 8, 5000)
@@ -1743,7 +1743,7 @@ fn tls_recv_secret(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> R
 /// number above 2,147,483,647.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn header(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
 ///     tls.tls_recv_exact_u32(server, 8, 5000)
@@ -1762,7 +1762,7 @@ fn tls_recv_exact_u32(
 /// over. Without this call, the connection closes at the end of the owner.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn say_goodbye(peer: TlsStream) -> Result[Bool, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_send(peer, "bye")?;
 ///     tls.tls_close(peer)
@@ -1775,7 +1775,7 @@ fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net } {
 /// A TCP connection as a `ByteStream`. `Tcp(stream)` does the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
 /// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
@@ -1790,7 +1790,7 @@ fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream {
 /// The same as `byte_stream_from_tcp`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
 /// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
@@ -1805,7 +1805,7 @@ fn byte_stream_from_tcp_stream(stream: TcpStream) -> ByteStream {
 /// A TLS connection as a `ByteStream`. `Tls(stream)` does the same.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn connect(address: String) -> Result[ByteStream, TlsError] effects { net } capabilities { net } {
 ///     let stream = tls.tls_connect_addr(address, tls.default_tls_config(), 5000)?;
 ///     Ok(tls.byte_stream_from_tls(stream))
@@ -1818,7 +1818,7 @@ fn byte_stream_from_tls(stream: TlsStream) -> ByteStream {
 /// The result with a `NetError` as a `ByteStreamError`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// let lost: Result[Int, NetError] = Err(NetError::Timeout);
 /// match tls.byte_stream_map_net(lost) {
@@ -1836,7 +1836,7 @@ fn byte_stream_map_net[T](raw: Result[T, NetError]) -> Result[T, ByteStreamError
 /// The result with a `TlsError` as a `ByteStreamError`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let lost: Result[Int, TlsError] = Err(TlsError::Timeout);
 /// match tls.byte_stream_map_tls(lost) {
 ///     Err(Tls(_)) => println_str("an error of TLS"),
@@ -1853,7 +1853,7 @@ fn byte_stream_map_tls[T](raw: Result[T, TlsError]) -> Result[T, ByteStreamError
 /// Sends all bytes of `payload` and returns their number, as `net.tcp_send` or `tls_send`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
@@ -1876,7 +1876,7 @@ fn byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStrea
 /// `net.tcp_send_timeout` or `tls_send_timeout`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
@@ -1899,7 +1899,7 @@ fn byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int)
 /// again until the message is complete, or call `byte_stream_recv_exact`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
@@ -1923,7 +1923,7 @@ fn byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Resu
 /// 2,147,483,647 is an error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
@@ -1951,7 +1951,7 @@ fn byte_stream_recv_u32(
 /// `time.deadline_after_ms` gives one, and several reads can share it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// import std.time;
@@ -1977,7 +1977,7 @@ fn byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, dead
 /// above 2,147,483,647 is an error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// import std.time;
@@ -2007,7 +2007,7 @@ fn byte_stream_recv_exact_deadline_u32(
 /// stream. `net.tcp_stream_recv_exact` and `tls_recv_exact` name the errors.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
@@ -2031,7 +2031,7 @@ fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: I
 /// 2,147,483,647 is an error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
@@ -2058,7 +2058,7 @@ fn byte_stream_recv_exact_u32(
 /// Closes the connection, as `net.tcp_close` or `tls_close`. It takes the stream over.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.net;
 /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
 /// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
@@ -2078,7 +2078,7 @@ fn byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effect
 /// checked it when the connection checks certificates.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn has_certificate(client: TlsStream) -> Bool effects { net } capabilities { net } {
 ///     match tls.tls_peer_certificate(client) {
 ///         Ok(Some(_)) => true,
@@ -2101,7 +2101,7 @@ fn tls_peer_certificate(stream: TlsStream) -> Result[Option[Bytes], TlsError] ef
 /// name. `ProtocolError` when a part is no text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// // The organization, when the certificate names exactly one.
 /// fn organization(client: TlsStream) -> Option[String] effects { net } capabilities { net } {
@@ -2142,7 +2142,7 @@ fn tls_peer_name(stream: TlsStream) -> Result[Option[Vec[TlsNamePart]], TlsError
 /// extended master secret (RFC 7627), because its bytes prove nothing.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// fn binding(peer: TlsStream) -> Result[Bytes, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_export(peer, "EXPORTER-Channel-Binding", Some(bytes.empty()), 32)
@@ -2165,7 +2165,7 @@ fn tls_export(stream: TlsStream, label: String, context: Option[Bytes], length: 
 /// most clients do, or when the connection is closed; `tls_peer_certificate` tells which.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn shown(peer: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_peer_subject(peer)
 /// }
@@ -2180,7 +2180,7 @@ fn tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net
 /// most clients do, or when the connection is closed; `tls_peer_certificate` tells which.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn shown(peer: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_peer_issuer(peer)
 /// }
@@ -2195,7 +2195,7 @@ fn tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net 
 /// connection is closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn is_known(peer: TlsStream, known: String) -> Bool effects { net } capabilities { net } {
 ///     tls.tls_peer_fingerprint_sha256(peer) == Ok(known)
 /// }
@@ -2209,7 +2209,7 @@ fn tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] ef
 /// other side showed no certificate, as most clients do, or when the connection is closed; `tls_peer_certificate` tells which.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// fn shown(peer: TlsStream) -> Result[Vec[String], TlsError] effects { net } capabilities { net } {
 ///     tls.tls_peer_san_entries(peer)
@@ -2222,7 +2222,7 @@ fn tls_peer_san_entries(stream: TlsStream) -> Result[Vec[String], TlsError] effe
 /// The number of a version: 12 or 13.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(tls.tls_version_to_code(Tls13), 13);
 /// ```
 fn tls_version_to_code(version: TlsVersion) -> TlsVersionCode {
@@ -2235,7 +2235,7 @@ fn tls_version_to_code(version: TlsVersion) -> TlsVersionCode {
 /// The version with this number. `ProtocolError` for a number that is not 12 or 13.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(tls.tls_version_from_code(12).is_ok());
 /// assert(tls.tls_version_from_code(11).is_err());
 /// ```
@@ -2252,7 +2252,7 @@ fn tls_version_from_code(code: TlsVersionCode) -> Result[TlsVersion, TlsError] {
 /// The number of the version that the connection uses: 12 or 13.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn is_newest(peer: TlsStream) -> Bool effects { net } capabilities { net } {
 ///     tls.tls_version_code(peer) == Ok(13)
 /// }
@@ -2276,7 +2276,7 @@ fn tls_version_code(stream: TlsStream) -> Result[TlsVersionCode, TlsError] effec
 /// The version that the connection uses.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn is_newest(peer: TlsStream) -> Bool effects { net } capabilities { net } {
 ///     match tls.tls_version(peer) {
 ///         Ok(Tls13) => true,
@@ -2302,7 +2302,7 @@ fn tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net 
 /// or when the connection is closed.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// fn shown(peer: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
 ///     tls.tls_peer_cn(peer)
 /// }

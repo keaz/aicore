@@ -45,7 +45,7 @@ field_pattern   = ident (":" pattern)? ;   (* `x` alone binds the field to `x` *
 
 A whole example that `liyana check` and `liyana build` accept:
 
-```aic
+```liyana
 enum Shape {
     Rect(Int, Int),
     Move { x: Int, y: Int },
@@ -109,7 +109,7 @@ fn main() -> Int {
   - a guard can assign the matched variable or a part of it. The names of the arm, and the tests and names of the later arms, keep the value from before the guard. The variable has the new value.
   - for a matched value with a resource handle or a `drop` method, which has one owner and is not copied, such a guard is an error (`E1265`). Change it in the body of the arm, or compute the condition before the `match`. A number, a `Bool` or another plain part can be assigned. [`match_guard_assigns.liy`](../../examples/core/match_guard_assigns.liy) shows both.
 
-  ```aic
+  ```liyana
   import std.io;
   import std.string;
 
@@ -129,7 +129,7 @@ fn main() -> Int {
   - `E1290` for every other type (tuples, structs, integers, strings, chars)
   - when every missing value is a whole variant (`Blue`, `Some(_)`), the message names the variants (``missing variant `Some` ``); otherwise it shows the witness patterns (`Some(Blue)`, `(Red, false)`, `_`)
 
-  ```aic error=E1247
+  ```liyana error=E1247
   enum Color { Red, Green, Blue }
 
   fn code(c: Option[Color]) -> Int {
@@ -163,7 +163,7 @@ fn main() -> Int {
 
 A constant stands for its value in a pattern, alone or at the ends of a range:
 
-```aic
+```liyana
 const FOUND: Int = 200;
 const FIRST_ERROR: Int = 400;
 const LAST_ERROR: Int = FIRST_ERROR + 199;

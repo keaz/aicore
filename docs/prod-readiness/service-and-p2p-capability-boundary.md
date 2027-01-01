@@ -2,9 +2,9 @@
 
 *For contributors to the compiler.*
 
-This document records the current assessment of AICore's suitability for real-world software such as database-backed REST services and P2P communication systems.
+This document records the current assessment of Liyana's suitability for real-world software such as database-backed REST services and P2P communication systems.
 
-The goal is to keep AICore focused on low-level language/runtime capabilities while leaving protocol stacks, frameworks, and service integrations to external libraries.
+The goal is to keep Liyana focused on low-level language/runtime capabilities while leaving protocol stacks, frameworks, and service integrations to external libraries.
 
 ## The Rule
 
@@ -31,7 +31,7 @@ Some parts are older than the rule. These issues remove them:
 
 ## Summary
 
-Current repository evidence indicates that AICore already has enough low-level runtime surface on Linux/macOS to support:
+Current repository evidence indicates that Liyana already has enough low-level runtime surface on Linux/macOS to support:
 
 - TCP and UDP transport
 - DNS lookup and reverse lookup
@@ -50,7 +50,7 @@ That means the language/runtime is close to the right abstraction boundary for:
 - custom TCP/UDP/TLS application protocols
 - retry, pooling, and resilience middleware
 
-The remaining language/runtime work should stay focused on foundational substrate, not on shipping high-level product-specific frameworks inside core AICore.
+The remaining language/runtime work should stay focused on foundational substrate, not on shipping high-level product-specific frameworks inside core Liyana.
 
 ## What Must Stay In The Language / Runtime
 
@@ -141,7 +141,7 @@ Repository evidence shows the language/runtime already has the low-level pieces 
 - runtime-backed async TCP/TLS/fs submit-wait lifecycle
 - byte streams with exact reads, which suit protocol implementations
 - tasks and channels from which a package builds connection pools for DB/session/channel reuse
-- explicit FFI path for native interop when pure-AICore libraries are not enough
+- explicit FFI path for native interop when pure-Liyana libraries are not enough
 
 ### Important distinction: in-tree examples are not the same as shipping libraries
 

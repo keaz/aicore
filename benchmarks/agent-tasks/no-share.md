@@ -14,7 +14,7 @@ With the `main` of the start file, the program prints:
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -40,14 +40,14 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Keep
 
-```aic
+```liyana
 #[no_share]
 fn add_line(page: Page, line: String) -> Page {
 ```
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.traits;
 import std.vec;
@@ -71,7 +71,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.string;
 import std.vec;
@@ -88,7 +88,7 @@ fn add_line(page: Page, line: String) -> Page {
 
 ## Mistake
 
-```aic changed what must stay
+```liyana changed what must stay
 import std.io;
 import std.string;
 import std.vec;
@@ -103,7 +103,7 @@ fn add_line(page: Page, line: String) -> Page {
 }
 ```
 
-```aic E1372
+```liyana E1372
 import std.io;
 import std.string;
 import std.vec;

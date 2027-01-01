@@ -5,7 +5,7 @@
 /// A signal that comes before the call waits for it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.proc;
 /// import std.vec;
 /// assert(signal.register_shutdown_handlers().is_ok());
@@ -54,7 +54,7 @@ intrinsic fn aic_signal_wait_intrinsic() -> Result[Int, SignalError] effects { p
 /// The number of the signal in the system: 2 for `SigInt`, 15 for `SigTerm`, and 1 for `SigHup`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(signal.signal_code(SigTerm), 15);
 /// ```
 fn signal_code(signal: Signal) -> Int {
@@ -68,7 +68,7 @@ fn signal_code(signal: Signal) -> Int {
 /// The signal with this number. Each number that is not 2 or 15 gives `SigHup`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// match signal.signal_from_code(2) {
 ///     SigInt => println_str("Ctrl+C"),
 ///     _ => panic("another signal"),
@@ -90,7 +90,7 @@ fn signal_from_code(signal_code: Int) -> Signal {
 /// `PermissionDenied` in a sandbox without `proc`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(signal.register(SigHup).is_ok());
 /// ```
 fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc } capabilities { proc } {
@@ -100,7 +100,7 @@ fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc } capabi
 /// The same as `register`, for all three signals. It stops at the first error.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(signal.register_shutdown_handlers().is_ok());
 /// ```
 fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } capabilities { proc } {
@@ -117,7 +117,7 @@ fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } ca
 /// `InvalidSignal` when none is registered.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.proc;
 /// import std.vec;
 /// assert(signal.register(SigInt).is_ok());

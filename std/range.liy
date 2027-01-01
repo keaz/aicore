@@ -2,7 +2,7 @@
 /// loops, and to take a part of a text or a vector.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut total = 0;
 /// for i in 2..=4 {
@@ -23,7 +23,7 @@ import std.vec;
 /// The value of `start..end` and `start..=end`. `inclusive` says whether `end` belongs to it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let r = 0..10;
 /// assert_eq(r.end, 10);
 /// assert(!r.inclusive);
@@ -38,7 +38,7 @@ struct Range[T] {
 /// `start..=end`, so write these.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let r = range.new_range(1, 3, true);
 /// assert_eq(range.range_len(r), 3);
 /// ```
@@ -53,7 +53,7 @@ fn new_range[T](start: T, end: T, inclusive: Bool) -> Range[T] {
 /// Whether `value` is in the range.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(range.range_contains(1..10, 9));
 /// assert(!range.range_contains(1..10, 10));
 /// assert(range.range_contains(1..=10, 10));
@@ -70,7 +70,7 @@ fn range_contains(r: Range[Int], value: Int) -> Bool {
 /// largest `Int`, the result is the largest `Int`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert_eq(range.range_len(2..5), 3);
 /// assert_eq(range.range_len(2..=5), 4);
 /// assert_eq(range.range_len(5..2), 0);
@@ -88,7 +88,7 @@ fn range_len(r: Range[Int]) -> Int {
 /// Whether the range has no values. A range whose end is below its start is empty.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(range.range_is_empty(3..3));
 /// assert(!range.range_is_empty(3..=3));
 /// ```
@@ -103,7 +103,7 @@ fn range_is_empty(r: Range[Int]) -> Bool {
 /// The first value of the range, and the rest of it. A `for` loop calls it for each step.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let step = range.range_next(4..6);
 /// assert(step.item == Some(4));
 /// assert_eq(range.range_len(step.iter), 1);
@@ -149,7 +149,7 @@ impl Iterator[Range[Int]] {
 /// `None` when the part does not lie in it. Without `end`, the part goes to the end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(range.slice_bounds(5, 1, Some(3), true) == Some((1, 4)));
 /// assert(range.slice_bounds(5, 2, None, false) == Some((2, 5)));
 /// assert(range.slice_bounds(5, 2, Some(6), false) == None);
@@ -177,7 +177,7 @@ fn slice_bounds(len: Int, start: Int, end: Option[Int], inclusive: Bool) -> Opti
 /// the same, and panics in place of `None`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let names = ["Ada", "Lin", "Sam"];
 /// assert(range.slice_vec(names, 1, None, false) == Some(["Lin", "Sam"]));
@@ -194,7 +194,7 @@ fn slice_vec[T](v: Vec[T], start: Int, end: Option[Int], inclusive: Bool) -> Opt
 /// panics in place of `None`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let names = ["Ada", "Lin", "Sam"];
 /// assert(range.slice_vec_by(names, 0..2) == Some(["Ada", "Lin"]));
@@ -208,7 +208,7 @@ fn slice_vec_by[T](v: Vec[T], r: Range[Int]) -> Option[Vec[T]] {
 /// count characters, as in `s[1..3]`. Without `end`, the part goes to the end of the text.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(range.slice_string("né", 1, None, false) == Some("é"));
 /// assert(range.slice_string("né", 0, Some(3), false) == None);
 /// ```
@@ -223,7 +223,7 @@ fn slice_string(s: String, start: Int, end: Option[Int], inclusive: Bool) -> Opt
 /// characters. `s[r]` gives the same, and panics in place of `None`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// assert(range.slice_string_by("tea time", 0..3) == Some("tea"));
 /// assert(range.slice_string_by("tea", 0..4) == None);
 /// ```
@@ -235,7 +235,7 @@ fn slice_string_by(s: String, r: Range[Int]) -> Option[String] {
 /// the part goes to the end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let data = bytes.from_string("tea time");
 /// let Some(part) = range.slice_bytes(data, 4, None, false) else { panic("no part") };
@@ -255,7 +255,7 @@ fn slice_bytes(data: Bytes, start: Int, end: Option[Int], inclusive: Bool) -> Op
 /// same, and panics in place of `None`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.bytes;
 /// let data = bytes.from_string("tea time");
 /// let Some(part) = range.slice_bytes_by(data, 0..3) else { panic("no part") };

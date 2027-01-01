@@ -1,6 +1,6 @@
 # Roadmap
 
-*For users of AICore and for contributors.*
+*For users of Liyana and for contributors.*
 
 This page says what comes next. It has no dates: a version comes when its work is done. The [status matrix](../README.md#status) says what works today.
 
@@ -17,9 +17,9 @@ This page says what comes next. It has no dates: a version comes when its work i
 - Packages that are easy to find and to change ([#606](https://github.com/keaz/aicore/issues/606)).
 - From 1.0 on, an update of `liyana` breaks no program ([language versions](adr/0005-language-versions.md)). Until then, a new version can.
 
-## A compiler that is written in AICore
+## A compiler that is written in Liyana
 
-The Rust compiler is ported to AICore part by part ([decision](selfhost/port-decision.md), [plan](selfhost/port-plan.md)). No version waits for this.
+The Rust compiler is ported to Liyana part by part ([decision](selfhost/port-decision.md), [plan](selfhost/port-plan.md)). No version waits for this.
 
 - **Done:** the tools that compare both compilers, the features of the language that a compiler needs, and the lexer and the parser ([#659](https://github.com/keaz/aicore/issues/659)). They are fast enough, so the port goes on ([result](selfhost/s1-result.md)).
 - **After version 1.0:** all other parts.

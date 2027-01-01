@@ -11,7 +11,7 @@ Model data with `struct` and `enum`, then destructure with pattern matching.
 - Use `match` to handle each variant.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 struct Pair {

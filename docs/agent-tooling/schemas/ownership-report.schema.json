@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://aicore.dev/schemas/agent/ownership-report-2.1.schema.json",
-  "title": "AIC Ownership Report v2.1",
+  "title": "Liyana Ownership Report v2.1",
   "type": "object",
   "additionalProperties": false,
   "required": [

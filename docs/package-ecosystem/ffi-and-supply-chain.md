@@ -1,12 +1,12 @@
 # FFI And Supply-Chain Safety
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 ## Native C ABI package pattern
 
-AICore supports explicit C ABI declarations and explicit unsafe boundaries.
+Liyana supports explicit C ABI declarations and explicit unsafe boundaries.
 
-```aic
+```liyana
 extern "C" fn ffi_add42(x: Int) -> Int effects { };
 
 fn wrapped(x: Int) -> Int {

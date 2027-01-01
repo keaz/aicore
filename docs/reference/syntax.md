@@ -42,7 +42,7 @@ label   = "'" ( ascii_letter | "_" ) ident_char* ;   (* 'outer *)
 
 A name cannot start with two underscores (`E0011`), because the compiler makes such names itself. The rule is for each name: of a variable, a function, a parameter, a field, a type, a variant, a constant, a module, an attribute and an effect. Each such name has one error in a file. It has no fix, because a new name must stand at each place.
 
-```aic error=E0011
+```liyana error=E0011
 fn main() -> Int {
     let __a = 1;
     __a
@@ -185,7 +185,7 @@ highest
 - An associated type is `type Item;` or `type Item: Display + Eq;` in a trait, and `type Item = Int;` in an `impl` of the trait. `T::Item` names it, and `T: Source[Item = Int]` is a bound that says what it is. A default type (`type Item = Int;` in a trait), type parameters (`type Item[U];`), `pub`, bounds in an `impl` and a type in an `impl` without a trait are `E1084`. The parser skips such a member and keeps parsing the file.
 - The names in one parameter list or one list of generic parameters are different: `fn f(a: Int, a: Int)`, `fn f[T, T](..)` and `|a, a| ..` are `E1111`.
 - Generic parameters and arguments use square brackets: `fn pick[T: Ord](a: T) -> T`, `Vec[Int]`. Angle brackets (`Vec<Int>`) are an error with a fix (`E1323`). A predicate in a `where` clause is for a generic parameter of the same declaration (`E1259`), `T: Ord`, or for an associated type of one, `T::Item: Ord`. The clause can stand at functions, methods, `impl` blocks, structs, enums and traits.
-- AICore has no macros. `name!(..)` is an error (`E1322`); the fix writes the function call or the f-string that does the same.
+- Liyana has no macros. `name!(..)` is an error (`E1322`); the fix writes the function call or the f-string that does the same.
 
 ### Statements and blocks
 
@@ -229,7 +229,7 @@ highest
 
 ### Syntax from other languages
 
-The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar languages. The error names the form of AICore. Where one text fits all programs, `liyana diag apply-fixes` writes it:
+The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar languages. The error names the form of Liyana. Where one text fits all programs, `liyana diag apply-fixes` writes it:
 
 | You write | Code | Write instead |
 |---|---|---|
@@ -240,7 +240,7 @@ The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar l
 | `var x = 1;`, `elif`, `x++;`, and the forms of the next table | `E1325` | `let mut x = 1;`, `else if`, `x += 1;` |
 | `for (x in items) { .. }` | `E1326` | `for x in items { .. }` |
 
-The other forms are `E1325` too. After the first error the parser goes on as if the form of AICore were there, so one run shows the other errors of the file too.
+The other forms are `E1325` too. After the first error the parser goes on as if the form of Liyana were there, so one run shows the other errors of the file too.
 
 | You write | Write instead |
 |---|---|
@@ -281,7 +281,7 @@ The other forms are `E1325` too. After the first error the parser goes on as if 
 | `x: A \| B` | an `enum` with a variant for each type |
 | `i32`, `str`, `HashMap[K, V]` | `Int32`, `String`, `Map[K, V]` |
 
-```aic error=E1325
+```liyana error=E1325
 fn count() -> Int {
     var x = 1;
     x

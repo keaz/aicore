@@ -1,8 +1,8 @@
 module agent.fixable_foreign_syntax;
 
-// Input for `aic diag apply-fixes`: a program with the syntax and the names of Rust,
+// Input for `liyana diag apply-fixes`: a program with the syntax and the names of Rust,
 // Python and TypeScript. The first run changes the syntax, and the second one changes the
-// names and adds the imports. The result passes `aic check` and prints `plus 21` and `42`.
+// names and adds the imports. The result passes `liyana check` and prints `plus 21` and `42`.
 
 const LIMIT: i64 = 50;
 

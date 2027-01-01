@@ -19,7 +19,7 @@ no room for foam
 
 ## Start
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -60,7 +60,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Check
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -106,7 +106,7 @@ end
 
 ## Answer
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -139,7 +139,7 @@ fn put_all(shelf: RefMut[Shelf], books: Vec[String]) -> Int {
 
 ## Mistake
 
-```aic wrong output
+```liyana wrong output
 import std.io;
 import std.vec;
 
@@ -171,7 +171,7 @@ fn put_all(shelf: RefMut[Shelf], books: Vec[String]) -> Int {
 }
 ```
 
-```aic E1325
+```liyana E1325
 import std.io;
 import std.vec;
 

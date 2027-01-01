@@ -1,7 +1,7 @@
 // A function changes a `Map` or `Set` of its caller only when its signature says so:
 // with a `RefMut`, with `&mut self`, or with the changed value as its result.
 //
-// Run: cargo run --quiet --bin aic -- run examples/core/changed_maps.liy
+// Run: cargo run --quiet --bin liyana -- run examples/core/changed_maps.liy
 
 import std.io;
 import std.map;

@@ -3,7 +3,7 @@ module examples.core.check_build_parity;
 import std.io;
 import std.vec;
 
-// Programs that pass `aic check` also build. Each function below used to
+// Programs that pass `liyana check` also build. Each function below used to
 // pass the checker and then fail in code generation.
 
 // Suffixed literals keep their type in every module of a program, so

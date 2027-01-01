@@ -12,7 +12,7 @@ Organize code across files and import functionality from local packages.
 
 ## Runnable snippet (multi-file module)
 `examples/e2/multi_file_app/src/math.liy`
-```aic
+```liyana
 module app.math;
 
 pub fn add(x: Int, y: Int) -> Int {
@@ -21,7 +21,7 @@ pub fn add(x: Int, y: Int) -> Int {
 ```
 
 `examples/e2/multi_file_app/src/main.liy` (imports `app.math` from the file above, so it only compiles together with it)
-```aic fragment
+```liyana fragment
 module app.main;
 import app.math;
 import std.io;
@@ -45,7 +45,7 @@ Expected output:
 
 ## Runnable snippet (package import)
 This file needs the `http_client` package to be resolved, so it is not a whole program on its own. It is `examples/pkg/consume_http_client.liy`.
-```aic fragment
+```liyana fragment
 module pkg.consume_http_client;
 
 import http_client.main;

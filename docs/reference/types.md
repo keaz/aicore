@@ -73,11 +73,11 @@ type_condition = "where" expr ;
 - Tuple types use `(T, U, ...)`; a single parenthesized type remains grouping, and `(T,)` with a trailing comma is a one-element tuple (`let x = (5,);`, read with `x.0`).
 - `_` in a type position is a typed hole: `liyana check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `liyana check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
 - Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
-- `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout. The C function borrows a `String` argument: it must not free it or keep the pointer. A `String` that it returns is copied into AICore's own storage before use, so the C side stays responsible for the memory it returned. See [Memory and Mutability](./memory.md).
+- `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout. The C function borrows a `String` argument: it must not free it or keep the pointer. A `String` that it returns is copied into Liyana's own storage before use, so the C side stays responsible for the memory it returned. See [Memory and Mutability](./memory.md).
 
 ## Constant lists
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 
@@ -115,7 +115,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `type Spot = Point;` gives the type `Point` another name. The two names mean one type, so each can stand where the other one can: in types, in values, in patterns and in front of `::`.
 
-```aic
+```liyana
 import std.io;
 
 struct Point { x: Int, y: Int }
@@ -160,7 +160,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `newtype UserId = Int;` declares a type of its own around a value of another type. Nothing converts between the two, or between two newtypes of the same type, so an `OrderId` in the place of a `UserId` is an error of the check:
 
-```aic error=E1214
+```liyana error=E1214
 newtype UserId = Int;
 newtype OrderId = Int;
 
@@ -188,7 +188,7 @@ A newtype is a struct with one field without a name. Everything that this refere
 
 `type Port = Int where 1 <= self && self <= 65535;` declares a type for the integers that fulfill the condition. `self` in the condition is the value. Each `Port` is also an `Int`, but an `Int` becomes a `Port` only through a check:
 
-```aic
+```liyana
 import std.io;
 
 type Port = Int where 1 <= self && self <= 65535;
@@ -209,7 +209,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - `Port(n)` is for numbers that the program knows to be right. `Port(0)` is an error of the check, and so is each call whose argument can only be wrong there (`E4006`, see [Calls](./contracts.md#calls)). `liyana check --solver` finds more of them (`E4007`). In all other cases the program checks the condition, and a false one panics: `contract_violation{kind:invariant,owner:Port}`.
 - `Port::try_new(n)` is for numbers from outside. It returns an `Option[Port]`, with `None` when the condition is false. The compiler makes this function, so an `impl` cannot have one with this name (`E1369`).
 
-```aic error=E4006
+```liyana error=E4006
 type Port = Int where 1 <= self && self <= 65535;
 
 fn main() -> Int { Port(0) }
@@ -237,7 +237,7 @@ fn main() -> Int { Port(0) }
 - The compiler knows a condition that compares `self` with constants, with `&&`, `||` and `!`. Of other ones, such as `self % 2 == 0`, it knows only what the code around `Even(n)` asks in the same way: `if n % 2 == 0 { Even(n) }`. `liyana check --solver` counts on the whole condition of an argument.
 - This holds only for a value of the type. An `Int` that was a `Port` before, or an `Int` in a field, has no condition.
 
-```aic
+```liyana
 import std.io;
 
 type Port = Int where 1 <= self && self <= 65535;
@@ -325,7 +325,7 @@ The other values widen, so nothing is lost. When no type holds them all, as for 
 
 Tuple and unit structs, lossless widening, and `?` on `Option`:
 
-```aic
+```liyana
 struct Meters(Int);
 struct Origin;
 
@@ -354,7 +354,7 @@ fn main() -> Int {
 
 `()` in a local, a parameter, a struct field, a tuple element and a type argument:
 
-```aic
+```liyana
 struct Step {
     done: (),
     weight: Int,
@@ -381,7 +381,7 @@ fn main() -> Int {
 
 A type that contains itself without a `Box` or a `Vec` is rejected:
 
-```aic error=E1294
+```liyana error=E1294
 enum Tree {
     Leaf,
     Branch(Tree, Tree),
@@ -396,7 +396,7 @@ fn main() -> Int { 0 }
 
 A generic wrapper can break a cycle. What matters is where the wrapper stores its type argument. In this example `Link[Node]` keeps the next node in a box. Changing the field to `Option[T]` would put another `Node` inside every node and produce `E1294`.
 
-```aic
+```liyana
 import std.box;
 
 struct Link[T] { next: Option[Box[T]] }
@@ -413,7 +413,7 @@ fn main() -> Int {
 }
 ```
 
-```aic
+```liyana
 import std.box;
 
 enum List {

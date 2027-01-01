@@ -1,7 +1,7 @@
 module examples.core.capability_clause_invalid;
 
-// The errors about `capabilities { .. }` (VERIFY-T11, #497). `aic check` reports each marked
-// line. `aic diag apply-fixes` writes the missing clauses.
+// The errors about `capabilities { .. }` (VERIFY-T11, #497). `liyana check` reports each marked
+// line. `liyana diag apply-fixes` writes the missing clauses.
 import std.fs;
 import std.io;
 

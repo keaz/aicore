@@ -10,7 +10,7 @@ Handle failures with `Result` and `Option`, and propagate errors with `?`.
 - Postfix `?` propagates `Err(e)` and unwraps `Ok(v)`. On an `Option`, it propagates `None` and unwraps `Some(v)`.
 
 ## Runnable snippet
-```aic
+```liyana
 import std.io;
 
 fn parse_positive(x: Int) -> Result[Int, Int] {
@@ -48,7 +48,7 @@ Expected output:
 ## A value that can be absent
 A list does not always have an even number. This is no error, there is only no value. So `first_even` returns an `Option`: `Some(n)` with the number, or `None`.
 
-```aic
+```liyana
 import std.io;
 import std.vec;
 

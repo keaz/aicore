@@ -2,7 +2,7 @@
 
 *For contributors to the compiler.*
 
-This document defines the generic container-backed integration harness used to validate external protocol client libraries without embedding protocol-specific logic into AICore core modules.
+This document defines the generic container-backed integration harness used to validate external protocol client libraries without embedding protocol-specific logic into Liyana core modules.
 
 ## Goals
 
@@ -78,7 +78,7 @@ Expected pattern:
 2. Add a matrix case with healthcheck and smoke command.
 3. Point smoke command to the external client test entrypoint.
 
-No AICore runtime changes are required for service-specific protocol logic.
+No Liyana runtime changes are required for service-specific protocol logic.
 
 ## CI Wiring
 

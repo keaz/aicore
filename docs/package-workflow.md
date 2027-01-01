@@ -1,8 +1,8 @@
 # Package Workflow (E6)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-AICore package workflow is manifest-driven with deterministic lock/checksum behavior.
+Liyana package workflow is manifest-driven with deterministic lock/checksum behavior.
 
 ## Files
 
@@ -190,13 +190,13 @@ Example config:
 {
   "default": "public",
   "registries": {
-    "public": { "path": "/ci/cache/aic/public" },
+    "public": { "path": "/ci/cache/liyana/public" },
     "private": {
-      "path": "/ci/cache/aic/private",
+      "path": "/ci/cache/liyana/private",
       "private": true,
       "token_env": "LIYANA_PRIVATE_TOKEN",
-      "token_file": "/ci/secrets/aic-private.token",
-      "mirrors": ["/ci/cache/aic/private-mirror"]
+      "token_file": "/ci/secrets/liyana-private.token",
+      "mirrors": ["/ci/cache/liyana/private-mirror"]
     }
   },
   "scopes": {
@@ -216,11 +216,11 @@ Example private-registry runbook: `examples/pkg/private_registry_readme.md`
 
 ## Native Dependency Bridge (PKG-T3)
 
-AICore supports MVP C-ABI interop through explicit `extern` declarations and manifest-native linkage settings.
+Liyana supports MVP C-ABI interop through explicit `extern` declarations and manifest-native linkage settings.
 
 ### Source declaration rules
 
-```aic
+```liyana
 extern "C" fn zlibCompileFlags() -> Int effects { };
 
 fn zlib_flags() -> Int {
@@ -319,7 +319,7 @@ Example project:
 
 ## Monorepo Workspace Support (PKG-T5)
 
-AICore supports deterministic multi-package workspaces via a root manifest:
+Liyana supports deterministic multi-package workspaces via a root manifest:
 
 ```toml
 [workspace]

@@ -1,4 +1,4 @@
-// Forms that few programs have, as the grammar in `docs/grammar.ebnf` allows them. `aic fmt`
+// Forms that few programs have, as the grammar in `docs/grammar.ebnf` allows them. `liyana fmt`
 // writes some of them in another way, so this file is not formatted.
 module examples.core.forms_before_a_bracket;
 

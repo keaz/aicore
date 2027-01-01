@@ -1,6 +1,6 @@
-# Debugging AIC Programs with LLDB/GDB
+# Debugging Liyana Programs with LLDB/GDB
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This workflow uses compiler-emitted debug metadata from:
 
@@ -221,7 +221,7 @@ Notes:
 
 ## 5. DAP bridge for editors
 
-AICore exposes a DAP bridge command:
+Liyana exposes a DAP bridge command:
 
 ```bash
 liyana debug dap

@@ -1,6 +1,6 @@
 # Std Compatibility And Deprecation Policy (E6)
 
-*For users of AICore.*
+*For users of Liyana.*
 
 This document defines how std APIs evolve without breaking consumers unexpectedly.
 

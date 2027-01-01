@@ -1,4 +1,4 @@
-// What `aic check` finds when values of newtypes are mixed up.
+// What `liyana check` finds when values of newtypes are mixed up.
 module examples.verify.newtypes_invalid;
 
 newtype UserId = Int;

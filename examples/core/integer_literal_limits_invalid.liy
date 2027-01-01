@@ -1,6 +1,6 @@
 module examples.core.integer_literal_limits_invalid;
 
-// Each literal is outside the type it gets, so `aic check` reports E1204
+// Each literal is outside the type it gets, so `liyana check` reports E1204
 // with the type's range. See `integer_literal_limits.liy` for the limits
 // that are accepted.
 

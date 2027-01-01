@@ -16,7 +16,7 @@
 /// order never depends on the hashes, so it is the same in each run and on each platform.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 5);
@@ -35,7 +35,7 @@ import std.vec;
 /// over it takes each `MapEntry` in the order of `keys`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut ages: Map[String, Int] = map.new_map();
 /// ages = map.insert(ages, "Ada", 36);
 /// for entry in ages {
@@ -98,7 +98,7 @@ intrinsic fn aic_map_entries_intrinsic[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]
 /// program uses the map.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let stock: Map[String, Int] = map.new_map();
 /// assert_eq(map.size(stock), 0);
 /// ```
@@ -111,7 +111,7 @@ fn new_map[K, V]() -> Map[K, V] {
 /// `liyana check`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 5);
 /// map.close_map(stock);
@@ -124,7 +124,7 @@ fn close_map[K, V](m: Map[K, V]) -> () {
 /// replaces the old one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 5);
 /// stock = map.insert(stock, "pears", 6);
@@ -153,7 +153,7 @@ fn insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V] {
 /// same as `get` and `insert`, with the copy.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.string;
 /// import std.vec;
 /// let mut lengths: Map[Int, Vec[String]] = map.new_map();
@@ -174,7 +174,7 @@ fn update[K, V, effect E](m: Map[K, V], key: K, first: V, change: Fn(V) -> V eff
 /// with `update`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut words: Map[String, Int] = map.new_map();
 /// for word in ["tea", "milk", "tea"] {
@@ -191,7 +191,7 @@ fn get[K, V](m: Map[K, V], key: K) -> Option[V] {
 /// `true` when the map has a value under `key`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 0);
 /// assert(map.contains_key(stock, "pears"));
@@ -205,7 +205,7 @@ fn contains_key[K, V](m: Map[K, V], key: K) -> Bool {
 /// nothing. The value is not returned: read it with `get` before.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 5);
 /// stock = map.remove(stock, "pears");
@@ -219,7 +219,7 @@ fn remove[K, V](m: Map[K, V], key: K) -> Map[K, V] {
 /// Takes all keys and values out, and returns the map.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 5);
 /// stock = map.clear(stock);
@@ -232,7 +232,7 @@ fn clear[K, V](m: Map[K, V]) -> Map[K, V] {
 /// The number of keys.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// let mut stock: Map[String, Int] = map.new_map();
 /// stock = map.insert(stock, "pears", 5);
 /// assert_eq(map.size(stock), 1);
@@ -245,7 +245,7 @@ fn size[K, V](m: Map[K, V]) -> Int {
 /// otherwise as they came in.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut names: Map[Int, String] = map.new_map();
 /// names = map.insert(names, 2, "two");
@@ -259,7 +259,7 @@ fn keys[K, V](m: Map[K, V]) -> Vec[K] {
 /// All values in the order of their keys, as in `keys`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut names: Map[Int, String] = map.new_map();
 /// names = map.insert(names, 2, "two");
@@ -274,7 +274,7 @@ fn values[K, V](m: Map[K, V]) -> Vec[V] {
 /// program can change the map while it goes through the list.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let mut names: Map[Int, String] = map.new_map();
 /// names = map.insert(names, 2, "two");

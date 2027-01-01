@@ -1,8 +1,8 @@
 module examples.core.vector_growth;
 
-// Why a vector that grows got another buffer, with `aic run --count-memory`.
+// Why a vector that grows got another buffer, with `liyana run --count-memory`.
 //
-// Run: cargo run --quiet --bin aic -- run --count-memory examples/core/vector_growth.liy
+// Run: cargo run --quiet --bin liyana -- run --count-memory examples/core/vector_growth.liy
 //
 // `memory-counts.json` then has `vector_growth` for the program and for each place. The
 // function `filled` asks for room 11 times. The first request finds no buffer. The runtime

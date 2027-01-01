@@ -1,6 +1,6 @@
 # Wave 5A Numeric API Adoption Matrix (`#330`)
 
-*For the maintainer of AICore.*
+*For the maintainer of Liyana.*
 
 This document is the human-readable Wave 5A numeric typing matrix for std APIs.
 

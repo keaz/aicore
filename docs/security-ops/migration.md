@@ -1,8 +1,8 @@
 # Migration Tooling (`liyana migrate`)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-`liyana migrate` provides deterministic upgrade assistance across source and IR artifacts.
+`liyana migrate` provides deterministic upgrade assistance across source and IR artifacts. For the whole way from AICore to Liyana, with the installation, the editor and the packages, see [From AICore To Liyana](../upgrade-to-liyana.md).
 
 ## Command modes
 
@@ -98,7 +98,7 @@ Write what the function did, in the program:
 
 A route is then a value that holds the function:
 
-```aic
+```liyana
 import std.vec;
 
 struct Route {

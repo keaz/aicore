@@ -8,7 +8,7 @@
 /// The closures cannot have effects. For a step that prints or reads a file, use a `for` loop.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let numbers = [1, 2, 3, 4, 5, 6];
 /// let result = numbers.iter().filter(|n: Int| -> Bool { n % 2 == 0 }).map(|n: Int| -> Int { n * n }).collect();
@@ -94,7 +94,7 @@ struct ChainState[T, LS, RS] {
 /// A type that a `for` loop can step through. A value of the type says what comes next.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// struct Countdown { from: Int }
 /// impl Iterator[Countdown] {
 ///     type Item = Int;
@@ -120,7 +120,7 @@ trait Iterator[State] {
     /// The next item, or `None` at the end, and the iterator for the items after it.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// fn first[I: Iterator](items: I) -> Option[I::Item] { items.next().item }
     /// assert_eq(first([4, 5]).unwrap_or(0), 4);
@@ -132,7 +132,7 @@ trait Iterator[State] {
 /// `iter`, and the functions such as `map` start with it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// struct Team { names: Vec[String] }
 /// impl Iterable[Team] {
@@ -157,7 +157,7 @@ trait Iterable[Collection] {
     /// An iterator over the items.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// fn all[C: Iterable](items: C) -> Vec[C::Item] { items.iter().collect() }
     /// assert(all([4, 5]) == [4, 5]);
@@ -171,7 +171,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// returns: put a `take` in front.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// assert([1, 2, 3].iter().skip(1).collect() == [2, 3]);
     /// ```
@@ -180,7 +180,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// Each item changed by `mapper`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// assert([1, 2].iter().map(|n: Int| -> Int { n * 10 }).collect() == [10, 20]);
     /// ```
@@ -189,7 +189,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// Only the items for which `predicate` is true.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// assert([1, 2, 3].iter().filter(|n: Int| -> Bool { n != 2 }).collect() == [1, 3]);
     /// ```
@@ -199,7 +199,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// for more.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// assert([1, 2, 3].iter().take(2).collect() == [1, 2]);
     /// assert([1].iter().take(5).collect() == [1]);
@@ -210,7 +210,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// nothing is left.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// assert([1, 2, 3].iter().skip(2).collect() == [3]);
     /// assert_eq([1].iter().skip(5).collect().len, 0);
@@ -220,7 +220,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// Each item with its place, counted from 0.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// for entry in ["a", "b"].iter().enumerate() {
     ///     println_str(f"{entry.index}: {entry.value}");
@@ -231,7 +231,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// The items of two iterators in pairs. It ends with the shorter one.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// let pairs = ["a", "b", "c"].iter().zip([1, 2].iter()).collect();
     /// assert_eq(pairs.len, 2);
@@ -243,7 +243,7 @@ trait LazyIterOps[IterType, Item, State] {
     /// The items of this iterator, and then those of `other`.
     ///
     /// ## Example
-    /// ```aic
+    /// ```liyana
     /// import std.vec;
     /// assert([1, 2].iter().chain([3].iter()).collect() == [1, 2, 3]);
     /// ```
@@ -254,7 +254,7 @@ trait LazyIterOps[IterType, Item, State] {
 /// item and the next state, or `None` at the end.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let countdown = iterator.from_state(3, |left: Int| -> IterStep[Int, Int] {
 ///     if left <= 0 {
@@ -275,7 +275,7 @@ fn from_state[T, S](state: S, next_fn: Fn(S) -> IterStep[T, S]) -> LazyIter[T, S
 /// The first item of a `Vec` and the items after it. It is `next` of a `Vec`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let step = iterator.vec_next([4, 5]);
 /// assert_eq(step.item.unwrap_or(0), 4);
@@ -295,7 +295,7 @@ fn vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]] {
 /// remove `entry.key` before processing the entry.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.map;
 /// let mut ages: Map[String, Int] = map.new_map();
 /// ages = map.insert(ages, "Lin", 41);
@@ -325,7 +325,7 @@ fn map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
 /// discard `item` before processing it.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.set;
 /// let mut numbers: Set[Int] = set.new_set();
 /// numbers = set.add(numbers, 7);
@@ -351,7 +351,7 @@ fn set_next[T](values: Set[T]) -> IterStep[T, Set[T]] {
 /// The first item of a `Deque` and the items after it. It is `next` of a `Deque`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.deque;
 /// let queue = deque.push_back(deque.new_deque(), 7);
 /// let step = iterator.deque_next(queue);
@@ -369,7 +369,7 @@ fn deque_next[T](values: Deque[T]) -> IterStep[T, Deque[T]] {
 /// `LazyIter`.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let step = iterator.lazy_next([1, 2].iter().map(|n: Int| -> Int { n * 10 }));
 /// assert_eq(step.item.unwrap_or(0), 10);
@@ -389,7 +389,7 @@ fn lazy_next[T, S](iter: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
 /// The next step of the iterator that `map` returns.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let state = MapState { base: [1, 2].iter(), mapper: |n: Int| -> Int { n * 10 } };
 /// assert_eq(iterator.map_state_next(state).item.unwrap_or(0), 10);
@@ -419,7 +419,7 @@ fn map_state_next[T, U, S](state: MapState[T, U, S]) -> IterStep[U, MapState[T, 
 /// for one.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let state = FilterState { base: [1, 2].iter(), predicate: |n: Int| -> Bool { n > 1 } };
 /// assert_eq(iterator.filter_state_next(state).item.unwrap_or(0), 2);
@@ -458,7 +458,7 @@ fn filter_state_next[T, S](state: FilterState[T, S]) -> IterStep[T, FilterState[
 /// The next step of the iterator that `take` returns.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let state = TakeState { base: [1, 2].iter(), remaining: 0 };
 /// assert(iterator.take_state_next(state).item.is_none());
@@ -496,7 +496,7 @@ fn take_state_next[T, S](state: TakeState[T, S]) -> IterStep[T, TakeState[T, S]]
 /// The next step of the iterator that `skip` returns. The first step leaves out the items.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let state = SkipState { base: [1, 2].iter(), remaining: 1 };
 /// assert_eq(iterator.skip_state_next(state).item.unwrap_or(0), 2);
@@ -523,7 +523,7 @@ fn skip_state_next[T, S](state: SkipState[T, S]) -> IterStep[T, SkipState[T, S]]
 /// The next step of the iterator that `enumerate` returns.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let state = EnumerateState { base: ["a"].iter(), index: 5 };
 /// let Some(entry) = iterator.enumerate_state_next(state).item else { panic("no item") };
@@ -555,7 +555,7 @@ fn enumerate_state_next[T, S](state: EnumerateState[T, S]) -> IterStep[Enumerate
 /// The next step of the iterator that `zip` returns.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let state = ZipState { left: ["a"].iter(), right: [1].iter() };
 /// let Some(pair) = iterator.zip_state_next(state).item else { panic("no item") };
@@ -597,7 +597,7 @@ fn zip_state_next[T, U, LS, RS](state: ZipState[T, U, LS, RS]) -> IterStep[ZipPa
 /// The next step of the iterator that `chain` returns.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// import std.vec;
 /// let empty: Vec[Int] = [];
 /// let state = ChainState { left: empty.iter(), right: [3].iter(), in_left: true };

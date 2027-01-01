@@ -193,7 +193,7 @@ Wave numeric contract (`#317`, `#318`, `#319`, `#320`):
 
 ### String ABI (`ptr-len-cap`)
 
-- AIC `String` -> `{ i8*, i64, i64 }`
+- Liyana `String` -> `{ i8*, i64, i64 }`
 - extern `String` parameters reuse the same value layout on the current native target
 - Runtime receives string values as scalar args: `(ptr, len, cap)`
 
@@ -297,7 +297,7 @@ A [stack trace](debugging.md) of a debug build has a line for each call. With `-
 
 `liyana build --artifact lib` and `--artifact obj` export the `pub` functions of the package of the entry file. C code calls the function `name` as `aic_name`:
 
-```aic
+```liyana
 fn squared(x: Int) -> Int { x * x }
 
 pub fn area(side: Int) -> Int { squared(side) }
