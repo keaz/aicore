@@ -1439,6 +1439,10 @@ fn dependency_examples_order_a_caller_before_validation_and_reject_bad_graphs() 
             assert_eq!(err["conflicts"][0]["kind"], kind);
             assert_eq!(err["conflicts"][0]["cause"]["details"]["chain"][1], id);
         }
+        // Correcting the graph on the same daemon reproduces the original
+        // review, without restarting a client or reacquiring any lease.
+        let repaired = ordered_checks(root, &mut daemon, &valid, 0);
+        assert_eq!(repaired, result);
         // A valid dependency never bypasses an invalid intermediate document.
         let mut doc = read_json(&root.join("patches/valid_add.json"));
         doc["operations"][0]["function"]["body"] = json!("no_such_function(0)");
@@ -2296,7 +2300,7 @@ fn groups_never_assign_stale_or_unresolved_work() {
     let mut wrong = plan.clone();
     wrong["operations"][1]["session_id"] = plan["operations"][2]["session_id"].clone();
     write_json(&root.join(PLAN), &wrong);
-    let occupied = daemon.rpc("session.plan", params);
+    let occupied = daemon.rpc("session.plan", params.clone());
     assert_eq!(occupied["suggestions"]["groups"], json!([]));
     let blocked = &occupied["suggestions"]["blockers"][0];
     assert_eq!(blocked["kind"], "foreign_owner");
@@ -2304,6 +2308,13 @@ fn groups_never_assign_stale_or_unresolved_work() {
         blocked["details"]["owner"],
         plan["operations"][1]["session_id"]
     );
+    write_json(&root.join(PLAN), &plan);
+    let repaired = daemon.rpc("session.plan", params);
+    schema(&repaired);
+    assert!(repaired["receipt"].is_object());
+    assert_eq!(repaired["suggestions"]["groups"], suggestions["groups"]);
+    assert_ne!(repaired["revision"], groups["revision"]);
+    assert_eq!(sha256(&root.join("src/math.aic")), before);
 }
 
 #[test]
