@@ -18,13 +18,14 @@ The language AICore is called **Liyana** from version 0.3.0 on. The command `aic
 
 ## What is different at once
 
-These four can surprise a script, also in a project that you do not migrate:
+These five can surprise a script, also in a project that you do not migrate:
 
 | What | What to do |
 |---|---|
 | An archive of a release is called `liyana-<version>-<system>.tar.gz`, and so is the folder in it | Change the name in the script that downloads it, and copy `liyana` and `aic` ([commands](release/verify-download.md)) |
 | `aic` writes one line on standard error: ``note: `aic` is now `liyana`; the old name works until version 1.0``. `aic --version` prints `liyana` and the version | Call `liyana`. Standard output and the exit code are the same |
 | The folder of the user is `~/.liyana` | Run `liyana setup` once. Packages that are only in `~/.aic` are still read, and nothing there is changed |
+| The folder for copies of dependencies in a project is `.liyana-cache` | Write `.liyana-cache/` into `.gitignore`, next to `.aic-cache/`. `liyana migrate` does it for you |
 | A program that you build again writes `Liyana panic at ..` and not `AICore panic at ..` | Change a tool that looks for these words. The rest of the line is the same |
 
 The [change log](../CHANGELOG.md) has the other changes of each version. If you come from 0.1.0, read the ones of 0.2.0 too: they are not about names.
