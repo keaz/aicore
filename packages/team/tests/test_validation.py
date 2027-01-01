@@ -224,7 +224,9 @@ class Validation(unittest.TestCase):
         view = save(self.a, get(self.a, "view"), CART, slowed(source[CART], 900))
         started = get(self.a, "validate", tree=view["draft"]["tree"])
         checking = wait_result(self.a, started, stage="test")
+        self.assertEqual(checking["state"], "running", checking.get("error_kind"))
         directory = Path(self.stored(checking)["directory"])
+        self.assertTrue(directory.is_absolute() and self.root.parent in directory.parents)
         # Inject the output of a generator into exactly this scratch copy.
         (directory / "work/generated.md").write_text("regenerated\n")
         failed = wait_result(self.a, started)

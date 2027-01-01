@@ -43,6 +43,11 @@ test -z "${TEAM_INHERITED:-}"
 echo private > allowed
 /bin/sh -c 'echo child >> allowed'
 test -s allowed
+if test -n "${SDKROOT:-}"; then
+    test -x "$LIYANA_CLANG"
+    test -s "$SDKROOT/usr/include/stdio.h"
+    /bin/cat "$SDKROOT/usr/include/stdio.h" > /dev/null
+fi
 for name in "$@"; do
     if cat "$name" >/dev/null 2>&1; then exit 20; fi
     if /bin/sh -c 'echo altered > "$1"' child "$name" 2>/dev/null; then exit 21; fi

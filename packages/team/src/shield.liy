@@ -17,11 +17,36 @@ pub struct Cage {
     pub compiler: String,
     pub lib: String,
     pub tool: String,
+    pub clang: String,
+    pub sdk: String,
 }
 
-pub fn cage(work: String, compiler: String, lib: String) -> Cage effects { fs, env } capabilities { fs, env } {
+// Both arguments are real paths from xcrun. Resolve them once for the
+// profile and the child environment, including versioned Xcode installs.
+pub fn apple_developer_dir(clang: String, sdk: String) -> String {
+    let name = path.basename(sdk);
+    if !string.starts_with(name, "MacOSX") || !string.ends_with(name, ".sdk") { return ""; };
+    let cli = "/Library/Developer/CommandLineTools";
+    if clang == f"{cli}/usr/bin/clang" && path.dirname(sdk) == f"{cli}/SDKs" { return cli; };
+    let parts = string.split(clang, "/Toolchains/");
+    if parts.len != 2 || parts[1] != "XcodeDefault.xctoolchain/usr/bin/clang" { return ""; };
+    let developer = parts[0];
+    let app = path.dirname(path.dirname(developer));
+    if path.dirname(app) != "/Applications" || !string.starts_with(path.basename(app), "Xcode")
+        || !string.ends_with(app, ".app") || developer != f"{app}/Contents/Developer"
+        || path.dirname(sdk) != f"{developer}/Platforms/MacOSX.platform/Developer/SDKs" { return ""; };
+    developer
+}
+
+pub fn cage(work: String, compiler: String, lib: String) -> Cage effects { fs, env, proc } capabilities { fs, env, proc } {
+    let mut clang = "";
+    let mut sdk = "";
+    if env.os_name() == "macos" {
+        clang = canonical(output("/usr/bin/xcrun", ["--find", "clang"], "/"));
+        sdk = canonical(output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"], "/"));
+    };
     Cage { work: work, compiler: compiler, lib: lib,
-           tool: executable(env.arg_at(0).unwrap_or("")) }
+           tool: executable(env.arg_at(0).unwrap_or("")), clang: clang, sdk: sdk }
 }
 
 fn profile() -> String {
@@ -33,7 +58,7 @@ fn profile() -> String {
         "(allow signal (target self))",
         "(allow file-read-metadata)",
         "(allow file-read* file-map-executable (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\")",
-        " (subpath \"/Library/Developer\") (subpath \"/Applications/Xcode.app\")",
+        " (subpath (param \"DEVELOPER\"))",
         " (subpath \"/opt/homebrew/Cellar\") (subpath \"/private/var/db/dyld\")",
         " (literal \"/dev/random\") (literal \"/dev/urandom\")",
         " (literal (param \"COMPILER\")) (literal (param \"TEAM\")) (subpath (param \"LIB\")))",
@@ -42,7 +67,7 @@ fn profile() -> String {
     ], "\n")
 }
 
-fn clean_environment(boxed: Cage) -> Vec[String] effects { env, proc } capabilities { env, proc } {
+fn clean_environment(boxed: Cage) -> Vec[String] effects { env } capabilities { env } {
     let dir = boxed.work;
     let compiler = boxed.compiler;
     let lib = boxed.lib;
@@ -51,11 +76,9 @@ fn clean_environment(boxed: Cage) -> Vec[String] effects { env, proc } capabilit
      f"HOME={dir}/.home", f"TMPDIR={dir}/.tmp", f"LIYANA_HOME={dir}/.home/.liyana",
      f"LIYANA={compiler}", f"LIYANA_STD_ROOT={lib}"];
     if env.os_name() == "macos" {
-        let clang = output("/usr/bin/xcrun", ["--find", "clang"], "/");
-        let sdk = output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"], "/");
-        if clang != "" && sdk != "" {
-            vars = vec.append(vars, [f"LIYANA_CLANG={clang}", f"SDKROOT={sdk}"]);
-        };
+        let clang = boxed.clang;
+        let sdk = boxed.sdk;
+        vars = vec.append(vars, [f"LIYANA_CLANG={clang}", f"SDKROOT={sdk}"]);
     };
     vars
 }
@@ -81,12 +104,14 @@ pub fn profile_args(boxed: Cage) -> Vec[String] effects { fs, env } capabilities
     let os = env.os_name();
     if os == "linux" && entry_kind("/usr/bin/bwrap") == 2 { return linux_args(boxed); };
     if os == "macos" && entry_kind("/usr/bin/sandbox-exec") == 2 {
+        let developer = apple_developer_dir(boxed.clang, boxed.sdk);
+        if developer == "" { return []; };
         let work = boxed.work;
         let cli = boxed.compiler;
         let lib = boxed.lib;
         let tool = boxed.tool;
         return ["/usr/bin/sandbox-exec", "-D", f"WORK={work}", "-D", f"COMPILER={cli}",
-                "-D", f"LIB={lib}", "-D", f"TEAM={tool}", "-p", profile()];
+                "-D", f"LIB={lib}", "-D", f"TEAM={tool}", "-D", f"DEVELOPER={developer}", "-p", profile()];
     };
     []
 }
@@ -114,7 +139,13 @@ fn exercise(boxed: Cage, outside: String) -> Bool effects { fs, env, proc } capa
     // on a private path and observe a refusal at the protected one.
     let Ok(native) = confined(boxed, [boxed.tool, "canary", output, protected], 5000) else { return false; };
     if native.status != 0i32 || fs.read_text(output).unwrap_or("") != "private" { return false; };
-    let script = "test -z \"$LIYANA_TEAM_CATALOG\" || exit 1\n/bin/cat \"$1\" >/dev/null 2>&1 && exit 2\n/bin/sh -c 'echo unsafe > \"$1\"' child \"$1\" 2>/dev/null && exit 3\n/bin/sh -c 'echo child > \"$1\"' child \"$2\"";
+    let script = string.join([
+        "test -z \"$LIYANA_TEAM_CATALOG\" || exit 1",
+        "/bin/cat \"$1\" >/dev/null 2>&1 && exit 2",
+        "/bin/sh -c 'echo unsafe > \"$1\"' child \"$1\" 2>/dev/null && exit 3",
+        "if test -n \"$SDKROOT\"; then /bin/cat \"$SDKROOT/usr/include/stdio.h\" >/dev/null || exit 4; fi",
+        "/bin/sh -c 'echo child > \"$1\"' child \"$2\"",
+    ], "\n");
     let Ok(child) = confined(boxed, ["/bin/sh", "-c", script, "probe", protected, output], 5000) else { return false; };
     child.status == 0i32 && fs.read_text(output).unwrap_or("") == "child\n"
         && fs.read_text(protected).unwrap_or("") == "keep"

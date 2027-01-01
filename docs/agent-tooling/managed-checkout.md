@@ -111,8 +111,17 @@ The preflight and launch use the same profile. Re-run the check on
 changes to the client, compiler, sandbox or storage.
 
 On macOS the launcher requires the system sandbox profile interpreter
-at `/usr/bin/sandbox-exec`. Apple marks that interface deprecated. On
-Linux install the distribution's Bubblewrap package at `/usr/bin/bwrap`
+at `/usr/bin/sandbox-exec`. Apple marks that interface deprecated.
+The launcher resolves Clang and the macOS SDK with `xcrun` before
+each launch. Both must belong to the selected Xcode installation in
+`/Applications` (including a versioned name such as `Xcode_26.6.app`)
+or to `/Library/Developer/CommandLineTools`. The selected developer
+directory is read-only. The admission probe reads the SDK's `stdio.h`
+inside the profile. If the paths disagree or cannot be resolved,
+check `xcrun --find clang` and `xcrun --sdk macosx --show-sdk-path`
+in the operator's environment before retrying admission.
+
+On Linux install the distribution's Bubblewrap package at `/usr/bin/bwrap`
 and use a host that permits its unprivileged user namespaces. A missing
 launcher, blocked nested sandbox or failed probe prevents enrollment.
 Never relax the host policy to make a check pass.

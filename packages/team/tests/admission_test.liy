@@ -1,7 +1,30 @@
 module team.admission_test;
 
+import std.vec;
 import team.doctor;
+import team.shield;
 import team.status;
+
+#[test]
+fn apple_builds_read_only_the_selected_developer_directory() -> () {
+    let first = "/Applications/Xcode.app/Contents/Developer";
+    let second = "/Applications/Xcode_26.6.app/Contents/Developer";
+    let clang = "/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang";
+    let sdk = "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk";
+    for root in [first, second, "/Applications/Xcode Beta.app/Contents/Developer"] {
+        assert_eq(apple_developer_dir(root + clang, root + sdk), root);
+    };
+    let cli = "/Library/Developer/CommandLineTools";
+    assert_eq(apple_developer_dir(cli + "/usr/bin/clang", cli + "/SDKs/MacOSX.sdk"), cli);
+    assert_eq(apple_developer_dir(cli + "/usr/bin/clang", second + sdk), "");
+    assert_eq(apple_developer_dir(first + clang, second + sdk), "");
+    assert_eq(apple_developer_dir(first + clang, first), "");
+    assert_eq(apple_developer_dir("", ""), "");
+    for invalid in ["/Applications", "/other/Xcode.app/Contents/Developer",
+                    "/Applications/Other.app/Contents/Developer", "/Applications/Xcode.app/Elsewhere"] {
+        assert_eq(apple_developer_dir(invalid + clang, invalid + sdk), "");
+    };
+}
 
 #[test]
 fn refuses_shared_and_unknown_mounts() -> () {
