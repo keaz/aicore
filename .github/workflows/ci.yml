@@ -49,6 +49,11 @@ jobs:
     name: Linux Full Validation
     runs-on: ubuntu-latest
     needs: quality
+    env:
+      # The runner keeps every Rust test binary until the last checks. Omit
+      # their debug symbols to leave room for the docs and corpus tests.
+      # The debugger tests still build Liyana programs with --debug-info.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
