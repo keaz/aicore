@@ -2266,3 +2266,212 @@ fn suggestions_explain_signature_callers_and_overlapping_blocks_and_additions() 
     );
     expect("enclosing_member");
 }
+
+#[test]
+fn history_is_ordered_private_incremental_and_reports_retention_gaps() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = modern(
+        root,
+        &["create", "--label", "private label", "--now-ms", "1"],
+        0,
+    )["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let b = create(root);
+    let mut daemon = Daemon::start(root);
+    let leaked = format!("{}/private-operation", root.display());
+    let grant = modern(
+        root,
+        &[
+            "lock",
+            "acquire",
+            &a,
+            "--for",
+            "main",
+            "--operation-id",
+            &leaked,
+            "--now-ms",
+            "2",
+            "--lease-ms",
+            "5",
+        ],
+        0,
+    );
+    let mut params = by_handle(&a, &grant["lock"], 3);
+    params["lease_ms"] = json!(4);
+    assert_eq!(daemon.rpc("session.lock.renew", params)["ok"], true);
+    let reclaimed = acquire(root, &b, "main", 7, 5);
+    assert_eq!(
+        daemon.rpc("session.lock.release", by_handle(&b, &reclaimed, 8))["ok"],
+        true
+    );
+    let before = fs::read(root.join(STATE)).unwrap();
+    let first = modern(root, &["activity", "--limit", "3"], 0);
+    assert_eq!(first, daemon.rpc("session.activity", json!({"limit":3})));
+    assert_eq!(first["next_cursor"], 3);
+    assert_eq!(first["has_more"], true);
+    assert_eq!(first["gap"], false);
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), before);
+    drop(daemon);
+    let mut daemon = Daemon::start(root);
+    let second = daemon.rpc("session.activity", json!({"after":first["next_cursor"]}));
+    assert_eq!(second, modern(root, &["activity", "--after", "3"], 0));
+    assert_eq!(second["next_cursor"], 6);
+    let events = first["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["events"].as_array().unwrap());
+    for (i, (event, kind)) in events
+        .zip(["create", "create", "acquire", "renew", "reclaim", "release"])
+        .enumerate()
+    {
+        assert_eq!(event["sequence"], i + 1);
+        assert_eq!(event["kind"], kind);
+        assert!(event["revision"].is_string());
+        let data = event.to_string();
+        assert!(
+            !data.contains("private") && !data.contains(root.to_str().unwrap()),
+            "{data}"
+        );
+    }
+    assert_eq!(second["events"][1]["sessions"], json!([b, a]));
+    let requests = [
+        args(&["session", "lock", "acquire-many", &a, "--for", "main"]),
+        args(&[
+            "session",
+            "lock",
+            "acquire-many",
+            &b,
+            "--for",
+            "helper_status",
+        ]),
+    ];
+    race(root, &requests);
+    modern(root, &["close", &a], 0);
+    let updates = daemon.rpc("session.activity", json!({"after":6}));
+    assert_eq!(updates["latest"], 10);
+    assert_eq!(updates["events"][3]["kind"], "close");
+    assert_eq!(updates["events"][2]["kind"], "release");
+    let retain = updates["retention"].as_u64().unwrap();
+    for _ in 0..retain + 2 {
+        daemon.rpc("session.create", json!({}));
+    }
+    let missed = modern(root, &["activity", "--after", "10", "--limit", "1000"], 0);
+    assert_eq!(missed["gap"], true);
+    assert_eq!(missed["earliest"], 13);
+    assert_eq!(missed["events"].as_array().unwrap().len(), retain as usize);
+    assert_eq!(missed["has_more"], false);
+    assert_eq!(missed["next_cursor"], missed["latest"]);
+    let resume =
+        Daemon::start(root).rpc("session.activity", json!({"after":missed["next_cursor"]}));
+    assert_eq!(resume["events"], json!([]));
+    assert_eq!(resume["gap"], false);
+    assert_eq!(
+        modern(root, &["activity", "--after", "999999"], 1)["error"]["kind"],
+        "invalid_cursor"
+    );
+}
+
+#[test]
+fn handover_reconciles_lease_loss_reassignment_closure_and_lost_responses() {
+    let dir = combined_fixture();
+    let root = &dir.path().join("app");
+    let mut daemon = Daemon::start(root);
+    let proposed = modern(root, &["handover", PLAN, "--now-ms", "60"], 0);
+    assert_eq!(proposed["tasks"][0]["status"], "proposed");
+    assert_eq!(proposed["remaining"].as_array().unwrap().len(), 3);
+    let initial = approval(root);
+    let before = fs::read(root.join(STATE)).unwrap();
+    let read = |now: &str| {
+        modern(
+            root,
+            &[
+                "handover",
+                PLAN,
+                "--receipt",
+                RECEIPT,
+                "--request-id",
+                "transfer",
+                "--now-ms",
+                now,
+            ],
+            0,
+        )
+    };
+    let ready = read("120");
+    assert_eq!(
+        ready,
+        daemon.rpc(
+            "session.handover",
+            json!({"plan":PLAN,"receipt":initial["receipt"],"request_id":"transfer","now_ms":120})
+        )
+    );
+    assert_eq!(ready["review_status"], "validated");
+    assert_eq!(ready["tasks"][1]["status"], "validated");
+    assert_eq!(
+        ready["tasks"][1]["depends_on"][0]["operation_id"],
+        "op-valid-add"
+    );
+    assert_eq!(ready["locks"][0]["expires_ms"], 1010);
+    assert_eq!(ready["current_revision"], initial["revision"]);
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), before);
+    let former = ready["locks"][0]["session_id"].as_str().unwrap();
+    modern(root, &["close", former, "--now-ms", "121"], 0);
+    let stale = read("122");
+    assert_eq!(stale["review_status"], "stale");
+    assert_eq!(stale["locks"], json!([]));
+    assert_eq!(stale["tasks"][1]["status"], "abandoned");
+    assert_eq!(stale["closed_sessions"], json!([former]));
+    let replacement = create(root);
+    acquire(root, &replacement, "handle_result", 123, 200);
+    assert_eq!(
+        apply_plan(root, "transfer", 124, 1)["error"]["kind"],
+        "plan_rejected"
+    );
+    let mut plan = read_json(&root.join(PLAN));
+    plan["operations"][0]["session_id"] = json!(replacement);
+    write_json(&root.join(PLAN), &plan);
+    assert_eq!(read("125")["review_status"], "stale");
+    let renewed = review(root, 126, 0);
+    write_json(&root.join(RECEIPT), &renewed["receipt"]);
+    let before = read("127");
+    assert_eq!(before["review_status"], "validated");
+    let params = json!({"request_id":"transfer","receipt":RECEIPT,"plan":PLAN,"now_ms":128});
+    let done = daemon.rpc("session.apply", params);
+    assert_eq!(done["ok"], true, "{done}");
+    drop(daemon);
+    let once = fs::read(root.join(STATE)).unwrap();
+    assert_eq!(apply_plan(root, "transfer", 5000, 0), done);
+    let resumed = read("5000");
+    assert_eq!(resumed["review_status"], "published");
+    assert_eq!(resumed["request_status"], "published");
+    assert_eq!(resumed["remaining"], json!([]));
+    assert_eq!(resumed["locks"], json!([]));
+    assert_eq!(resumed["completed"][0]["outputs_match"], true);
+    assert_eq!(resumed["tasks"][1]["status"], "applied");
+    let delta = Daemon::start(root).rpc("session.activity", json!({"after":before["latest"]}));
+    assert_eq!(delta["events"].as_array().unwrap().len(), 1);
+    let event = &delta["events"][0];
+    assert_eq!(event["kind"], "apply");
+    assert_eq!(event["revision"], renewed["revision"]);
+    assert_eq!(event["request_ref"], resumed["completed"][0]["request_ref"]);
+    assert_eq!(
+        event["operation_refs"][1],
+        resumed["tasks"][1]["operation_ref"]
+    );
+    assert!(event["selectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s.as_str().unwrap().contains("handle_result")));
+    assert!(!event.to_string().contains("transfer"));
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), once);
+    fs::remove_file(root.join(PLAN)).unwrap();
+    fs::write(root.join(ENTRY), "// later checkout").unwrap();
+    let changed = modern(root, &["handover", "--request-id", "transfer"], 0);
+    assert_eq!(changed["completed"][0]["outputs_match"], false);
+    assert_eq!(changed["request_status"], "published");
+}

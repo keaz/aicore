@@ -17,7 +17,7 @@ impl std::str::FromStr for ReceiptSource {
     }
 }
 
-fn parse(input: Option<ReceiptSource>) -> anyhow::Result<Receipt> {
+pub(super) fn parse(input: Option<ReceiptSource>) -> anyhow::Result<Receipt> {
     let invalid =
         |message: String| Problem::new("invalid_receipt", message, "preview_again", json!({}));
     let receipt = match input {
@@ -42,6 +42,10 @@ fn parse(input: Option<ReceiptSource>) -> anyhow::Result<Receipt> {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Published {
+    #[serde(default)]
+    pub fingerprints: Vec<String>,
+    #[serde(default)]
+    pub outputs: BTreeMap<String, String>,
     pub revision: String,
     pub files: Vec<String>,
     pub operations: Vec<plan::OperationKey>,
@@ -204,12 +208,19 @@ pub(super) fn apply(
     };
     compare(&expected, &current)?;
     let done = Published {
+        fingerprints: current
+            .operations
+            .iter()
+            .map(|op| op.fingerprint.clone())
+            .collect(),
+        outputs: current.outputs.clone(),
         revision,
         files: current.outputs.keys().cloned().collect(),
         operations: current.operations.iter().map(|o| o.key.clone()).collect(),
         applied_ms: now_ms.unwrap_or_else(current_time_ms),
     };
     let response = done.reply(id)?;
+    activity::publication(&mut state, id, &done, checked.selectors)?;
     state.completed.insert(id.to_owned(), done);
     if let Err(err) = journal::publish(&root, id, &current, &checked.project, &state, now_ms) {
         if err.is::<Problem>() {

@@ -22,7 +22,7 @@ impl SessionState {
             }
             self.schema_version = 3;
         }
-        if self.schema_version == 3 {
+        if matches!(self.schema_version, 3 | 4) {
             self.schema_version = SESSION_SCHEMA_VERSION;
         }
         if self.schema_version != SESSION_SCHEMA_VERSION {
@@ -84,7 +84,7 @@ pub(super) fn change_grant(
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionLockResponse> {
     let root = session_root(project)?;
-    with_state_mut(&root, |state| {
+    with_state_mut(&root, now_ms, |state| {
         ensure_session_exists(state, session)?;
         let now = now_ms.unwrap_or_else(current_time_ms);
         let i = state
@@ -166,7 +166,7 @@ pub(super) fn close(
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionReply> {
     let root = session_root(project)?;
-    with_state_mut(&root, |state| {
+    with_state_mut(&root, now_ms, |state| {
         let owner = state
             .sessions
             .iter_mut()
@@ -228,7 +228,7 @@ pub(super) fn acquire_many(
         .into());
     }
     let root = session_root(project)?;
-    with_state_mut(&root, |state| {
+    with_state_mut(&root, now_ms, |state| {
         ensure_session_exists(state, session)?;
         let revision = crate::context_query::revision_of(project_inputs(&root)?);
         let index = SessionIndex::read(&root, true)?;

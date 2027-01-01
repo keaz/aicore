@@ -1,3 +1,4 @@
+mod activity;
 mod client;
 mod groups;
 mod impact;
@@ -26,7 +27,7 @@ use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
-const SESSION_SCHEMA_VERSION: u32 = 4;
+const SESSION_SCHEMA_VERSION: u32 = 5;
 const SESSION_PHASE: &str = "session";
 const SESSIONS_DIR_NAME: &str = ".aic-sessions";
 const STATE_FILE_NAME: &str = "state.json";
@@ -172,6 +173,8 @@ pub struct SessionMergeResponse {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct SessionState {
+    #[serde(default)]
+    history: std::collections::VecDeque<activity::Event>,
     #[serde(default)]
     completed: BTreeMap<String, publish::Published>,
     #[serde(default = "default_session_schema_version")]
@@ -329,7 +332,7 @@ pub fn create_session(
     let project_root = session_root(project_root)?;
     let label = label.map(str::trim).filter(|value| !value.is_empty());
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
-    with_state_mut(&project_root, |state| {
+    with_state_mut(&project_root, Some(now_ms), |state| {
         let id = format!("sess-{:04}", state.next_session_seq);
         state.next_session_seq = state
             .next_session_seq
@@ -455,7 +458,7 @@ fn acquire_indexed(
     let operation_id = operation_id
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    with_state_mut(&project_root, |state| {
+    with_state_mut(&project_root, now_ms, |state| {
         ensure_session_exists(state, session_id)?;
         let index = SessionIndex::read(&project_root, strict)?;
         let target = select_cli_target(&project_root, &index.symbols, &selector)?;
@@ -587,7 +590,7 @@ pub fn release_lock(
         bail!("session id must not be empty");
     }
 
-    with_state_mut(&project_root, |state| {
+    with_state_mut(&project_root, now_ms, |state| {
         ensure_session_exists(state, session_id)?;
         let target = resolve_cli_target(&project_root, target_tokens)?;
         let now_ms = now_ms.unwrap_or_else(current_time_ms);
@@ -1524,6 +1527,7 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
     let path = state_path(project_root);
     if !path.exists() {
         return Ok(SessionState {
+            history: Default::default(),
             completed: BTreeMap::new(),
             schema_version: SESSION_SCHEMA_VERSION,
             next_session_seq: default_next_session_seq(),
@@ -1590,6 +1594,7 @@ fn migrate_span_keys(root: &Path, state: &mut SessionState) -> anyhow::Result<()
 
 fn with_state_mut<T>(
     project_root: &Path,
+    now_ms: Option<u64>,
     op: impl FnOnce(&mut SessionState) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     fs::create_dir_all(sessions_root(project_root))
@@ -1600,6 +1605,7 @@ fn with_state_mut<T>(
     let before = state.clone();
     let output = op(&mut state)?;
     if before != state {
+        activity::transitions(&before, &mut state, now_ms.unwrap_or_else(current_time_ms))?;
         write_state(project_root, &state)?;
     }
     Ok(output)

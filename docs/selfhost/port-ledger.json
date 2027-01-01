@@ -325,6 +325,7 @@
 "src/semantic_diff/project.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/semantic_diff/types.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/session.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
+"src/session/activity.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/session/client.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/session/groups.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/session/impact.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},

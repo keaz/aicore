@@ -40,6 +40,21 @@ pub enum SessionAction {
         #[arg(long)]
         offline: bool,
     },
+    /// Read committed local transitions after a sequence number.
+    Activity {
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Reconcile a proposal or review with completed work and current ownership.
+    Handover {
+        plan: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        receipt: Option<ReceiptSource>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
     /// Finish or roll back an interrupted local publication.
     Recover,
     /// Review the combined overlay and obtain a receipt for a valid plan.
@@ -348,6 +363,8 @@ impl SessionAction {
         match self {
             Self::Close { .. }
             | Self::Apply { .. }
+            | Self::Activity { .. }
+            | Self::Handover { .. }
             | Self::Recover
             | Self::Plan { .. }
             | Self::Lock {
@@ -535,6 +552,18 @@ fn run(
             receipt,
             offline,
         } => publish::apply(project, &plan, &request_id, receipt, offline, now_ms),
+        Activity { after, limit } => activity::activity(project, after, limit),
+        Handover {
+            plan,
+            receipt,
+            request_id,
+        } => activity::handover(
+            project,
+            plan.as_deref(),
+            receipt,
+            request_id.as_deref(),
+            now_ms,
+        ),
         Recover => publish::recover(project),
         Plan {
             plan,

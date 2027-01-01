@@ -243,6 +243,8 @@ pub fn run_stdio() -> anyhow::Result<()> {
             | "session.lock.acquire_many"
             | "session.close"
             | "session.conflicts"
+            | "session.activity"
+            | "session.handover"
             | "session.apply"
             | "session.recover"
             | "session.plan"
@@ -688,6 +690,22 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
                 .map_err(|err| anyhow::anyhow!("parameter 'protocol' is invalid: {err}"))
         })
         .transpose()?;
+    let receipt = || -> anyhow::Result<_> {
+        Ok(match params.get("receipt") {
+            Some(value @ Value::Object(_)) => Some(session::ReceiptSource::Inline(value.clone())),
+            Some(Value::String(_)) => Some(session::ReceiptSource::File(request_path(
+                params, "receipt",
+            )?)),
+            Some(_) => anyhow::bail!("parameter 'receipt' must be a path or an object"),
+            None => None,
+        })
+    };
+    let limit = || {
+        optional_u64(params, "limit")?
+            .map(usize::try_from)
+            .transpose()
+            .context("parameter 'limit' is too large")
+    };
     let action = match method {
         "session.create" => SessionAction::Create {
             label: optional("label")?,
@@ -743,30 +761,27 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
             overlap_only: flag("overlap_only")?,
             strict: flag("strict")?,
         },
+        "session.activity" => SessionAction::Activity {
+            after: optional_u64(params, "after")?.unwrap_or(0),
+            limit: limit()?.unwrap_or(50),
+        },
+        "session.handover" => SessionAction::Handover {
+            plan: optional("plan")?.map(PathBuf::from),
+            receipt: receipt()?,
+            request_id: optional("request_id")?,
+        },
         "session.recover" => SessionAction::Recover,
         "session.apply" => SessionAction::Apply {
             plan: request_path(params, "plan")?,
             request_id: request_string(params, "request_id")?,
-            receipt: match params.get("receipt") {
-                Some(value @ Value::Object(_)) => {
-                    Some(session::ReceiptSource::Inline(value.clone()))
-                }
-                Some(Value::String(_)) => Some(session::ReceiptSource::File(request_path(
-                    params, "receipt",
-                )?)),
-                Some(_) => anyhow::bail!("parameter 'receipt' must be a path or an object"),
-                None => None,
-            },
+            receipt: receipt()?,
             offline: flag("offline")?,
         },
         "session.plan" => SessionAction::Plan {
             impact: flag("impact")?,
             groups: flag("groups")?,
             if_revision: optional("if_revision")?,
-            limit: optional_u64(params, "limit")?
-                .map(usize::try_from)
-                .transpose()
-                .context("parameter 'limit' is too large")?,
+            limit: limit()?,
             plan: request_path(params, "plan")?,
             offline: flag("offline")?,
         },

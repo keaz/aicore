@@ -21,7 +21,9 @@
         "acquire_many",
         "plan",
         "apply",
-        "recover"
+        "recover",
+        "activity",
+        "handover"
       ]
     },
     "action": {"type": "string", "enum": ["acquire", "release", "renew"]},
@@ -59,7 +61,22 @@
     "completed_operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
     "outcome": {"enum": ["clean", "rolled_back", "committed"]},
     "impact": {"$ref": "#/$defs/impact"},
-    "suggestions": {"$ref": "#/$defs/suggestions"}
+    "suggestions": {"$ref": "#/$defs/suggestions"},
+    "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+    "gap": {"type": "boolean"},
+    "has_more": {"type": "boolean"},
+    "next_cursor": {"type": "integer", "minimum": 0},
+    "earliest": {"type": "integer", "minimum": 0},
+    "latest": {"type": "integer", "minimum": 0},
+    "retention": {"type": "integer", "minimum": 0},
+    "review_status": {"enum": ["none", "unverified", "published", "validated", "stale"]},
+    "reviewed_revision": {"type": ["string", "null"]},
+    "current_revision": {"type": ["string", "null"]},
+    "request_status": {"enum": ["unspecified", "published", "unrecorded"]},
+    "completed": {"type": "array", "items": {"$ref": "#/$defs/publication"}},
+    "tasks": {"type": "array", "items": {"$ref": "#/$defs/handover_task"}},
+    "remaining": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+    "closed_sessions": {"type": "array", "items": {"type": "string"}}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -115,7 +132,28 @@
       "properties": {"command": {"const": "apply"}},
       "required": ["ok", "request_id", "revision", "published", "completed_operations", "applied_ms"]
     },
-    {"properties": {"command": {"const": "recover"}}, "required": ["ok", "outcome"]}
+    {"properties": {"command": {"const": "recover"}}, "required": ["ok", "outcome"]},
+    {
+      "properties": {"command": {"const": "activity"}},
+      "required": ["ok", "events", "gap", "next_cursor", "earliest", "latest", "has_more", "retention"]
+    },
+    {
+      "properties": {"command": {"const": "handover"}},
+      "required": [
+        "ok",
+        "latest",
+        "review_status",
+        "reviewed_revision",
+        "current_revision",
+        "request_status",
+        "completed",
+        "tasks",
+        "remaining",
+        "locks",
+        "closed_sessions",
+        "blockers"
+      ]
+    }
   ],
   "$defs": {
     "session_summary": {
@@ -406,6 +444,64 @@
         "blockers": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
         "coordination": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
         "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}}
+      }
+    },
+    "event_grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handle", "generation", "expires_ms"],
+      "properties": {
+        "handle": {"type": "string"},
+        "generation": {"type": "integer", "minimum": 0},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sequence", "kind", "time_ms", "sessions", "selectors", "operation_refs", "revision"],
+      "properties": {
+        "sequence": {"type": "integer", "minimum": 0},
+        "kind": {"enum": ["create", "acquire", "renew", "release", "reclaim", "close", "apply"]},
+        "time_ms": {"type": "integer", "minimum": 0},
+        "sessions": {"type": "array", "items": {"type": "string"}},
+        "selectors": {"type": "array", "items": {"type": "string"}},
+        "operation_refs": {"type": "array", "items": {"type": "string"}},
+        "revision": {"type": "string"},
+        "grant": {"$ref": "#/$defs/event_grant"},
+        "request_ref": {"type": "string"}
+      }
+    },
+    "published_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "operation_ref"],
+      "properties": {"key": {"$ref": "#/$defs/operation_key"}, "operation_ref": {"type": "string"}}
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_ref", "operations", "files", "revision", "applied_ms", "outputs_match"],
+      "properties": {
+        "request_ref": {"type": "string"},
+        "operations": {"type": "array", "items": {"$ref": "#/$defs/published_key"}},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "revision": {"type": "string"},
+        "applied_ms": {"type": "integer", "minimum": 0},
+        "outputs_match": {"type": ["boolean", "null"]}
+      }
+    },
+    "handover_task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "operation_ref", "depends_on", "status", "next_action", "published_revision"],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "operation_ref": {"type": "string"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+        "status": {"enum": ["applied", "recorded", "abandoned", "proposed", "validated", "key_reused"]},
+        "next_action": {"type": "string"},
+        "published_revision": {"type": ["string", "null"]}
       }
     }
   }

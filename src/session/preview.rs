@@ -195,6 +195,7 @@ pub(super) fn moved(path: Option<&Path>) -> Problem {
 }
 
 pub(super) struct Review {
+    pub selectors: Vec<String>,
     pub reply: SessionReply,
     pub receipt: Option<Receipt>,
     pub project: PatchedProject,
@@ -406,6 +407,13 @@ pub(super) fn review(
         ));
     }
     Ok(Review {
+        selectors: plan
+            .operations
+            .iter()
+            .flat_map(|op| op.symbols.iter().map(activity::selector))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         reply,
         receipt: result.valid.then_some(receipt),
         project: overlay.project,

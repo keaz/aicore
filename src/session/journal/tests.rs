@@ -171,6 +171,16 @@ fn process_interruption_on_either_side_of_the_registry_commit_recovers_once() {
         );
         assert_eq!(main != fs::read(root.join(MAIN)).unwrap(), committed);
         assert_eq!(root.join(ADDED).exists(), committed);
+        let publications = || {
+            let log = activity::activity(root, 0, 128).unwrap();
+            log.json["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["kind"] == "apply")
+                .count()
+        };
+        assert_eq!(publications(), usize::from(committed));
         let response = submit(root).unwrap();
         assert!(response.ok);
         assert!(!pending(root).unwrap());
@@ -178,6 +188,7 @@ fn process_interruption_on_either_side_of_the_registry_commit_recovers_once() {
         assert_eq!(submit(root).unwrap().json, response.json);
         assert_eq!(fs::read(state_path(root)).unwrap(), state);
         assert_eq!(load_state(root).unwrap().completed.len(), 1);
+        assert_eq!(publications(), 1);
         assert_eq!(
             fs::read_to_string(root.join(MAIN))
                 .unwrap()

@@ -287,3 +287,49 @@ test link is a coverage warning. Refresh suggestions after any edit or grant
 transition. Suggestions cannot acquire leases, choose agents, reorder the
 submitted publication plan or approve a write. The client makes the assignment
 and the reviewed plan still goes through one guarded publication.
+
+## Resume work
+
+Use `session.activity` for an incremental view and `session.handover` to
+reconcile it with the ledger and current files. Both are read-only. For
+example, after a lost response, keep the original review and request ID.
+
+```bash
+aic session activity --after 0 --limit 50 --json > activity.json
+cursor=$(jq -r '.next_cursor' activity.json)
+aic session handover plans/dependencies.json --receipt receipt.json --request-id change-1 --json
+aic session activity --after "$cursor" --json
+# If the proposal is gone, the local ledger can still answer the request.
+aic session handover --request-id change-1 --json
+```
+
+* RPC activity parameters are `after` and `limit`. Save `next_cursor` only
+  after handling the page. The cursor is exclusive and local to this
+  registry. Continue while `has_more`. Sequence numbers order changes even
+  if clocks disagree. Registry version 5 retains the last 128 events. If
+  `gap` is true, read handover and the current leases before resuming. Older
+  registry formats have no recorded transitions before upgrade.
+* Create, acquire, renew, release, reclaim and close events identify the
+  resulting registry revision. A batch shares one revision. An apply event
+  names the approved plan revision. Its operation and request references are
+  digests that can be joined to handover. Events omit labels, patch bodies,
+  free-form identifiers and machine paths. The registry itself still contains
+  session labels and local identifiers. Keep secrets out of these fields.
+* RPC handover accepts optional `plan`, `receipt` and `request_id`. Compare
+  `reviewed_revision`, `current_revision` and `review_status`. An unreviewed
+  operation is proposed. A matching saved review is validated. Closed sessions
+  leave abandoned tasks. The `completed` ledger survives event expiry.
+  `outputs_match` checks whether the published bytes still exist. Publication
+  is historical even after a later edit or checkpoint restore.
+* For an unfinished task, read `remaining`, `tasks[].depends_on`, blockers and
+  active owners with their expiries. Agree on release with the owner, create
+  your own session, acquire the set, update all IDs and dependency references,
+  and obtain a new combined review. Handover grants no authority. A delayed
+  apply cannot use a prior generation. If a request already completed, inspect
+  its recorded outcome before proposing another change.
+
+The activity log records committed local transitions, including publication
+in the same registry replacement as its request ID. Reads, previews, refusals
+and retries do not append events. A log cannot prove who operated the machine
+or what an external editor did. It is neither a distributed log nor a signed
+audit trail.
