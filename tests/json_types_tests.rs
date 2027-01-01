@@ -102,6 +102,7 @@ const LISTS: &[&str] = &["std.deque.Deque", "std.set.Set"];
 /// The types of `std` with a number that is only a number: a count, an index, a
 /// limit, a time or a position.
 const NUMBERS: &[&str] = &[
+    "std.bytes.ByteView",
     "std.fs.FsAsyncBoolSelection",
     "std.fs.FsAsyncBytesSelection",
     "std.fs.FsAsyncRuntimePressure",
