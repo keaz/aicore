@@ -1,9 +1,12 @@
 // POSIX operations with no equivalent in std.fs. The Liyana package owns
 // admission policy and validates package-relative names before dispatch.
 #define _GNU_SOURCE
+#define _DARWIN_C_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +14,7 @@
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/mount.h>
@@ -179,4 +183,75 @@ int64_t team_permissions(PATH_ARG, int64_t mode) {
              !fchmod(fd, (mode_t)mode);
     close(fd);
     return ok;
+}
+
+// std.proc can kill one child. Validation needs a process group so
+// a cancelled compiler cannot leave its linker or its tests running.
+// The companion supplies literal argv words. No command interpreter.
+int64_t team_group_start(PATH_ARG, const char *words, int64_t size, int64_t word_cap,
+                         const char *report, int64_t size_out, int64_t out_cap) {
+    READ_PATH(folder, -1);
+    (void)word_cap;
+    (void)out_cap;
+    if (!words || size < 1 || size > 131072 || !report || size_out <= 0 || size_out >= PATH_MAX ||
+        memchr(report, 0, (size_t)size_out)) return -1;
+    char output[PATH_MAX];
+    memcpy(output, report, (size_t)size_out);
+    output[size_out] = 0;
+    char *args = malloc((size_t)size + 1);
+    if (!args) return -1;
+    memcpy(args, words, (size_t)size);
+    args[size] = 0;
+    char *argv[512] = { "/usr/bin/env", "-i" };
+    int n = 2;
+    for (int64_t at = 0; at < size; at += (int64_t)strlen(args + at) + 1) {
+        if (n >= 511) { free(args); return -1; }
+        argv[n++] = args + at;
+    }
+    char *environment[] = { NULL };
+    pid_t child = -1;
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attrs;
+    if (posix_spawn_file_actions_init(&actions)) { free(args); return -1; }
+    if (!posix_spawnattr_init(&attrs)) {
+#if defined(__APPLE__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+        int result = posix_spawn_file_actions_addchdir(&actions, folder);
+#else
+        int result = posix_spawn_file_actions_addchdir_np(&actions, folder);
+#endif
+        if (!result &&
+            !posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) &&
+            !posix_spawn_file_actions_addopen(&actions, 1, output,
+                O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL, 0600) &&
+            !posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0) &&
+            !posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETPGROUP) &&
+            !posix_spawnattr_setpgroup(&attrs, 0)) {
+            if (posix_spawn(&child, argv[0], &actions, &attrs, argv, environment)) child = -1;
+        }
+        posix_spawnattr_destroy(&attrs);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    free(args);
+    return child;
+}
+
+// Keep the leader waitable until the group is stopped. A stale PID
+// after a restart cannot be used to signal an unrelated process.
+int64_t team_group_poll(int64_t value, int64_t cancel) {
+    if (value < 2 || value > INT_MAX) return -2;
+    pid_t child = (pid_t)value;
+    siginfo_t info;
+    memset(&info, 0, sizeof(info));
+    if (waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT))
+        return errno == EINTR ? -1 : -2;
+    if (!cancel && info.si_pid != child) return -1;
+    // Darwin returns EPERM for a group consisting only of its zombie.
+    // A still-running leader must always be signalled successfully.
+    if (kill(-child, SIGKILL) && errno != ESRCH &&
+        !(errno == EPERM && info.si_pid == child)) return -2;
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) return -2;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }

@@ -1,0 +1,275 @@
+module team.validation;
+
+import std.crypto;
+import std.json;
+import std.env;
+import std.fs;
+import std.path;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.candidates;
+import team.claims;
+import team.host;
+import team.layout;
+import team.probe;
+import team.proposals;
+import team.shield;
+import team.storage;
+import team.symbols;
+import team.tree;
+import team.views;
+import team.wire;
+
+pub fn job_path(server: Server, id: String) -> String {
+    path.join(path.join(server.store, "validation"), id)
+}
+
+pub fn job_at(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !valid_key(id) { return json.encode_null(); };
+    let job = record_at(job_path(server, id));
+    if text(job, "run") != id { return json.encode_null(); };
+    job
+}
+
+fn active_path(server: Server, id: String) -> String {
+    path.join(path.join(server.store, "running"), id)
+}
+
+fn persist(server: Server, job: JsonValue) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    let id = text(job, "run");
+    valid_key(id) && save_record(job_path(server, id), job)
+}
+
+pub fn evidence(job: JsonValue) -> JsonValue {
+    let mut record = success();
+    for key in ["run", "participant", "started_ms", "ended_ms", "state", "stage", "commands",
+                "scope", "revision", "tree", "compiler", "candidate", "environment", "timeout_ms",
+                "required", "results", "error_kind", "changed", "cleaned", "options"] {
+        let item = field(job, key);
+        if !json.is_null(item) { record = put(record, key, item); };
+    };
+    record
+}
+
+fn complete(server: Server, job: JsonValue, state: String, reason: String) -> Bool
+    effects { fs, rand, time } capabilities { fs, rand, time } {
+    let dir = text(job, "directory");
+    let id = text(job, "run");
+    let record = label(label(count_field(job, "ended_ms", time.now_ms()), "state", state), "error_kind", reason);
+    let private = path.dirname(dir) == server.info.project.scratch && string.starts_with(path.basename(dir), ".team-")
+        && private_directory(dir) && canonical(dir) == dir;
+    let cleaned = private && discard_private(dir);
+    let stored = put(count_field(label(record, "directory", ""), "child", -1), "cleaned", json.encode_bool(cleaned));
+    if !persist(server, stored) { return false; };
+    fs.delete(active_path(server, id)).unwrap_or(false) && cleaned
+}
+
+fn arguments(job: JsonValue, stage: String) -> Vec[String] {
+    let flags = string_list(field(job, "options"));
+    if stage == "check" { return vec.append(["check", ".", "--json"], flags); };
+    if stage == "build" { return vec.append(["build", ".", "-o", ".tmp/program"], flags); };
+    if stage == "test" { return ["test", ".", "--jobs", "1", "--json"]; };
+    if stage == "fmt" { return ["fmt", text(job, "file")]; };
+    []
+}
+
+fn launch(server: Server, job: JsonValue, stage: String) -> Bool
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let dir = text(job, "directory");
+    let work = path.join(dir, "work");
+    let output = path.join(dir, f"result-{stage}");
+    let box = cage(work, server.info.compiler, server.info.std_root);
+    let args = arguments(job, stage);
+    if args.len == 0 { return false; };
+    let child = start_confined(box, vec.append([server.info.compiler], args), output);
+    if child < 2 { return complete(server, job, "failed", "isolation_unavailable"); };
+    let running = count_field(label(job, "stage", stage), "child", child);
+    if !persist(server, running) {
+        let _ = poll_group(child, true);
+        return false;
+    };
+    true
+}
+
+fn draft_input(server: Server, member: JsonValue, request: JsonValue, before: String, work: String)
+    -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    if !checked_view(server, member) { return Err("open_view"); };
+    let draft = draft_dir(member);
+    let tree = private_tree(draft)?;
+    if text(tree, "tree") != text(request, "tree") { return Err("stale_draft"); };
+    let _ = copy_version(draft, tree, before)?;
+    let _ = copy_version(before, tree, work)?;
+    let input = label(label(json.object_empty(), "tree", text(tree, "tree")), "revision", text(view_base(member), "revision"));
+    Ok(label(input, "scope", "draft"))
+}
+
+fn start_run(server: Server, member: JsonValue, request: JsonValue, dir: String) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !only(request, ["op", "tree", "proposals", "timeout_ms", "path", "required"]) { return Err("invalid_request"); };
+    let format = text(request, "op") == "format";
+    let path_arg = text(request, "path");
+    let ids = string_list(field(request, "proposals"));
+    let required = string_list(field(request, "required"));
+    if required.len > 32 { return Err("check_limit"); };
+    for test in required {
+        if test == "" || string.len(test) > 128 || string.contains(test, "/") { return Err("invalid_test"); };
+    };
+    if ids.len > 0 && (format || text(request, "tree") != "") { return Err("invalid_request"); };
+    if ids.len == 0 && text(member, "role") != "worker" { return Err("not_authorized"); };
+    let requested = number(request, "timeout_ms");
+    let timeout = if json.is_null(field(request, "timeout_ms")) { 90000 } else { requested };
+    if timeout < 100 || timeout > 300000 { return Err("invalid_timeout"); };
+    let before = path.join(dir, "base");
+    let work = path.join(dir, "work");
+    if !ensure_private(before) || !make_private(work) { return Err("scratch_unavailable"); };
+    if fingerprint(server.info.compiler) != server.info.build { return Err("compiler_changed"); };
+    let input = if ids.len == 0 { draft_input(server, member, request, before, work)? } else {
+        let combined = create_candidate(server, member, ids, before, work)?;
+        label(combined, "scope", "combined")
+    };
+    if format && (!source_file(path_arg) || !supported(path_arg) || string.starts_with(path_arg, "-")
+        || hash_at(private_tree(work)?, path_arg) == "") { return Err("invalid_path"); };
+    let id = random_id();
+    let mut job = label(label(json.object_empty(), "run", id), "participant", text(member, "id"));
+    job = label(label(label(job, "epoch", server.epoch), "package", text(member, "package")), "directory", dir);
+    job = label(label(job, "state", "running"), "file", path_arg);
+    for key in ["revision", "scope", "tree", "candidate"] { job = put(job, key, field(input, key)); };
+    job = label(label(job, "compiler", server.info.build), "environment", "private-home-tmp-no-network-v1");
+    job = put(job, "options", strings(offline_options(work)?));
+    job = count_field(count_field(job, "started_ms", time.now_ms()), "timeout_ms", timeout);
+    job = count_field(job, "deadline", time.monotonic_ms() + timeout);
+    let commands = if format { ["fmt"] } else { ["check", "build", "test"] };
+    job = put(put(put(job, "commands", strings(commands)), "results", entries([])), "required", strings(required));
+    if !persist(server, job) || !save_record(active_path(server, id), label(json.object_empty(), "run", id)) {
+        return Err("storage_unavailable");
+    };
+    if !launch(server, job, commands[0]) { return Err("execution_failed"); };
+    Ok(evidence(job_at(server, id)))
+}
+
+pub fn validate(server: Server, member: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !server.info.check.isolated { return refusal("isolation_unverified", "start_managed"); };
+    let active = path.join(server.store, "running");
+    let ledger = path.join(server.store, "validation");
+    if !ensure_private(active) || !ensure_private(ledger) { return refusal("storage_unavailable", "inspect_storage"); };
+    let Ok(jobs) = fs.list_dir(active) else { return refusal("storage_unavailable", "inspect_storage"); };
+    if jobs.len >= 8 { return refusal("busy", "wait"); };
+    let dir = scratch_in(server.info.project.scratch);
+    if dir == "" { return refusal("scratch_unavailable", "inspect_storage"); };
+    match start_run(server, member, request, dir) {
+        Ok(value) => value,
+        Err(kind) => {
+            let _ = discard_private(dir);
+            refusal(kind, "inspect_inputs")
+        },
+    }
+}
+
+fn test_summary(job: JsonValue) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let file = path.join(text(job, "directory"), "result-test");
+    let Ok(info) = fs.metadata(file) else { return Err("missing_results"); };
+    if info.size > 4194304 { return Err("report_limit"); };
+    let report = record_at(file);
+    let passed = number(report, "passed");
+    if passed < 1 || number(report, "failed") != 0 || passed != number(report, "total")
+        || passed != values(field(report, "cases")).len { return Err("missing_tests"); };
+    let mut covered: Vec[String] = [];
+    for test in values(field(report, "cases")) {
+        if !flag(test, "passed") { return Err("test_failed"); };
+        let name = text(test, "file");
+        for requested in string_list(field(job, "required")) {
+            if string.ends_with(name, f"::{requested}") { covered = unique_names(covered, [requested]); };
+        };
+    };
+    if covered.len != values(field(job, "required")).len { return Err("missing_tests"); };
+    Ok(put(count_field(json.object_empty(), "passed", passed), "covered", strings(covered)))
+}
+
+fn changed_inputs(server: Server, job: JsonValue, after: JsonValue) -> Bool
+    effects { fs, rand, env, proc, time } capabilities { fs, rand, env, proc, time } {
+    let work = path.join(text(job, "directory"), "work");
+    if text(job, "scope") != "draft" { return complete(server, job, "failed", "inputs_changed"); };
+    let dir = path.join(text(job, "directory"), "base");
+    let Ok(base) = private_tree(dir) else { return complete(server, job, "failed", "missing_base"); };
+    let Ok(diff) = difference(dir, base, work, after) else { return complete(server, job, "failed", "inputs_changed"); };
+    let modified = put(job, "changed", diff);
+    let file = text(job, "file");
+    if text(job, "stage") != "fmt" || values(diff).len != 1 || !vec.contains(changes(base, after), file) {
+        return complete(server, modified, "failed", "inputs_changed");
+    };
+    let member = record_at(member_path(server, text(job, "participant")));
+    if text(member, "epoch") != server.epoch || text(member, "state") != "attached" {
+        return complete(server, modified, "failed", "disconnected");
+    };
+    let Ok(content) = load_text(work, file) else { return complete(server, modified, "failed", "invalid_output"); };
+    let edit = label(label(label(json.object_empty(), "op", "edit"), "path", file), "content", content);
+    let response = access_view(server, member, label(edit, "tree", text(job, "tree")));
+    if !flag(response, "ok") { return complete(server, modified, "failed", "stale_draft"); };
+    complete(server, modified, "formatted", "")
+}
+
+fn advance(server: Server, job: JsonValue, stop: String) -> Bool
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if text(job, "state") != "running" { return fs.delete(active_path(server, text(job, "run"))).unwrap_or(false); };
+    if text(job, "epoch") != server.epoch { return complete(server, job, "interrupted", "previous_epoch"); };
+    let timed_out = time.monotonic_ms() >= number(job, "deadline") || time.now_ms() - number(job, "started_ms") >= number(job, "timeout_ms");
+    let status = poll_group(number(job, "child"), stop != "" || timed_out);
+    if status == -1 { return true; };
+    if stop != "" { return complete(server, job, "cancelled", stop); };
+    if timed_out { return complete(server, job, "timeout", "deadline"); };
+    let stage = text(job, "stage");
+    let mut detail = label(count_field(json.object_empty(), "exit", status), "command", stage);
+    let mut reason = "";
+    if status != 0 { reason = f"{stage}_failed"; }
+    else if stage == "test" {
+        match test_summary(job) {
+            Ok(summary) => { detail = put(detail, "tests", summary); },
+            Err(kind) => { reason = kind; },
+        };
+    };
+    let progress = put(job, "results", entries(vec.push(values(field(job, "results")), detail)));
+    let work = path.join(text(job, "directory"), "work");
+    let Ok(after) = private_tree(work) else { return complete(server, progress, "failed", "unsafe_output"); };
+    if text(after, "tree") != text(job, "tree") { return changed_inputs(server, progress, after); };
+    if reason != "" { return complete(server, progress, "failed", reason); };
+    if stage == "check" { return launch(server, progress, "build"); };
+    if stage == "build" { return launch(server, progress, "test"); };
+    if stage == "fmt" { return complete(server, progress, "formatted", ""); };
+    if server.info.build != fingerprint(server.info.compiler) { return complete(server, progress, "failed", "compiler_changed"); };
+    complete(server, progress, "passed", "")
+}
+
+pub fn advance_runs(server: Server, stop: String) -> Bool
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let dir = path.join(server.store, "running");
+    if entry_kind(dir) == 0 { return true; };
+    if !private_directory(dir) { return false; };
+    let Ok(files) = fs.list_dir(dir) else { return false; };
+    let mut ok = true;
+    for id in files {
+        if valid_key(id) {
+            let record = job_at(server, id);
+            if json.is_null(record) || !advance(server, record, stop) { ok = false; };
+        };
+    };
+    ok
+}
+
+pub fn result_for(server: Server, member: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !only(request, ["op", "run"]) { return refusal("invalid_request", "check_arguments"); };
+    let id = text(request, "run");
+    let job = job_at(server, id);
+    let own = text(member, "id") == text(job, "participant");
+    if text(member, "package") != text(job, "package") || (!own && (text(member, "role") == "worker"
+        || text(job, "scope") == "draft")) { return refusal("unknown_run", "inspect_runs"); };
+    if text(request, "op") == "cancel" {
+        if !own { return refusal("not_authorized", "check_role"); };
+        if text(job, "state") == "running" && !advance(server, job, "requested") { return refusal("cleanup_required", "reconcile"); };
+        return evidence(job_at(server, id));
+    };
+    evidence(job)
+}

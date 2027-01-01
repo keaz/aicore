@@ -369,3 +369,37 @@ independent changes in the same file, including a real Session 1.2
 plan and apply control in both orders. Run
 `python3 -B packages/team/tests/test_paths.py` for the mixed source,
 test, guide, manifest and lockfile preview.
+
+## Validate the exact revision
+
+On a managed connection use `validate` with a draft `tree` or with an
+array of `proposals`. Send `required` with test names such as
+`["cart_total"]`. The runner executes the full test suite and requires
+each named test to have run. `result` and `cancel` take the returned
+`run`. A completed cancellation reports the previous outcome. Up to
+eight jobs have independent homes, temporary files, compiler caches,
+reports and output binaries. The default deadline is 90 seconds, with
+`timeout_ms` bounded between 100 and 300000. Each command has a separate
+process group. Cancellation and timeout stop that group before cleanup.
+
+For a combined run the coordinator rechecks the owners, dependencies,
+base revision and grant generations. It writes an exact Session 1.2 plan
+for the typed edits, checks the compiler's receipt against the rehearsal
+and adds reviewed file changes with matching preimages. It runs
+`liyana check`, `liyana build` and `liyana test` on these bytes with
+network access disabled. Packages declaring dependencies need a lockfile
+and offline inputs. A dependency-free package can omit its lockfile.
+A draft run has a separate scope and cannot authorize publication.
+Missing tests, a failed command or a changed input invalidates evidence.
+The shared result records the tree, compiler digest, options, required
+tests and outcomes. It omits raw compiler streams and environment values.
+
+Use `format` with a source `path` and draft `tree`. Only an unchanged
+draft can receive the formatter's edits. Inspect its diff and submit a
+fresh proposal. A separate generated file in a draft validation is
+shown for review and invalidates the run. To keep it, save it into the
+draft and validate the resulting change.
+
+Run `python3 -B packages/team/tests/test_validation.py` to reproduce
+parallel cart totals, a failing combined test and its correction, a
+missing required test, formatter contention, cancellation and expiry.

@@ -68,3 +68,16 @@ pub fn mode_bits(file: String) -> Int effects { fs } capabilities { fs } {
 pub fn permissions(file: String, mode: Int) -> Bool effects { fs } capabilities { fs } {
     unsafe { team_permissions(file, mode) } == 1
 }
+
+extern "C" fn team_group_start(folder: String, words: String, output: String) -> Int effects { proc, fs };
+extern "C" fn team_group_poll(leader: Int, cancel: Int) -> Int effects { proc };
+
+pub fn start_group(folder: String, words: String, output: String) -> Int effects { proc, fs } capabilities { proc, fs } {
+    if !seal_descriptors() { return -1; };
+    unsafe { team_group_start(folder, words, output) }
+}
+
+pub fn poll_group(leader: Int, cancel: Bool) -> Int effects { proc } capabilities { proc } {
+    let stop = if cancel { 1 } else { 0 };
+    unsafe { team_group_poll(leader, stop) }
+}

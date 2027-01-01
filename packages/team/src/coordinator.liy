@@ -19,6 +19,8 @@ import team.layout;
 import team.leases;
 import team.storage;
 import team.claims;
+import team.candidates;
+import team.validation;
 import team.proposals;
 import team.views;
 import team.wire;
@@ -59,6 +61,7 @@ fn control(server: Server, command: JsonValue) -> JsonValue
         if phase(server) == "recovering" || phase(server) == "degraded" { return refusal("not_ready", "reconcile"); };
         let next = if op == "pause" { "paused" } else if op == "drain" { "draining" } else { "ready" };
         if !set_phase(server, next) { return refusal("storage_unavailable", "reconcile"); };
+        if next == "paused" && !advance_runs(server, "paused") { return refusal("cleanup_required", "reconcile"); };
         if next != "ready" && !sweep(server, false) { return refusal("release_pending", "reconcile"); };
         return describe(server);
     };
@@ -78,8 +81,10 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
     if op == "leave" && only(command, ["op"]) {
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
+    if op == "result" || op == "cancel" { return result_for(server, attached, command); };
     if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
-    let Ok(member) = before_work(server, attached, vec.contains(view_ops(), op)) else {
+    let working = vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate"], op);
+    let Ok(member) = before_work(server, attached, working) else {
         return refusal("lease_unavailable", "reconcile");
     };
     if role == "worker" && op == "heartbeat" && only(command, ["op"]) {
@@ -93,6 +98,9 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
         return lease_report(cleared);
     };
     if role == "worker" && vec.contains(view_ops(), op) { return access_view(server, member, command); };
+    if (role == "worker" || role == "integrator") && (op == "validate" || op == "format") {
+        return validate(server, member, command);
+    };
     if role == "worker" && op == "propose" { return propose(server, member, command); };
     if role == "worker" && op == "proposal" && only(command, ["op", "proposal"]) {
         return worker_copy(server, member, text(command, "proposal"));
@@ -134,7 +142,12 @@ fn supervise(server: Server) -> Int
     io.println_str(registered.raw);
     io.flush_stdout();
     let mut tick = time.monotonic_ms();
+    let mut jobs = tick;
     while true {
+        if time.monotonic_ms() >= jobs {
+            if !advance_runs(server, "") { let _ = set_phase(server, "recovering"); };
+            jobs = time.monotonic_ms() + 100;
+        };
         if time.monotonic_ms() >= tick {
             if !sweep(server, phase(server) == "ready") {
                 let _ = set_phase(server, "recovering");
@@ -147,6 +160,7 @@ fn supervise(server: Server) -> Int
     let _ = net.tcp_close(clients);
     let _ = net.tcp_close(admin);
     let _ = fs.delete(address);
+    if !advance_runs(server, "shutdown") { return 1; };
     if !retire_previous(server) { return 1; };
     0
 }

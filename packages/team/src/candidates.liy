@@ -1,0 +1,250 @@
+module team.candidates;
+
+import std.crypto;
+import std.fs;
+import std.json;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.backend;
+import team.claims;
+import team.host;
+import team.leases;
+import team.proposals;
+import team.storage;
+import team.symbols;
+import team.tree;
+import team.views;
+import team.wire;
+
+pub fn candidate_dir(server: Server, id: String) -> String {
+    path.join(path.join(server.store, "candidates"), id)
+}
+
+pub fn candidate_record(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !digest_id(id) { return json.encode_null(); };
+    let stored = record_at(path.join(candidate_dir(server, id), "candidate.json"));
+    if text(stored, "candidate") == id { stored } else { json.encode_null() }
+}
+
+pub fn proposal_owner(server: Server, record: JsonValue) -> JsonValue effects { fs } capabilities { fs } {
+    let owner = text(record, "participant");
+    if !valid_key(owner) { return json.encode_null(); };
+    record_at(member_path(server, owner))
+}
+
+pub fn current_input(server: Server, record: JsonValue, folder: String, revision: String, margin: Int) -> String
+    effects { fs, env, proc, time } capabilities { fs, env, proc, time } {
+    if !digest_id(text(record, "proposal")) { return "unknown_proposal"; };
+    let owner = proposal_owner(server, record);
+    if text(owner, "package") != folder { return "cross_package"; };
+    if text(record, "compiler") != server.info.build { return "compiler_changed"; };
+    if text(record, "revision") != revision { return "stale_revision"; };
+    if text(owner, "session") != text(record, "session") || text(owner, "epoch") != server.epoch
+        || proof_of(owner) != text(record, "lease") || !verified_grants(server, owner, margin) {
+        return "stale_generation";
+    };
+    ""
+}
+
+pub fn records_for(server: Server, folder: String, revision: String, ids: Vec[String], margin: Int)
+    -> Result[Vec[JsonValue], String] effects { fs, env, proc, time } capabilities { fs, env, proc, time } {
+    if ids.len < 1 || ids.len > 16 || unique_names([], ids).len != ids.len { return Err("invalid_proposals"); };
+    let sorted = vec.sort(ids, |a: String, b: String| -> Bool { string.compare(a, b) < 0 });
+    let mut ready: Vec[String] = [];
+    let mut rows: Vec[JsonValue] = [];
+    let mut all = json.object_empty();
+    for key in sorted {
+        let record = saved_proposal(server, key);
+        let why = current_input(server, record, folder, revision, margin);
+        if why != "" { return Err(why); };
+        all = put(all, key, record);
+    };
+    while ready.len < ids.len {
+        let count = ready.len;
+        for key in sorted {
+            if !vec.contains(ready, key) {
+                let record = field(all, key);
+                let mut wait = false;
+                for parent in string_list(field(record, "depends_on")) {
+                    if !vec.contains(sorted, parent) { return Err("missing_dependency"); };
+                    if !vec.contains(ready, parent) { wait = true; };
+                };
+                if !wait {
+                    rows = vec.push(rows, record);
+                    ready = vec.push(ready, key);
+                };
+            };
+        };
+        if count == ready.len { return Err("dependency_cycle"); };
+    };
+    Ok(rows)
+}
+
+pub fn has_patch(record: JsonValue) -> Bool { values(field(field(record, "patch"), "operations")).len != 0 }
+
+pub fn offline_options(folder: String) -> Result[Vec[String], String] effects { fs } capabilities { fs } {
+    for name in ["liyana.lock", "aic.lock"] {
+        if entry_kind(path.join(folder, name)) == 2 { return Ok(["--offline"]); };
+    };
+    // The compiler rejects --offline without a lock even in an empty
+    // dependency graph. Never resolve a dependency online in its place.
+    for name in ["liyana.toml", "aic.toml"] {
+        if entry_kind(path.join(folder, name)) == 2 {
+            let source = load_text(folder, name)?;
+            if string.contains(source, "dependencies") || string.contains(source, "workspace")
+                || string.contains(source, "\\u") || string.contains(source, "\\U") { return Err("lock_required"); };
+            return Ok([]);
+        };
+    };
+    Err("manifest_missing")
+}
+
+fn operation_key(record: JsonValue) -> JsonValue {
+    label(label(json.object_empty(), "session_id", text(record, "session")), "operation_id", text(record, "operation_id"))
+}
+
+fn write_plan(folder: String, records: Vec[JsonValue]) -> Result[JsonValue, String]
+    effects { fs, rand } capabilities { fs, rand } {
+    let mut operations: Vec[JsonValue] = [];
+    for item in records {
+        if has_patch(item) {
+            let id = text(item, "operation_id");
+            if !digest_id(id) { return Err("invalid_operation"); };
+            let file = path.join(folder, f"{id}.json");
+            if !save_record(file, field(item, "patch")) { return Err("storage_unavailable"); };
+            let mut prerequisites: Vec[JsonValue] = [];
+            for parent in records {
+                if has_patch(parent) && vec.contains(string_list(field(item, "depends_on")), text(parent, "proposal")) {
+                    prerequisites = vec.push(prerequisites, operation_key(parent));
+                };
+            };
+            let next = put(label(operation_key(item), "patch", file), "depends_on", entries(prerequisites));
+            operations = vec.push(operations, next);
+        };
+    };
+    let plan = put(label(json.object_empty(), "protocol_version", "1.2"), "operations", entries(operations));
+    if operations.len != 0 && !save_record(path.join(folder, "plan.json"), plan) { return Err("storage_unavailable"); };
+    Ok(plan)
+}
+
+pub fn preview_plan(server: Server, folder: String, dir: String, plan: JsonValue) -> Result[JsonValue, String]
+    effects { env, fs, proc, rand } capabilities { env, fs, proc, rand } {
+    if values(field(plan, "operations")).len == 0 { return Ok(json.encode_null()); };
+    let file = path.join(dir, "plan.json");
+    let args = vec.append(["plan", file, "--impact", "--groups"], offline_options(folder)?);
+    let result = session(server.info.compiler, folder, "cli", "plan", json.object_empty(), args);
+    if !flag(result, "valid") || !flag(field(result, "index"), "complete") || json.is_null(field(result, "receipt")) {
+        let why = text(field(result, "error"), "kind");
+        return Err(if why != "" { why } else { "plan_rejected" });
+    };
+    if !save_record(path.join(dir, "receipt.json"), field(result, "receipt")) { return Err("storage_unavailable"); };
+    Ok(result)
+}
+
+// Direct files always have explicit path coverage. Compare each preimage
+// against the tree the compiler and operator saw, including absence/mode.
+pub fn apply_files(work: String, before: JsonValue, rows: Vec[JsonValue]) -> Result[Bool, String]
+    effects { fs } capabilities { fs } {
+    let mut written: Vec[String] = [];
+    for row in rows {
+        let paths = string_list(field(row, "files"));
+        for item in values(field(row, "diff")) {
+            let name = text(item, "path");
+            if vec.contains(paths, name) {
+                if !vec.contains(string_list(field(row, "paths")), name) || vec.contains(written, name)
+                    || reserved_path(name) || !safe_leaf(work, name) { return Err("path_conflict"); };
+                written = vec.push(written, name);
+                let old = field(item, "before");
+                let next = field(item, "after");
+                if text(old, "hash") != hash_at(before, name) || number(old, "mode") != mode_at(before, name) {
+                    return Err("stale_file");
+                };
+                if json.is_null(next) {
+                    if !fs.delete(path.join(work, name)).unwrap_or(false) { return Err("delete_failed"); };
+                } else {
+                    let body = text(next, "content");
+                    if text(next, "hash") != crypto.sha256(body) || !write_copy(work, name, body, number(next, "mode")) {
+                        return Err("copy_failed");
+                    };
+                };
+            };
+        };
+    };
+    Ok(true)
+}
+
+fn combined_patch(rows: Vec[JsonValue], preview: JsonValue) -> Result[JsonValue, String] {
+    let mut ops: Vec[JsonValue] = [];
+    let mut ordered: Vec[String] = [];
+    for operation in values(field(field(preview, "receipt"), "operations")) {
+        let key = field(operation, "key");
+        for item in rows {
+            if text(key, "operation_id") == text(item, "operation_id") && text(key, "session_id") == text(item, "session") {
+                ops = vec.append(ops, values(field(field(item, "patch"), "operations")));
+                ordered = vec.push(ordered, text(item, "proposal"));
+            };
+        };
+    };
+    for row in rows {
+        if has_patch(row) && !vec.contains(ordered, text(row, "proposal")) { return Err("incomplete_plan"); };
+    };
+    Ok(put(json.object_empty(), "operations", entries(ops)))
+}
+
+fn matches_preview(before: JsonValue, after: JsonValue, receipt: JsonValue) -> Bool {
+    let outputs = field(receipt, "outputs");
+    for name in json.object_keys(outputs).unwrap_or([]) {
+        if text(outputs, name) != hash_at(after, name) { return false; };
+    };
+    for name in changes(before, after) {
+        if text(outputs, name) != hash_at(after, name) || mode_at(before, name) != mode_at(after, name) { return false; };
+    };
+    let inputs = field(receipt, "inputs");
+    for name in json.object_keys(inputs).unwrap_or([]) {
+        if !supported(name) || text(inputs, name) != hash_at(before, name) { return false; };
+    };
+    true
+}
+
+pub fn create_candidate(server: Server, owner: JsonValue, requested: Vec[String], base_dir: String, work: String)
+    -> Result[JsonValue, String] effects { env, fs, proc, time, rand } capabilities { env, fs, proc, time, rand } {
+    let folder = text(owner, "package");
+    let before = live_tree(folder, base_dir)?;
+    let revision = text(before, "revision");
+    let rows = records_for(server, folder, revision, requested, 2000)?;
+    let mut ids: Vec[String] = [];
+    let mut people: Vec[String] = [];
+    let mut selectors: Vec[String] = [];
+    for item in rows {
+        ids = vec.push(ids, text(item, "proposal"));
+        people = unique_names(people, [text(item, "participant")]);
+        selectors = unique_names(selectors, string_list(field(item, "selectors")));
+    };
+    if text(owner, "role") == "worker" && !vec.contains(people, text(owner, "id")) { return Err("not_authorized"); };
+    let id = crypto.sha256(string.join(ids, "\n"));
+    let dir = candidate_dir(server, id);
+    if !ensure_private(path.dirname(dir)) || !ensure_private(dir) { return Err("storage_unavailable"); };
+    let plan = write_plan(dir, rows)?;
+    let preview = preview_plan(server, folder, dir, plan)?;
+    let _ = copy_version(base_dir, before, work)?;
+    let applied = rehearsal(server, work, combined_patch(rows, preview)?)?;
+    if !matches_preview(before, applied, field(preview, "receipt")) { return Err("compiler_mismatch"); };
+    let _ = apply_files(work, applied, rows)?;
+    let after = private_tree(work)?;
+    let diff = difference(base_dir, before, work, after)?;
+    if values(diff).len == 0 { return Err("empty_candidate"); };
+    if text(live_tree(folder, "")?, "revision") != revision { return Err("stale_revision"); };
+    let mut record = label(label(success(), "candidate", id), "revision", revision);
+    record = put(put(put(record, "proposals", strings(ids)), "owners", strings(people)), "selectors", strings(selectors));
+    record = label(label(record, "compiler", server.info.build), "tree", text(after, "tree"));
+    record = put(label(record, "plan_revision", text(preview, "revision")), "diff", diff);
+    record = put(put(record, "impact", field(preview, "impact")), "suggestions", field(preview, "suggestions"));
+    if string.byte_count(record.raw) > 786432 { return Err("response_limit"); };
+    let prior = candidate_record(server, id);
+    if !json.is_null(prior) && (text(prior, "tree") != text(record, "tree")
+        || text(prior, "plan_revision") != text(record, "plan_revision")) { return Err("stale_candidate"); };
+    if !save_record(path.join(dir, "candidate.json"), record) { return Err("storage_unavailable"); };
+    Ok(record)
+}
