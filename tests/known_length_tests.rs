@@ -389,6 +389,22 @@ fn no_trim(s: String) -> UInt8 {
     if s.len() > 0 { bytes.from_string(t)[0] } else { 0u8 }
 }
 
+fn yes_asks_after_a_cut(s: String, from: Int, to: Int) -> Int {
+    let part = bytes.byte_substring(s, from, to);
+    if from < 0 || to <= from || to > s.len() {
+        return 0;
+    };
+    bytes.from_string(part)[to - from - 1] as Int
+}
+
+fn no_end_after_a_cut(s: String, from: Int, to: Int) -> Int {
+    let part = bytes.byte_substring(s, from, to);
+    if from < 0 || to <= from {
+        return 0;
+    };
+    bytes.from_string(part)[to - from - 1] as Int
+}
+
 fn yes_split(s: String) -> Int {
     let all = string.split(s, "=");
     let first = all[0].len();
@@ -647,6 +663,7 @@ fn run(case: Int, v: Vec[Int], s: String, n: Int) -> Int effects { io } capabili
         42 => yes_last_character(s).len() + no_character_at_the_count(s).len(),
         43 => no_characters_of_a_changed_text(s),
         44 => no_characters_of_another_text(s),
+        45 => yes_asks_after_a_cut(s, n, v.len()) + no_end_after_a_cut(s, n, v.len()),
         46 => {
             yes_not_zero_in_a_variant(n)
                 + yes_one_of_two_in_a_variant(v, n)
@@ -705,6 +722,129 @@ fn a_check_that_did_not_stop_the_program_is_a_fact() {
 #[test]
 fn the_proofs_are_right_in_a_run() {
     assert_right_in_a_run(LENGTHS);
+}
+
+/// The first loop has many ways out, and the clauses of a cut say one thing for `from < 0` and
+/// another thing for all other numbers. The second loop makes more ways of each.
+const CUT_BETWEEN_LOOPS: &str = r#"import std.bytes;
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+fn is_token(byte: UInt8) -> Bool {
+    let code = byte as Int;
+    if code >= 94 {
+        code <= 122 || code == 124 || code == 126
+    } else if code >= 65 {
+        code <= 90
+    } else if code >= 48 {
+        code <= 57
+    } else {
+        code == 45
+            || code == 33
+            || code >= 35 && code <= 39
+            || code == 42
+            || code == 43
+            || code == 46
+    }
+}
+
+fn no_cut(data: Bytes, from: Int, to: Int) -> Int {
+    let mut i = from;
+    while i < to && is_token(data[i]) {
+        i = i + 1;
+    };
+    if i == from || i == to || data[i] != 32u8 {
+        return -1;
+    };
+    let start = i + 1;
+    i = start;
+    while i < to && data[i] > 32u8 && data[i] < 127u8 && data[i] != 35u8 {
+        i = i + 1;
+    };
+    if i == start || i == to || data[i] != 32u8 {
+        return -2;
+    };
+    i
+}
+
+fn one_cut(data: Bytes, from: Int, to: Int) -> Int {
+    let mut i = from;
+    while i < to && is_token(data[i]) {
+        i = i + 1;
+    };
+    if i == from || i == to || data[i] != 32u8 {
+        return -1;
+    };
+    let method = bytes.byte_substring(data.data, from, i);
+    let start = i + 1;
+    i = start;
+    while i < to && data[i] > 32u8 && data[i] < 127u8 && data[i] != 35u8 {
+        i = i + 1;
+    };
+    if i == start || i == to || data[i] != 32u8 {
+        return -2;
+    };
+    i + method.len()
+}
+
+fn two_cuts(data: Bytes, from: Int, to: Int) -> Int {
+    let mut i = from;
+    while i < to && is_token(data[i]) {
+        i = i + 1;
+    };
+    if i == from || i == to || data[i] != 32u8 {
+        return -1;
+    };
+    let method = bytes.byte_substring(data.data, from, i);
+    let rest = bytes.byte_substring(data.data, from + 1, i);
+    let start = i + 1;
+    i = start;
+    while i < to && data[i] > 32u8 && data[i] < 127u8 && data[i] != 35u8 {
+        i = i + 1;
+    };
+    if i == start || i == to || data[i] != 32u8 {
+        return -2;
+    };
+    i + method.len() + rest.len()
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let mut results = 0;
+    let mut panics = 0;
+    for text in ["", "GET", "GET /a HTTP", "GET  HTTP", "GET /a", "a b c", " a b"] {
+        let data = bytes.from_string(text);
+        for from in -1..4 {
+            for to in -1..13 {
+                match panic.catch(
+                    || no_cut(data, from, to) + one_cut(data, from, to) + two_cuts(data, from, to),
+                ) {
+                    Ok(_) => { results += 1; },
+                    Err(_) => { panics += 1; },
+                };
+            };
+        };
+    };
+    println_str(f"{results} results, {panics} panics");
+    0
+}
+"#;
+
+/// With the cut, the last index has the same proof as without it.
+#[test]
+fn a_cut_between_two_loops_takes_no_proof_away() {
+    let functions = functions(&program(CUT_BETWEEN_LOOPS));
+    let last_index = |name: &str| {
+        let found = functions.iter().find(|(it, _)| it.starts_with(name));
+        let places = &found.expect("the function").1;
+        let mut places = places.iter().filter(|it| it["kind"] == "index");
+        places.next_back().expect("an index")["answer"].clone()
+    };
+    for name in ["no_cut", "one_cut", "two_cuts"] {
+        assert_eq!(last_index(name), "proved", "{name}");
+    }
+    assert_right_in_a_run(CUT_BETWEEN_LOOPS);
 }
 
 /// Lists that functions of `std` make from the list `v` and the indexes `i` and `j`.
@@ -908,4 +1048,164 @@ fn each_rule_is_right_for_all_small_arguments() {
         "{}",
         stdout(&out)
     );
+}
+
+/// Nine ways go through each call, so its clause `a || b` waits until a place needs it.
+const WAITING_CLAUSES: &str = r#"import std.bytes;
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+fn is_odd(a: Int) -> Bool {
+    a == 1 || a == 3 || a == 5 || a == 7 || a == 9 || a == 11 || a == 13 || a == 15
+}
+
+fn yes_index_after_a_cut(s: String, from: Int, to: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    let part = bytes.byte_substring(s, from, to);
+    if from < 0 || to <= from || to > s.len() {
+        return bonus;
+    };
+    bytes.from_string(part)[to - from - 1] as Int
+}
+
+fn no_end_after_a_cut(s: String, from: Int, to: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    let part = bytes.byte_substring(s, from, to);
+    if from < 0 || to <= from {
+        return bonus;
+    };
+    bytes.from_string(part)[to - from - 1] as Int
+}
+
+fn yes_division_after_a_cut(s: String, from: Int, to: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    let part = bytes.byte_substring(s, from, to);
+    if from < 0 || to <= from || to > s.len() {
+        return bonus;
+    };
+    100 / part.len()
+}
+
+fn no_division_after_a_cut(s: String, from: Int, to: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    let part = bytes.byte_substring(s, from, to);
+    if from < 0 || to < from || to > s.len() {
+        return bonus;
+    };
+    100 / part.len()
+}
+
+fn fits(v: Vec[Int], at: Int, n: Int) -> Bool ensures n < 0 || !result || at < v.len() {
+    n < 0 || at < v.len()
+}
+
+// The clause says something about `at` only where the result is `true`.
+fn no_other_result(v: Vec[Int], at: Int, n: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    if fits(v, at, n) {
+        return bonus;
+    };
+    if n < 0 || at < 0 {
+        return bonus;
+    };
+    v[at]
+}
+
+// It does not come back when `at` is after the end.
+fn must_fit(v: Vec[Int], at: Int) -> Int ensures at < 0 || at < v.len() && result == at {
+    if at < 0 {
+        0
+    } else if at < v.len() {
+        at
+    } else {
+        v[v.len()]
+    }
+}
+
+fn yes_way_with_the_call(v: Vec[Int], at: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    if must_fit(v, at) < bonus || at < 0 {
+        return bonus;
+    };
+    v[at]
+}
+
+// Each round keeps `i` inside only because `at` is.
+fn yes_loop_after_the_call(v: Vec[Int], at: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    if must_fit(v, at) < bonus || v.len() == 0 {
+        return bonus;
+    };
+    let mut i = 0;
+    while i < at && i < v.len() && v[i] != 2 {
+        i = i + 1;
+    };
+    v[i]
+}
+
+fn no_loop_without_the_call(v: Vec[Int], at: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    let more = if a > 2 { must_fit(v, at) } else { bonus };
+    if v.len() == 0 {
+        return more;
+    };
+    let mut i = 0;
+    while i < at && i < v.len() && v[i] != 2 {
+        i = i + 1;
+    };
+    v[i]
+}
+
+fn no_way_without_the_call(v: Vec[Int], at: Int, a: Int) -> Int {
+    let bonus = if is_odd(a) { 1 } else { 2 };
+    let more = if a > 2 { must_fit(v, at) } else { bonus };
+    if at < 0 {
+        return more;
+    };
+    v[at]
+}
+
+fn run(case: Int, v: Vec[Int], s: String, n: Int, a: Int) -> Int {
+    match case {
+        0 => yes_index_after_a_cut(s, n, v.len(), a),
+        1 => no_end_after_a_cut(s, n, v.len(), a),
+        2 => yes_division_after_a_cut(s, n, v.len(), a),
+        3 => no_division_after_a_cut(s, n, v.len(), a),
+        4 => no_other_result(v, n, 1, a) + no_other_result(v, 1, n, a),
+        5 => yes_way_with_the_call(v, n, a),
+        6 => yes_loop_after_the_call(v, n, a),
+        7 => no_loop_without_the_call(v, n, a),
+        _ => no_way_without_the_call(v, n, a),
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let lists: Vec[Vec[Int]] = [[], [4], [3, 2, 1]];
+    let mut results = 0;
+    let mut panics = 0;
+    for case in 0..9 {
+        for v in lists {
+            for s in ["", "a", "abcd"] {
+                for n in -1..5 {
+                    for a in 0..4 {
+                        match panic.catch(|| run(case, v, s, n, a)) {
+                            Ok(_) => { results += 1; },
+                            Err(_) => { panics += 1; },
+                        };
+                    };
+                };
+            };
+        };
+    };
+    println_str(f"{results} results, {panics} panics");
+    0
+}
+"#;
+
+#[test]
+fn a_waiting_clause_is_true_only_on_the_ways_from_its_call() {
+    assert_answers(WAITING_CLAUSES);
+    assert_right_in_a_run(WAITING_CLAUSES);
 }

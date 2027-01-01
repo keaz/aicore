@@ -329,7 +329,7 @@ impl Atoms {
     }
 
     #[inline]
-    fn contains(&self, atom: Atom) -> bool {
+    pub(super) fn contains(&self, atom: Atom) -> bool {
         let bits = self.bits.get(atom as usize / 64);
         bits.is_some_and(|bits| bits & (1 << (atom % 64)) != 0)
     }
@@ -348,6 +348,9 @@ impl Atoms {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Facts {
     last: Option<Rc<Entry>>,
+    /// The numbers of conditions that are true too and that no sum here says, see
+    /// [`note`](Facts::note).
+    noted: Option<Rc<[usize]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -355,6 +358,12 @@ pub(super) struct Fact {
     sum: Sum,
     /// `sum != 0`, and not `sum >= 0`.
     is_not_zero: bool,
+}
+
+impl Fact {
+    pub(super) fn atoms(&self) -> impl Iterator<Item = Atom> + '_ {
+        self.sum.atoms()
+    }
 }
 
 /// A fact and all facts before it.
@@ -457,12 +466,36 @@ impl Facts {
         self.insert(sum, true);
     }
 
+    /// The condition with this number is true. Only the caller knows what it says, and no proof
+    /// here uses it.
+    pub(super) fn note(&mut self, condition: usize) {
+        let noted = self.noted().iter().copied();
+        self.noted = Some(noted.chain([condition]).collect());
+    }
+
+    /// The numbers from [`note`](Facts::note).
+    pub(super) fn noted(&self) -> &[usize] {
+        self.noted.as_deref().unwrap_or_default()
+    }
+
+    fn noted_in_both(&self, other: &Facts) -> Option<Rc<[usize]>> {
+        let (own, others) = (self.noted.as_ref()?, other.noted.as_ref()?);
+        if Rc::ptr_eq(own, others) {
+            return Some(own.clone());
+        }
+        let both = own.iter().filter(|it| others.contains(it));
+        Some(both.copied().collect())
+    }
+
     /// The facts that both have because they come from the same way.
     fn shared(&self, other: &Facts) -> Facts {
         let (mut own, mut other) = (self.last.as_ref(), other.last.as_ref());
         while let (Some(a), Some(b)) = (own, other) {
             if Rc::ptr_eq(a, b) {
-                return Facts { last: own.cloned() };
+                return Facts {
+                    last: own.cloned(),
+                    noted: None,
+                };
             }
             if a.count >= b.count {
                 own = a.before.as_ref();
@@ -501,6 +534,7 @@ impl Facts {
         let others = others.collect::<Vec<_>>();
         let own = self.entries().take(own_count).collect::<Vec<_>>();
         let mut common = shared;
+        common.noted = self.noted_in_both(other);
         for entry in own.into_iter().rev() {
             let has_it = |it: &&Entry| it.hash == entry.hash && it.fact == entry.fact;
             if others.iter().any(|it| has_it(it)) {

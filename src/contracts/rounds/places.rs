@@ -207,7 +207,8 @@ pub(in crate::contracts) fn examine_places<'p>(
     };
     let walk = walked(scope, func, cycle, operations, Some(asked));
     let is_cut = walk.effort.is_used_up();
-    let work = walk.effort.done();
+    let for_waiting = walk.effort_for_waiting.as_ref().map_or(0, |it| it.done());
+    let work = walk.effort.done() + for_waiting;
     let (notes, met) = walk
         .talk
         .map(|talk| (talk.notes, talk.met))
@@ -335,12 +336,19 @@ impl<'p> Walk<'p, '_> {
             self.answers.0.entry(question).or_default();
             return;
         }
-        let is_true = |sum: &Option<Sum>| {
+        let is_true = |walk: &Self, way: &Way, sum: &Option<Sum>| {
             sum.as_ref()
-                .is_some_and(|sum| way.facts.prove(sum, &self.effort))
+                .is_some_and(|sum| way.facts.prove(sum, &walk.effort))
         };
-        let missing = conditions.into_iter().filter(|(sum, _)| !is_true(sum));
-        let missing = missing.map(|(_, text)| text).collect::<Vec<_>>();
+        let mut missing = conditions;
+        missing.retain(|(sum, _)| !is_true(self, way, sum));
+        let atoms = missing.iter().filter_map(|(sum, _)| sum.as_ref());
+        let atoms = atoms.flat_map(Sum::atoms).collect::<Vec<_>>();
+        if let Some(ways) = self.ways_after_waiting(way, &atoms) {
+            missing.retain(|(sum, _)| !ways.iter().all(|way| is_true(self, way, sum)));
+        }
+        let missing = missing.into_iter().map(|(_, text)| text);
+        let missing = missing.collect::<Vec<_>>();
         let ways = self.answers.0.entry(question).or_default();
         if missing.is_empty() {
             ways.yes = true;

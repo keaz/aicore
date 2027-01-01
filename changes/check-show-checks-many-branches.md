@@ -1,0 +1,1 @@
+- `liyana check --show-checks` proves more in a function with many branches, such as an index after a call of `bytes.byte_substring` between two loops. A clause with `||` that says nothing about the result for some arguments no longer takes away other proofs there ([what it knows](../docs/reference/contracts.md#what-the-list-knows-about-loops-and-results)).
