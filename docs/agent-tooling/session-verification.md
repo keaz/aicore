@@ -15,7 +15,7 @@ cargo build --locked
 LIYANA="$PWD/target/debug/liyana" python3 examples/e7/session_protocol/walkthrough.py
 LIYANA="$PWD/target/debug/liyana" python3 examples/e7/session_team/workflow.py --publish
 cargo test --locked --lib
-cargo test --locked --test session_workflow_tests --test protocol_rename_tests
+cargo test --locked --test session_workflow_tests --test protocol_rename_tests --test upgrade_tests
 cargo test --locked --test agent_protocol_tests --test agent_recipe_tests --test e7_cli_tests
 cargo test --locked --test patch_command_tests
 make ci

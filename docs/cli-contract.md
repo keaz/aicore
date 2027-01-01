@@ -242,6 +242,10 @@ Stable `checkpoint` flags include:
 - `diff <checkpoint> [--to <checkpoint>] --project <path>` (compare checkpoint to workspace or another checkpoint)
 - `--json` (machine-readable checkpoint response envelope)
 
+The `session` command keeps the original `subcommands:create,list,lock,conflicts,merge`
+entry in `stable_flags`. To discover all session commands, read every
+`subcommands:` entry. A second entry lists `close,plan,apply,recover,activity,handover`.
+
 Stable `session` flags include:
 
 - `--protocol 1.2` to request [extended session results](agent-tooling/sessions.md)

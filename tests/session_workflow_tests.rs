@@ -959,6 +959,8 @@ fn versioned_session_conflicts_preserve_patch_causes_and_transport_errors() {
         .as_array()
         .unwrap();
     for flag in [
+        "subcommands:create,list,lock,conflicts,merge",
+        "subcommands:close,plan,apply,recover,activity,handover",
         "lock acquire-many --for",
         "lock renew --generation",
         "plan --groups",

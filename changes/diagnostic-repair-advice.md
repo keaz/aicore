@@ -1,0 +1,1 @@
+- A diagnostic suggests [previewing a repair](../docs/agent-tooling/protocol-v1.md#autofix-contract-ag-t2) only when an edit marked `certain` applies to the input without conflicts.

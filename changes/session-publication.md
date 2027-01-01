@@ -1,0 +1,1 @@
+- The CLI and the daemon keep one lease on a declaration even when an earlier edit moves it. With [session protocol 1.2](../docs/agent-tooling/sessions.md), collaborators can review an ordered plan with `liyana session plan`, publish it with `liyana session apply` and safely repeat the same request after a lost reply.

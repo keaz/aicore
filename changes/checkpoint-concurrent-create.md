@@ -1,0 +1,1 @@
+- Concurrent calls to `liyana checkpoint create` get separate IDs. Creating or restoring a checkpoint waits for a [session publication](../docs/agent-tooling/sessions.md#what-coordinates-with-publication) in the same project to finish.

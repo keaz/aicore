@@ -438,7 +438,8 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         description:
             "Coordinate symbol leases, review ordered changes, publish a plan and resume work",
         stable_flags: &[
-            "subcommands:create,list,lock,conflicts,merge,close,plan,apply,recover,activity,handover",
+            "subcommands:create,list,lock,conflicts,merge",
+            "subcommands:close,plan,apply,recover,activity,handover",
             "lock acquire-many --for",
             "lock acquire-many --if-revision",
             "lock acquire-many --lease-ms",
