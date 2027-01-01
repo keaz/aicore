@@ -101,6 +101,43 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - Each `Walk` has an `Effort` (`linear.rs`) that counts expressions and sums. At most `MAX_WAYS` ways leave an expression: `joined` keeps what they have in common. When half of the effort is used, one way leaves each expression, and the ways that wait for the same code become one (`next_way`). When all of it is used, nothing more is proved. After four times as much, the walk stops, and the function has no answer at all: the walk did not see each way to a question. The test `the_work_for_a_function_has_a_limit` has programs with many ways: add one when a new construct can lead to several ways.
 - Tests: `tests/contract_language_tests.rs` has each construct at run time and in `liyana check`. `tests/contract_loop_proof_tests.rs` compares the verdicts about random loops and recursive functions with real runs. Extend its generator when `rounds.rs` learns something new. `a_total_function_without_an_error_does_not_panic` does the same for `Question::Met` and the arithmetic of total functions. `random_after_loop` makes clauses that hold only on some ways out of a loop: after a `break`, neither the invariant nor the negated condition is known.
 
+### Integer bounds in large reports (#764)
+
+`check --show-checks=all` and `check --trust` both ask which operations can
+fail. For a sum such as `f(x) + f(x) + f(x)`, the proof can give each call a
+different unknown integer, called an atom. It needs the bounds of the types
+of those atoms and of any other atoms connected to them by facts.
+
+The walk visits each connected atom once. Its lower and upper bounds have
+opposite coefficients, so neither can duplicate a bound added earlier in
+this pass. `Facts::with_atom_bounds` checks each bound against the original
+facts and appends the missing ones in the same order. Bounds on whole
+operands still go through the usual duplicate check. An operand can itself
+be one atom. The order and number of facts matter for proofs with a work limit.
+
+For one operation on one way, the proof and its explanation can use the same
+facts about the types of the two operands. The walk builds these facts at
+most once. The proof and the explanation still count their steps separately.
+For a shift, the proof needs only the amount, so it keeps its own facts.
+
+To repeat the original case from the repository root with a release build,
+run the following commands in a shell.
+
+```sh
+cargo build --release --locked
+work=$(mktemp -d)
+python3 scripts/port/corpus.py extract "$work"
+input="$work/07c8ba01ac2a868a1c21/main.liy"
+time target/release/liyana check "$input" > "$work/check.txt"
+time target/release/liyana check --show-checks=all --json "$input" > "$work/checks.json"
+time target/release/liyana check --trust --json "$input" > "$work/trust.json"
+```
+
+The five sums each have 119 additions. The report keeps the overflow check
+for every one. The regression test
+`a_long_sum_of_calls_has_bounded_work_in_the_reports` counts visits to facts
+so the test does not depend on processor speed.
+
 ### Contract Solver (VERIFY-T3, #489)
 
 - `contracts::trial::check_by_running` runs the functions of the package without effects (`E4026` to `E4028`, `liyana check --show-panics`). `contracts::solver::evaluate` runs them, `contracts::solver::arguments` makes the arguments. Only `liyana check` and `liyana diag` call it. Rules for a change:
