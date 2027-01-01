@@ -58,7 +58,7 @@ echo isolated
 """
             proc = subprocess.run([TEAM, "run", alias / "src/main.liy", "--", "/bin/sh",
                                    "-c", script, "worker", *paths],
-                                  cwd=base, capture_output=True, text=True, timeout=90,
+                                  cwd=base, capture_output=True, text=True, timeout=180,
                                   env={**os.environ, "TEAM_INHERITED": "must-not-pass",
                                        "BASH_ENV": str(base / "integration.rc")})
             self.assertEqual(before, tree(base))

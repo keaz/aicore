@@ -2,6 +2,13 @@ module team.wire;
 
 import std.json;
 import std.vec;
+import std.string;
+
+// A parsed CLI reply retains its formatting. Literal CR and LF in valid
+// JSON are whitespace only. Keep escaped newlines inside strings intact.
+pub fn one_line(value: JsonValue) -> String {
+    string.replace(string.replace(value.raw, "\r", ""), "\n", "")
+}
 
 pub fn field(value: JsonValue, key: String) -> JsonValue {
     match json.object_get(value, key) {
@@ -28,4 +35,45 @@ pub fn parse_or_null(raw: String) -> JsonValue {
 
 pub fn quoted(raw: String) -> String {
     json.encode_string(raw).raw
+}
+
+pub fn put(record: JsonValue, key: String, value: JsonValue) -> JsonValue {
+    json.object_set(record, key, value).unwrap_or(json.encode_null())
+}
+
+pub fn label(record: JsonValue, key: String, value: String) -> JsonValue {
+    put(record, key, json.encode_string(value))
+}
+
+pub fn count_field(record: JsonValue, key: String, value: Int) -> JsonValue {
+    put(record, key, json.encode_int(value))
+}
+
+pub fn flag(value: JsonValue, key: String) -> Bool {
+    json.decode_bool(field(value, key)).unwrap_or(false)
+}
+
+pub fn only(record: JsonValue, allowed: Vec[String]) -> Bool {
+    let Ok(keys) = json.object_keys(record) else { return false; };
+    for key in keys {
+        if !vec.contains(allowed, key) { return false; };
+    };
+    true
+}
+
+pub fn success() -> JsonValue {
+    put(json.object_empty(), "ok", json.encode_bool(true))
+}
+
+pub fn refusal(kind: String, recovery: String) -> JsonValue {
+    let error = label(label(json.object_empty(), "kind", kind), "recovery", recovery);
+    put(put(json.object_empty(), "ok", json.encode_bool(false)), "error", error)
+}
+
+pub fn strings(items: Vec[String]) -> JsonValue {
+    json.encode(items).unwrap_or(json.encode_null())
+}
+
+pub fn entries(items: Vec[JsonValue]) -> JsonValue {
+    json.array_of(items).unwrap_or(json.encode_null())
 }

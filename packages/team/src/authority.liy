@@ -1,0 +1,128 @@
+module team.authority;
+
+import std.json;
+import std.fs;
+import std.path;
+import std.vec;
+import std.env;
+import std.time;
+import std.crypto;
+import std.string;
+import team.backend;
+import team.doctor;
+import team.layout;
+import team.host;
+import team.wire;
+import team.storage;
+
+pub struct Server {
+    pub info: Admission,
+    pub store: String,
+    pub epoch: String,
+    pub address: String,
+    pub control: String,
+}
+
+pub fn member_path(server: Server, id: String) -> String {
+    path.join(path.join(server.store, "members"), id)
+}
+
+pub fn valid_key(id: String) -> Bool {
+    string.len(id) == 48 && crypto.hex_decode(id).is_ok()
+}
+
+pub fn save_member(server: Server, member: JsonValue) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    let id = text(member, "id");
+    valid_key(id) && save_record(member_path(server, id), member)
+}
+
+pub fn identify(server: Server, message: JsonValue) -> JsonValue effects { fs } capabilities { fs } {
+    if !only(message, ["grant", "request"]) { return json.encode_null(); };
+    let grant = field(message, "grant");
+    if !only(grant, ["id", "epoch", "key"]) || text(grant, "epoch") != server.epoch { return json.encode_null(); };
+    let id = text(grant, "id");
+    let key = text(grant, "key");
+    if !valid_key(id) || !valid_key(key) { return json.encode_null(); };
+    let member = record_at(member_path(server, id));
+    if text(member, "id") != id || text(member, "epoch") != server.epoch || text(member, "proof") != crypto.sha256(key)
+        || text(member, "state") != "attached" { return json.encode_null(); };
+    member
+}
+
+pub fn detach(server: Server, member: JsonValue) -> Bool effects { env, proc, fs, rand } capabilities { env, proc, fs, rand } {
+    if text(member, "state") != "attached" { return true; };
+    if !retire(server.info.compiler, member) { return false; };
+    let ended = label(label(member, "state", "detached"), "proof", "");
+    save_member(server, ended)
+}
+
+// Resolve the operator's choice once. No client message can replace the
+// package, backend, role or compiler clock.
+pub fn enroll(server: Server, command: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    if !only(command, ["op", "role", "label", "package", "transport", "resume"]) {
+        return refusal("invalid_enrollment", "check_arguments");
+    };
+    let role = text(command, "role");
+    let name = text(command, "label");
+    let requested = text(command, "package");
+    let choice = text(command, "transport");
+    let transport = if choice == "" { "cli" } else { choice };
+    if !vec.contains(["worker", "reviewer", "integrator", "git"], role)
+        || !vec.contains(["cli", "daemon"], transport) || string.len(name) > 100
+        || string.starts_with(name, "-") { return refusal("invalid_enrollment", "check_arguments"); };
+    let root = server.info.project.root;
+    let folder = if requested == "" { server.info.project.package_dir } else { canonical(path.join(root, requested)) };
+    if !below(root, folder) { return refusal("outside_checkout", "choose_package"); };
+    let project = locate(folder, server.info.project.scratch);
+    let problem = layout_error(project);
+    if project.root != root || project.package_dir != folder || problem != "" {
+        return refusal(if problem == "" { "outside_checkout" } else { problem }, "inspect_package");
+    };
+    let resumed = text(command, "resume");
+    let mut member = json.object_empty();
+    if resumed != "" {
+        if !valid_key(resumed) { return refusal("unknown_member", "inspect_members"); };
+        member = record_at(member_path(server, resumed));
+        if text(member, "id") != resumed || text(member, "role") != role || text(member, "package") != folder {
+            return refusal("different_assignment", "inspect_members");
+        };
+        if !detach(server, member) { return refusal("disconnect_pending", "reconcile"); };
+    };
+    let id = if resumed == "" { random_id() } else { resumed };
+    let key = random_id();
+    if !valid_key(key) || !valid_key(id) { return refusal("identity_error", "stop"); };
+    let display = if name == "" { role } else { name };
+    member = label(label(label(member, "id", id), "role", role), "label", display);
+    member = label(label(member, "epoch", server.epoch), "proof", crypto.sha256(key));
+    member = label(label(member, "package", folder), "transport", transport);
+    let mut session_id = "";
+    if role == "worker" {
+        session_id = create_session(server.info.compiler, folder, transport, display);
+        if session_id == "" { return refusal("session_unavailable", "check_registry"); };
+    };
+    member = label(label(member, "session", session_id), "state", "attached");
+    member = count_field(member, "last_seen", time.monotonic_ms());
+    if !save_member(server, member) {
+        let _ = retire(server.info.compiler, member);
+        return refusal("registration_failed", "inspect_storage");
+    };
+    let grant = label(label(label(json.object_empty(), "id", id), "key", key), "epoch", server.epoch);
+    put(label(label(success(), "role", role), "address", server.address), "grant", grant)
+}
+
+pub fn retire_previous(server: Server) -> Bool effects { env, fs, proc, rand } capabilities { env, fs, proc, rand } {
+    let members = path.join(server.store, "members");
+    if !ensure_private(members) { return false; };
+    let Ok(rows) = fs.list_dir(members) else { return false; };
+    for name in rows {
+        if !string.starts_with(name, ".write-") {
+            if !valid_key(name) { return false; };
+            let record = record_at(member_path(server, name));
+            let folder = text(record, "package");
+            if text(record, "id") != name || !below(server.info.project.root, folder)
+                || canonical(folder) != folder || !detach(server, record) { return false; };
+        };
+    };
+    true
+}

@@ -71,7 +71,10 @@ fn linux_args(boxed: Cage) -> Vec[String] effects { fs } capabilities { fs } {
             args = vec.append(args, ["--ro-bind", item, item]);
         };
     };
-    vec.append(args, ["--bind", boxed.work, boxed.work, "--chdir", boxed.work, "--"])
+    // Bubblewrap creates mount parents in a private tmpfs. A writable
+    // parent would let an edit appear to succeed at the wrong path.
+    vec.append(args, ["--bind", boxed.work, boxed.work, "--remount-ro", "/tmp",
+                      "--remount-ro", "/", "--chdir", boxed.work, "--"])
 }
 
 pub fn profile_args(boxed: Cage) -> Vec[String] effects { fs, env } capabilities { fs, env } {

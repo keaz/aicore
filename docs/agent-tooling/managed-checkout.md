@@ -87,7 +87,7 @@ target/debug/liyana-team run examples/e7/session_team -- /bin/sh -c 'echo draft 
 ```
 
 The last command is a local operator diagnostic. It starts in an empty
-private directory, limits the run to 30 seconds and discards the scratch
+private directory, limits the run to two minutes and discards the scratch
 files afterwards. It does not grant access to the checkout. MCP clients
 cannot choose a host command. The admission check probes the selected
 volume with a Liyana executable and a shell child. Each must be able to
@@ -107,8 +107,9 @@ descriptors close-on-exec and give the process private home and temporary
 directories. They expose system tools and the selected compiler,
 companion and standard library for reading. macOS also permits metadata
 queries and the system services required for process startup.
-Bubblewrap mounts selected read-only
-paths in a private namespace. Do not place a
+Bubblewrap mounts selected read-only paths in a private namespace. Its
+mount parents are read-only, too. Otherwise a save could seem to succeed
+at the wrong path and disappear when the sandbox exits. Do not place a
 private checkout under a system tool path. The default profile grants
 no general network access or inherited client integrations. Use it only
 for commands that can work with those restrictions.
@@ -118,6 +119,8 @@ for commands that can work with those restrictions.
 throwaway checkout, an independent Git directory, another worker's files,
 registry, policy and modes before and after child processes attempt
 changes. It formats, checks, builds and runs a program in the draft.
+
+## Interpret status
 
 The companion reports `protocol` equal to `liyana-team/1`, `mode`,
 `state`, `isolated`, `ready` and a machine-readable `reason`.
@@ -163,6 +166,57 @@ An unmanaged editor or ordinary Git client retains whatever permissions
 the host grants it. Pause the coordinator before using one. A cooperative
 client can still use the CLI and daemon but must not write in a managed
 checkout. Keep the modes separate even when both use Session 1.2.
+
+## Start a coordinator
+
+In an operator terminal point `LIYANA` at the compiler. Start the
+companion on a file or directory in the project.
+
+```sh
+target/debug/liyana-team serve examples/e7/session_team
+```
+
+Use a second terminal for the controls.
+
+```sh
+team=target/debug/liyana-team
+project=examples/e7/session_team
+echo '{"op":"status"}' | "$team" ctl "$project"
+echo '{"op":"pause"}' | "$team" ctl "$project"
+echo '{"op":"resume"}' | "$team" ctl "$project"
+echo '{"op":"stop"}' | "$team" ctl "$project"
+```
+
+The default requires managed admission. For protocol development an
+operator can explicitly choose `serve PROJECT --cooperative`. Keep
+operator access private. The OS account that owns the checkout has
+administrative authority. Never forward an enrollment reply to anyone
+other than its assigned client.
+
+The operator's `enroll` request specifies a `role` of `worker`, `reviewer`,
+`integrator` or `git`. It may supply a display `label`, a checkout-relative
+`package`, and a `transport` of `cli` or `daemon`. The default package
+is the one used at startup. The separate participant socket accepts one
+UTF-8 JSON line of at most 1 MiB containing a `grant` and a `request`.
+It verifies the OS peer and the server-issued grant. A display label
+has no authority. A worker can request `status`, `reserve` with a list
+of `selectors`, and `leave`. An incomplete frame expires after 1.5 seconds.
+
+The coordinator first locks the canonical Git directory for the whole
+checkout. Then it dispatches requests in order. A compiler operation
+enters the package writer guard and then its registry lock. Never call
+back into the compiler while holding its writer guard. Git integration
+belongs in the same checkout queue after the compiler releases its locks.
+Only the coordinator writes its private `liyana-team` directory under
+the Git directory. The operator and client sockets live in a private
+temporary directory. A second startup reports `checkout_busy` and exits 3.
+
+After a restart the old grants cannot authenticate, even when an
+operator resumes the same participant ID with `resume` in a new
+enrollment. Startup closes previous sessions and releases their leases.
+It refuses unresolved registry transactions. Reconcile those with
+`session handover` and a separately reviewed `session recover` before
+restarting. Never copy grant values into an issue or log.
 
 ## Observable invariants
 

@@ -10,6 +10,11 @@ extern "C" fn team_volume(path: String) -> String effects { fs };
 extern "C" fn team_device(path: String) -> Int effects { fs };
 extern "C" fn team_probe_volume(path: String) -> Int effects { fs };
 extern "C" fn team_seal_fds() -> Int effects { proc };
+extern "C" fn team_private(path: String) -> Int effects { fs };
+
+pub fn private_directory(dir: String) -> Bool effects { fs } capabilities { fs } {
+    unsafe { team_private(dir) } == 1
+}
 
 pub fn seal_descriptors() -> Bool effects { proc } capabilities { proc } {
     unsafe { team_seal_fds() } == 1

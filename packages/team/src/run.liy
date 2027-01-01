@@ -27,10 +27,11 @@ pub fn run_isolated() -> Int effects { env, fs, proc, io } capabilities { env, f
     let worker = cage(path.join(base, "draft"), admission.compiler, admission.std_root);
     let mut result = 1;
     if make_private(worker.work) {
-        match confined(worker, vec.slice(args, 4, args.len), 30000) {
+        match confined(worker, vec.slice(args, 4, args.len), 120000) {
             Ok(child) => {
                 io.print_str(child.stdout);
                 io.eprint_str(child.stderr);
+                if child.status == 124i32 { io.eprint_str("worker_timeout"); };
                 if child.status == 0i32 { result = 0; };
             },
             Err(_) => io.eprint_str("confined_process_unavailable"),

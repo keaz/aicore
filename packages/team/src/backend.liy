@@ -1,0 +1,83 @@
+module team.backend;
+
+import std.env;
+import std.fs;
+import std.proc;
+import std.string;
+import std.vec;
+import std.json;
+import team.command;
+import team.wire;
+
+// The caller supplies both representations. This is the only bridge to
+// the Session 1.2 compiler transports. No worker supplies flags or a clock.
+pub fn session(cli: String, dir: String, transport: String, method: String,
+               params: JsonValue, args: Vec[String]) -> JsonValue
+    effects { proc, env } capabilities { proc, env } {
+    let rpc = transport == "daemon";
+    let mut command = ["daemon"];
+    let mut input = "";
+    if rpc {
+        let header = count_field(label(json.object_empty(), "jsonrpc", "2.0"), "id", 1);
+        let message = put(label(header, "method", f"session.{method}"), "params", label(params, "protocol", "1.2"));
+        let raw = message.raw;
+        input = f"{raw}\n";
+    } else {
+        command = vec.append(["session", "--protocol", "1.2", "--json"], args);
+    };
+    let Ok(proc_out) = invoke(cli, command, dir, input, [], 35000) else {
+        return refusal("transport_failure", "check_status");
+    };
+    let envelope = parse_or_null(proc_out.stdout);
+    let response = if rpc { field(envelope, "result") } else { envelope };
+    if text(response, "phase") != "session" || text(response, "protocol_version") != "1.2"
+        || (rpc && (number(envelope, "id") != 1 || text(envelope, "jsonrpc") != "2.0")) {
+        return refusal("transport_failure", "check_status");
+    };
+    response
+}
+
+pub fn for_member(cli: String, member: JsonValue, method: String, params: JsonValue,
+                  args: Vec[String]) -> JsonValue effects { proc, env } capabilities { proc, env } {
+    let payload = label(params, "session_id", text(member, "session"));
+    session(cli, text(member, "package"), text(member, "transport"), method, payload, args)
+}
+
+pub fn list_sessions(cli: String, dir: String) -> JsonValue effects { proc, env } capabilities { proc, env } {
+    session(cli, dir, "cli", "list", json.object_empty(), ["list"])
+}
+
+pub fn create_session(cli: String, dir: String, transport: String, display: String) -> String
+    effects { proc, env } capabilities { proc, env } {
+    let created = session(cli, dir, transport, "create", label(json.object_empty(), "label", display),
+                          ["create", "--label", display]);
+    text(field(created, "session"), "id")
+}
+
+pub fn reserve(cli: String, member: JsonValue, selectors: JsonValue) -> JsonValue
+    effects { proc, env } capabilities { proc, env } {
+    let wanted = values(selectors);
+    if wanted.len == 0 || wanted.len > 64 { return refusal("invalid_targets", "select_symbols"); };
+    let mut args = ["lock", "acquire-many", text(member, "session"), "--lease-ms", "120000"];
+    let mut unique: Vec[String] = [];
+    for value in wanted {
+        let selector = json.decode_string(value).unwrap_or("");
+        if selector == "" || string.len(selector) > 256 || string.starts_with(selector, "-")
+            || string.contains(selector, "/") || string.contains(selector, "\\") {
+            return refusal("invalid_selector", "select_symbols");
+        };
+        if !vec.contains(unique, selector) {
+            unique = vec.push(unique, selector);
+            args = vec.append(args, ["--for", selector]);
+        };
+    };
+    let params = put(count_field(json.object_empty(), "lease_ms", 120000), "targets", strings(unique));
+    for_member(cli, member, "lock.acquire_many", params, args)
+}
+
+pub fn retire(cli: String, member: JsonValue) -> Bool effects { proc, env } capabilities { proc, env } {
+    let id = text(member, "session");
+    if id == "" { return true; };
+    let reply = for_member(cli, member, "close", json.object_empty(), ["close", id]);
+    text(reply, "command") == "close" && flag(reply, "ok")
+}

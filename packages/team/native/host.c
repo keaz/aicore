@@ -71,6 +71,17 @@ int64_t team_kind(PATH_ARG) {
     return 3;
 }
 
+int64_t team_uid(void) {
+    return (int64_t)geteuid();
+}
+
+int64_t team_private(PATH_ARG) {
+    READ_PATH(path, 0);
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISDIR(st.st_mode)
+        && st.st_uid == geteuid() && (st.st_mode & 0777) == 0700;
+}
+
 View team_volume(PATH_ARG) {
     READ_PATH(path, view(""));
     struct statfs info;

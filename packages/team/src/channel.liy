@@ -1,0 +1,55 @@
+module team.channel;
+
+import std.bytes;
+import std.net;
+import std.time;
+import std.string;
+import std.json;
+import team.wire;
+
+extern "C" fn team_uid() -> Int effects { env };
+
+pub fn local_peer(stream: TcpStream) -> Bool effects { env, net } capabilities { env, net } {
+    let Ok(peer) = net.unix_peer(stream) else { return false; };
+    peer.user == unsafe { team_uid() }
+}
+
+// Each accepted stream carries one bounded UTF-8 frame. Accumulate bytes,
+// since a transport may split a character across reads.
+pub fn receive(stream: TcpStream, wait: Int) -> String effects { net, time } capabilities { net, time } {
+    let until = time.monotonic_ms() + wait;
+    let mut buffer = bytes.from_string("");
+    let mut size = 0;
+    while size <= 1048576 {
+        let left = until - time.monotonic_ms();
+        if left <= 0 { return ""; };
+        let Ok(chunk) = net.tcp_recv(stream, 16384, left) else { return ""; };
+        let count = bytes.byte_len(chunk);
+        if count == 0 || size + count > 1048577 { return ""; };
+        let newline = bytes.find_byte(chunk, 10u8);
+        buffer = bytes.concat(buffer, chunk);
+        if let Some(end) = newline {
+            if end + 1 != count { return ""; };
+            return string.trim_end(bytes.to_string(buffer).unwrap_or(""));
+        };
+        size = size + count;
+    };
+    ""
+}
+
+pub fn send_frame(stream: TcpStream, value: JsonValue) -> Bool effects { net } capabilities { net } {
+    let raw = one_line(value);
+    if string.byte_count(raw) > 1048576 { return false; };
+    let frame = bytes.from_string(f"{raw}\n");
+    net.tcp_send_timeout(stream, frame, 2000).unwrap_or(0) == bytes.byte_len(frame)
+}
+
+pub fn exchange(socket: String, message: JsonValue, wait: Int) -> JsonValue effects { env, fs, net, time } capabilities { env, fs, net, time } {
+    let Ok(stream) = net.unix_connect(socket, 2000) else { return refusal("offline", "reconnect"); };
+    let response = if local_peer(stream) && send_frame(stream, message) {
+        receive(stream, wait)
+    } else { "" };
+    let _ = net.tcp_close(stream);
+    let frame = parse_or_null(response);
+    if json.is_null(frame) { refusal("reply_unknown", "check_status") } else { frame }
+}

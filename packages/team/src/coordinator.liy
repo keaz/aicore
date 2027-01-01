@@ -1,0 +1,154 @@
+module team.coordinator;
+
+import std.fs;
+import std.env;
+import std.io;
+import std.json;
+import std.net;
+import std.path;
+import std.proc;
+import std.vec;
+import std.time;
+import std.string;
+import team.authority;
+import team.backend;
+import team.channel;
+import team.doctor;
+import team.host;
+import team.layout;
+import team.storage;
+import team.wire;
+
+fn state_path(server: Server) -> String {
+    path.join(server.store, "mode.json")
+}
+
+pub fn phase(server: Server) -> String effects { fs } capabilities { fs } {
+    let file = state_path(server);
+    if entry_kind(file) == 0 { return "ready"; };
+    let status = text(record_at(file), "state");
+    if vec.contains(["ready", "paused", "recovering", "draining"], status) { status } else { "degraded" }
+}
+
+pub fn set_phase(server: Server, state: String) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    save_record(state_path(server), label(json.object_empty(), "state", state))
+}
+
+fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
+    let state = phase(server);
+    let base = label(label(label(success(), "epoch", server.epoch), "mode", server.info.check.mode), "state", state);
+    let record = put(base, "isolated", json.encode_bool(server.info.check.isolated));
+    label(put(record, "ready", json.encode_bool(state == "ready")), "catalog", server.info.catalog)
+}
+
+fn control(server: Server, command: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    let op = text(command, "op");
+    if op == "enroll" {
+        if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
+        return enroll(server, command);
+    };
+    if !only(command, ["op"]) { return refusal("invalid_control", "check_arguments"); };
+    if op == "status" { return describe(server); };
+    if op == "stop" { return label(success(), "action", "stop"); };
+    if op == "pause" || op == "resume" || op == "drain" {
+        if phase(server) == "recovering" || phase(server) == "degraded" { return refusal("not_ready", "reconcile"); };
+        let next = if op == "pause" { "paused" } else if op == "drain" { "draining" } else { "ready" };
+        if !set_phase(server, next) { return refusal("storage_unavailable", "reconcile"); };
+        return describe(server);
+    };
+    refusal("invalid_control", "check_arguments")
+}
+
+fn request(server: Server, envelope: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    let member = identify(server, envelope);
+    if json.is_null(member) { return refusal("retired_connection", "reconnect"); };
+    let command = field(envelope, "request");
+    let op = text(command, "op");
+    let role = text(member, "role");
+    if op == "status" && only(command, ["op"]) {
+        return label(label(describe(server), "role", role), "participant", text(member, "id"));
+    };
+    if op == "leave" && only(command, ["op"]) {
+        return if detach(server, member) { success() } else { refusal("disconnect_pending", "reconcile") };
+    };
+    if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
+    if role == "worker" && op == "reserve" {
+        if !only(command, ["op", "selectors"]) { return refusal("invalid_request", "check_arguments"); };
+        return reserve(server.info.compiler, member, field(command, "selectors"));
+    };
+    refusal("not_authorized", "check_role")
+}
+
+// The single dispatcher orders all packages before entering a compiler
+// writer guard. Stop waiting on a partial frame or a stalled receiver.
+fn serve_one(server: Server, listener: TcpListener, operator: Bool) -> Bool
+    effects { env, fs, proc, rand, time, net } capabilities { env, fs, proc, rand, time, net } {
+    let Ok(stream) = net.tcp_accept(listener, 15) else { return false; };
+    let mut stop = false;
+    if local_peer(stream) {
+        let input = parse_or_null(receive(stream, 1500));
+        let reply = if operator { control(server, input) } else { request(server, input) };
+        stop = operator && text(reply, "action") == "stop";
+        let _ = send_frame(stream, reply);
+    };
+    let _ = net.tcp_close(stream);
+    stop
+}
+
+fn supervise(server: Server) -> Int
+    effects { env, fs, proc, rand, time, net, io } capabilities { env, fs, proc, rand, time, net, io } {
+    if !retire_previous(server) {
+        io.eprint_str("recovery_required");
+        return 1;
+    };
+    let Ok(admin) = net.unix_listen(server.control, OnlyUser()) else { io.eprint_str("listener_unavailable"); return 1; };
+    let Ok(clients) = net.unix_listen(server.address, OnlyUser()) else { io.eprint_str("listener_unavailable"); return 1; };
+    let address = path.join(server.store, "endpoint.json");
+    let registered = label(label(describe(server), "control", server.control), "address", server.address);
+    if !save_record(address, registered) { return 1; };
+    io.println_str(registered.raw);
+    io.flush_stdout();
+    while true {
+        if serve_one(server, admin, true) { break; };
+        let _ = serve_one(server, clients, false);
+    };
+    let _ = net.tcp_close(clients);
+    let _ = net.tcp_close(admin);
+    let _ = fs.delete(address);
+    if !retire_previous(server) { return 1; };
+    0
+}
+
+pub fn start_server() -> Int
+    effects { env, fs, proc, rand, time, net, io } capabilities { env, fs, proc, rand, time, net, io } {
+    let target = env.arg_at(2).unwrap_or(".");
+    let option = env.arg_at(3).unwrap_or("");
+    if env.arg_count() > 4 || (option != "" && option != "--cooperative") { return 2; };
+    let info = admit(target, option != "--cooperative");
+    if !info.check.ready { io.eprint_str(info.check.reason); return 1; };
+    let root = path.join(info.project.git_dir, "liyana-team");
+    let Ok(lock) = writer(root) else { io.eprint_str("checkout_busy"); return 3; };
+    let base = scratch_in(canonical("/tmp"));
+    if base == "" { return 1; };
+    let server = Server { info: info, store: root, epoch: random_id(),
+                          address: path.join(base, "worker"), control: path.join(base, "operator") };
+    let result = supervise(server);
+    let _ = discard_private(base);
+    let _ = fs.file_close(lock);
+    result
+}
+
+pub fn operator_call() -> Int
+    effects { env, fs, proc, io, net, time } capabilities { env, fs, proc, io, net, time } {
+    let layout = locate(env.arg_at(2).unwrap_or("."), "");
+    if layout.git_dir == "" { return 1; };
+    let endpoint = record_at(path.join(layout.git_dir, "liyana-team/endpoint.json"));
+    let socket = text(endpoint, "control");
+    if socket == "" { io.eprint_str("offline"); return 1; };
+    let input = io.read_line().unwrap_or("");
+    let response = exchange(socket, parse_or_null(input), 45000);
+    io.println_str(response.raw);
+    if flag(response, "ok") { 0 } else { 1 }
+}

@@ -1,0 +1,56 @@
+module team.storage;
+
+import std.path;
+import std.fs;
+import std.json;
+import std.string;
+import std.crypto;
+import std.vec;
+import team.wire;
+import team.host;
+
+pub fn random_id() -> String effects { rand } capabilities { rand } {
+    crypto.hex_encode(crypto.random_bytes(24))
+}
+
+pub fn record_at(file: String) -> JsonValue effects { fs } capabilities { fs } {
+    if entry_kind(file) != 2 { return json.encode_null(); };
+    parse_or_null(fs.read_text(file).unwrap_or(""))
+}
+
+pub fn ensure_private(dir: String) -> Bool effects { fs } capabilities { fs } {
+    if entry_kind(dir) == 0 {
+        let _ = fs.mkdir_private(dir);
+    };
+    private_directory(dir)
+}
+
+// Only used under the checkout lock. Never truncate a previous checkpoint.
+pub fn save_record(file: String, record: JsonValue) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    let parent = path.dirname(file);
+    if !private_directory(parent) || json.is_null(record) { return false; };
+    let id = random_id();
+    let pending = path.join(parent, f".write-{id}");
+    let Ok(handle) = fs.open_with(pending, OpenOptions { access: ReadWrite, create: CreateNew, private: true })
+        else { return false; };
+    let saved = fs.file_write_str(handle, record.raw).unwrap_or(false) && fs.file_sync(handle).unwrap_or(false);
+    let closed = fs.file_close(handle).unwrap_or(false);
+    if !saved || !closed || !fs.move(pending, file).unwrap_or(false) {
+        let _ = fs.delete(pending);
+        return false;
+    };
+    fs.sync_dir(parent).unwrap_or(false)
+}
+
+pub fn writer(dir: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
+    if !ensure_private(dir) { return Err(PermissionDenied); };
+    let file = path.join(dir, "owner.lock");
+    let kind = entry_kind(file);
+    if kind != 0 && kind != 2 { return Err(PermissionDenied); };
+    let handle = fs.open_with(file, OpenOptions { access: ReadWrite, create: CreateMissing, private: true })?;
+    if !fs.file_try_lock(handle).unwrap_or(false) {
+        let _ = fs.file_close(handle);
+        return Err(PermissionDenied);
+    };
+    Ok(handle)
+}
