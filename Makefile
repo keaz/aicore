@@ -336,16 +336,19 @@ memory-fuzz:
 	python3 scripts/ci/memory-fuzz.py --panics calls --count 50
 	python3 scripts/ci/memory-fuzz.py --panics drops --count 50
 
-# The front end takes most of the time, so this uses a release build.
+# The front end takes most of the time, so this uses a release build. The time grows with the
+# cases in a program, so 25 cases keep each build far from the time limit, also on a slow
+# machine of GitHub. One of 20 programs has normal builds, the same number as with 100 cases
+# and one of five.
 memory-fuzz-nightly:
 	$(CARGO) build --locked --release --bin liyana
-	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 100 --normal-every 5 --parts-every 5 \
+	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 25 --normal-every 20 --parts-every 5 \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$(MEMORY_FUZZ_COUNT)" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 100 --normal-every 5 --parts-every 5 --panics calls \
+	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 25 --normal-every 20 --parts-every 5 --panics calls \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 100 --normal-every 5 --parts-every 5 --panics drops \
+	python3 scripts/ci/memory-fuzz.py --liyana target/release/liyana --batch 25 --normal-every 20 --parts-every 5 --panics drops \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
 

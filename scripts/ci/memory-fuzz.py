@@ -18,10 +18,14 @@ the first cases of some programs also run in normal builds, with `--release` and
 overwrites released memory, so a late read changes the output. These are few cases,
 because clang needs about a second for each of them with `--release`.
 
-The compiler builds a program of 100 cases in many parts, so that a later build after a
-small change is fast. Here nothing is built again, and the parts need about 40% more
+The compiler builds a program of 25 cases in many parts, so that a later build after a
+small change is fast. Here nothing is built again, and the parts need about 50% more
 processor time. So the nightly run has parts in one of five programs, and builds the
 others as one (`--parts-every 5`).
+
+The time of a build grows with the number of its cases, so more cases in one program
+(`--batch`) save nothing and only bring each build nearer to the time limit. The result
+says how near the slowest one came.
 
 A failing program is printed and saved at once, so its seeds stay when the job reaches
 its time limit. The search for the one case that fails comes after the last program.
@@ -33,7 +37,7 @@ a reduced program that still fails.
     memory-fuzz.py                               the cases of `make ci`
     memory-fuzz.py --panics calls                the same cases, which can panic
     memory-fuzz.py --first-seed 7 --count 1      one case
-    memory-fuzz.py --count 10000 --batch 100 --normal-every 5 --parts-every 5
+    memory-fuzz.py --count 10000 --batch 25 --normal-every 20 --parts-every 5
                                                  a part of the nightly run
 """
 
@@ -141,6 +145,8 @@ class Runner:
         self.panics = panics
         self.env = env or {}
         self.retried: set[str] = set()
+        # Which part of its time limit each build needed, together with the run, and its flags.
+        self.parts_of_limit: list[tuple[float, str]] = []
 
     def source(self, cases: list[Case], prelude: str = PRELUDE) -> str:
         source = program(cases, prelude)
@@ -179,10 +185,15 @@ class Runner:
         return run
 
     def run_file(self, file: Path, flags: tuple[str, ...], env: dict[str, str], timeout: int):
-        return examples.run_aic(
-            self.aic, "run", str(file), *flags,
-            scratch=file.parent, timeout=timeout, env=env,
-        )
+        started = time.monotonic()
+        try:
+            return examples.run_aic(
+                self.aic, "run", str(file), *flags,
+                scratch=file.parent, timeout=timeout, env=env,
+            )
+        finally:
+            part = (time.monotonic() - started) / timeout
+            self.parts_of_limit.append((part, " ".join(flags)))
 
     def command(self, first_seed: int, count: int) -> str:
         """Runs these cases again, in one program."""
@@ -423,6 +434,10 @@ def main() -> int:
         f"memory-fuzz: {done} cases{panics} from seed {options.first_seed} in {seconds:.0f} s: "
         f"{len(failures)} of {-(-done // options.batch)} programs failed"
     )
+    if parts := divides.parts_of_limit + builds_as_one.parts_of_limit:
+        part, flags = max(parts)
+        slowest = f"the slowest of {len(parts)} builds ({flags})"
+        print(f"memory-fuzz: {slowest} needed {part:.0%} of its time limit")
     if retried := len(divides.retried | builds_as_one.retried):
         print(f"memory-fuzz: clang stopped at {retried} programs, built with {CLANG_RETRY_FLAG}")
     for number, (runner, cases, problem) in enumerate(failures):

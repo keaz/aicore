@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -146,6 +147,40 @@ class Parts(unittest.TestCase):
             runner = memory_fuzz.Runner(str(compiler), [], None, memory_fuzz.ONE_PART)
             run = runner.run("fn main() -> Int { 0 }", memory_fuzz.CHECKED)
         self.assertEqual(run.error, "error: parts=1 (exit code 1)")
+
+
+class TimeLimit(unittest.TestCase):
+    """The gate says how near its slowest build came to the limit."""
+
+    def run_main(self, script: str, limit: int) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory(prefix="liyana-memory-fuzz-tests.") as folder:
+            compiler = Path(folder, "aic")
+            compiler.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+            compiler.chmod(0o755)
+            output = io.StringIO()
+            arguments = ["--count", "2", "--batch", "1", "--normal-every", "2", "--reduce", "0"]
+            with mock.patch.object(memory_fuzz, "TIMEOUT_SECONDS", limit), mock.patch.object(
+                memory_fuzz, "MOST_SEARCHES", 0
+            ), mock.patch.object(
+                sys, "argv", ["memory-fuzz.py", "--aic", str(compiler), "--jobs", "2", *arguments]
+            ), contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+                code = memory_fuzz.main()
+        return code, output.getvalue()
+
+    def test_the_slowest_build_is_in_the_result(self) -> None:
+        # Three builds for each program, and for the first one two normal builds with their
+        # reference. Those with `--asan` need two of eight seconds.
+        script = 'case "$*" in *--asan*) sleep 2 ;; esac'
+        code, output = self.run_main(script, 8)
+        self.assertEqual(code, 0, output)
+        found = re.search(r"the slowest of 9 builds \(--asan\) needed (\d+)% of its time limit", output)
+        self.assertIsNotNone(found, output)
+        self.assertIn(int(found.group(1)), range(25, 101))
+
+    def test_a_build_without_a_result_needed_all_of_it(self) -> None:
+        code, output = self.run_main("sleep 60", 1)
+        self.assertEqual(code, 1, output)
+        self.assertRegex(output, r"the slowest of 2 builds \(--check-leaks .*\) needed \d{3,}% of its")
 
 
 class ScratchFolder(unittest.TestCase):

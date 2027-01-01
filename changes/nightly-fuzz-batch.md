@@ -1,0 +1,1 @@
+- The nightly run of the random memory programs puts 25 cases into one program in place of 100, so a build needs a quarter of the time and no longer reaches the time limit of 120 seconds on a slow machine. The number of cases is the same. The result says how near the slowest build came to the limit.
