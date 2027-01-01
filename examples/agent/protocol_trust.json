@@ -9,7 +9,7 @@
       "severity": "note",
       "message": "requires contract for 'labs' kept as residual runtime obligation",
       "spans": [
-        {"file":"trust_report.liy","start":528,"end":562,"label":null,"start_line":15,"start_column":14,"end_line":15,"end_column":48}
+        {"file":"trust_report.liy","start":531,"end":565,"label":null,"start_line":15,"start_column":14,"end_line":15,"end_column":48}
       ],
       "help": [],
       "suggested_fixes": []
@@ -19,7 +19,7 @@
       "severity": "note",
       "message": "ensures contract for 'labs' kept as residual runtime obligation",
       "spans": [
-        {"file":"trust_report.liy","start":575,"end":586,"label":null,"start_line":16,"start_column":13,"end_line":16,"end_column":24}
+        {"file":"trust_report.liy","start":578,"end":589,"label":null,"start_line":16,"start_column":13,"end_line":16,"end_column":24}
       ],
       "help": [],
       "suggested_fixes": []
@@ -29,7 +29,7 @@
       "severity": "note",
       "message": "requires contract for 'distance' kept as residual runtime obligation",
       "spans": [
-        {"file":"trust_report.liy","start":906,"end":926,"label":null,"start_line":26,"start_column":49,"end_line":26,"end_column":69}
+        {"file":"trust_report.liy","start":909,"end":929,"label":null,"start_line":26,"start_column":49,"end_line":26,"end_column":69}
       ],
       "help": [],
       "suggested_fixes": []
