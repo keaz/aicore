@@ -1,5 +1,5 @@
 // POSIX operations with no equivalent in std.fs. The Liyana package owns
-// admission policy. No path received from an MCP request comes through here.
+// admission policy and validates package-relative names before dispatch.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -144,4 +144,39 @@ done:
         close(dir);
     }
     return rmdir(tmp) == 0 && ok;
+}
+
+// Match the compiler's shared .writer.lock guard. The caller never
+// enters a compiler operation while it holds this descriptor.
+int64_t team_reader(PATH_ARG) {
+    READ_PATH(path, -1);
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && !flock(fd, LOCK_SH | LOCK_NB)) return fd;
+    close(fd);
+    return -1;
+}
+
+int64_t team_end_read(int64_t descriptor) {
+    return descriptor >= 3 && descriptor <= INT_MAX && !close((int)descriptor);
+}
+
+int64_t team_mode(PATH_ARG) {
+    READ_PATH(path, -1);
+    struct stat st;
+    if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) return -1;
+    return st.st_mode & 0777;
+}
+
+int64_t team_permissions(PATH_ARG, int64_t mode) {
+    READ_PATH(path, 0);
+    if (mode < 0 || mode > 0777) return 0;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    struct stat st;
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+             !fchmod(fd, (mode_t)mode);
+    close(fd);
+    return ok;
 }

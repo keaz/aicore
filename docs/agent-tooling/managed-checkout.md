@@ -255,3 +255,46 @@ coordinator journal and Session 1.2 handover. Resolve pending publication
 before restoring a checkpoint. Stop managed clients, detach the companion,
 confirm HEAD, the index and the working files and explicitly choose
 cooperative mode with one writer. Never remove a registry to clear a lock.
+
+## Open and refresh a draft
+
+Run the disposable example with `python3 -B packages/team/tests/test_views.py`.
+It opens two worker connections on one checkout, changes different
+functions in the same file, reconnects and checks the Git state.
+The other example in that file reads across a three-file publication.
+
+Send `{"op":"view"}` on a worker connection. The response identifies the
+private view, its base revision, current draft tree, hashes, modes and
+combined materialized byte count. The current package is the scope.
+The coordinator takes the compiler's shared writer lock, rejects a pending
+publication, checks the branch, HEAD and staged entries, then verifies the
+file set, hashes and modes a second time. A busy lock returns `retry_read`.
+It keeps two independent copies in a random, owner-only scratch directory.
+No Git checkout, branch or index is created. Baselines stay private.
+A query uses a third temporary copy under confinement.
+
+Use `read` with a `paths` array, `search` with a literal `query`, or
+`context` with a compiler `selector`. Pass `tree` to require a known
+draft version. For `edit`, send the current tree, package-relative `path`
+and full `content`. For `move`, name the destination in `to`. For
+`remove`, send only the path and tree. Saves affect just this draft.
+A stale save must reread. Reconnect with operator approval to recover
+the draft. Send `discard` with the exact view `id` and current `tree`
+to remove it. Disconnect alone preserves it.
+
+Use `refresh` to compare the pinned base with the checkout. Inspect
+`diff`, including both sides and modes, and `overlap`. To cancel, do
+nothing. To carry disjoint edits forward, send `refresh.accept` with the
+returned `revision` and `tree`. The coordinator builds a new pair,
+checks the revision again and changes its reference before removing
+the previous copy. An overlap or a changed draft stops the operation.
+
+The text view includes tracked files and non-ignored untracked files with
+the extensions `.liy`, `.aic`, `.json`, `.toml`, `.txt` and `.md`, plus
+README, LICENSE, Makefile and Liyana or legacy lockfiles. Hidden paths,
+target and node_modules are outside it. Review which visible text files
+contain private data before admitting clients. Linked files, ambiguous
+case, unsupported names and oversized inputs fail closed. Limits per copy
+are 512 files, 1 MiB per file and 16 MiB total. Read up to 64 paths and
+512 KiB of encoded contents at once. Exact diffs are limited to 384 KiB.
+The request and reply limit is 1 MiB each.

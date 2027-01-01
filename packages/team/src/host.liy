@@ -47,3 +47,24 @@ pub fn same_volume(a: String, b: String) -> Bool effects { fs } capabilities { f
 pub fn probe_volume(dir: String) -> Bool effects { fs } capabilities { fs } {
     unsafe { team_probe_volume(dir) } == 1
 }
+
+extern "C" fn team_reader(path: String) -> Int effects { fs };
+extern "C" fn team_end_read(handle: Int) -> Int effects { fs };
+extern "C" fn team_mode(path: String) -> Int effects { fs };
+extern "C" fn team_permissions(path: String, mode: Int) -> Int effects { fs };
+
+pub fn take_reader(file: String) -> Int effects { fs } capabilities { fs } {
+    unsafe { team_reader(file) }
+}
+
+pub fn end_reader(handle: Int) -> Bool effects { fs } capabilities { fs } {
+    unsafe { team_end_read(handle) } == 1
+}
+
+pub fn mode_bits(file: String) -> Int effects { fs } capabilities { fs } {
+    unsafe { team_mode(file) }
+}
+
+pub fn permissions(file: String, mode: Int) -> Bool effects { fs } capabilities { fs } {
+    unsafe { team_permissions(file, mode) } == 1
+}

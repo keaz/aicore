@@ -1,0 +1,266 @@
+module team.views;
+
+import std.crypto;
+import std.json;
+import std.env;
+import std.fs;
+import std.path;
+import std.string;
+import std.vec;
+import team.host;
+import team.wire;
+import team.layout;
+import team.authority;
+import team.shield;
+import team.storage;
+import team.tree;
+
+pub fn view_base(member: JsonValue) -> JsonValue {
+    field(field(member, "view"), "base")
+}
+
+pub fn view_dir(member: JsonValue) -> String {
+    text(field(member, "view"), "directory")
+}
+
+pub fn original_dir(member: JsonValue) -> String { path.join(view_dir(member), "base") }
+pub fn draft_dir(member: JsonValue) -> String { path.join(view_dir(member), "draft") }
+
+pub fn checked_view(server: Server, member: JsonValue) -> Bool effects { fs } capabilities { fs } {
+    let dir = view_dir(member);
+    path.dirname(dir) == server.info.project.scratch && string.starts_with(path.basename(dir), ".team-")
+        && private_directory(dir) && canonical(dir) == dir && private_directory(original_dir(member))
+        && private_directory(draft_dir(member)) && text(view_base(member), "revision") != ""
+}
+
+fn materialize(member: JsonValue, dir: String) -> Result[JsonValue, String] effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let original = path.join(dir, "base");
+    let copy = path.join(dir, "draft");
+    if !ensure_private(original) || !ensure_private(copy) { return Err("scratch_unavailable"); };
+    let base = live_tree(text(member, "package"), original)?;
+    let _ = copy_version(original, base, copy)?;
+    let view = label(label(json.object_empty(), "directory", dir), "id", random_id());
+    Ok(put(member, "view", put(view, "base", base)))
+}
+
+pub fn snapshot(server: Server, member: JsonValue) -> Result[JsonValue, String] effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let dir = scratch_in(server.info.project.scratch);
+    if dir == "" { return Err("scratch_unavailable"); };
+    let result = materialize(member, dir);
+    if result.is_err() { let _ = discard_private(dir); };
+    result
+}
+
+pub fn describe_view(member: JsonValue, tree: JsonValue) -> JsonValue {
+    let base = view_base(member);
+    let brief = label(label(success(), "id", text(field(member, "view"), "id")), "revision", text(base, "revision"));
+    let usage = count_field(brief, "materialized_bytes", number(base, "bytes") + number(tree, "bytes"));
+    put(put(usage, "draft", tree), "changed", strings(changes(base, tree)))
+}
+
+fn open_view(server: Server, member: JsonValue) -> Result[JsonValue, String] effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    if !json.is_null(field(member, "view")) {
+        if !checked_view(server, member) { return Err("invalid_view"); };
+        return Ok(describe_view(member, private_tree(draft_dir(member))?));
+    };
+    let attached = snapshot(server, member)?;
+    if !save_member(server, attached) {
+        let _ = discard_private(view_dir(attached));
+        return Err("registration_failed");
+    };
+    Ok(describe_view(attached, private_tree(draft_dir(attached))?))
+}
+
+pub fn dispose_view(server: Server, member: JsonValue) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    if !checked_view(server, member) || !save_member(server, put(member, "view", json.encode_null())) { return false; };
+    discard_private(view_dir(member))
+}
+
+fn read_files(folder: String, tree: JsonValue, request: JsonValue) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    if !only(request, ["op", "paths", "tree"]) { return Err("invalid_request"); };
+    let paths = values(field(request, "paths"));
+    if paths.len < 1 || paths.len > 64 { return Err("request_limit"); };
+    let mut result = json.object_empty();
+    for item in paths {
+        let name = json.decode_string(item).unwrap_or("");
+        if hash_at(tree, name) == "" { return Err("not_in_view"); };
+        let content = load_text(folder, name)?;
+        if crypto.sha256(content) != hash_at(tree, name) { return Err("retry_read"); };
+        result = label(result, name, content);
+        if string.byte_count(result.raw) > 524288 { return Err("response_limit"); };
+    };
+    Ok(put(success(), "contents", result))
+}
+
+fn find_text(folder: String, tree: JsonValue, request: JsonValue) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    if !only(request, ["op", "query", "tree"]) { return Err("invalid_request"); };
+    let query = text(request, "query");
+    if query == "" || string.byte_count(query) > 512 { return Err("invalid_query"); };
+    let mut hits: Vec[String] = [];
+    for name in files_of(tree) {
+        let content = load_text(folder, name)?;
+        if crypto.sha256(content) != hash_at(tree, name) { return Err("retry_read"); };
+        if string.contains(content, query) { hits = vec.push(hits, name); };
+    };
+    Ok(put(success(), "matches", strings(hits)))
+}
+
+// Even a compiler query runs on a short-lived copy. No subprocess gets
+// a writable handle to the baseline, the coordinator or a saved draft.
+fn query_symbol(server: Server, folder: String, tree: JsonValue, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    if !only(request, ["op", "selector", "tree"]) { return Err("invalid_request"); };
+    let selector = text(request, "selector");
+    if selector == "" || string.starts_with(selector, "-") || string.len(selector) > 256
+        || string.contains(selector, "/") || string.contains(selector, "\\") { return Err("invalid_selector"); };
+    let dir = scratch_in(server.info.project.scratch);
+    let work = path.join(dir, "query");
+    if dir == "" { return Err("scratch_unavailable"); };
+    if !make_private(work) || copy_version(folder, tree, work).is_err() {
+        let _ = discard_private(dir);
+        return Err("copy_failed");
+    };
+    let box = cage(work, server.info.compiler, server.info.std_root);
+    let command = [box.compiler, "context", "--project", ".", "--for", selector, "--protocol", "1.1", "--json"];
+    let output = confined(box, command, 10000);
+    if !discard_private(dir) { return Err("cleanup_required"); };
+    let Ok(reply) = output else { return Err("query_unavailable"); };
+    let result = parse_or_null(reply.stdout);
+    if reply.status != 0i32 || text(result, "phase") != "context" || string.byte_count(reply.stdout) > 524288 {
+        return Err("unresolved_selector");
+    };
+    Ok(put(success(), "context", result))
+}
+
+fn edit(member: JsonValue, tree: JsonValue, request: JsonValue) -> Result[JsonValue, String] effects { fs, rand } capabilities { fs, rand } {
+    let op = text(request, "op");
+    if !only(request, ["op", "tree", "path", "content", "to"]) { return Err("invalid_request"); };
+    let name = text(request, "path");
+    let folder = draft_dir(member);
+    if !supported(name) || !safe_leaf(folder, name) { return Err("unsafe_path"); };
+    let current = hash_at(tree, name);
+    let file = path.join(folder, name);
+    if op == "edit" {
+        let Ok(content) = json.decode_string(field(request, "content")) else { return Err("invalid_content"); };
+        let mut bytes = number(tree, "bytes") + string.byte_count(content);
+        if current != "" { bytes = bytes - string.byte_count(load_text(folder, name)?); }
+        else {
+            if files_of(tree).len >= 512 { return Err("file_limit"); };
+            for existing in files_of(tree) {
+                if string.to_lower(existing) == string.to_lower(name) { return Err("ambiguous_case"); };
+            };
+        };
+        if bytes > 16777216 || string.byte_count(content) > 1048576 { return Err("view_limit"); };
+        let parent = path.dirname(file);
+        if entry_kind(parent) == 0 && !fs.mkdir_all(parent).unwrap_or(false) { return Err("invalid_path"); };
+        let mode = if current != "" { mode_at(tree, name) } else { 420 };
+        let id = random_id();
+        let pending = path.join(parent, f".draft-{id}");
+        if !fs.write_text(pending, content).unwrap_or(false) || !permissions(pending, mode)
+            || !fs.move(pending, file).unwrap_or(false) {
+            let _ = fs.delete(pending);
+            return Err("edit_failed");
+        };
+    } else {
+        if current == "" { return Err("not_in_view"); };
+        if op == "remove" {
+            if !fs.delete(file).unwrap_or(false) { return Err("delete_failed"); };
+        } else if op == "move" {
+            let to = text(request, "to");
+            if !supported(to) || !safe_leaf(folder, to) { return Err("unsafe_path"); };
+            for existing in files_of(tree) {
+                if string.to_lower(existing) == string.to_lower(to) { return Err("destination_exists"); };
+            };
+            let dest = path.join(folder, to);
+            let parent = path.dirname(dest);
+            if entry_kind(dest) != 0 { return Err("destination_exists"); };
+            if entry_kind(parent) == 0 && !fs.mkdir_all(parent).unwrap_or(false) { return Err("invalid_path"); };
+            if !fs.move(file, dest).unwrap_or(false) { return Err("move_failed"); };
+        } else { return Err("invalid_request"); };
+    };
+    Ok(describe_view(member, private_tree(folder)?))
+}
+
+pub fn intersect_paths(first: Vec[String], second: Vec[String]) -> Vec[String] {
+    let mut common: Vec[String] = [];
+    for name in first {
+        if vec.contains(second, name) { common = vec.push(common, name); };
+    };
+    common
+}
+
+fn carry(server: Server, member: JsonValue, next: JsonValue, draft: JsonValue, paths: Vec[String]) -> Result[JsonValue, String]
+    effects { fs, rand } capabilities { fs, rand } {
+    for name in paths {
+        let _ = transfer(draft_dir(member), draft_dir(next), draft, name)?;
+    };
+    let saved = private_tree(draft_dir(next))?;
+    if text(private_tree(draft_dir(member))?, "tree") != text(draft, "tree") { return Err("stale_draft"); };
+    if !save_member(server, next) { return Err("registration_failed"); };
+    let cleaned = discard_private(view_dir(member));
+    Ok(put(describe_view(next, saved), "cleaned", json.encode_bool(cleaned)))
+}
+
+fn refresh(server: Server, member: JsonValue, draft: JsonValue, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    if !only(request, ["op", "tree", "revision"]) { return Err("invalid_request"); };
+    let base = view_base(member);
+    let live = live_tree(text(member, "package"), "")?;
+    let paths = changes(base, live);
+    let edited = changes(base, draft);
+    let overlap = intersect_paths(paths, edited);
+    let response = put(put(success(), "updated", strings(paths)), "overlap", strings(overlap));
+    let described = put(put(response, "before", field(base, "files")), "after", field(live, "files"));
+    let revision = text(live, "revision");
+    if text(request, "op") == "refresh" {
+        let diff = difference(original_dir(member), base, text(member, "package"), live)?;
+        let detail = put(described, "diff", diff);
+        if string.byte_count(detail.raw) > 950000 { return Err("diff_limit"); };
+        return Ok(label(label(detail, "revision", revision), "tree", text(draft, "tree")));
+    };
+    if text(request, "revision") != revision { return Err("stale_revision"); };
+    if overlap.len != 0 { return Err("overlap_requires_review"); };
+    let next = snapshot(server, member)?;
+    if text(view_base(next), "revision") != revision {
+        let _ = discard_private(view_dir(next));
+        return Err("stale_revision");
+    };
+    let result = carry(server, member, next, draft, edited);
+    if result.is_err() { let _ = discard_private(view_dir(next)); };
+    result
+}
+
+pub fn view_ops() -> Vec[String] {
+    ["view", "read", "search", "context", "edit", "remove", "move", "refresh", "refresh.accept", "discard"]
+}
+
+fn perform(server: Server, member: JsonValue, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let op = text(request, "op");
+    if op == "view" && only(request, ["op"]) { return open_view(server, member); };
+    if !checked_view(server, member) { return Err("open_view"); };
+    let folder = draft_dir(member);
+    let tree = private_tree(folder)?;
+    let expected = text(request, "tree");
+    let reading = vec.contains(["read", "search", "context", "refresh"], op);
+    if (!reading || expected != "") && expected != text(tree, "tree") { return Err("stale_draft"); };
+    if op == "discard" && only(request, ["op", "tree", "id"]) {
+        if text(request, "id") != text(field(member, "view"), "id") { return Err("stale_draft"); };
+        return if dispose_view(server, member) { Ok(success()) } else { Err("cleanup_required") };
+    };
+    if op == "refresh" || op == "refresh.accept" { return refresh(server, member, tree, request); };
+    if !reading { return edit(member, tree, request); };
+    let reply = if op == "read" { read_files(folder, tree, request)? }
+        else if op == "search" { find_text(folder, tree, request)? }
+        else { query_symbol(server, folder, tree, request)? };
+    if text(private_tree(folder)?, "tree") != text(tree, "tree") { return Err("retry_read"); };
+    Ok(label(label(reply, "tree", text(tree, "tree")), "revision", text(view_base(member), "revision")))
+}
+
+pub fn access_view(server: Server, member: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    match perform(server, member, request) {
+        Ok(response) => response,
+        Err(kind) => refusal(kind, if kind == "retry_read" { "retry" } else { "inspect_view" }),
+    }
+}

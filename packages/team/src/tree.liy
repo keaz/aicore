@@ -1,0 +1,265 @@
+module team.tree;
+
+import std.crypto;
+import std.json;
+import std.env;
+import std.proc;
+import std.fs;
+import std.path;
+import std.string;
+import std.vec;
+import team.host;
+import team.wire;
+import team.layout;
+import team.command;
+
+// A view is a bounded UTF-8 project. Reject unrepresentable names instead
+// of interpreting Git's quoted output as literal filesystem paths.
+pub fn relative(name: String) -> Bool {
+    if name == "" || string.byte_count(name) > 768 || string.contains(name, "\\")
+        || string.contains(name, "\n") || string.contains(name, "\r") || string.contains(name, "\t")
+        || string.contains(name, "\"") || string.contains(name, ":") { return false; };
+    for part in string.split(name, "/") {
+        if part == "" || string.starts_with(part, ".") || part == "target" || part == "node_modules" {
+            return false;
+        };
+    };
+    true
+}
+
+pub fn supported(name: String) -> Bool {
+    if !relative(name) { return false; };
+    let leaf = path.basename(name);
+    if vec.contains(["README", "LICENSE", "Makefile", "liyana.lock", "aic.lock"], leaf) { return true; };
+    for suffix in [".liy", ".aic", ".toml", ".md", ".txt", ".json"] {
+        if string.ends_with(leaf, suffix) { return true; };
+    };
+    false
+}
+
+pub fn safe_leaf(folder: String, name: String) -> Bool effects { fs } capabilities { fs } {
+    if !relative(name) || canonical(folder) != folder { return false; };
+    let parts = string.split(name, "/");
+    let mut next = folder;
+    let mut i = 0;
+    for part in parts {
+        next = path.join(next, part);
+        let kind = entry_kind(next);
+        i = i + 1;
+        if kind == 0 { return true; };
+        if i == parts.len { return kind == 2 && mode_bits(next) >= 0; };
+        if kind != 1 { return false; };
+    };
+    false
+}
+
+pub fn git_output(folder: String, args: Vec[String]) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    let flags = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
+                 "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null"];
+    let Ok(reply) = invoke("git", vec.append(flags, args), folder, "", [], 10000) else {
+        return Err("git_unavailable");
+    };
+    if reply.status != 0i32 { return Err("git_unavailable"); };
+    Ok(reply.stdout)
+}
+
+pub fn git_revision(folder: String) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    let head = git_output(folder, ["rev-parse", "--verify", "HEAD"])?;
+    let branch = git_output(folder, ["symbolic-ref", "HEAD"])?;
+    let all = git_output(folder, ["rev-parse", "--show-toplevel"])?;
+    let actual = git_output(string.trim_end(all), ["ls-files", "--stage", "--full-name"])?;
+    Ok(crypto.sha256(string.join([head, branch, actual], "\n")))
+}
+
+fn selected(folder: String) -> Result[Vec[String], String] effects { env, proc } capabilities { env, proc } {
+    let listed = git_output(folder, ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", "."])?;
+    let mut names: Vec[String] = [];
+    for name in string.split(listed, "\n") {
+        if string.starts_with(name, "\"") { return Err("unsupported_name"); };
+        if supported(name) {
+            if names.len >= 512 { return Err("file_limit"); };
+            names = vec.push(names, name);
+        };
+    };
+    Ok(vec.sort(names, |a: String, b: String| -> Bool { string.compare(a, b) < 0 }))
+}
+
+// Discover additions and removals privately. Never follow symlinks into a
+// sibling directory, even if the compiler would accept that import.
+fn children(folder: String, prefix: String, depth: Int) -> Result[Vec[String], String] effects { fs } capabilities { fs } {
+    if depth > 24 { return Err("depth_limit"); };
+    let dir = if prefix == "" { folder } else { path.join(folder, prefix) };
+    let Ok(items) = fs.list_dir(dir) else { return Err("unreadable_view"); };
+    if items.len > 2048 { return Err("file_limit"); };
+    let mut names: Vec[String] = [];
+    for item in items {
+        let name = if prefix == "" { item } else { path.join(prefix, item) };
+        if relative(name) {
+            let kind = entry_kind(path.join(folder, name));
+            if kind == 1 {
+                names = vec.append(names, children(folder, name, depth + 1)?);
+            } else if kind != 2 { return Err("unsupported_link"); }
+            else if supported(name) { names = vec.push(names, name); };
+            if names.len > 512 { return Err("file_limit"); };
+        };
+    };
+    Ok(names)
+}
+
+pub fn private_names(folder: String) -> Result[Vec[String], String] effects { fs } capabilities { fs } {
+    if !private_directory(folder) || canonical(folder) != folder { return Err("invalid_view"); };
+    let files = children(folder, "", 0)?;
+    Ok(vec.sort(files, |a: String, b: String| -> Bool { string.compare(a, b) < 0 }))
+}
+
+pub fn write_copy(folder: String, name: String, content: String, mode: Int) -> Bool effects { fs } capabilities { fs } {
+    if !supported(name) || !safe_leaf(folder, name) { return false; };
+    let file = path.join(folder, name);
+    let parent = path.dirname(file);
+    if entry_kind(parent) == 0 && !fs.mkdir_all(parent).unwrap_or(false) { return false; };
+    if canonical(parent) != parent { return false; };
+    fs.write_text(file, content).unwrap_or(false) && permissions(file, mode)
+}
+
+pub fn load_text(folder: String, name: String) -> Result[String, String] effects { fs } capabilities { fs } {
+    if !supported(name) || !safe_leaf(folder, name) { return Err("unsafe_path"); };
+    let file = path.join(folder, name);
+    let Ok(meta) = fs.metadata(file) else { return Err("missing_file"); };
+    if meta.size > 1048576 { return Err("file_limit"); };
+    let Ok(dir) = fs.open_dir(folder) else { return Err("unavailable_root"); };
+    let Ok(content) = dir.read_text(name) else { return Err("unreadable_view"); };
+    if string.byte_count(content) != meta.size { return Err("retry_read"); };
+    Ok(content)
+}
+
+pub fn scan(folder: String, names: Vec[String], copy_to: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let mut hashes = json.object_empty();
+    let mut modes = json.object_empty();
+    let mut bytes = 0;
+    let mut seen: Vec[String] = [];
+    for name in names {
+        let entry = path.join(folder, name);
+        let normalized = string.to_lower(name);
+        if vec.contains(seen, normalized) { return Err("ambiguous_case"); };
+        seen = vec.push(seen, normalized);
+        if entry_kind(entry) != 0 {
+            let content = load_text(folder, name)?;
+            let mode = mode_bits(entry);
+            bytes = bytes + string.byte_count(content);
+            if bytes > 16777216 { return Err("view_limit"); };
+            if mode < 0 { return Err("unsupported_link"); };
+            if copy_to != "" && !write_copy(copy_to, name, content, mode) { return Err("copy_failed"); };
+            hashes = label(hashes, name, crypto.sha256(content));
+            modes = count_field(modes, name, mode);
+        };
+    };
+    let digest = crypto.sha256(string.join([hashes.raw, modes.raw], "\n"));
+    let result = put(put(json.object_empty(), "files", hashes), "modes", modes);
+    Ok(label(count_field(result, "bytes", bytes), "tree", digest))
+}
+
+pub fn private_tree(folder: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    scan(folder, private_names(folder)?, "")
+}
+
+fn capture(folder: String, dest: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
+    let git = git_revision(folder)?;
+    let record = scan(folder, selected(folder)?, dest)?;
+    let digest = text(record, "tree");
+    let again = scan(folder, selected(folder)?, "")?;
+    if git != git_revision(folder)? || digest != text(again, "tree") { return Err("retry_read"); };
+    if dest != "" && text(private_tree(dest)?, "tree") != digest { return Err("copy_changed"); };
+    Ok(label(label(record, "git", git), "revision", crypto.sha256(f"{git}:{digest}")))
+}
+
+pub fn live_tree(folder: String, dest: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
+    let root = if entry_kind(path.join(folder, ".liyana-sessions")) == 1 { ".liyana-sessions" } else { ".aic-sessions" };
+    let registry = path.join(folder, root);
+    if entry_kind(registry) != 1 || canonical(folder) != folder { return Err("registry_unavailable"); };
+    let handle = take_reader(path.join(registry, ".writer.lock"));
+    if handle < 0 { return Err("retry_read"); };
+    let result = if entry_kind(path.join(registry, "pending-apply")) != 0 {
+        Err("pending_publication")
+    } else { capture(folder, dest) };
+    if !end_reader(handle) { return Err("retry_read"); };
+    result
+}
+
+pub fn files_of(tree: JsonValue) -> Vec[String] {
+    json.object_keys(field(tree, "files")).unwrap_or([])
+}
+
+pub fn hash_at(tree: JsonValue, name: String) -> String {
+    text(field(tree, "files"), name)
+}
+
+pub fn mode_at(tree: JsonValue, name: String) -> Int {
+    number(field(tree, "modes"), name)
+}
+
+pub fn copy_version(from: String, tree: JsonValue, to: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let actual = scan(from, files_of(tree), to)?;
+    if text(actual, "tree") != text(tree, "tree") || text(private_tree(to)?, "tree") != text(tree, "tree") {
+        return Err("retry_read");
+    };
+    Ok(actual)
+}
+
+// The destination is always coordinator-owned, newly materialized and
+// outside the live checkout. Worker commands only see exported copies.
+pub fn transfer(from: String, to: String, tree: JsonValue, name: String) -> Result[Bool, String] effects { fs } capabilities { fs } {
+    if !supported(name) || !safe_leaf(to, name) { return Err("unsafe_path"); };
+    if hash_at(tree, name) == "" {
+        let file = path.join(to, name);
+        if entry_kind(file) == 0 || fs.delete(file).unwrap_or(false) { return Ok(true); };
+        return Err("delete_failed");
+    };
+    let body = load_text(from, name)?;
+    if crypto.sha256(body) != hash_at(tree, name) || !write_copy(to, name, body, mode_at(tree, name)) {
+        return Err("copy_changed");
+    };
+    Ok(true)
+}
+
+pub fn changes(base: JsonValue, next: JsonValue) -> Vec[String] {
+    let mut paths = files_of(base);
+    for name in files_of(next) {
+        if !vec.contains(paths, name) { paths = vec.push(paths, name); };
+    };
+    let mut result: Vec[String] = [];
+    for name in paths {
+        if text(field(base, "files"), name) != text(field(next, "files"), name)
+            || number(field(base, "modes"), name) != number(field(next, "modes"), name) {
+            result = vec.push(result, name);
+        };
+    };
+    result
+}
+
+// A review gets both complete contents for a bounded set of files. A
+// missing side is JSON null, which differs from adding an empty file.
+pub fn difference(old_dir: String, before: JsonValue, new_dir: String, after: JsonValue) -> Result[JsonValue, String]
+    effects { fs } capabilities { fs } {
+    let mut result: Vec[JsonValue] = [];
+    let mut total = 0;
+    for name in changes(before, after) {
+        let mut item = label(json.object_empty(), "path", name);
+        for side in ["before", "after"] {
+            let dir = if side == "before" { old_dir } else { new_dir };
+            let tree = if side == "before" { before } else { after };
+            let digest = hash_at(tree, name);
+            if digest == "" {
+                item = put(item, side, json.encode_null());
+            } else {
+                let data = load_text(dir, name)?;
+                if crypto.sha256(data) != digest { return Err("retry_read"); };
+                let part = count_field(label(json.object_empty(), "hash", digest), "mode", mode_at(tree, name));
+                item = put(item, side, label(part, "content", data));
+            };
+        };
+        total = total + string.byte_count(item.raw);
+        if total > 393216 { return Err("diff_limit"); };
+        result = vec.push(result, item);
+    };
+    Ok(entries(result))
+}

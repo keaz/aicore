@@ -17,6 +17,7 @@ import team.doctor;
 import team.host;
 import team.layout;
 import team.storage;
+import team.views;
 import team.wire;
 
 fn state_path(server: Server) -> String {
@@ -74,6 +75,7 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
         return if detach(server, member) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
     if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
+    if role == "worker" && vec.contains(view_ops(), op) { return access_view(server, member, command); };
     if role == "worker" && op == "reserve" {
         if !only(command, ["op", "selectors"]) { return refusal("invalid_request", "check_arguments"); };
         return reserve(server.info.compiler, member, field(command, "selectors"));
