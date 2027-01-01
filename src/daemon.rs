@@ -240,6 +240,7 @@ pub fn run_stdio() -> anyhow::Result<()> {
             | "session.lock.acquire"
             | "session.lock.release"
             | "session.lock.renew"
+            | "session.lock.acquire_many"
             | "session.close"
             | "session.conflicts"
             | "session.merge" => {
@@ -697,6 +698,16 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
                 lease_ms: optional_u64(params, "lease_ms")?
                     .unwrap_or_else(session::default_lease_ms),
                 strict: flag("strict")?,
+            },
+        },
+        "session.lock.acquire_many" => SessionAction::Lock {
+            command: LockAction::AcquireMany {
+                session: request_string(params, "session_id")?,
+                targets: serde_json::from_value::<Vec<String>>(params["targets"].clone())
+                    .context("parameter 'targets' must be an array of strings")?,
+                lease_ms: optional_u64(params, "lease_ms")?
+                    .unwrap_or_else(session::default_lease_ms),
+                if_revision: optional("if_revision")?,
             },
         },
         "session.close" => SessionAction::Close {

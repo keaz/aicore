@@ -10,7 +10,7 @@
     "phase": {"const": "session"},
     "command": {
       "type": "string",
-      "enum": ["create", "list", "lock", "conflicts", "merge", "error", "close"]
+      "enum": ["create", "list", "lock", "conflicts", "merge", "error", "close", "acquire_many"]
     },
     "action": {"type": "string", "enum": ["acquire", "release", "renew"]},
     "session": {"$ref": "#/$defs/session_summary"},
@@ -35,7 +35,9 @@
     "error": {"$ref": "#/$defs/problem"},
     "closed_ms": {"type": "integer", "minimum": 0},
     "already_closed": {"type": "boolean"},
-    "released": {"type": "integer", "minimum": 0}
+    "released": {"type": "integer", "minimum": 0},
+    "blockers": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
+    "revision": {"type": "string"}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -56,6 +58,10 @@
     {
       "properties": {"command": {"const": "close"}},
       "required": ["ok", "session_id", "closed_ms", "released", "already_closed"]
+    },
+    {
+      "properties": {"command": {"const": "acquire_many"}},
+      "required": ["ok", "session_id", "index", "locks", "revision", "blockers"]
     }
   ],
   "$defs": {

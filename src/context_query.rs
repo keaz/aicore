@@ -29,6 +29,11 @@ use crate::toolchain::default_std_root_for_tools;
 
 mod pages;
 
+/// Use the same path, absence and content encoding as a context cursor.
+pub(crate) fn revision_of(files: BTreeSet<PathBuf>) -> String {
+    pages::revision_of(files)
+}
+
 pub use pages::{ContextPages, Cursor, Page, Section};
 use pages::{Cutter, Reach};
 

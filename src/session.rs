@@ -1888,6 +1888,23 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
+    #[test]
+    fn batch_write_failure_preserves_prior_grants() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_session_fixture(root);
+        let owner = create_session(root, None, Some(100)).unwrap().session.id;
+        let targets = ["handle_result".to_owned(), "helper_status".to_owned()];
+        leases::acquire_many(root, &owner, &targets[..1], 100, None, Some(100)).unwrap();
+        let before = fs::read(state_path(root)).unwrap();
+        // Even where running as root, a directory cannot be opened as a file.
+        fs::create_dir(sessions_root(root).join(format!(".state-{}.tmp", std::process::id())))
+            .unwrap();
+        let err = leases::acquire_many(root, &owner, &targets, 100, None, Some(101)).unwrap_err();
+        assert!(err.to_string().contains("failed to write"), "{err}");
+        assert_eq!(fs::read(state_path(root)).unwrap(), before);
+    }
+
     fn write_session_fixture(root: &Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(

@@ -76,3 +76,28 @@ grant and reacquisition to extend it. This cannot protect delayed legacy
 requests from the same session. Acquiring under 1.2 or renewing by handle
 requires generation checks for subsequent changes. Use handle operations
 throughout a coordinated workflow.
+
+## Reserve a signature and its callers together
+
+In the example project, `main` calls `handle_result`. Request both names in a
+single registry transaction. Use one quoted argument per selector.
+
+```bash
+aic session lock acquire-many "$owner" --for "fn handle_result" --for main --lease-ms 30000 --json
+```
+
+The matching method is `session.lock.acquire_many`. Supply the ID returned by
+`session.create` and the same project path.
+
+```json
+{"session_id":"sess-0001","targets":["fn handle_result","main"],"lease_ms":30000}
+```
+
+Check `ok` and store the handles in `locks`. Reordering names and giving two
+aliases for one symbol produce the same distinct set. The request always
+requires a complete index. An empty set is an error. Any blocker leaves every
+prior grant unchanged. Examine all `blockers` for ambiguity, unavailable names
+and owners. To detect movement since a previous response, pass its `revision`
+as `--if-revision` or RPC `if_revision`. This selection revision covers package
+source and package metadata, including paths and missing manifest or lockfile.
+It confers no right to publish. Checks apply within one checkout and package.

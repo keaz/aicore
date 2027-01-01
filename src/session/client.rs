@@ -53,6 +53,17 @@ pub enum LockAction {
         #[arg(long)]
         strict: bool,
     },
+    /// Acquire a whole set or report every blocker without changing any grant.
+    AcquireMany {
+        session: String,
+        /// Repeat once per selector. Quote a selector containing spaces.
+        #[arg(long = "for", value_name = "TARGET")]
+        targets: Vec<String>,
+        #[arg(long, default_value_t=default_lease_ms(), value_name="N")]
+        lease_ms: u64,
+        #[arg(long)]
+        if_revision: Option<String>,
+    },
     Renew {
         session: String,
         #[arg(long)]
@@ -290,7 +301,8 @@ impl SessionAction {
             Self::Close { .. }
             | Self::Lock {
                 command:
-                    LockAction::Renew { .. }
+                    LockAction::AcquireMany { .. }
+                    | LockAction::Renew { .. }
                     | LockAction::Release {
                         handle: Some(_), ..
                     },
@@ -396,6 +408,22 @@ fn run(
             Ok(SessionReply::lock(&r, extended)?.with_index(&status, extended))
         }
         Close { session } => leases::close(project, &session, now_ms),
+        Lock {
+            command:
+                LockAction::AcquireMany {
+                    session,
+                    targets,
+                    lease_ms,
+                    if_revision,
+                },
+        } => leases::acquire_many(
+            project,
+            &session,
+            &targets,
+            lease_ms,
+            if_revision.as_deref(),
+            now_ms,
+        ),
         Lock {
             command:
                 LockAction::Renew {

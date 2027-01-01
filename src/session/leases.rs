@@ -198,3 +198,101 @@ pub(super) fn wire_lock(lock: &SessionLockView) -> serde_json::Value {
     value["generation"] = json!(lock.generation);
     value
 }
+
+pub(super) fn project_inputs(root: &Path) -> anyhow::Result<BTreeSet<PathBuf>> {
+    let mut paths = crate::package_workflow::package_files(root);
+    crate::package_workflow::collect_project_sources(root, &mut paths)?;
+    Ok(paths.into_iter().collect())
+}
+
+/// Build one candidate set under the writer lock. We don't touch the registry
+/// until every selector is resolved and every live owner has been checked.
+pub(super) fn acquire_many(
+    project: &Path,
+    session: &str,
+    selectors: &[String],
+    lease_ms: u64,
+    if_revision: Option<&str>,
+    now_ms: Option<u64>,
+) -> anyhow::Result<SessionReply> {
+    if selectors.is_empty() {
+        return Err(Problem::new(
+            "empty_targets",
+            "provide at least one selector",
+            "select_symbols",
+            json!({}),
+        )
+        .into());
+    }
+    let root = session_root(project)?;
+    with_state_mut(&root, |state| {
+        ensure_session_exists(state, session)?;
+        let revision = crate::context_query::revision_of(project_inputs(&root)?);
+        let index = SessionIndex::read(&root, true)?;
+        let mut targets = BTreeMap::new();
+        let mut blockers = Vec::new();
+        for selector in selectors.iter().collect::<BTreeSet<_>>() {
+            match parse_target_selector(std::slice::from_ref(selector))
+                .and_then(|sel| select_cli_target(&root, &index.symbols, &sel))
+            {
+                Ok(target) => {
+                    targets.insert(target.key.clone(), target);
+                }
+                Err(err) => {
+                    let mut cause = err
+                        .downcast::<Problem>()
+                        .unwrap_or_else(|e| Problem::invalid_target(e.to_string()));
+                    cause.details["selector"] = json!(selector);
+                    blockers.push(cause);
+                }
+            }
+        }
+        let checked = crate::context_query::revision_of(project_inputs(&root)?);
+        if revision != checked || if_revision.is_some_and(|expected| expected != revision) {
+            blockers.push(Problem::new(
+                "stale_revision",
+                "the project changed since selection",
+                "refresh_index",
+                json!({"expected":if_revision.unwrap_or(&revision),"current":checked}),
+            ));
+        }
+        let now = now_ms.unwrap_or_else(current_time_ms);
+        expiry(now, lease_ms)?;
+        for grant in &state.locks {
+            if targets.contains_key(&grant.target.key)
+                && grant.session_id != session
+                && !lock_is_expired(grant, now)
+            {
+                blockers.push(Problem::new("lock_ownership",format!("{} is held by {}",grant.target.name,grant.session_id),
+                    "wait",json!({"owner":grant.session_id,"expires_ms":grant.expires_ms,"target":targets[&grant.target.key]})));
+            }
+        }
+        let mut lines = Vec::new();
+        let mut grants = Vec::new();
+        if blockers.is_empty() {
+            for target in targets.into_values() {
+                let grant = grant_lock(state, session, target, lease_ms, None, now, true)?;
+                anyhow::ensure!(grant.ok, "grant changed during set acquisition");
+                let lock = grant.lock.context("missing grant after acquisition")?;
+                lines.push(format!(
+                    "{} handle={} generation={} expires={}",
+                    lock.target.name, lock.handle, lock.generation, lock.expires_ms
+                ));
+                grants.push(wire_lock(&lock));
+            }
+        } else {
+            lines.extend(
+                blockers
+                    .iter()
+                    .map(|e| format!("{} ({})", e.message, e.recovery)),
+            );
+        }
+        let ok = blockers.is_empty();
+        SessionReply::new(
+            json!({"phase":SESSION_PHASE,"command":"acquire_many","session_id":session,"ok":ok,
+                "revision":revision,"index":index.status,"locks":grants,"blockers":blockers}),
+            lines.join("\n"),
+            ok,
+        )
+    })
+}

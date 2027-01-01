@@ -1056,3 +1056,159 @@ fn close_is_idempotent_and_releases_only_the_owner() {
     assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
     schema(&session(root, &["list"], 0));
 }
+
+#[test]
+fn batch_acquisition_reports_all_blockers_and_never_extends_a_live_grant() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let b = create(root);
+    let mut daemon = Daemon::start(root);
+    let held = acquire(root, &a, "handle_result", 10, 20);
+    let req = [
+        "lock",
+        "acquire-many",
+        &a,
+        "--for",
+        "fn demo.session.handle_result",
+        "--for",
+        "main",
+        "--for",
+        "handle_result",
+        "--now-ms",
+        "11",
+        "--lease-ms",
+        "19",
+    ];
+    let result = modern(root, &req, 0);
+    assert_eq!(result["locks"].as_array().unwrap().len(), 2);
+    assert!(result["locks"].as_array().unwrap().contains(&held));
+    let before = fs::read(root.join(STATE)).unwrap();
+    let params = json!({"session_id":a,"targets":["main","handle_result"],"now_ms":12,"lease_ms":1000,"if_revision":result["revision"]});
+    assert_eq!(daemon.rpc("session.lock.acquire_many", params), result);
+    assert_eq!(
+        modern(root, &["lock", "acquire-many", &a], 1)["error"]["kind"],
+        "empty_targets"
+    );
+    assert_eq!(
+        daemon.rpc(
+            "session.lock.acquire_many",
+            json!({"session_id":a,"targets":[]})
+        )["error"]["kind"],
+        "empty_targets"
+    );
+    fs::write(
+        root.join("src/another.aic"),
+        "module demo.other;\nfn main() -> Int { 8 }\n",
+    )
+    .unwrap();
+    let rev = result["revision"].as_str().unwrap();
+    let denied = modern(
+        root,
+        &[
+            "lock",
+            "acquire-many",
+            &b,
+            "--for",
+            "helper_status",
+            "--for",
+            "main",
+            "--for",
+            "unknown",
+            "--for",
+            "demo.session.main",
+            "--for",
+            "handle_result",
+            "--if-revision",
+            rev,
+            "--now-ms",
+            "29",
+        ],
+        1,
+    );
+    assert_eq!(
+        denied,
+        daemon.rpc(
+            "session.lock.acquire_many",
+            json!({"session_id":b,
+        "targets":["handle_result","demo.session.main","unknown","main","helper_status"],
+        "now_ms":29,"if_revision":rev})
+        )
+    );
+    let kinds: Vec<_> = denied["blockers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "ambiguous_symbol",
+            "unknown_symbol",
+            "stale_revision",
+            "lock_ownership",
+            "lock_ownership"
+        ]
+    );
+    assert_eq!(denied["locks"], json!([]));
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), before);
+    let transferred = daemon.rpc(
+        "session.lock.acquire_many",
+        json!({"session_id":b,
+        "targets":["handle_result","demo.session.main","helper_status"],"now_ms":30}),
+    );
+    schema(&transferred);
+    let grants = transferred["locks"].as_array().unwrap();
+    assert_eq!(grants.len(), 3);
+    assert!(grants.iter().all(|l| l["session_id"] == b
+        && l["handle"] != held["handle"]
+        && l["generation"].as_u64().unwrap() > held["generation"].as_u64().unwrap()));
+}
+
+#[test]
+fn intersecting_and_disjoint_batches_never_split_or_deadlock() {
+    for disjoint in [false, true] {
+        for _ in 0..3 {
+            let dir = fixture();
+            let root = dir.path();
+            let a = create(root);
+            let b = create(root);
+            let request = |id: &str, one: &str, two: &str| {
+                args(&[
+                    "session",
+                    "lock",
+                    "acquire-many",
+                    id,
+                    "--for",
+                    one,
+                    "--for",
+                    two,
+                ])
+            };
+            let results = race(
+                root,
+                &[
+                    request(&a, "main", "handle_result"),
+                    if disjoint {
+                        request(&b, "default_config", "helper_status")
+                    } else {
+                        request(&b, "handle_result", "main")
+                    },
+                ],
+            );
+            let current = modern(root, &["list"], 0);
+            let grants = current["locks"].as_array().unwrap();
+            assert_eq!(grants.len(), if disjoint { 4 } else { 2 });
+            for r in &results {
+                schema(r);
+                let owned: Vec<_> = grants
+                    .iter()
+                    .filter(|l| l["session_id"] == r["session_id"])
+                    .collect();
+                assert_eq!(owned.len(), if r["ok"] == true { 2 } else { 0 });
+                assert_eq!(json!(owned), r["locks"]);
+            }
+        }
+    }
+}
