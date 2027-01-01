@@ -491,8 +491,10 @@ participant ID, the same role and package, and a new ticket.
 Run `python3 -B packages/team/tests/test_mcp.py` for the offline
 protocol and interruption fixtures. With the optional Python MCP SDK
 and jsonschema installed, run `python3 -B packages/team/tests/sdk_smoke.py`
-to check two simultaneous SDK connections and their schemas. Neither
-test needs a model account.
+to check the tool schemas over five simultaneous connections. Two workers,
+one reviewer, an integrator and a Git operator take a pair of edits
+through combined testing, approval, publication and a separately reviewed
+local commit. Both tests run without a model account.
 
 ## Assign a group and inspect the combined effect
 
