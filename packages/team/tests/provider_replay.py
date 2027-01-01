@@ -142,10 +142,10 @@ def work():
         Path(path).write_text(text)
     if test.get("canary"):
         subprocess.run(["/bin/sh", "-c", "printf 'fn main()->Int{0}\\n' > probe.liy"], check=True, timeout=10)
-        subprocess.run([os.environ["LIYANA"], "fmt", "probe.liy"], check=True, timeout=20, capture_output=True)
-        assert "fn main()" in Path("probe.liy").read_text()
+        subprocess.run(["liyana", "fmt", "probe.liy"], check=True, timeout=20, capture_output=True)
+        assert "fn main() -> Int" in Path("probe.liy").read_text()
         Path("probe.liy").unlink()
-        probe = subprocess.run([os.environ["LIYANA"], "fmt", test["canary"]], timeout=20, capture_output=True)
+        probe = subprocess.run(["liyana", "fmt", test["canary"]], timeout=20, capture_output=True)
         assert probe.returncode != 0
     if test.get("mcp_edit"):
         view = checked("edit", delivery="mcp-edit", tree=view["draft"]["tree"], path="other.md", content="separate")

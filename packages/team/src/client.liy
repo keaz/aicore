@@ -113,6 +113,13 @@ fn launch(info: Admission, record: JsonValue, agent: ClientCage, mode: String, p
     let provider = text(record, "provider");
     let ticket = path.join(agent.config, "worker.json");
     if !save_record(ticket, record) { return Err("ticket_unavailable"); };
+    // Give the client's shell the checked compiler without adding the
+    // operator's toolchain directory or any writable directory to PATH.
+    let bin = path.join(agent.config, "bin");
+    let shim = path.join(bin, "liyana");
+    if string.contains(bin, ":") || !ensure_private(bin)
+        || !fs.write_text(shim, "#!/bin/sh\nexec \"$LIYANA\" \"$@\"\n").unwrap_or(false)
+        || !permissions(shim, 320) { return Err("compiler_launcher_unavailable"); };
     if provider == "claude" && !claude_settings(agent.boxed.tool, ticket, path.join(agent.config, "claude.json")) {
         return Err("settings_unavailable");
     };

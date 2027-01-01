@@ -154,11 +154,12 @@ class Seat:
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.thread.start()
 
-    def start(self):
+    def start(self, resume=None):
         # The names only select the correct provider wire format. Both
         # processes can connect solely to the local fixture's own port.
         model = "gpt-5.3-codex" if self.provider == "codex" else "claude-sonnet-4-6"
-        self.proc = subprocess.Popen([TEAM, "client", self.root, self.provider, "run", str(self.srv.server_port)],
+        options = ["--resume", resume] if resume else []
+        self.proc = subprocess.Popen([TEAM, "client", self.root, self.provider, "run", str(self.srv.server_port), *options],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      cwd=self.root.parent, text=True, env={**os.environ, "LIYANA_TEAM_MODEL": model,
                                                                          "LIYANA_TEAM_LOCAL_TOKEN": self.token})

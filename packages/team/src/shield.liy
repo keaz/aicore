@@ -212,6 +212,8 @@ pub fn run_client(client: ClientCage, command: Vec[String], input: String, extra
         || !private_directory(boxed.work) || !seal_descriptors() { return Err(ProcError::PermissionDenied); };
     let state = client.state;
     let mut vars = vec.append(["-i"], clean_environment(boxed));
+    let bin = path.join(client.config, "bin");
+    vars = vec.push(vars, f"PATH={bin}:/usr/bin:/bin:/usr/sbin:/sbin");
     vars = vec.append(vars, [f"HOME={state}/.home", f"TMPDIR={state}/.tmp", f"TMPPREFIX={state}/.tmp/zsh",
                              f"LIYANA_HOME={state}/.home/.liyana",
                              f"CODEX_HOME={state}/.home", f"CLAUDE_CONFIG_DIR={state}/.home",

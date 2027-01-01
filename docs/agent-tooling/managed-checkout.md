@@ -762,6 +762,12 @@ only the expected server and complete worker tool list. An integrator,
 reviewer or Git ticket must never be given to a client. A refused launch
 has no fallback to normal CLI permissions.
 
+In a client shell, `liyana` runs the compiler from the admission check.
+The launcher places a private, read-only command ahead of the system
+tools. It never adds the operator's shell settings or other executables
+from the build directory. Choose scratch paths without a colon, which
+the shell treats as a search path separator.
+
 ### Ordinary edits and review
 
 Choose a short, unique publication request ID with the integrator before
@@ -837,13 +843,17 @@ For reproducible testing with no paid calls use
 ```sh
 python3 -B packages/team/tests/test_clients.py
 python3 -B packages/team/tests/installed_clients.py --rounds 3
+python3 -B packages/team/tests/installed_restart.py
 ```
 
 The first test uses a supervised Python replay in place of each client.
-The second requires the pinned installed macOS CLIs. It binds temporary
-loopback ports and returns scripted responses from a disposable shop
-fixture, without any upstream request. Neither test establishes live
-model support. See [#834](https://github.com/keaz/aicore/issues/834)
+The other two require the pinned installed macOS CLIs. They bind temporary
+loopback ports and return scripted responses from a disposable shop
+fixture, without any upstream request. The restart test exercises shell
+and formatter permissions before and after a new coordinator takes over.
+It checks the saved capture by delivery ID and retains the original
+private files. These tests cannot establish live model support.
+See [#834](https://github.com/keaz/aicore/issues/834)
 for the separate live evidence requirement.
 
 ## Repeatable contention and load checks
