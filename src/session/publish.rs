@@ -179,7 +179,15 @@ pub(super) fn apply(
             .into());
         }
     }
-    let checked = preview::review(&root, path, plan, &state, offline, now_ms)?;
+    let checked = preview::review(
+        &root,
+        path,
+        plan,
+        &state,
+        offline,
+        now_ms,
+        expected.impact.then_some(impact::DEFAULT_LIMIT),
+    )?;
     let Some(current) = checked.receipt else {
         let result = checked.reply.json;
         let recovery = match result["conflicts"][0]["cause"]["recovery"].as_str() {

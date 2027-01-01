@@ -1,4 +1,5 @@
 mod client;
+mod impact;
 mod journal;
 mod leases;
 mod plan;
@@ -716,7 +717,7 @@ fn merge_report(
     offline: bool,
     plan: PlanAnalysis,
 ) -> anyhow::Result<SessionMergeResponse> {
-    Ok(validate_overlay(project_root, plan_path, offline, &plan)?.report)
+    Ok(validate_overlay(project_root, plan_path, offline, &plan, false)?.report)
 }
 
 #[derive(Debug, Serialize)]
@@ -727,6 +728,7 @@ struct ReviewedEdit {
 }
 
 struct Overlay {
+    changes: Vec<impact::Change>,
     report: SessionMergeResponse,
     project: PatchedProject,
     edits: Vec<ReviewedEdit>,
@@ -740,8 +742,10 @@ fn validate_overlay(
     path: &Path,
     offline: bool,
     plan: &PlanAnalysis,
+    inspect: bool,
 ) -> anyhow::Result<Overlay> {
     let mut overlay = Overlay {
+        changes: Vec::new(),
         report: SessionMergeResponse {
             protocol_version: CLI_CONTRACT_VERSION.to_string(),
             phase: SESSION_PHASE.to_string(),
@@ -764,7 +768,13 @@ fn validate_overlay(
     }
     let mut files = BTreeSet::new();
     for op in &plan.operations {
-        let response = overlay.project.apply(&op.document);
+        let mut changed = Vec::new();
+        let response = overlay
+            .project
+            .apply_with_changes(&op.document, inspect.then_some(&mut changed));
+        for delta in changed {
+            overlay.changes.extend(impact::compare(root, op, delta));
+        }
         for mut edit in response.previews {
             edit.file = relativize_path(root, Path::new(&edit.file));
             overlay.edits.push(ReviewedEdit {

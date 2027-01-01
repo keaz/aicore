@@ -29,6 +29,7 @@ pub(super) struct Receipt {
     pub compiler: String,
     pub project_root: String,
     pub offline: bool,
+    pub impact: bool,
     pub context_revision: String,
     pub operations: Vec<Operation>,
     pub leases: Vec<Grant>,
@@ -204,12 +205,13 @@ pub(super) fn command(
     path: &Path,
     offline: bool,
     now: Option<u64>,
+    limit: Option<usize>,
 ) -> anyhow::Result<SessionReply> {
     let root = session_root(project)?;
     let _reader = crate::project_root::session_reader(&root)?;
     let state = load_state(&root)?;
     let plan = plan::normalize(&root, path)?;
-    let mut reviewed = review(&root, path, plan, &state, offline, now)?;
+    let mut reviewed = review(&root, path, plan, &state, offline, now, limit)?;
     if let Some(receipt) = &reviewed.receipt {
         reviewed.reply.json["receipt"] = json!(receipt);
     }
@@ -227,7 +229,17 @@ pub(super) fn review(
     state: &SessionState,
     offline: bool,
     now_ms: Option<u64>,
+    limit: Option<usize>,
 ) -> anyhow::Result<Review> {
+    if limit == Some(0) {
+        return Err(Problem::new(
+            "invalid_limit",
+            "impact limit must be positive",
+            "fix_request",
+            json!({}),
+        )
+        .into());
+    }
     let mut files = base_files(root, offline)?;
     let before = inputs(root, &files)?;
     let context_revision = crate::context_query::revision_of(files.clone());
@@ -254,14 +266,18 @@ pub(super) fn review(
             patches: Vec::new(),
         });
     }
-    let overlay = validate_overlay(root, path, offline, &plan).map_err(|e| {
-        Problem::new(
-            "validation_failed",
-            format!("{e:#}"),
-            "fix_project",
-            json!({}),
-        )
-    })?;
+    let mut overlay =
+        validate_overlay(root, path, offline, &plan, limit.is_some()).map_err(|e| {
+            Problem::new(
+                "validation_failed",
+                format!("{e:#}"),
+                "fix_project",
+                json!({}),
+            )
+        })?;
+    let impact = limit
+        .map(|n| impact::analyze(root, offline, &mut overlay, &index, n))
+        .transpose()?;
     let mut outputs = BTreeMap::new();
     let mut originals = BTreeMap::new();
     for (file, old, new) in overlay.project.changes() {
@@ -286,6 +302,7 @@ pub(super) fn review(
         compiler: compiler()?,
         project_root: display_path(root),
         offline,
+        impact: limit.is_some(),
         context_revision,
         operations: operations(&plan),
         leases: grants(state, &plan),
@@ -319,6 +336,24 @@ pub(super) fn review(
     .with_index(&index.status, true)
     .with_operations(&result.operations, true)
     .with_conflicts(&result.conflicts, true);
+    if let Some(mut impact) = impact {
+        impact.revision = revision.clone();
+        reply.text.push_str(&format!(
+            "\nImpact: {} changes, {} unknowns",
+            impact.findings.len(),
+            impact.unknowns.len()
+        ));
+        for finding in &impact.findings {
+            reply.text.push_str(&format!(
+                "\n{} ({}) {} caller(s), {} recommended test(s)",
+                finding.change.selector,
+                finding.change.file,
+                finding.callers.len(),
+                finding.tests.len()
+            ));
+        }
+        reply.json["impact"] = json!(impact);
+    }
     reply.json["revision"] = json!(revision);
     reply.json["context_revision"] = json!(receipt.context_revision);
     reply.json["edits"] = json!(overlay.edits);

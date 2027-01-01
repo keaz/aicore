@@ -1418,7 +1418,7 @@ fn collect_related_tests(
     tests
 }
 
-fn is_test_symbol(symbol: &SymbolRecord) -> bool {
+pub(crate) fn is_test_symbol(symbol: &SymbolRecord) -> bool {
     if symbol.name.starts_with("test_") || symbol.name.ends_with("_test") {
         return true;
     }

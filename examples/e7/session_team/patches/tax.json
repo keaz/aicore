@@ -1,0 +1,10 @@
+{
+  "operations": [
+    {
+      "kind": "replace_function_body",
+      "target_file": "src/math.aic",
+      "target_function": "tax",
+      "new_body": "2 * units"
+    }
+  ]
+}

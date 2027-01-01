@@ -39,7 +39,7 @@ fn project() -> TempDir {
             {"kind":"create_file","target_file":ADDED,"content":"module helper.new;\nfn added() -> Int { 33 }\n"}
         ])],
     );
-    let review = preview::command(root, &path, false, Some(20)).unwrap();
+    let review = preview::command(root, &path, false, Some(20), None).unwrap();
     assert!(review.ok, "{}", review.json);
     fs::write(
         root.join("receipt.json"),

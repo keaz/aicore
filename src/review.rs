@@ -27,6 +27,7 @@ use crate::package_git::checkout::{Checkout, Files};
 use crate::semantic_diff::SemanticChange;
 use crate::work_dir::WorkDir;
 
+pub(crate) use self::version::Source as ReviewSource;
 use self::version::Version;
 
 mod api;

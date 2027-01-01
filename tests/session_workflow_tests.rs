@@ -1978,3 +1978,152 @@ fn standalone_patch_versions_keep_their_documented_ownership_boundary() {
         .contains("111"));
     assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
 }
+
+fn team() -> TempDir {
+    let dir = tempdir().unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/e7/session_team");
+    for sub in ["src", "tests", "patches"] {
+        copy_tree(&input.join(sub), &dir.path().join(sub));
+    }
+    fs::copy(input.join(MANIFEST), dir.path().join(MANIFEST)).unwrap();
+    fs::create_dir_all(dir.path().join("plans")).unwrap();
+    dir
+}
+
+fn team_plan(root: &Path, signature: bool) -> Value {
+    let a = create(root);
+    let b = create(root);
+    let c = create(root);
+    acquire(root, &a, "price", 10, 5000);
+    acquire(root, &b, "tax", 10, 5000);
+    acquire(root, if signature { &a } else { &c }, "total", 10, 5000);
+    acquire(root, &c, "cart_total", 10, 5000);
+    let mut entries = vec![
+        operation(
+            &a,
+            "price",
+            if signature {
+                "patches/signature.json"
+            } else {
+                "patches/price.json"
+            },
+        ),
+        operation(&b, "tax", "patches/tax.json"),
+    ];
+    if !signature {
+        let mut cart = operation(&c, "cart", "patches/cart.json");
+        cart["depends_on"] = json!(["price", "tax"]);
+        entries.insert(0, cart);
+    }
+    let plan = json!({"protocol_version":"1.2","operations":entries});
+    write_json(&root.join(PLAN), &plan);
+    plan
+}
+
+fn finding<'a>(report: &'a Value, selector: &str) -> &'a Value {
+    report["impact"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["selector"] == selector)
+        .unwrap_or_else(|| panic!("no {selector} in {}", report["impact"]))
+}
+
+#[test]
+fn impact_compares_resolved_programs_without_running_tests() {
+    let dir = team();
+    let root = dir.path();
+    team_plan(root, true);
+    let original = fs::read(root.join("src/math.aic")).unwrap();
+    let state = fs::read(root.join(STATE)).unwrap();
+    let inspect = |code| modern(root, &["plan", PLAN, "--impact", "--now-ms", "100"], code);
+    let report = inspect(0);
+    assert_eq!(
+        report,
+        Daemon::start(root).rpc(
+            "session.plan",
+            json!({"plan":PLAN,"now_ms":100,"impact":true})
+        )
+    );
+    assert_eq!(report["impact"]["revision"], report["revision"]);
+    assert_eq!(report["impact"]["complete"], true, "{}", report["impact"]);
+    for (id, selector) in [("price", "shop.math.price"), ("tax", "shop.math.tax")] {
+        let change = finding(&report, selector);
+        assert_eq!(change["key"]["operation_id"], id);
+        assert_eq!(change["file"], "src/math.aic");
+        assert_eq!(change["implementation_only"], id == "tax");
+        assert_eq!(change["signature_changed"], id == "price");
+        assert_eq!(change["contract_changed"], id == "price");
+        assert_eq!(change["public_interface"], id == "price");
+        assert!(change["callers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["selector"] == "shop.main.total"
+                && l["evidence"] == "direct"
+                && l["file"] == ENTRY));
+        assert!(change["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["selector"] == "shop.cart_test.cart_total"
+                && l["evidence"] == "inferred"
+                && l["reason"] == "transitive_caller"
+                && l["file"] == "tests/cart_test.aic"));
+    }
+    let truncated = modern(
+        root,
+        &["plan", PLAN, "--impact", "--limit", "1", "--now-ms", "100"],
+        0,
+    );
+    assert_eq!(truncated["impact"]["truncated"], true);
+    assert_eq!(truncated["impact"]["complete"], false);
+    assert_eq!(truncated["revision"], report["revision"]);
+    let file = root.join("tests/cart_test.aic");
+    let test = fs::read_to_string(&file).unwrap();
+    // It is intentionally false at runtime. Impact analysis may only compile it.
+    fs::write(&file, test.replace("total(2), 6", "total(2), 1000")).unwrap();
+    let changed = inspect(0);
+    assert_ne!(changed["revision"], report["revision"]);
+    fs::remove_file(&file).unwrap();
+    let uncovered = inspect(0);
+    assert_eq!(
+        finding(&uncovered, "shop.math.tax")["test_coverage"],
+        "unknown"
+    );
+    assert_eq!(uncovered["impact"]["complete"], false);
+    fs::write(&file, "fn unfinished(").unwrap();
+    let unknown = inspect(1);
+    assert_eq!(unknown["impact"]["complete"], false);
+    assert!(unknown["impact"]["unknowns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["kind"] == "skipped_file"));
+    fs::write(&file, &test).unwrap();
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+    assert_eq!(fs::read(root.join("src/math.aic")).unwrap(), original);
+    assert!(!root.join("target").exists());
+}
+
+#[test]
+fn impact_exposes_attempted_signature_and_effect_changes_after_failed_validation() {
+    let dir = team();
+    let root = dir.path();
+    team_plan(root, true);
+    let path = root.join("patches/signature.json");
+    let mut doc = read_json(&path);
+    // Keep the caller unchanged so it lacks an argument and the new effect.
+    doc["operations"].as_array_mut().unwrap().pop();
+    doc["operations"][0]["effects"] = json!(["io"]);
+    write_json(&path, &doc);
+    let result = modern(root, &["plan", PLAN, "--impact", "--now-ms", "100"], 1);
+    assert_eq!(result["impact"]["complete"], false);
+    assert!(result.get("receipt").is_none());
+    let attempted = finding(&result, "shop.math.price");
+    assert_eq!(attempted["effects_changed"], true, "{attempted}");
+    assert_eq!(attempted["signature_changed"], true);
+    assert_eq!(attempted["contract_changed"], true);
+    assert_eq!(attempted["public_interface"], true);
+    assert!(!attempted["callers"].as_array().unwrap().is_empty());
+}

@@ -760,6 +760,11 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
             offline: flag("offline")?,
         },
         "session.plan" => SessionAction::Plan {
+            impact: flag("impact")?,
+            limit: optional_u64(params, "limit")?
+                .map(usize::try_from)
+                .transpose()
+                .context("parameter 'limit' is too large")?,
             plan: request_path(params, "plan")?,
             offline: flag("offline")?,
         },

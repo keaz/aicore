@@ -229,3 +229,32 @@ Standalone patch 1.0 retains its original overwrite behavior. Patch 1.1 checks
 its own receipt for staleness. Neither checks session ownership. For shared
 changes, use the combined preview and guarded apply. A receipt detects drift
 in a trusted checkout. It does not authenticate a reviewer.
+
+## Inspect callers and choose tests
+
+Run `aic session plan PLAN --impact --json` or send `impact: true` to
+`session.plan`. The [shop example](../../examples/e7/session_team) has two
+public functions in one file, a shared caller in another and a separate
+cart test. Its [signature edit](../../examples/e7/session_team/patches/signature.json)
+changes both the parameter list and a precondition, and updates the caller
+in the same checked document.
+
+Each `impact.findings` entry attributes a semantic difference to one operation
+and a project-relative file. The report distinguishes public interfaces,
+contracts, effects, signatures and implementation-only changes. It compares
+each document with the preceding text. Call links come from the original
+and final compiled programs, including tests outside the main module.
+`direct` indicates an immediate resolved call or an edited test. Longer
+call chains and test-name matches are labelled `inferred`. See `reason`,
+`distance`, `in_base` and `in_candidate` before choosing tests. Nothing runs them.
+
+Check `impact.complete` and `unknowns`. Missing test links mean coverage is
+unknown. A failed document may still yield attempted interface changes and
+callers from the base. These are incomplete findings. Dynamic calls, skipped
+files and truncated traversal can also leave the answer incomplete. Set
+`--limit N` or RPC `limit` to change the default of 256 callers traversed per
+selector on each side. External consumers are outside the package analysis.
+
+Use the report only with the matching plan revision. The receipt includes
+analysis inputs and apply recomputes them. A new dependency, operation or
+lease requires another review even if the same tests are still recommended.

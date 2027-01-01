@@ -45,6 +45,12 @@ pub enum SessionAction {
     /// Review the combined overlay and obtain a receipt for a valid plan.
     Plan {
         plan: PathBuf,
+        /// Include semantic changes, callers and related test recommendations.
+        #[arg(long)]
+        impact: bool,
+        /// Maximum callers to traverse per affected selector.
+        #[arg(long)]
+        limit: Option<usize>,
         #[arg(long)]
         offline: bool,
     },
@@ -524,7 +530,18 @@ fn run(
             offline,
         } => publish::apply(project, &plan, &request_id, receipt, offline, now_ms),
         Recover => publish::recover(project),
-        Plan { plan, offline } => preview::command(project, &plan, offline, now_ms),
+        Plan {
+            plan,
+            offline,
+            impact,
+            limit,
+        } => preview::command(
+            project,
+            &plan,
+            offline,
+            now_ms,
+            limit.or(impact.then_some(impact::DEFAULT_LIMIT)),
+        ),
         Merge {
             plan,
             offline,

@@ -1,0 +1,16 @@
+{
+  "operations": [
+    {
+      "kind": "replace_function_body",
+      "target_file": "src/main.aic",
+      "target_function": "total",
+      "new_body": "price(units) + tax(units) - units"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_file": "tests/cart_test.aic",
+      "target_function": "cart_total",
+      "new_body": "assert_eq(total(2), 8);"
+    }
+  ]
+}

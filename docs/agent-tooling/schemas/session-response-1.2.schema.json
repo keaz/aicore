@@ -57,7 +57,8 @@
     "published": {"type": "array", "items": {"type": "string"}},
     "applied_ms": {"type": "integer", "minimum": 0},
     "completed_operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
-    "outcome": {"enum": ["clean", "rolled_back", "committed"]}
+    "outcome": {"enum": ["clean", "rolled_back", "committed"]},
+    "impact": {"$ref": "#/$defs/impact"}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -273,7 +274,8 @@
         "leases",
         "inputs",
         "outputs",
-        "edits"
+        "edits",
+        "impact"
       ],
       "properties": {
         "protocol_version": {"const": "1.2"},
@@ -291,7 +293,74 @@
           "type": "object",
           "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         },
-        "edits": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        "edits": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "impact": {"type": "boolean"}
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selector", "file", "evidence", "reason", "distance", "in_base", "in_candidate"],
+      "properties": {
+        "selector": {"type": "string"},
+        "file": {"type": "string"},
+        "evidence": {"enum": ["direct", "inferred"]},
+        "reason": {
+          "enum": ["transitive_caller", "calls_changed_function", "test_name_match", "changed_test"]
+        },
+        "distance": {"type": "integer", "minimum": 0},
+        "in_base": {"type": "boolean"},
+        "in_candidate": {"type": "boolean"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "selector",
+        "file",
+        "kinds",
+        "public_interface",
+        "signature_changed",
+        "contract_changed",
+        "effects_changed",
+        "implementation_only",
+        "callers",
+        "tests",
+        "test_coverage"
+      ],
+      "properties": {
+        "key": {"$ref": "#/$defs/operation_key"},
+        "selector": {"type": "string"},
+        "file": {"type": "string"},
+        "kinds": {"type": "array", "items": {"type": "string"}},
+        "public_interface": {"type": "boolean"},
+        "signature_changed": {"type": "boolean"},
+        "contract_changed": {"type": "boolean"},
+        "effects_changed": {"type": "boolean"},
+        "implementation_only": {"type": "boolean"},
+        "callers": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "tests": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "test_coverage": {"enum": ["unknown", "recommended"]}
+      }
+    },
+    "unknown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "location"],
+      "properties": {"kind": {"type": "string"}, "location": {"type": "string"}}
+    },
+    "impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "complete", "truncated", "unknowns", "findings"],
+      "properties": {
+        "revision": {"type": "string"},
+        "complete": {"type": "boolean"},
+        "truncated": {"type": "boolean"},
+        "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
       }
     }
   }

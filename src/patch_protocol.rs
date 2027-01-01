@@ -434,6 +434,14 @@ struct FileState {
     current: String,
 }
 
+/// The immediate before and after of one document, even when semantic
+/// validation subsequently rejects its candidate. For review only.
+pub(crate) struct DocumentChange {
+    pub path: PathBuf,
+    pub before: Option<String>,
+    pub after: String,
+}
+
 /// What the operations of one document did so far.
 #[derive(Default)]
 struct Progress {
@@ -615,6 +623,14 @@ impl PatchedProject {
     /// Changes the project as the document says. A document with a conflict changes
     /// nothing. The response is the one of a preview.
     pub fn apply(&mut self, document: &PatchDocument) -> PatchResponse {
+        self.apply_with_changes(document, None)
+    }
+
+    pub(crate) fn apply_with_changes(
+        &mut self,
+        document: &PatchDocument,
+        changes: Option<&mut Vec<DocumentChange>>,
+    ) -> PatchResponse {
         let files_before = self.files.clone();
         let before = self.sources();
         let mut progress = Progress::default();
@@ -636,6 +652,20 @@ impl PatchedProject {
         };
         let changed = self.files.iter().filter(is_changed);
         let changed: Vec<PathBuf> = changed.map(|(path, _)| path.clone()).collect();
+        if let Some(changes) = changes {
+            for path in &changed {
+                let file = &self.files[path];
+                let before = files_before
+                    .get(path)
+                    .map(|v| &v.current)
+                    .or(file.original.as_ref());
+                changes.push(DocumentChange {
+                    path: path.clone(),
+                    before: before.cloned(),
+                    after: file.current.clone(),
+                });
+            }
+        }
         // Without one of the operations, an error says little about the others.
         if response.conflicts.is_empty() {
             match self.check(&changed, &before, &progress) {

@@ -30,10 +30,10 @@ pub(super) struct Version {
     pub(super) sources: BTreeMap<String, Source>,
 }
 
-pub(super) struct Source {
+pub(crate) struct Source {
     pub(super) text: String,
     /// `None` when the parser found errors.
-    pub(super) program: Option<ast::Program>,
+    pub(crate) program: Option<ast::Program>,
     pub(super) module: Option<String>,
     pub(super) functions: Vec<Function>,
     /// The program is a test as a whole.
@@ -205,7 +205,14 @@ pub(super) fn tokens(text: &str) -> String {
 }
 
 impl Source {
-    pub(super) fn new(path: &str, text: String) -> Self {
+    pub(crate) fn function_tokens(&self) -> BTreeMap<String, String> {
+        self.functions
+            .iter()
+            .map(|f| (f.name.clone(), f.tokens.clone()))
+            .collect()
+    }
+
+    pub(crate) fn new(path: &str, text: String) -> Self {
         let (program, errors) = parser::parse(&text, path);
         let has_errors = errors.iter().any(|it| it.is_error());
         let program = program.filter(|_| !has_errors);
@@ -260,7 +267,7 @@ impl Source {
     }
 
     /// The module, or the path of a file without a `module` line.
-    pub(super) fn name(&self, path: &str) -> String {
+    pub(crate) fn name(&self, path: &str) -> String {
         self.module.clone().unwrap_or_else(|| path.to_string())
     }
 
