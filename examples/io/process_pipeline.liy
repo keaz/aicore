@@ -53,11 +53,11 @@ fn main() -> Int effects { proc, env, fs } capabilities { proc, env, fs  } {
     let run_with_opts = RunOptions {
         stdin: "demo",
         cwd: ".",
-        env: vec.vec_of("AIC_PROCESS_PIPELINE_TMP=ok"),
+        env: vec.vec_of("LIYANA_PROCESS_PIPELINE_TMP=ok"),
         timeout_ms: 0,
     };
     let run_with_out = match run_with(
-        "printf \"$PWD\"; printf '|'; printf \"$AIC_PROCESS_PIPELINE_TMP\"; printf '|'; cat",
+        "printf \"$PWD\"; printf '|'; printf \"$LIYANA_PROCESS_PIPELINE_TMP\"; printf '|'; cat",
         run_with_opts
     ) {
         Ok(out) => out,
@@ -92,8 +92,8 @@ fn main() -> Int effects { proc, env, fs } capabilities { proc, env, fs  } {
     };
     let joined = path.join(current, "process_pipeline.log");
 
-    let env_set = ok_bool(env.set("AIC_PROCESS_PIPELINE_TMP", "ok"));
-    let env_remove = ok_bool(env.remove("AIC_PROCESS_PIPELINE_TMP"));
+    let env_set = ok_bool(env.set("LIYANA_PROCESS_PIPELINE_TMP", "ok"));
+    let env_remove = ok_bool(env.remove("LIYANA_PROCESS_PIPELINE_TMP"));
 
     let status_ok = if run_out.status == 7 && pipe_out.status == 0 && chain_out.status == 0 { 1 } else { 0 };
     let output_ok = if len(run_out.stdout) > 0 && len(run_out.stderr) > 0 && len(pipe_out.stdout) > 0 {

@@ -12,7 +12,7 @@ This example shows a reproducible CI-friendly private registry flow.
     "private": {
       "path": "/tmp/liyana/private",
       "private": true,
-      "token_env": "AIC_PRIVATE_TOKEN",
+      "token_env": "LIYANA_PRIVATE_TOKEN",
       "token_file": "/tmp/liyana/private.token",
       "mirrors": ["/tmp/liyana/private-mirror"]
     }
@@ -26,7 +26,7 @@ This example shows a reproducible CI-friendly private registry flow.
 ## 2. Publish
 
 ```bash
-liyana pkg publish path/to/pkg --registry private --registry-config liyana.registry.json --token "$AIC_PRIVATE_TOKEN"
+liyana pkg publish path/to/pkg --registry private --registry-config liyana.registry.json --token "$LIYANA_PRIVATE_TOKEN"
 ```
 
 ## 3. Install with Scope Routing

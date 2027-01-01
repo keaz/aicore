@@ -13,12 +13,12 @@ fn ok_bool(v: Result[Bool, EnvError]) -> Int {
 }
 
 fn main() -> Int effects { io, env, fs } capabilities { io, env, fs  } {
-    let set_ok = ok_bool(env.set("AIC_ENV_CONFIG_MODE", "enabled"));
-    let read_ok = match env.get("AIC_ENV_CONFIG_MODE") {
+    let set_ok = ok_bool(env.set("LIYANA_ENV_CONFIG_MODE", "enabled"));
+    let read_ok = match env.get("LIYANA_ENV_CONFIG_MODE") {
         Ok(value) => if len(value) == 7 { 1 } else { 0 },
         Err(_) => 0,
     };
-    let rm_ok = ok_bool(env.remove("AIC_ENV_CONFIG_MODE"));
+    let rm_ok = ok_bool(env.remove("LIYANA_ENV_CONFIG_MODE"));
 
     let cwd_ok = match env.cwd() {
         Ok(value) => if len(value) > 0 { 1 } else { 0 },

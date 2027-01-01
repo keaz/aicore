@@ -28,6 +28,7 @@ FILES = {
     "examples/one.aic": "fn main() -> Int {\n    0\n}\n",
     "examples/library.aic": "module library;\n",
     "std/io.aic": "module std.io;\n",
+    "compiler/aicc/tools/aicc/src/main.aic": "module aicc.main;\n",
     "src/lib.rs": "#[test]\nfn a() {}\n\n    #[test]\n    fn b() {}\n",
     "tests/c.rs": "#[test]\nfn c() {}\n",
 }
@@ -46,7 +47,7 @@ class RenameBaseline(unittest.TestCase):
         self.git("add", ".")
         identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
         self.git(*identity, "commit", "--quiet", "--message", "start")
-        compiler = self.root / "compiler"
+        compiler = self.root / "program"
         compiler.write_text(COMPILER, encoding="utf-8")
         compiler.chmod(0o755)
         arguments = ["write", "--commit", "HEAD", "--program", str(compiler)]
@@ -68,7 +69,7 @@ class RenameBaseline(unittest.TestCase):
     def test_the_baseline_has_the_counts_and_the_contract(self) -> None:
         text = (self.root / rename_baseline.BASELINE).read_text(encoding="utf-8")
         baseline = json.loads(text)
-        self.assertEqual(baseline["sources"], {"examples": 2, "std": 1})
+        self.assertEqual(baseline["sources"], {"compiler": 1, "examples": 2, "std": 1})
         self.assertEqual(baseline["manifests"]["aic.toml"], 1)
         self.assertEqual(baseline["manifests"]["aic.lock"], 0)
         self.assertEqual(baseline["example_programs"], 1)
@@ -82,7 +83,17 @@ class RenameBaseline(unittest.TestCase):
         self.rename("std/io.aic")
         code, output = self.run_tool("compare")
         self.assertEqual(code, 0, output)
-        self.assertIn("2 `.aic`, 1 `.liy`, 0 gone", output)
+        self.assertIn("3 `.aic`, 1 `.liy`, 0 gone", output)
+
+    def test_a_source_in_a_renamed_folder_is_not_lost(self) -> None:
+        folder = self.root / "compiler"
+        (folder / "aicc").rename(folder / "liyanac")
+        (folder / "liyanac/tools/aicc").rename(folder / "liyanac/tools/liyanac")
+        file = folder / "liyanac/tools/liyanac/src/main.aic"
+        file.rename(file.with_suffix(".liy"))
+        code, output = self.run_tool("compare")
+        self.assertEqual(code, 0, output)
+        self.assertIn("3 `.aic`, 1 `.liy`, 0 gone", output)
 
     def test_a_lost_source_is_an_error(self) -> None:
         (self.root / "std/io.aic").unlink()

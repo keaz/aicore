@@ -28,6 +28,11 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 from liyana_names import ENDINGS  # noqa: E402
 
 NEW, OLD = ENDINGS
+# The folders that have another name too. The files in them kept their places.
+FOLDERS = (
+    ("compiler/aicc/tools/aicc/", "compiler/liyanac/tools/liyanac/"),
+    ("compiler/aicc/", "compiler/liyanac/"),
+)
 MANIFESTS = ("aic.toml", "aic.workspace.toml", "aic.lock", "aic.registry.json")
 RUST_TEST = re.compile(r"^\s*#\[test\]", re.MULTILINE)
 MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)
@@ -90,6 +95,15 @@ def contract_of(program: str) -> dict[str, object]:
     }
 
 
+def present_name(path: str) -> str:
+    """Where the source is now, with the new ending."""
+    for old, new in FOLDERS:
+        if path.startswith(old):
+            path = new + path[len(old):]
+            break
+    return path[: -len(OLD)] + NEW
+
+
 def write(root: Path, commit: str, program: str) -> int:
     full = git(root, "rev-parse", f"{commit}^{{commit}}").strip()
     baseline = {"commit": full, **counts(root, full), "cli_contract": contract_of(program)}
@@ -108,7 +122,7 @@ def compare(root: Path) -> int:
         if not path.endswith(OLD):
             continue
         is_old = (root / path).is_file()
-        is_new = (root / path).with_suffix(NEW).is_file()
+        is_new = (root / present_name(path)).is_file()
         if is_old and is_new:
             problems.append(f"{path}: `{NEW}` is there too")
         elif not is_old and not is_new:

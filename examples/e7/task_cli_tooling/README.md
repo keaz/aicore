@@ -10,7 +10,7 @@ Commands:
 - `done <id>`
 
 Environment:
-- `AIC_TASK_CLI_FILE` overrides the storage file path.
+- `LIYANA_TASK_CLI_FILE` overrides the storage file path.
 
 Feature workflow against this project:
 
@@ -28,8 +28,8 @@ liyana patch --preview examples/e7/task_cli_tooling/patches/add_storage_hint.jso
 Example run:
 
 ```bash
-AIC_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- add "write release notes"
-AIC_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- list
-AIC_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- done 0
-AIC_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- stats
+LIYANA_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- add "write release notes"
+LIYANA_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- list
+LIYANA_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- done 0
+LIYANA_TASK_CLI_FILE=/tmp/task-cli.txt liyana run examples/e7/task_cli_tooling -- stats
 ```

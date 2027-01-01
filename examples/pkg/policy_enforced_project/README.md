@@ -5,7 +5,7 @@ This example demonstrates package trust policy configuration for signed-package 
 ## Configure trusted verification key
 
 ```bash
-export AIC_TRUSTED_CORP_KEY="<shared-hmac-key>"
+export LIYANA_TRUSTED_CORP_KEY="<shared-hmac-key>"
 ```
 
 ## Install from a registry with trust policy

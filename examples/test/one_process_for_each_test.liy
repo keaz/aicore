@@ -5,11 +5,11 @@ import std.testing;
 
 /// Marks the process. The result says whether it had the mark already.
 fn mark() -> Bool effects { env } capabilities { env } {
-    let had_mark = match env.get("AIC_EXAMPLE_MARK") {
+    let had_mark = match env.get("LIYANA_EXAMPLE_MARK") {
         Ok(_) => true,
         Err(_) => false,
     };
-    let _ = env.set("AIC_EXAMPLE_MARK", "1");
+    let _ = env.set("LIYANA_EXAMPLE_MARK", "1");
     had_mark
 }
 

@@ -6,7 +6,7 @@ module examples.core.constant_memory;
 // freed when its last copy goes away: at the end of its scope, or when a new
 // value takes its place. Run it with
 //
-//     AIC_LEAK_STATS=1 liyana run examples/core/constant_memory.liy --check-leaks
+//     LIYANA_LEAK_STATS=1 liyana run examples/core/constant_memory.liy --check-leaks
 //
 // and `peak_bytes` stays the same whatever the number of passes is.
 

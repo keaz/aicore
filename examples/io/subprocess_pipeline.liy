@@ -23,11 +23,11 @@ fn main() -> Int effects { env, io, proc } capabilities { env, io, proc } {
     let opts = RunOptions {
         stdin: "stdin-data",
         cwd: ".",
-        env: ["AIC_PIPE_TOKEN=ok"],
+        env: ["LIYANA_PIPE_TOKEN=ok"],
         timeout_ms: 0,
     };
     // Only the shell knows variables and several commands in one text.
-    let with_out = output_of(run_with("printf \"$AIC_PIPE_TOKEN\"; printf ':'; cat", opts));
+    let with_out = output_of(run_with("printf \"$LIYANA_PIPE_TOKEN\"; printf ':'; cat", opts));
 
     let limit = RunOptions {stdin: "", cwd: "", env: [], timeout_ms: 50};
     let timeout_out = output_of(run_program_with("sleep", ["2"], limit));

@@ -85,7 +85,7 @@ fn report_saved(label: String) -> Int effects { io } capabilities { io } {
 }
 
 fn storage_path() -> String effects { env } capabilities { env } {
-    let configured = match env.get("AIC_TASK_CLI_FILE") {
+    let configured = match env.get("LIYANA_TASK_CLI_FILE") {
         Ok(path) => path,
         Err(_) => "",
     };

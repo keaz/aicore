@@ -2567,14 +2567,14 @@ fn task_cli_tooling_example_exercises_new_feature_workflow() {
             "release",
             "notes",
         ],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(add.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&add.stdout), "task added\n");
 
     let list = run_aic_with_env(
         &["run", &project_arg, "--", "list"],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(list.status.code(), Some(0));
     assert_eq!(
@@ -2584,14 +2584,14 @@ fn task_cli_tooling_example_exercises_new_feature_workflow() {
 
     let done = run_aic_with_env(
         &["run", &project_arg, "--", "done", "0"],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(done.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&done.stdout), "task completed\n");
 
     let stats = run_aic_with_env(
         &["run", &project_arg, "--", "stats"],
-        &[("AIC_TASK_CLI_FILE", &storage_owned)],
+        &[("LIYANA_TASK_CLI_FILE", &storage_owned)],
     );
     assert_eq!(stats.status.code(), Some(0));
     assert_eq!(

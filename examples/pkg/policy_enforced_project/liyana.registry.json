@@ -9,7 +9,7 @@
         "deny": ["corp/legacy-*"],
         "require_signed": true,
         "trusted_keys": {
-          "corp": "AIC_TRUSTED_CORP_KEY"
+          "corp": "LIYANA_TRUSTED_CORP_KEY"
         }
       }
     }

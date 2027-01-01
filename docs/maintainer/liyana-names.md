@@ -23,8 +23,8 @@ Nobody changes these, because they say what was true at their time.
 | `CHANGELOG.md`, and the files in `changes/` about work from before the rename | Version 0.1.0 and 0.2.0 have the command `aic`. Only links to pages of today were changed |
 | `docs/archive/`, `docs/adr/` | Old pages and decisions. Code blocks in `docs/adr/` have the name `liyana`, because CI compiles them |
 | `docs/maintainer/liyana-baseline.md`, `scripts/release/rename_baseline.py` | The state before the rename |
-| `benchmarks/comparison/`, `benchmarks/memory/`, `benchmarks/agent-tasks/example/` | Measurements with the sources and the commands that they were made with. 11 programs in `benchmarks/comparison/original-2efa4857/` still end in `.aic`: their SHA-256 is a part of the record |
-| `docs/prod-readiness/`, `docs/maintainer/implementation/` | Names of commands and files that were gone before the rename, such as `aic release` and `aic web-gen` |
+| `benchmarks/applications/`, `benchmarks/comparison/`, `benchmarks/memory/`, `benchmarks/agent-tasks/example/` | Measurements with the sources and the commands that they were made with. 11 programs in `benchmarks/comparison/original-2efa4857/` still end in `.aic`: their SHA-256 is a part of the record |
+| `docs/prod-readiness/`, `docs/selfhost/`, `docs/maintainer/implementation/` | Names of commands, settings and folders that were gone before the rename, such as `aic web-gen` and `compiler/aic/`, and texts of old issues |
 | `scripts/release/expected-breaks.txt`, `last_release.py` | The examples of the last release, which end in `.aic` |
 
 ## Names that still work, or that programs read
@@ -37,7 +37,7 @@ Nobody changes these, because they say what was true at their time.
 | `scripts/` | The option `--aic` next to `--liyana`. `aic` is also the key of this language in the reports of `rust-comparison.py` and `agent-pairs.py`, and a folder in `benchmarks/agent-tasks/pairs/`, so that old and new reports can be compared |
 | `src/codegen/runtime/` | `aic_rt_*`, `AIC_RT_*`, `AicString`. No source of a user names them |
 | SARIF, diagnostics, schemas, signatures | The names in [the policy](../compatibility-migration-policy.md#the-names) |
-| Tests and scripts | Names of functions and variables, such as `fn aic(..)`. They are not visible outside |
+| Tests and scripts | Names of functions and variables, such as `fn aic(..)`, and the database user `aic` in `tests/integration/`. They are not visible outside |
 | `keaz/aicore` and `keaz/aicore-*` | Addresses |
 
 ## Decisions
