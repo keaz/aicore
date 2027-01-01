@@ -3,12 +3,14 @@ module team.main;
 import std.env;
 import std.io;
 import team.status;
+import team.doctor;
 
-fn main() -> Int effects { env, io } capabilities { env, io } {
+fn main() -> Int effects { env, fs, proc, io } capabilities { env, fs, proc, io } {
     let command = env.arg_at(1).unwrap_or("");
+    if command == "doctor" { return doctor(); };
     let mode = env.arg_at(2).unwrap_or("managed");
     if command != "status" || (mode != "managed" && mode != "cooperative") || env.arg_count() > 3 {
-        io.eprint_str("Usage: liyana-team status [managed|cooperative]");
+        io.eprint_str("Usage: liyana-team status [managed|cooperative] or doctor [path] [--cooperative] [--json]");
         return 2;
     };
     let view = status(mode == "managed", false, "ready", "");

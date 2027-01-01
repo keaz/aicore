@@ -3,12 +3,12 @@ module team.status;
 import std.json;
 
 pub struct Status {
-    protocol: String,
-    mode: String,
-    state: String,
-    isolated: Bool,
+    pub protocol: String,
+    pub mode: String,
+    pub state: String,
+    pub isolated: Bool,
     pub ready: Bool,
-    reason: String,
+    pub reason: String,
 }
 
 // Only the supervisor can supply the result of a successful isolation probe.

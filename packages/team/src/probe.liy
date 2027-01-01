@@ -1,0 +1,130 @@
+module team.probe;
+
+import std.json;
+import std.string;
+import std.fs;
+import std.vec;
+import std.path;
+import std.env;
+import std.proc;
+import team.wire;
+import team.command;
+import team.layout;
+import team.host;
+
+pub fn fingerprint(program: String) -> String effects { fs, proc, env } capabilities { fs, proc, env } {
+    if program == "" || entry_kind(program) != 2 { return ""; };
+    let line = if entry_kind("/usr/bin/sha256sum") == 2 {
+        output("/usr/bin/sha256sum", ["--", program], "/")
+    } else {
+        output("/usr/bin/shasum", ["-a", "256", "--", program], "/")
+    };
+    let digest = vec.get(string.split(line, " "), 0).unwrap_or("");
+    if string.len(digest) == 64 { digest } else { "" }
+}
+
+pub fn catalog_ok(catalog: JsonValue) -> Bool {
+    if text(field(catalog, "protocol"), "selected_version") != "1.2" { return false; };
+    let versions = field(field(field(catalog, "schemas"), "session"), "newer_versions");
+    if !string.ends_with(text(versions, "1.2"), "/session-response-1.2.schema.json") { return false; };
+    let mut available: Vec[String] = [];
+    for command in values(field(catalog, "commands")) {
+        if text(command, "name") == "session" {
+            for item in values(field(command, "stable_flags")) {
+                let flag = json.decode_string(item).unwrap_or("");
+                if string.starts_with(flag, "subcommands:") {
+                    let group = string.substring(flag, 12, string.len(flag));
+                    available = vec.append(available, string.split(group, ","));
+                } else {
+                    available = vec.push(available, flag);
+                };
+            };
+        };
+    };
+    for need in ["create", "list", "lock", "close", "plan", "apply", "recover", "activity", "handover",
+                 "lock acquire-many --for", "lock renew --generation", "lock release --generation",
+                 "plan --groups", "plan --impact", "plan --if-revision", "apply --receipt",
+                 "apply --request-id", "activity --after", "handover --request-id"] {
+        if !vec.contains(available, need) { return false; };
+    };
+    true
+}
+
+pub fn standard_library(compiler: String) -> String effects { env, fs, proc } capabilities { env, fs, proc } {
+    let configured = env.get("LIYANA_STD_ROOT").unwrap_or("");
+    if configured != "" { return canonical(configured); };
+    let folder = path.dirname(compiler);
+    let source = path.join(path.dirname(path.dirname(folder)), "std");
+    if entry_kind(path.join(path.dirname(folder), ".rustc_info.json")) == 2 {
+        return canonical(source);
+    };
+    let home = env.get("LIYANA_HOME").unwrap_or(path.join(env.get("HOME").unwrap_or(""), ".liyana"));
+    if compiler == "" { return ""; };
+    let version = output(compiler, ["--version"], "/");
+    let release = vec.get(string.split(version, " "), 1).unwrap_or("");
+    if release == "" || release == ".." || string.contains(release, "/") { return ""; };
+    canonical(path.join(home, f"toolchains/{release}/std"))
+}
+
+fn handshake(method: String, extra: String, id: Int) -> String {
+    f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"session.{method}\",\"params\":{{\"protocol\":\"1.2\"{extra}}}}}\n"
+}
+
+fn daemon_ok(program: String, dir: String, vars: Vec[String]) -> Bool effects { env, proc } capabilities { env, proc } {
+    let requests = string.join([
+        handshake("list", "", 1),
+        handshake("recover", "", 2),
+        handshake("handover", "", 3),
+        handshake("activity", "", 4),
+        handshake("plan", ",\"plan\":\"missing\"", 5),
+        handshake("apply", ",\"plan\":\"missing\",\"request_id\":\"probe\",\"receipt\":{}", 6),
+        handshake("lock.renew", ",\"session_id\":\"probe\",\"handle\":\"missing\",\"generation\":1", 7),
+    ], "");
+    let Ok(reply) = invoke(program, ["daemon"], dir, requests, vars, 15000) else { return false; };
+    if reply.status != 0i32 { return false; };
+    let rows = string.split(string.trim_end(reply.stdout), "\n");
+    if vec.vec_len(rows) != 7 { return false; };
+    let mut index = 0;
+    for expected in ["list", "recover", "handover", "activity", "invalid_plan", "invalid_receipt", "unknown_session"] {
+        let envelope = parse_or_null(vec.get(rows, index).unwrap_or(""));
+        let result = field(envelope, "result");
+        if number(envelope, "id") != index + 1 || text(envelope, "jsonrpc") != "2.0"
+            || text(result, "protocol_version") != "1.2" || text(result, "phase") != "session" { return false; };
+        let actual = if index < 4 { text(result, "command") } else { text(field(result, "error"), "kind") };
+        if actual != expected { return false; };
+        index = index + 1;
+    };
+    true
+}
+
+// Never run session recovery or a compiler check in the user's project.
+fn inspect_tools(cli: String, daemon: String, lib: String, dir: String) -> String effects { env, fs, proc } capabilities { env, fs, proc } {
+    let vars = [f"LIYANA_STD_ROOT={lib}", f"LIYANA_HOME={dir}/home"];
+    let Ok(reply) = invoke(cli, ["contract", "--json", "--accept-version", "1.2"], dir, "", vars, 15000) else {
+        return "compiler_unavailable";
+    };
+    if reply.status != 0i32 || !catalog_ok(parse_or_null(reply.stdout)) { return "session_contract"; };
+    let program = "module probe.main;\nimport std.json;\nfn main() -> Int { if json.is_null(json.encode_null()) { 0 } else { 1 } }\n";
+    if !fs.write_text(path.join(dir, "main.liy"), program).unwrap_or(false) { return "probe_io"; };
+    let Ok(check) = invoke(cli, ["check", "main.liy", "--json"], dir, "", vars, 15000) else { return "stdlib_check"; };
+    if check.status != 0i32 { return "stdlib_check"; };
+    let Ok(session) = invoke(cli, ["session", "list", "--protocol", "1.2", "--json"], dir, "", vars, 15000) else {
+        return "session_contract";
+    };
+    let response = parse_or_null(session.stdout);
+    if session.status != 0i32 || text(response, "protocol_version") != "1.2" || text(response, "command") != "list" {
+        return "session_contract";
+    };
+    if !daemon_ok(daemon, dir, vars) { return "daemon_protocol"; };
+    ""
+}
+
+pub fn inspect(cli: String, daemon: String, lib: String) -> String effects { env, fs, proc } capabilities { env, fs, proc } {
+    if lib == "" || entry_kind(path.join(lib, "json.liy")) != 2 || entry_kind(path.join(lib, "io.liy")) != 2 {
+        return "stdlib_missing";
+    };
+    let Ok(dir) = fs.temp_dir("team-handshake") else { return "probe_io"; };
+    let error = inspect_tools(cli, daemon, lib, dir);
+    if !discard_private(dir) { return "probe_cleanup"; };
+    error
+}

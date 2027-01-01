@@ -1,0 +1,115 @@
+// POSIX operations with no equivalent in std.fs. The Liyana package owns
+// admission policy. No path received from an MCP request comes through here.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#elif defined(__linux__)
+#include <sys/vfs.h>
+#include <linux/magic.h>
+#endif
+
+typedef struct {
+    const char *ptr;
+    int64_t len, cap;
+} View;
+
+#define PATH_ARG const char *ptr, int64_t len, int64_t cap
+#define READ_PATH(name, fail) \
+    (void)cap; \
+    char name[PATH_MAX]; \
+    if (!ptr || len <= 0 || len >= PATH_MAX || memchr(ptr, 0, (size_t)len)) return fail; \
+    memcpy(name, ptr, (size_t)len); \
+    name[len] = 0
+
+static View view(const char *s) {
+    return (View){s, (int64_t)strlen(s), 0};
+}
+
+View team_realpath(PATH_ARG) {
+    READ_PATH(path, view(""));
+    static _Thread_local char resolved[PATH_MAX];
+    return view(realpath(path, resolved) ? resolved : "");
+}
+
+int64_t team_kind(PATH_ARG) {
+    READ_PATH(path, -1);
+    struct stat st;
+    if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
+    if (S_ISDIR(st.st_mode)) return 1;
+    if (S_ISREG(st.st_mode)) return 2;
+    return 3;
+}
+
+View team_volume(PATH_ARG) {
+    READ_PATH(path, view(""));
+    struct statfs info;
+    if (statfs(path, &info) < 0) return view("");
+#ifdef __APPLE__
+    if (!(info.f_flags & MNT_LOCAL)) return view("network");
+    if (!strcmp(info.f_fstypename, "apfs")) return view("apfs");
+#elif defined(__linux__)
+    if (info.f_type == EXT4_SUPER_MAGIC) return view("ext");
+    if (info.f_type == XFS_SUPER_MAGIC) return view("xfs");
+    if (info.f_type == NFS_SUPER_MAGIC) return view("network");
+#endif
+    return view("unsupported");
+}
+
+int64_t team_device(PATH_ARG) {
+    READ_PATH(path, -1);
+    struct stat st;
+    return stat(path, &st) < 0 ? -1 : (int64_t)st.st_dev;
+}
+
+// Use independent open file descriptions. A successful acquisition alone
+// does not establish exclusion. Check contention in both directions.
+static int busy(int fd, int op) {
+    return flock(fd, op | LOCK_NB) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+}
+
+int64_t team_probe_volume(PATH_ARG) {
+    READ_PATH(path, 0);
+    char tmp[PATH_MAX];
+    if (snprintf(tmp, sizeof(tmp), "%s/.team-probe-XXXXXX", path) >= (int)sizeof(tmp)
+        || !mkdtemp(tmp)) return 0;
+    int dir = open(tmp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int first = -1, second = -1, next = -1, ok = 0;
+    if (dir < 0) goto done;
+    first = openat(dir, "file", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    second = openat(dir, "file", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    next = openat(dir, "next", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (first < 0 || second < 0 || next < 0) goto done;
+    if (flock(first, LOCK_EX | LOCK_NB) || !busy(second, LOCK_SH)
+        || !busy(second, LOCK_EX) || flock(first, LOCK_UN)
+        || flock(first, LOCK_SH | LOCK_NB) || flock(second, LOCK_SH | LOCK_NB)
+        || flock(second, LOCK_UN) || !busy(second, LOCK_EX)
+        || flock(first, LOCK_UN) || flock(second, LOCK_EX | LOCK_NB)) goto done;
+    if (write(first, "a", 1) != 1 || write(next, "b", 1) != 1 || fsync(next)
+        || linkat(dir, "file", dir, "saved", 0) || renameat(dir, "next", dir, "file")
+        || fsync(dir)) goto done;
+    struct stat a, b, saved, current;
+    if (fstat(first, &a) || fstat(next, &b) || fstatat(dir, "saved", &saved, 0)
+        || fstatat(dir, "file", &current, 0)) goto done;
+    ok = a.st_ino == saved.st_ino && b.st_ino == current.st_ino && a.st_ino != b.st_ino;
+done:
+    if (first >= 0) close(first);
+    if (second >= 0) close(second);
+    if (next >= 0) close(next);
+    if (dir >= 0) {
+        unlinkat(dir, "saved", 0);
+        unlinkat(dir, "next", 0);
+        unlinkat(dir, "file", 0);
+        close(dir);
+    }
+    return rmdir(tmp) == 0 && ok;
+}

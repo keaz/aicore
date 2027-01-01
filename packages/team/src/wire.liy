@@ -1,0 +1,31 @@
+module team.wire;
+
+import std.json;
+import std.vec;
+
+pub fn field(value: JsonValue, key: String) -> JsonValue {
+    match json.object_get(value, key) {
+        Ok(Some(item)) => item,
+        _ => json.encode_null(),
+    }
+}
+
+pub fn text(value: JsonValue, key: String) -> String {
+    json.decode_string(field(value, key)).unwrap_or("")
+}
+
+pub fn number(value: JsonValue, key: String) -> Int {
+    json.decode_int(field(value, key)).unwrap_or(-1)
+}
+
+pub fn values(value: JsonValue) -> Vec[JsonValue] {
+    json.array_items(value).unwrap_or([])
+}
+
+pub fn parse_or_null(raw: String) -> JsonValue {
+    json.parse(raw).unwrap_or(json.encode_null())
+}
+
+pub fn quoted(raw: String) -> String {
+    json.encode_string(raw).raw
+}

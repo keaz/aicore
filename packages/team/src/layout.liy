@@ -1,0 +1,111 @@
+module team.layout;
+
+import std.env;
+import std.fs;
+import std.path;
+import std.string;
+import std.vec;
+import team.command;
+import team.host;
+import team.wire;
+
+pub struct Layout {
+    pub root: String,
+    pub package_dir: String,
+    pub registry: String,
+    pub git_dir: String,
+    pub scratch: String,
+}
+
+pub fn executable(name: String) -> String effects { env, fs } capabilities { env, fs } {
+    if name == "" { return ""; };
+    if string.contains(name, "/") { return canonical(name); };
+    for dir in string.split(env.get("PATH").unwrap_or(""), ":") {
+        if path.is_abs(dir) {
+            let item = canonical(path.join(dir, name));
+            if item != "" && entry_kind(item) == 2 { return item; };
+        };
+    };
+    ""
+}
+
+pub fn below(folder: String, item: String) -> Bool {
+    folder != "" && (folder == item || string.starts_with(item, f"{folder}/"))
+}
+
+fn package_at(dir: String, root: String) -> String effects { fs } capabilities { fs } {
+    let mut here = dir;
+    while below(root, here) {
+        for name in ["liyana.toml", "aic.toml"] {
+            let kind = entry_kind(path.join(here, name));
+            if kind == 2 { return here; };
+            if kind != 0 { return ""; };
+        };
+        if here == root { return ""; };
+        here = path.dirname(here);
+    };
+    ""
+}
+
+pub fn locate(requested: String, scratch: String) -> Layout effects { fs, proc, env } capabilities { fs, proc, env } {
+    let input = canonical(requested);
+    let dir = if entry_kind(input) == 2 { path.dirname(input) } else { input };
+    let root = if dir == "" { "" } else {
+        canonical(output("git", ["rev-parse", "--show-toplevel"], dir))
+    };
+    let metadata = if root == "" { "" } else {
+        canonical(output("git", ["rev-parse", "--absolute-git-dir"], root))
+    };
+    let folder = package_at(dir, root);
+    let now = path.join(folder, ".liyana-sessions");
+    let old = path.join(folder, ".aic-sessions");
+    let registry = if entry_kind(now) == 0 && entry_kind(old) == 1 { old } else { now };
+    let base = if scratch != "" { canonical(scratch) } else { path.dirname(root) };
+    Layout { root: root, package_dir: folder, registry: registry, git_dir: metadata, scratch: base }
+}
+
+pub fn layout_error(layout: Layout) -> String effects { fs, env } capabilities { fs, env } {
+    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
+        if env.get(key).unwrap_or("") != "" { return "git_override"; };
+    };
+    if layout.root == "" || layout.git_dir == "" || layout.root == "/" { return "checkout_missing"; };
+    if layout.package_dir == "" { return "package_missing"; };
+    let mut seen = 0;
+    for name in [".liyana-sessions", ".aic-sessions"] {
+        let candidate = path.join(layout.package_dir, name);
+        let kind = entry_kind(candidate);
+        if kind == 1 {
+            seen = seen + 1;
+            if entry_kind(path.join(candidate, "pending-apply")) != 0 { return "pending_publication"; };
+            for file in ["state.json", ".writer.lock", ".state.lock"] {
+                let k = entry_kind(path.join(candidate, file));
+                if k != 0 && k != 2 { return "unsafe_registry"; };
+            };
+        } else if kind != 0 { return "unsafe_registry"; };
+    };
+    if seen > 1 { return "divergent_registries"; };
+    let state = path.join(layout.registry, "state.json");
+    if entry_kind(state) == 2 {
+        let record = parse_or_null(fs.read_text(state).unwrap_or(""));
+        if number(record, "schema_version") != 5 || !string.starts_with(field(record, "sessions").raw, "[")
+            || !string.starts_with(field(record, "locks").raw, "[") { return "registry_format"; };
+    };
+    if entry_kind(layout.scratch) != 1 || below(layout.root, layout.scratch)
+        || below(layout.git_dir, layout.scratch) { return "scratch_location"; };
+    if !same_volume(layout.root, layout.scratch) || !same_volume(layout.root, layout.package_dir)
+        || !same_volume(layout.root, layout.git_dir) { return "volume_mismatch"; };
+    ""
+}
+
+// Used only on a private directory created by this invocation.
+pub fn discard_private(dir: String) -> Bool effects { fs } capabilities { fs } {
+    if dir == "" || dir == "/" || entry_kind(dir) != 1 { return false; };
+    let Ok(names) = fs.list_dir(dir) else { return false; };
+    for name in names {
+        let item = path.join(dir, name);
+        if entry_kind(item) == 1 {
+            if !discard_private(item) { return false; };
+        } else if !fs.delete(item).unwrap_or(false) { return false; };
+    };
+    fs.rmdir(dir).unwrap_or(false)
+}

@@ -1,0 +1,123 @@
+module team.doctor;
+
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.string;
+import std.vec;
+import std.crypto;
+import team.layout;
+import team.host;
+import team.probe;
+import team.status;
+import team.wire;
+
+pub struct Admission {
+    pub project: Layout,
+    pub compiler: String,
+    pub daemon: String,
+    pub std_root: String,
+    pub filesystem: String,
+    pub build: String,
+    pub catalog: String,
+    pub check: Status,
+    pub remediation: String,
+}
+
+fn remedy(code: String) -> String {
+    match code {
+        "" => "",
+        "git_override" => "Unset Git directory and index overrides before attaching.",
+        "checkout_missing" => "Choose a path inside a local Git checkout.",
+        "package_missing" => "Choose a package containing liyana.toml or aic.toml.",
+        "pending_publication" => "Pause writers, inspect the journal and explicitly run session recover after review.",
+        "unsafe_registry" => "Inspect registry permissions and links. Use real local files.",
+        "divergent_registries" => "Back up both registries. Inspect liyana migrate . --dry-run with all writers stopped.",
+        "registry_format" => "Back up the session registry and use a compatible compiler to inspect it.",
+        "scratch_location" => "Choose a writable scratch parent outside the checkout and Git metadata.",
+        "volume_mismatch" => "Move the checkout, Git directory and scratch parent onto one local volume.",
+        "volume_unsupported" => "Use a qualified local APFS, ext4 or XFS volume.",
+        "volume_probe" => "Check directory permissions, shared and exclusive locking, links, sync and rename.",
+        "stdlib_missing" => "Select the matching standard library with LIYANA_STD_ROOT.",
+        "stdlib_check" => "Check the compiler and standard library together on a disposable project.",
+        "session_contract" => "Install a Liyana compiler advertising all Session 1.2 operations.",
+        "daemon_protocol" => "Use a daemon that accepts the Session 1.2 handshake.",
+        "daemon_mismatch" => "Run the daemon from the same build as the CLI.",
+        "compiler_changed" => "Stop existing connections, verify the installation and repeat enrollment.",
+        "stale_catalog" => "Refresh the client tool catalog and repeat enrollment.",
+        "isolation_unverified" => "Verify the worker sandbox, or explicitly choose cooperative operation with a single writer.",
+        "probe_io" => "Check access to the private temporary directory.",
+        "probe_cleanup" => "Inspect the temporary directory before retrying.",
+        _ => "Set LIYANA to a trusted, executable compiler and check the system digest tool.",
+    }
+}
+
+pub fn local_volume(filesystem: String) -> Bool {
+    vec.contains(["apfs", "ext", "xfs"], filesystem)
+}
+
+fn check_inputs(project: Layout, filesystem: String, cli: String, daemon: String, lib: String, digest: String) -> String effects { env, fs, proc } capabilities { env, fs, proc } {
+    let problem = layout_error(project);
+    if problem != "" { return problem; };
+    if !local_volume(filesystem) { return "volume_unsupported"; };
+    if !probe_volume(project.scratch) { return "volume_probe"; };
+    if digest == "" { return "compiler_unavailable"; };
+    if daemon != cli && fingerprint(daemon) != digest { return "daemon_mismatch"; };
+    let error = inspect(cli, daemon, lib);
+    if fingerprint(cli) != digest || (daemon != cli && fingerprint(daemon) != digest) { return "compiler_changed"; };
+    error
+}
+
+pub fn admit(input: String, managed: Bool) -> Admission effects { env, fs, proc } capabilities { env, fs, proc } {
+    let cli = executable(env.get("LIYANA").unwrap_or("liyana"));
+    let daemon = executable(env.get("LIYANA_TEAM_DAEMON").unwrap_or(cli));
+    let lib = standard_library(cli);
+    let project = locate(input, env.get("LIYANA_TEAM_SCRATCH").unwrap_or(""));
+    let filesystem = volume(project.root);
+    let digest = fingerprint(cli);
+    let catalog = crypto.sha256(f"liyana-team/1:{digest}");
+    let mut error = check_inputs(project, filesystem, cli, daemon, lib, digest);
+    if error == "" && env.get("LIYANA_TEAM_BUILD").unwrap_or(digest) != digest { error = "compiler_changed"; };
+    if error == "" && env.get("LIYANA_TEAM_CATALOG").unwrap_or(catalog) != catalog { error = "stale_catalog"; };
+    let phase = if error == "pending_publication" { "recovering" } else { "ready" };
+    let check = status(managed, false, phase, error);
+    Admission { project: project, compiler: cli, daemon: daemon, std_root: lib,
+        filesystem: filesystem, build: digest, catalog: catalog, check: check, remediation: remedy(check.reason) }
+}
+
+pub fn doctor() -> Int effects { env, fs, proc, io } capabilities { env, fs, proc, io } {
+    let mut managed = true;
+    let mut machine = false;
+    let mut input = "";
+    let mut i = 2;
+    while i < env.arg_count() {
+        let arg = env.arg_at(i).unwrap_or("");
+        if arg == "--json" { machine = true; }
+        else if arg == "--cooperative" { managed = false; }
+        else if input == "" && !string.starts_with(arg, "-") { input = arg; }
+        else { io.eprint_str("Usage: liyana-team doctor [path] [--cooperative] [--json]"); return 2; };
+        i = i + 1;
+    };
+    let info = admit(if input == "" { "." } else { input }, managed);
+    if machine {
+        let Ok(record) = json.encode(info) else { return 2; };
+        io.println_str(record.raw);
+    } else {
+        let mode = info.check.mode;
+        let state = info.check.state;
+        let layout = info.project;
+        let compiler = info.compiler;
+        let daemon = info.daemon;
+        let lib = info.std_root;
+        let root = layout.root;
+        let package_dir = layout.package_dir;
+        let registry = layout.registry;
+        let scratch = layout.scratch;
+        let files = info.filesystem;
+        io.println_str(f"Liyana team {mode} ({state})\nCLI {compiler}\nDaemon {daemon}\nStandard library {lib}");
+        io.println_str(f"Checkout {root}\nPackage {package_dir}\nRegistry {registry}\nScratch {scratch} ({files})");
+        if !info.check.ready { io.println_str(info.check.reason); io.println_str(info.remediation); };
+    };
+    if info.check.ready { 0 } else { 1 }
+}

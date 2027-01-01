@@ -40,6 +40,44 @@ A separate unmanaged editor can still force a pause.
 
 ## Modes and status
 
+Run the admission check before sharing a checkout. For example, from
+the repository root run
+
+```sh
+export LIYANA="$PWD/target/debug/liyana"
+target/debug/liyana-team doctor examples/e7/session_team/src/main.liy --cooperative --json
+```
+
+Leave out `--json` for a local report. Omit `--cooperative` to require
+managed protection. Only a successful check in the requested mode exits
+zero. Reports contain the operator's local paths. Do not forward the raw
+report to another participant.
+
+The check resolves symlinks, the worktree's Git directory, the nearest
+`liyana.toml` or `aic.toml`, both registry spellings and their pending
+transactions. It refuses to choose between two registries or to upgrade
+an old one. Stop writers, save a backup and review `liyana migrate .
+--dry-run` before choosing a migration. Inspect pending publication with
+the original compiler. Recovery needs a separate operator decision.
+
+Use a trusted executable for `LIYANA` and its matching `LIYANA_STD_ROOT`.
+The daemon defaults to the same executable. A separate
+`LIYANA_TEAM_DAEMON` must have identical bytes. The check reads every
+session subcommand group in the negotiated contract, runs a source
+check and a real CLI session request, and exchanges seven daemon requests
+in a separate temporary directory. It checks the compiler digest again
+afterwards. A client can pin `LIYANA_TEAM_BUILD` and
+`LIYANA_TEAM_CATALOG` to the values from a verified run. Clear a stale
+pin only after inspecting the new toolchain and reconnecting.
+
+The default scratch parent is the parent of the Git checkout. Set
+`LIYANA_TEAM_SCRATCH` to select another writable local directory outside
+the project on the same volume. A private probe checks shared and
+exclusive locks, hard links, sync and atomic replacement, then removes
+its own files. Linux reports the ext filesystem family as `ext`.
+The check neither changes global configuration nor runs project commands
+or session recovery against the selected checkout.
+
 The companion reports `protocol` equal to `liyana-team/1`, `mode`,
 `state`, `isolated`, `ready` and a machine-readable `reason`.
 `status managed` without a supervisor is degraded and exits 1.

@@ -1,0 +1,19 @@
+module team.command;
+
+import std.env;
+import std.proc;
+import std.vec;
+import std.string;
+
+pub fn invoke(program: String, args: Vec[String], folder: String, input: String, vars: Vec[String], timeout: Int) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { proc, env } {
+    proc.run_program_with(program, args, RunOptions {
+        cwd: folder, stdin: input, env: vars, timeout_ms: timeout,
+    })
+}
+
+pub fn output(program: String, args: Vec[String], folder: String) -> String effects { proc, env } capabilities { proc, env } {
+    match invoke(program, args, folder, "", [], 15000) {
+        Ok(result) => if result.status == 0i32 { string.trim_end(result.stdout) } else { "" },
+        Err(_) => "",
+    }
+}

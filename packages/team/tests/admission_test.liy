@@ -1,0 +1,26 @@
+module team.admission_test;
+
+import team.doctor;
+import team.status;
+
+#[test]
+fn refuses_shared_and_unknown_mounts() -> () {
+    assert(!local_volume(""));
+    assert(!local_volume("network"));
+    assert(!local_volume("nfs"));
+    assert(!local_volume("unsupported"));
+    assert(local_volume("apfs"));
+    assert(local_volume("ext"));
+    assert(local_volume("xfs"));
+}
+
+#[test]
+fn readiness_requires_confinement() -> () {
+    assert(!status(true, false, "ready", "").ready);
+    assert(status(true, true, "ready", "").ready);
+    assert(!status(true, true, "paused", "").ready);
+    assert(!status(true, true, "recovering", "").ready);
+    assert(!status(true, true, "other", "").ready);
+    assert(!status(true, true, "ready", "pending").ready);
+    assert(!status(false, true, "ready", "").isolated);
+}

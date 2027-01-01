@@ -1,0 +1,33 @@
+module team.host;
+
+import std.string;
+
+// The C views are borrowed. Copy the resolved path before the next call.
+extern "C" fn team_realpath(path: String) -> String effects { fs };
+extern "C" fn team_kind(path: String) -> Int effects { fs };
+extern "C" fn team_volume(path: String) -> String effects { fs };
+extern "C" fn team_device(path: String) -> Int effects { fs };
+extern "C" fn team_probe_volume(path: String) -> Int effects { fs };
+
+pub fn canonical(path: String) -> String effects { fs } capabilities { fs } {
+    let resolved = unsafe { team_realpath(path) };
+    f"{resolved}"
+}
+
+// 0 absent, 1 directory, 2 regular file, 3 other including links, -1 error.
+pub fn entry_kind(path: String) -> Int effects { fs } capabilities { fs } {
+    unsafe { team_kind(path) }
+}
+
+pub fn volume(path: String) -> String effects { fs } capabilities { fs } {
+    unsafe { team_volume(path) }
+}
+
+pub fn same_volume(a: String, b: String) -> Bool effects { fs } capabilities { fs } {
+    let first = unsafe { team_device(a) };
+    first != -1 && first == unsafe { team_device(b) }
+}
+
+pub fn probe_volume(dir: String) -> Bool effects { fs } capabilities { fs } {
+    unsafe { team_probe_volume(dir) } == 1
+}
