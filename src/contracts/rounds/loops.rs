@@ -240,7 +240,7 @@ impl<'p> Walk<'p, '_> {
 
     pub(super) fn holds(&mut self, way: &mut Way, limit: &Limit) -> bool {
         let fact = self.fact_of(way, limit);
-        fact.is_some_and(|fact| way.facts.prove(&fact, &self.effort))
+        fact.is_some_and(|fact| self.proves(way, &fact))
     }
 
     /// Adds the numbers in `value`, a part of the local `term.index`.
@@ -313,8 +313,13 @@ impl<'p> Walk<'p, '_> {
                 None => {}
             }
         }
+        let values = changing.iter().map(|it| &it.before);
+        let values = values.chain(fixed.iter().map(|(_, value)| value));
+        let atoms = values.flat_map(Sum::atoms).collect::<Vec<_>>();
+        let split = self.ways_after_waiting(before, &atoms).unwrap_or_default();
         let mut guesses = Guesses {
             before,
+            split: &split,
             effort: &self.effort,
             limits: Vec::new(),
             pairs: 0,
@@ -334,6 +339,7 @@ impl<'p> Walk<'p, '_> {
         let compared = self.compared_in(start, parts, &changing);
         let mut guesses = Guesses {
             before,
+            split: &split,
             effort: &self.effort,
             limits: Vec::new(),
             pairs: 0,
@@ -433,6 +439,8 @@ fn comparisons<'p>(expr: &'p ir::Expr, found: &mut dyn FnMut(Comparison<'p>)) {
 /// The guesses that are true when the loop starts.
 struct Guesses<'g> {
     before: &'g Way,
+    /// `before` with the waiting clauses: the ways that are possible then, if the walk knows.
+    split: &'g [Way],
     effort: &'g Effort,
     limits: Vec<Limit>,
     pairs: usize,
@@ -440,7 +448,11 @@ struct Guesses<'g> {
 
 impl Guesses<'_> {
     fn is_true(&self, fact: Option<&Sum>) -> bool {
-        fact.is_some_and(|fact| self.before.facts.prove(fact, self.effort))
+        let is_true = |fact, way: &Way| way.facts.prove(fact, self.effort);
+        fact.is_some_and(|fact| {
+            is_true(fact, self.before)
+                || !self.split.is_empty() && self.split.iter().all(|way| is_true(fact, way))
+        })
     }
 
     fn add(&mut self, plus: Option<&Term>, minus: Option<&Term>, rest: Option<Sum>) {

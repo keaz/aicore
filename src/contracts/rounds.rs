@@ -60,6 +60,7 @@ use loops::{Changes, Limit, Term};
 pub(super) use places::{examine_places, Asked, Findings, Only, Wanted};
 pub(super) use places::{Fact, Lookup, LookupForm, Note, Source};
 use places::{Operand, Talk};
+use promises::{Waiting, PART_FOR_WAITING};
 use results::NumberMethod;
 use types::{Arguments, Types};
 
@@ -329,6 +330,12 @@ fn walked<'p, 'c>(
 ) -> Walk<'p, 'c> {
     let mut changed = BTreeSet::new();
     changes_in_closures(&func.body, scope, &mut changed);
+    let most_effort = match wanted {
+        Some(asked) => asked
+            .only
+            .map_or(MAX_EFFORT_FOR_PLACES, |it| it.most_effort),
+        None => MAX_EFFORT,
+    };
     let mut walk = Walk {
         scope,
         cycle,
@@ -342,6 +349,7 @@ fn walked<'p, 'c>(
         guarded: BTreeSet::new(),
         variants: Vec::new(),
         promises: ByName::new(),
+        waiting: Vec::new(),
         arguments: Arguments::new(),
         type_names: RefCell::default(),
         small: BTreeMap::new(),
@@ -356,16 +364,14 @@ fn walked<'p, 'c>(
         claims: 0,
         done_in_claims: 0,
         effort: match wanted {
-            Some(asked) => Effort::focused(
-                asked
-                    .only
-                    .map_or(MAX_EFFORT_FOR_PLACES, |it| it.most_effort),
-            ),
-            None => Effort::new(MAX_EFFORT),
+            Some(_) => Effort::focused(most_effort),
+            None => Effort::new(most_effort),
         },
+        effort_for_waiting: Some(Effort::focused(most_effort / PART_FOR_WAITING)),
         most_ways: wanted
             .and_then(|it| it.only)
             .map_or(MAX_WAYS, |it| it.most_ways),
+        beside: 1,
         has_joined: false,
         answers: Answers::default(),
         source: Source::Parameter,
@@ -578,6 +584,9 @@ struct Walk<'p, 'c> {
     variants: Vec<String>,
     /// What is at least 0 when a value of an enum has a variant.
     promises: ByName<Vec<KnownFact>>,
+    /// The clauses that the walk reads only for a place that stays open without them. The
+    /// facts of a way have the numbers of those that are true on it.
+    waiting: Vec<Rc<Waiting<'p>>>,
     /// The types for the type parameters of the function that the walk reads.
     arguments: Arguments,
     /// The names of the types that the walk asked for.
@@ -607,8 +616,14 @@ struct Walk<'p, 'c> {
     /// The work for all these clauses.
     done_in_claims: usize,
     effort: Effort,
+    /// The work for reading the waiting clauses, which takes nothing from `effort`. It is
+    /// `None` while the walk reads them, so this does not start again inside.
+    effort_for_waiting: Option<Effort>,
     /// More ways than this at one place become one.
     most_ways: usize,
+    /// How many ways go through the statement that the walk is at, this one included. They
+    /// come to the code after it together.
+    beside: usize,
     /// Whether ways became one because there were too many of them.
     has_joined: bool,
     answers: Answers,
@@ -978,14 +993,17 @@ impl<'p> Walk<'p, '_> {
 
     fn block(&mut self, way: Way, block: &'p ir::Block) -> Values<Known> {
         let depth = way.locals.len();
+        let outer = self.beside;
         let mut ways = vec![way];
         for stmt in &block.stmts {
+            self.beside = outer.saturating_mul(ways.len());
             let mut next = Vec::new();
             while let Some(way) = self.next_way(&mut ways) {
                 next.extend(self.stmt(way, stmt));
             }
             ways = self.joined_ways(next);
         }
+        self.beside = outer.saturating_mul(ways.len());
         let mut ends = Vec::new();
         while let Some(way) = self.next_way(&mut ways) {
             match &block.tail {
@@ -993,6 +1011,7 @@ impl<'p> Walk<'p, '_> {
                 None => ends.push((way, Known::Nothing)),
             }
         }
+        self.beside = outer;
         ends.iter_mut()
             .for_each(|(way, _)| way.locals.truncate(depth));
         self.joined(ends)
@@ -2001,7 +2020,7 @@ impl<'p> Walk<'p, '_> {
             if has_clauses && result != Known::Nothing {
                 for clause in callee.ensures_clauses() {
                     if old_values(clause).is_empty() {
-                        ends = self.promised_ways(ends, clause, own);
+                        ends = self.ways_after_clause(ends, clause, own);
                     }
                 }
             }
@@ -2411,8 +2430,22 @@ impl<'p> Walk<'p, '_> {
         // The proof and its explanation use the same bounds on this way. Each
         // still spends its own effort on the questions that it asks.
         let typed = OnceCell::new();
-        let answers = self.is_safe(way, op, kind, [lhs, rhs], &typed);
-        for (question, is_proved) in questions.into_iter().zip(answers) {
+        let mut is_safe = self.is_safe(way, op, kind, [lhs, rhs], &typed);
+        if is_safe != [true; 2] {
+            let atoms = [lhs, rhs].into_iter().filter_map(|value| match value {
+                Known::Int(sum, _) => Some(sum.atoms()),
+                _ => None,
+            });
+            let atoms = atoms.flatten().collect::<Vec<_>>();
+            if let Some(ways) = self.ways_after_waiting(way, &atoms) {
+                // Each of these ways has its own facts, so it also has its own bounds.
+                let safe = ways
+                    .iter()
+                    .map(|way| self.is_safe(way, op, kind, [lhs, rhs], &OnceCell::new()));
+                is_safe = safe.fold([true; 2], |[a, b], [c, d]| [a && c, b && d]);
+            }
+        }
+        for (question, is_proved) in questions.into_iter().zip(is_safe) {
             let ways = self.answers.0.entry(question).or_default();
             match is_proved {
                 true => ways.yes = true,
