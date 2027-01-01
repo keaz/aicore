@@ -840,3 +840,12 @@ loopback ports and returns scripted responses from a disposable shop
 fixture, without any upstream request. Neither test establishes live
 model support. See [#834](https://github.com/keaz/aicore/issues/834)
 for the separate live evidence requirement.
+
+## Repeatable contention and load checks
+
+Use [the offline schedules and measurement report](managed-checkout-load.md)
+for the required host checks, crash cases, commands, timings and resource
+budgets. Pausing or draining rejects unstarted queue entries with a durable
+reason. An outside save can pause the host before a request reaches the
+front. Inspect its saved outcome and obtain fresh review after reconciling.
+A pending installation still requires explicit recovery.

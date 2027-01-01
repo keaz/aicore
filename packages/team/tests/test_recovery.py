@@ -41,8 +41,22 @@ int64_t stop_test_process(PATH_ARG) {
     anchor = "    Ok(next)"
     text = ledger.read_text()
     assert text.count(anchor) == 1
-    ledger.write_text(text.replace(anchor, "    let _ = unsafe { stop_test_process(step) };\n" + anchor)
-                      + '\nextern "C" fn stop_test_process(step: String) -> Int effects { fs };\n')
+    text = text.replace(anchor, "    let _ = unsafe { stop_test_process(step) };\n" + anchor)
+    for anchor, injected in [
+        ("    history_event(server,", '    let _ = unsafe { stop_test_process(text(entry, "state")) };\n'),
+        ("    save_record(queue_path(server), entries(items))", None),
+        ("    fs.delete(journal_path(server)).unwrap_or(false) && fs.sync_dir(server.store).unwrap_or(false)", None),
+    ]:
+        assert text.count(anchor) == 1
+        if injected:
+            text = text.replace(anchor, injected + anchor)
+        else:
+            condition = 'items.len > 0' if "queue_path" in anchor else 'true'
+            point = 'queued' if "queue_path" in anchor else 'cleared'
+            text = text.replace(anchor, f'    let done = {anchor.strip()};\n'
+                                       f'    if done && {condition} {{ let _ = unsafe {{ stop_test_process("{point}") }}; }};\n'
+                                       '    done')
+    ledger.write_text(text + '\nextern "C" fn stop_test_process(step: String) -> Int effects { fs };\n')
     team = project / "test-team"
     subprocess.run(["make", "-C", project, "LIYANA=" + os.environ["LIYANA"], "BIN=" + str(team)],
                    stdout=subprocess.DEVNULL, timeout=240, check=True)
@@ -115,6 +129,10 @@ class BeforeStage(Crash):
         self.assertEqual(git_state(self.root), self.initial)
 
 
+class BeforeApply(BeforeStage):
+    boundary = "prepared"
+
+
 class AfterRegistry(Crash):
     boundary = "typed"
 
@@ -131,6 +149,54 @@ class AfterRegistry(Crash):
         new = self.host.join(role="integrator")
         self.assertEqual(get(new, "publish", request="finish", approval=self.approval), answer)
         self.assertEqual(client.call(new, "publish", request="new", approval=self.approval)["error"]["kind"], "unknown_approval")
+
+
+class DurableResult(Crash):
+    boundary = "published"
+
+    def test_receipt_precedes_activity(self):
+        report = self.interrupt()
+        self.assertEqual(report["choice"], "finish_files")
+        self.recovered(report, "published")
+        self.assertEqual((self.root / MATH).read_text(), self.price)
+        self.assertEqual(git_state(self.root), self.initial)
+
+
+class DurableQueue(Crash):
+    boundary = "queued"
+
+    def test_unacknowledged_request_is_fenced(self):
+        approval = self.approve(self.prepare())
+        with self.assertRaises((OSError, RuntimeError)):
+            get(self.writer, "publish", request="pending", approval=approval)
+        self.assertEqual(self.host.proc.wait(30), -signal.SIGKILL)
+        self.host.stop()
+        self.options = GitProject.options
+        self.connect()
+        result = get(self.writer, "publish", request="pending", approval=approval)
+        self.assertEqual((result["state"], result["reason"]), ("rejected", "stale_epoch"))
+        self.assertEqual((self.root / MATH).read_text(), self.original)
+        self.assertEqual(git_state(self.root), self.initial)
+
+
+class Cleared(Crash):
+    boundary = "cleared"
+
+    def test_restart_after_journal_removal(self):
+        approval = self.approve(self.prepare())
+        get(self.writer, "publish", request="finish", approval=approval)
+        self.assertEqual(self.host.proc.wait(90), -signal.SIGKILL)
+        self.host.stop()
+        self.assertFalse((self.store / "pending.json").exists())
+        self.options = GitProject.options
+        self.connect()
+        result = get(self.writer, "publish", request="finish", approval=approval)
+        self.assertEqual(result["state"], "published")
+        self.assertEqual((self.root / MATH).read_text(), self.price)
+        self.assertEqual(git_state(self.root), self.initial)
+        events = get(self.a, "activity")["events"]
+        self.assertEqual(sum(e["kind"] == "outcome" for e in events), 1)
+        self.assertFalse(list(self.store.glob(".team-*")))
 
 
 class BetweenFiles(Crash):
@@ -182,7 +248,7 @@ class GitCrash(Crash):
         self.assertEqual(report["head"], self.initial["head"])
         get(self.actor, "commit", request="ack", approval=approval)
         current = self.restart()
-        expected = "rolled_back" if self.boundary == "git_locked" else "committed"
+        expected = "rolled_back" if self.boundary in ("git_prepared", "git_locked") else "committed"
         answer = self.recovered(current, expected)
         self.assertFalse((self.root / ".git/index.lock").exists())
         if expected == "committed":
@@ -203,6 +269,14 @@ class BeforeGit(GitCrash):
 
     def test_before_branch_update(self):
         self.interrupted_commit()
+
+
+class BeforeIndexLock(BeforeGit):
+    boundary = "git_prepared"
+
+
+class DurableCommit(BeforeGit):
+    boundary = "committed"
 
 
 class AfterGit(GitCrash):

@@ -358,6 +358,43 @@ jobs:
           path: target/e8/memory-speed.json
           if-no-files-found: ignore
 
+  team:
+    name: Liyana checkout (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    needs: quality
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux build and isolation tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang bubblewrap patch
+      - name: Check managed workers and offline adapters
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / -- /usr/bin/true; then
+            echo "::warning::Kernel isolation unavailable. Testing cooperative operation only. This host cannot qualify managed use."
+            make team-check
+          else
+            make team-managed-check
+          fi
+      - name: Save sanitized replay steps and event counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: team-schedules-${{ matrix.os }}
+          path: target/tmp/team-*/schedules/test_round_*.json
+          if-no-files-found: error
+
   execution-matrix:
     name: Execution Matrix (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

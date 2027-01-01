@@ -91,6 +91,8 @@ help:
 	@echo "  make cost-summary  One table with the last results of the four gates about cost"
 	@echo "  make program-speed Compare the speed of whole programs with the baseline and with Rust (nightly)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
+	@echo "  make team-check      Check the Liyana coordinator and offline adapters"
+	@echo "  make team-managed-check  Require real host isolation and all five eight-worker rounds"
 	@echo "  make agent-pairs-check  Test a pair of projects in Liyana and Rust (AGENT_PAIR), without an agent"
 	@echo "  make agent-pairs-check-nightly The same with all pairs and with recorded runs"
 	@echo "  make packages-check  Build the packages of scripts/ci/packages.txt with this compiler (network)"
@@ -125,7 +127,7 @@ ci: fmt-check lint check debugger-check solver-check port-corpus-check-after-tes
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-ledger-check port-tables-check port-rules-check port-names-check port-build port-test port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check team-check port-ledger-check port-tables-check port-rules-check port-names-check port-build port-test port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -436,6 +438,14 @@ program-speed:
 agent-tasks-check:
 	python3 scripts/ci/agent-tasks.py self-test
 	python3 scripts/ci/test_agent_tasks.py
+
+# Both targets use the same compiler copy throughout the run. Only
+# team-managed-check qualifies the kernel's process boundary.
+.PHONY: team-check team-managed-check
+team-check team-managed-check:
+	$(COPY_LIYANA) && $(MAKE) -C packages/team \
+	    LIYANA="$(CURDIR)/$$liyana" BIN="$(CURDIR)/target/tmp/$@/liyana-team" \
+	    TEAM_MATRIX_REPORT="$(CURDIR)/target/tmp/$@/schedules" $(patsubst team-%,%,$@)
 
 # Builds one pair. The other tests of the scripts build many projects, so they run each night.
 agent-pairs-check:

@@ -187,6 +187,16 @@ pub fn advance_queue(server: Server) -> Bool effects { fs, env, proc, rand, time
         let prior = outcome(server, key);
         if text(prior, "request") != key || text(prior, "package") != text(row, "package")
             || !record_outcome(server, prior) { return false; };
+        // A process can stop after clearing the journal but before
+        // removing the staging area or retiring this queue entry.
+        let dir = text(prior, "staging");
+        if dir != "" && entry_kind(dir) != 0 {
+            if !vec.contains(["published", "committed", "rolled_back"], text(prior, "state"))
+                || text(prior, "participant") != text(row, "participant")
+                || path.dirname(dir) != server.store || canonical(dir) != dir
+                || !string.starts_with(path.basename(dir), ".team-") || !private_directory(dir)
+                || !discard_private(dir) { return false; };
+        };
     };
     let rest = vec.filter_vec(waiting, |entry: JsonValue| -> Bool { text(entry, "request") != key });
     write_queue(server, rest)

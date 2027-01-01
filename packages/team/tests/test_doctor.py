@@ -96,7 +96,7 @@ class Doctor(unittest.TestCase):
         old.chmod(0o700)
         opts = dict(LIYANA=str(old), REAL=str(self.compiler),
                     CATALOG=str(self.parent / "legacy.json"),
-                    LIYANA_STD_ROOT=str(self.compiler.parents[2] / "std"))
+                    LIYANA_STD_ROOT=self.environment.get("LIYANA_STD_ROOT", str(self.compiler.parents[2] / "std")))
         self.assertEqual(subprocess.check_output([old, "--version"], env={**self.environment, **opts}),
                          subprocess.check_output([self.compiler, "--version"]))
         self.inspect("session_contract", **opts)
