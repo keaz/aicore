@@ -400,7 +400,10 @@ pub(super) fn handover(
         .filter(|lock| !lock_is_expired(lock, now))
         .map(|lock| leases::wire_lock(&lock_view(lock, now)))
         .collect();
-    let text=format!("handover: {} publication(s), {} remaining operations, {} active grants. Review: {review_status}",completed.len(),remaining.len(),active.len());
+    let text = format!(
+        "handover: {} publication(s), {} remaining operations, {} active grants. Review: {review_status}",
+        completed.len(), remaining.len(), active.len()
+    );
     SessionReply::new(
         json!({"phase":SESSION_PHASE,"command":"handover","ok":true,
         "latest":cursor(&state.history),"review_status":review_status,"reviewed_revision":prior,"current_revision":current,

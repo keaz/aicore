@@ -381,6 +381,7 @@ pub(super) fn review(
         }
         if groups {
             let suggestions = groups::suggest(&plan, &result, &impact, stale.as_ref());
+            suggestions.describe(&mut reply.text);
             reply.json["suggestions"] = json!(suggestions);
         }
         reply.json["impact"] = json!(impact);

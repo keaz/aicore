@@ -276,10 +276,47 @@ fn session_loose_sources_and_divergent_registries() {
         .unwrap();
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("back up"));
-    let reply = Daemon::start(root).request("session.list", json!({"project":"src"}));
+    let mut daemon = Daemon::start(root);
+    let reply = daemon.request("session.list", json!({"project":"src"}));
     assert!(reply.to_string().contains("divergent"));
+    let rejection = modern(root, &["list", "--project", "src"], 1);
+    assert_eq!(
+        rejection,
+        daemon.rpc("session.list", json!({"protocol":"1.2","project":"src"}))
+    );
+    assert_eq!(rejection["error"]["kind"], "divergent_registry");
+    assert_eq!(rejection["error"]["recovery"], "reconcile_registries");
     assert_eq!(fs::read(old).unwrap(), b"old registry");
     assert_eq!(fs::read(root.join(STATE)).unwrap(), before);
+}
+
+#[test]
+fn a_loose_checkpoint_observes_the_same_publication_guard_as_sessions() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::remove_file(root.join(MANIFEST)).unwrap();
+    let checkpoint = cli(root, &["checkpoint", "create", "--project", "src"], 0);
+    let id = checkpoint["checkpoint"]["id"].as_str().unwrap();
+    let pending = root.join(".aic-sessions/pending-apply");
+    fs::create_dir_all(&pending).unwrap();
+    let changed = b"// another version\n";
+    fs::write(root.join(ENTRY), changed).unwrap();
+    for args in [
+        vec!["create", "--project", ENTRY],
+        vec!["restore", id, "--project", "src"],
+    ] {
+        let out = Command::new(support::aic())
+            .current_dir(root)
+            .arg("checkpoint")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("session recover"));
+        assert_eq!(fs::read(root.join(ENTRY)).unwrap(), changed);
+        assert!(pending.is_dir());
+    }
+    assert!(!root.join("src/.aic-sessions").exists());
 }
 
 fn lock(root: &Path, id: &str, name: &str, now: u64, status: i32) -> Value {
@@ -830,6 +867,30 @@ fn incomplete_indexes_block_strict_requests_and_recover_without_restart() {
 fn versioned_session_conflicts_preserve_patch_causes_and_transport_errors() {
     let dir = fixture();
     let root = dir.path();
+    let contract = cli(root, &["contract", "--accept-version", "1.2"], 0);
+    assert_eq!(contract["protocol"]["selected_version"], "1.2");
+    let advertised = &contract["schemas"]["session"]["newer_versions"]["1.2"];
+    assert_eq!(
+        advertised,
+        "docs/agent-tooling/schemas/session-response-1.2.schema.json"
+    );
+    let commands = contract["commands"].as_array().unwrap();
+    let flags = commands
+        .iter()
+        .find(|item| item["name"] == "session")
+        .unwrap()["stable_flags"]
+        .as_array()
+        .unwrap();
+    for flag in [
+        "lock acquire-many --for",
+        "lock renew --generation",
+        "plan --groups",
+        "apply --receipt",
+        "activity --after",
+        "handover --request-id",
+    ] {
+        assert!(flags.contains(&json!(flag)), "{flag}");
+    }
     let a = create(root);
     let b = create(root);
     let mut daemon = Daemon::start(root);
@@ -838,6 +899,23 @@ fn versioned_session_conflicts_preserve_patch_causes_and_transport_errors() {
         json!({"protocol":"1.2","session_id":b,"target":42}),
     );
     assert_eq!(invalid["error"]["code"], -32602);
+    for invalid in [
+        json!({"protocol":"1.2","session_id":b,"handle":"lost"}),
+        json!({"protocol":"1.2","session_id":b,"handle":"lost","generation":1,"target":["main"]}),
+        json!({"protocol":"1.2","session_id":b}),
+    ] {
+        let reply = daemon.request("session.lock.release", invalid);
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    }
+    let unavailable = modern(root, &["list", "--project", "missing"], 1);
+    assert_eq!(unavailable["error"]["kind"], "project_unavailable");
+    assert_eq!(
+        unavailable,
+        daemon.rpc(
+            "session.list",
+            json!({"protocol":"1.2","project":"missing"})
+        )
+    );
     let unknown = modern(
         root,
         &["lock", "acquire", "does-not-exist", "--for", "main"],
@@ -2134,6 +2212,21 @@ fn groups_never_assign_stale_or_unresolved_work() {
     let mut daemon = Daemon::start(root);
     let params = json!({"plan":PLAN,"groups":true,"now_ms":200});
     assert_eq!(groups, daemon.rpc("session.plan", params.clone()));
+    let text = Command::new(support::aic())
+        .current_dir(root)
+        .args(["session", "plan", PLAN, "--groups", "--now-ms", "150"])
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8(text.stdout).unwrap();
+    let ready = text
+        .lines()
+        .find(|line| line.starts_with("ready "))
+        .unwrap();
+    assert!(ready.contains("price") && ready.contains("tax"));
+    assert!(text
+        .lines()
+        .any(|line| line.starts_with("later ") && line.contains("cart")));
     let suggestions = &groups["suggestions"];
     assert_eq!(suggestions["revision"], groups["revision"]);
     let stages = suggestions["groups"].as_array().unwrap();

@@ -249,6 +249,15 @@ Stable `session` flags include:
 - `merge <plan.json> --project <path>` (validation-only merge of a patch-backed session plan)
 - `merge --offline` (validate merge under offline dependency resolution)
 - `merge --now-ms <N>`
+- `lock acquire-many <session> --for <selector> --for <selector> [--if-revision <revision>] [--lease-ms <N>]`
+- `lock renew <session> --handle <handle> --generation <N> [--lease-ms <N>]`
+- `lock release <session> --handle <handle> --generation <N>`
+- `close <session>`
+- `plan <plan.json> [--impact] [--groups] [--limit <N>] [--if-revision <revision>] [--offline]`
+- `apply <plan.json> --receipt <receipt.json> --request-id <id> [--offline]`
+- `recover --project <path>`
+- `activity [--after <sequence>] [--limit <N>]`
+- `handover [plan.json] [--receipt <receipt.json>] [--request-id <id>]`
 
 Stable `lock` flags include:
 

@@ -57,6 +57,9 @@ still use JSON-RPC errors.
 
 | Cause | Decision |
 | --- | --- |
+| `project_unavailable` | Check the requested project path and access to it. |
+| `divergent_registry` | Stop writers and [reconcile both registries](../cli-contract.md#aic-session-output-modes) before granting any more leases. |
+| `unsupported_registry` | Preserve the registry and check the reader version against the recorded version. |
 | `unknown_session` | Create a session and update the plan with the returned ID. |
 | `ambiguous_symbol` | Choose a qualified module and owner from `details.candidates`. |
 | `unknown_symbol` | Refresh the index and check the name. |
@@ -229,7 +232,9 @@ receipt for a previously approved revision. After `request_reuse` or
 ### What coordinates with publication
 
 * Local session writers, checkpoint create and checkpoint restore take the
-  same project lock. A registry mutation then takes the state lock. Readers
+  same project lock. In a manifest-free project, a checkpoint of `src/`
+  still uses its own snapshot directory but takes the parent session guard.
+  A registry mutation then takes the state lock. Readers
   of plans take a shared project lock. A timeout is a reason to retry.
 * Private stages hold both originals and approved outputs. A pending journal
   precedes file installation. The registry replacement commits the request.
@@ -302,6 +307,8 @@ For RPC use `session.plan` with `groups: true` and optional `if_revision`.
 This includes impact analysis. In `suggestions`, examine the blockers and
 unknowns first. `groups` lists ready operations followed by later stages.
 Each task names the session and operation, affected selectors and prerequisites.
+Without `--json`, the CLI prints each group with its session/operation pairs
+and any reasons to block or coordinate the work.
 A signature change can add a preparation dependency on a changed callee.
 `coordination` explains that relationship and calls out shared callers even
 when two implementations can be prepared independently.

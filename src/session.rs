@@ -275,8 +275,14 @@ impl Drop for StateLockGuard {
 pub(crate) fn session_root(input: &Path) -> anyhow::Result<PathBuf> {
     use crate::project_root::{find_manifest_root, project_dir};
     let input = project_dir(input);
-    let canonical = fs::canonicalize(input)
-        .with_context(|| format!("cannot open session project {}", input.display()))?;
+    let canonical = fs::canonicalize(input).map_err(|error| {
+        Problem::new(
+            "project_unavailable",
+            format!("cannot open session project {}: {error}", input.display()),
+            "inspect_project",
+            json!({"project": input}),
+        )
+    })?;
     let manifest = find_manifest_root(input);
     let root = if let Some(root) = &manifest {
         fs::canonicalize(project_dir(root))?
@@ -309,10 +315,17 @@ pub(crate) fn session_root(input: &Path) -> anyhow::Result<PathBuf> {
                 continue;
             }
             if state_path(&path).try_exists()? {
-                bail!(
-                    "divergent session registry at {}. Stop all writers, back up both registries, reconcile work and archive the nested registry before reacquiring leases at {}",
-                    state_path(&path).display(), root.display()
-                );
+                let nested = state_path(&path);
+                return Err(Problem::new(
+                    "divergent_registry",
+                    format!(
+                        "divergent session registry at {}. Stop all writers, back up both registries, \
+                         reconcile work and archive the nested registry before reacquiring leases at {}",
+                        nested.display(), root.display()
+                    ),
+                    "reconcile_registries",
+                    json!({"registry":state_path(&root), "nested":nested}),
+                ).into());
             }
             dirs.push(path);
         }
@@ -1555,11 +1568,15 @@ fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
     }
     state.upgrade_leases()?;
     if state.schema_version != SESSION_SCHEMA_VERSION {
-        bail!(
-            "unsupported session state schema version {} in {}",
-            state.schema_version,
-            path.display()
-        );
+        return Err(Problem::new(
+            "unsupported_registry",
+            format!(
+                "unsupported session state schema version {} in {}. Back up the registry and use a compatible compiler",
+                state.schema_version, path.display()
+            ),
+            "check_compiler",
+            json!({"version": state.schema_version, "supported": SESSION_SCHEMA_VERSION}),
+        ).into());
     }
     state.sessions.sort_by(|lhs, rhs| lhs.id.cmp(&rhs.id));
     sort_locks(&mut state.locks);

@@ -150,8 +150,15 @@ impl Drop for CheckpointStage {
     }
 }
 
+/// Keep the checkpoint's selected scope and IDs. Its publication guard must
+/// cover the owning session even for a loose project opened through src/.
+fn checkpoint_guard(project_root: &Path) -> anyhow::Result<fs::File> {
+    let owner = crate::session::session_root(project_root)?;
+    crate::project_root::writer_guard(&owner)
+}
+
 pub fn create_checkpoint(project_root: &Path) -> anyhow::Result<CheckpointCreateResponse> {
-    let _writer = crate::project_root::writer_guard(project_root)?;
+    let _writer = checkpoint_guard(project_root)?;
     create_snapshot(
         project_root,
         #[cfg(test)]
@@ -282,7 +289,7 @@ pub fn restore_checkpoint(
     project_root: &Path,
     id: &str,
 ) -> anyhow::Result<CheckpointRestoreResponse> {
-    let _writer = crate::project_root::writer_guard(project_root)?;
+    let _writer = checkpoint_guard(project_root)?;
     let checkpoint = load_checkpoint(project_root, id)?;
     let payloads = checkpoint
         .metadata

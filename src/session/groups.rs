@@ -36,6 +36,38 @@ pub(super) struct Suggestions<'a> {
     unknowns: &'a BTreeSet<impact::Unknown>,
 }
 
+impl Suggestions<'_> {
+    pub(super) fn describe(&self, text: &mut String) {
+        for group in &self.groups {
+            let assignments = group
+                .tasks
+                .iter()
+                .map(|task| format!("{}/{}", task.key.session_id, task.key.operation_id))
+                .collect::<Vec<_>>();
+            text.push_str(&format!(
+                "\n{} group {}: {}",
+                group.status,
+                group.stage + 1,
+                assignments.join(", ")
+            ));
+        }
+        if self.groups.is_empty() {
+            text.push_str("\nNo preparation groups are ready");
+        }
+        for (label, reasons) in [
+            ("blocked", &self.blockers),
+            ("coordinate", &self.coordination),
+        ] {
+            for reason in reasons {
+                text.push_str(&format!("\n{label}: {}", reason.kind));
+                if !reason.selectors.is_empty() {
+                    text.push_str(&format!(" ({})", reason.selectors.join(", ")));
+                }
+            }
+        }
+    }
+}
+
 fn blocker(plan: &PlanAnalysis, conflict: &SessionConflictEntry) -> Reason {
     let participants: Vec<_> = plan
         .operations
