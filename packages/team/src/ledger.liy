@@ -9,6 +9,7 @@ import std.time;
 import std.vec;
 import team.authority;
 import team.host;
+import team.history;
 import team.storage;
 import team.wire;
 
@@ -23,12 +24,14 @@ pub fn outcome(server: Server, key: String) -> JsonValue effects { fs } capabili
     record_at(receipt_path(server, key))
 }
 
-pub fn record_outcome(server: Server, entry: JsonValue) -> Bool effects { fs, rand } capabilities { fs, rand } {
+pub fn record_outcome(server: Server, entry: JsonValue) -> Bool effects { fs, rand, env, time } capabilities { fs, rand, env, time } {
     let key = text(entry, "request");
     let file = receipt_path(server, key);
     if !valid_delivery(key) || !ensure_private(path.dirname(file)) { return false; };
-    if entry_kind(file) != 0 { return record_at(file).raw == entry.raw; };
-    save_record(file, entry)
+    if entry_kind(file) != 0 {
+        if record_at(file).raw != entry.raw { return false; };
+    } else if !save_record(file, entry) { return false; };
+    history_event(server, text(entry, "package"), text(entry, "participant"), "outcome", entry)
 }
 
 pub fn queue_path(server: Server) -> String { path.join(server.store, "queue.json") }

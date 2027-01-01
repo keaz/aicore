@@ -13,6 +13,7 @@ import team.candidates;
 import team.tasks;
 import team.claims;
 import team.host;
+import team.history;
 import team.layout;
 import team.probe;
 import team.proposals;
@@ -59,7 +60,7 @@ pub fn evidence(job: JsonValue) -> JsonValue {
 }
 
 fn complete(server: Server, job: JsonValue, state: String, reason: String) -> Bool
-    effects { fs, rand, time } capabilities { fs, rand, time } {
+    effects { fs, rand, time, env } capabilities { fs, rand, time, env } {
     let dir = text(job, "directory");
     let id = text(job, "run");
     let record = label(label(count_field(job, "ended_ms", time.now_ms()), "state", state), "error_kind", reason);
@@ -67,7 +68,7 @@ fn complete(server: Server, job: JsonValue, state: String, reason: String) -> Bo
         && private_directory(dir) && canonical(dir) == dir;
     let cleaned = private && discard_private(dir);
     let stored = put(count_field(label(record, "directory", ""), "child", -1), "cleaned", json.encode_bool(cleaned));
-    if !persist(server, stored) { return false; };
+    if !persist(server, stored) || !history_event(server, text(job, "package"), text(job, "participant"), "checked", stored) { return false; };
     fs.delete(active_path(server, id)).unwrap_or(false) && cleaned
 }
 

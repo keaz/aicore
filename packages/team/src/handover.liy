@@ -1,0 +1,97 @@
+module team.handover;
+
+import std.fs;
+import std.json;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.drift;
+import team.history;
+import team.host;
+import team.ledger;
+import team.leases;
+import team.storage;
+import team.tasks;
+import team.views;
+import team.wire;
+
+fn summary(server: Server, person: JsonValue, command: JsonValue) -> Result[JsonValue, String]
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    let folder = text(person, "package");
+    let timeline = activity(server, folder, command)?;
+    if text(command, "op") == "activity" { return Ok(timeline); };
+    let directory = path.join(server.store, "members");
+    let Ok(names) = fs.list_dir(directory) else { return Err("roster_unavailable"); };
+    let mut roster: Vec[JsonValue] = [];
+    for name in vec.sort(names, |a: String, b: String| -> Bool { string.compare(a, b) < 0 }) {
+        if valid_key(name) {
+            let member = record_at(member_path(server, name));
+            if text(member, "package") == folder && text(member, "role") == "worker" {
+                let active = text(member, "state") == "attached" && text(member, "epoch") == server.epoch;
+                let open = checked_view(server, member);
+                if active || open {
+                    let row = put(label(json.object_empty(), "participant", name), "draft", json.encode_bool(open));
+                    let mut info = put(row, "attached", json.encode_bool(active));
+                    if active {
+                        info = label(info, "lease_state", text(member, "lease_state"));
+                        if text(member, "lease_state") == "active" { info = count_field(info, "expires_ms", expires_at(member)); };
+                    } else { info = label(info, "lease_state", "reserve_again"); };
+                    if open && name == text(person, "id") {
+                        info = label(label(info, "view", text(field(member, "view"), "id")), "revision", text(view_base(member), "revision"));
+                    };
+                    roster = vec.push(roster, info);
+                };
+            };
+        };
+    };
+    let mut requests: Vec[JsonValue] = [];
+    for row in read_queue(server)? {
+        if text(row, "package") == folder { requests = vec.push(requests, public_outcome(row)); };
+    };
+    let state = label(label(timeline, "state", phase(server)), "reason", text(mode_record(server), "reason"));
+    let detail = put(put(state, "workers", entries(roster)), "queued", entries(requests));
+    let tasks = task_call(server, person, label(json.object_empty(), "op", "tasks"));
+    let result = put(detail, "assignments", tasks);
+    if string.byte_count(result.raw) > 950000 { return Err("handover_limit"); };
+    Ok(result)
+}
+
+pub fn handover(server: Server, person: JsonValue, command: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    match summary(server, person, command) {
+        Ok(result) => result,
+        Err(reason) => refusal(reason, "inspect_status"),
+    }
+}
+
+// A stale endpoint file from this same checkout may survive SIGKILL.
+// Remove only the two sockets and their std.net lock files from a
+// private temporary directory. Refuse a lock held by another process.
+pub fn retire_sockets(server: Server) -> Bool effects { fs } capabilities { fs } {
+    let endpoint = path.join(server.store, "endpoint.json");
+    if entry_kind(endpoint) == 0 { return true; };
+    let previous = record_at(endpoint);
+    let clients = text(previous, "address");
+    let control = text(previous, "control");
+    let dir = path.dirname(clients);
+    if dir == path.dirname(server.address) || path.dirname(dir) != canonical("/tmp")
+        || !string.starts_with(path.basename(dir), ".team-") || clients != path.join(dir, "worker")
+        || control != path.join(dir, "operator") { return false; };
+    if entry_kind(dir) == 0 { return true; };
+    if !private_directory(dir) || canonical(dir) != dir { return false; };
+    let Ok(entries) = fs.list_dir(dir) else { return false; };
+    for name in entries {
+        let file = path.join(dir, name);
+        if vec.contains(["worker", "operator"], name) {
+            if entry_kind(file) != 3 { return false; };
+        } else if vec.contains(["worker.lock", "operator.lock"], name) && mode_bits(file) == 384 {
+            let guard = take_writer(file);
+            if guard < 0 || !end_reader(guard) { return false; };
+        } else { return false; };
+    };
+    for name in entries {
+        if !fs.delete(path.join(dir, name)).unwrap_or(false) { return false; };
+    };
+    fs.rmdir(dir).unwrap_or(false)
+}

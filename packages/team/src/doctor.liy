@@ -7,6 +7,7 @@ import std.json;
 import std.string;
 import std.vec;
 import std.crypto;
+import std.path;
 import team.layout;
 import team.host;
 import team.probe;
@@ -59,8 +60,8 @@ pub fn local_volume(filesystem: String) -> Bool {
     vec.contains(["apfs", "ext", "xfs"], filesystem)
 }
 
-fn check_inputs(project: Layout, filesystem: String, cli: String, daemon: String, lib: String, digest: String) -> String effects { env, fs, proc } capabilities { env, fs, proc } {
-    let problem = layout_error(project);
+fn check_inputs(project: Layout, filesystem: String, cli: String, daemon: String, lib: String, digest: String, recovery: Bool) -> String effects { env, fs, proc } capabilities { env, fs, proc } {
+    let problem = startup_problem(project, recovery);
     if problem != "" { return problem; };
     if !local_volume(filesystem) { return "volume_unsupported"; };
     if !probe_volume(project.scratch) { return "volume_probe"; };
@@ -72,6 +73,10 @@ fn check_inputs(project: Layout, filesystem: String, cli: String, daemon: String
 }
 
 pub fn admit(input: String, managed: Bool) -> Admission effects { env, fs, proc } capabilities { env, fs, proc } {
+    admit_host(input, managed, false)
+}
+
+pub fn admit_host(input: String, managed: Bool, allow_recovery: Bool) -> Admission effects { env, fs, proc } capabilities { env, fs, proc } {
     let cli = executable(env.get("LIYANA").unwrap_or("liyana"));
     let daemon = executable(env.get("LIYANA_TEAM_DAEMON").unwrap_or(cli));
     let lib = standard_library(cli);
@@ -79,7 +84,8 @@ pub fn admit(input: String, managed: Bool) -> Admission effects { env, fs, proc 
     let filesystem = volume(project.root);
     let digest = fingerprint(cli);
     let catalog = catalog_digest(digest);
-    let mut error = check_inputs(project, filesystem, cli, daemon, lib, digest);
+    let recovery = managed && allow_recovery && entry_kind(path.join(project.git_dir, "liyana-team/pending.json")) == 2;
+    let mut error = check_inputs(project, filesystem, cli, daemon, lib, digest, recovery);
     if error == "" && env.get("LIYANA_TEAM_BUILD").unwrap_or(digest) != digest { error = "compiler_changed"; };
     if error == "" && env.get("LIYANA_TEAM_CATALOG").unwrap_or(catalog) != catalog { error = "stale_catalog"; };
     let phase = if error == "pending_publication" { "recovering" } else { "ready" };

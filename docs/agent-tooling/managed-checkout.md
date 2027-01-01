@@ -607,3 +607,52 @@ to the index. There is no agent tool for pushing or switching branches.
 Run `python3 -B packages/team/tests/test_gitcommit.py` for the same-file
 partial stage, race and replay, tracked file moves, refusal and failed
 signing and hook checks. All Git fixtures are local and disposable.
+
+## Restart, inspect and hand over
+
+Poll `activity` with the last `next` cursor as `after`. A page returns
+at most 128 events. Default retention is 256 events per package. The
+operator can set `LIYANA_TEAM_HISTORY` from 8 to 1024. A true `gap`
+means older events have expired. Use `handover` for current assignments,
+required tests, ownership expiry, queue position and open drafts, then
+query `publication` by request ID for any missing completion. Durable
+outcomes survive event retention. Keep request IDs opaque and free of
+personal information. Events omit source, commands, prompts, ticket
+secrets, display labels and host paths. A worker uses `review.request`
+to put a combined run on the activity stream for a reviewer.
+
+A replacement needs operator enrollment with the prior participant ID
+as `resume`. That replaces the connection proof. A new participant can
+see that work is open but cannot inspect another worker's draft. Reserve
+again and submit a fresh review. Do not share tickets.
+
+Restart `serve` for the same project and compiler after an interruption.
+An unfinished managed transaction starts in `recovering`. New workers
+and publications remain blocked. As operator, send `recovery.preview`
+through `ctl`. Inspect the request, step, affected paths, registry
+status and observed state. Send `recovery.accept` with the exact
+`request`, `observed` and displayed `choice` only after inspection.
+
+- `recover_registry` asks Session 1.2 to resolve its own journal. Read
+  the new preview and make a separate decision about file installation.
+- `finish_files` verifies the compiler's recorded outcome and completes
+  missing reviewed files. `abort_files` requires the original revision.
+  For a file-only transaction with `can_rollback`, the operator may
+  choose `rollback` to restore the recorded preimages.
+- `finish_commit` verifies the branch, commit, tree and index, then
+  completes the index replacement if needed. `abort_commit` requires
+  the original HEAD and index. Recovery never runs a second commit.
+- `inspect_divergence` requires manual resolution. Keep the transaction
+  directory and both versions. Copy the newer work to a private location,
+  compare it with the recorded preimage and approved result and resolve
+  each path with its owner. Never delete an unknown index lock or roll
+  back over a later save. Preview again after a deliberate repair.
+
+A standalone compiler journal without a managed transaction still
+blocks startup. Inspect it with the compiler and use an explicitly
+authorized `liyana session recover` before reopening the coordinator.
+
+Run `python3 -B packages/team/tests/test_handover.py` and
+`python3 -B packages/team/tests/test_recovery.py` for an expired cursor,
+connection retirement and process interruption. The latter compiles
+a disposable instrumented copy. Production has no fault selector.

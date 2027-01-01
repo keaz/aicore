@@ -65,6 +65,10 @@ pub fn locate(requested: String, scratch: String) -> Layout effects { fs, proc, 
 }
 
 pub fn layout_error(layout: Layout) -> String effects { fs, env } capabilities { fs, env } {
+    startup_problem(layout, false)
+}
+
+pub fn startup_problem(layout: Layout, recovering: Bool) -> String effects { fs, env } capabilities { fs, env } {
     for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
         if env.get(key).unwrap_or("") != "" { return "git_override"; };
     };
@@ -76,7 +80,8 @@ pub fn layout_error(layout: Layout) -> String effects { fs, env } capabilities {
         let kind = entry_kind(candidate);
         if kind == 1 {
             seen = seen + 1;
-            if entry_kind(path.join(candidate, "pending-apply")) != 0 { return "pending_publication"; };
+            let journal = entry_kind(path.join(candidate, "pending-apply"));
+            if journal != 0 && !(recovering && journal == 1) { return "pending_publication"; };
             for file in ["state.json", ".writer.lock", ".state.lock"] {
                 let k = entry_kind(path.join(candidate, file));
                 if k != 0 && k != 2 { return "unsafe_registry"; };

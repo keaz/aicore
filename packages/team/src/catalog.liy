@@ -16,6 +16,8 @@ fn definition(op: String, fields: String, output: String, description: String, c
 
 pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
     let mut tools = [
+        definition("activity", "after:n? limit:n?", "events:v next:n latest:n earliest:n gap:b", "Read the next page of redacted activity. Use handover when a cursor has fallen behind retention.", false),
+        definition("handover", "after:n? limit:n?", "events:v next:n latest:n gap:b workers:v assignments:o queued:v", "Inspect draft availability, reservations, blockers, checks and queue progress without reading other drafts.", false),
         definition("tasks", "", "schedule:s revision:s tasks:v required:a proposals:a", "List the operator's assignments, reasons, required tests and current prerequisites.", false),
         definition("status", "", "participant:s role:s mode:s ready:b state:s catalog:s", "Inspect the current participant, package, coordinator and protection mode.", false),
         definition("request_status", "delivery:s", "state:s result:o", "Reconcile a prior delivery after a missing response. Inspect the result before retrying.", false),
@@ -72,6 +74,9 @@ pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
             tools = vec.push(tools, definition("publication.cancel", "request:s", "request:s state:s", "Cancel your queued Git request, or inspect its completion.", true));
         };
         tools = vec.push(tools, definition("review", "run:s", "review:s validation:o inputs:v diff:v risk:o revision:s", "Review exact before and after contents, owners, dependencies, compiler plan, uncertainty and tests for a combined run.", false));
+        if role == "worker" || role == "integrator" {
+            tools = vec.push(tools, definition("review.request", "run:s", "review:s run:s diff:v validation:o", "Request a reviewer decision on this exact combined run. Records the request without approving it.", true));
+        };
         tools = vec.append(tools, [
             definition("result", "run:s", "run:s state:s results:v", "Inspect validation evidence and freshness by run ID.", false),
             definition("impact", "run:s", "run:s revision:s tasks:v impact:o suggestions:o risk:o required:a", "Inspect current compiler groups, callers, uncertainty, assignments and required checks for a combined run.", false),

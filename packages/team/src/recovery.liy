@@ -1,0 +1,241 @@
+module team.recovery;
+
+import std.fs;
+import std.crypto;
+import std.path;
+import std.json;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.backend;
+import team.drift;
+import team.gitcommit;
+import team.gitplan;
+import team.host;
+import team.install;
+import team.layout;
+import team.ledger;
+import team.storage;
+import team.tree;
+import team.wire;
+
+fn interrupted(server: Server) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let item = record_at(journal_path(server));
+    let folder = text(item, "package");
+    let dir = text(item, "staging");
+    if !valid_delivery(text(item, "request")) || !below(server.info.project.root, folder) || canonical(folder) != folder
+        || path.dirname(dir) != server.store || !string.starts_with(path.basename(dir), ".team-")
+        || !private_directory(dir) || canonical(dir) != dir { return Err("invalid_journal"); };
+    Ok(item)
+}
+
+fn saved_review(server: Server, item: JsonValue) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let report = record_at(path.join(text(item, "staging"), "review.json"));
+    if crypto.sha256(report.raw) != text(item, "report_digest") || text(report, "compiler") != server.info.build
+        || text(report, "candidate") != text(item, "candidate") || text(report, "review") != text(item, "review") {
+        return Err("review_changed");
+    };
+    Ok(report)
+}
+
+fn recovery_git(server: Server, item: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let branch = current_branch(server)?;
+    let head = current_head(server)?;
+    let index = index_hash(index_file(server))?;
+    let lock = index_lock(server);
+    let queued = if entry_kind(lock) == 0 { "" } else { index_hash(lock)? };
+    let expected = text(item, "new_index");
+    let mut action = "inspect_divergence";
+    if text(item, "branch") == branch {
+        if head == text(item, "commit") && ((index == expected && queued == "")
+            || (index == text(item, "index") && queued == expected)) { action = "finish_commit"; };
+        if head == text(item, "head") && index == text(item, "index") && (queued == "" || queued == expected) {
+            action = "abort_commit";
+        };
+    };
+    let current = live_tree(text(item, "package"), "")?;
+    if text(current, "tree") != text(expected_tree(server, text(item, "package")), "tree") { action = "inspect_divergence"; };
+    let facts = label(label(label(success(), "branch", branch), "head", head), "index", index);
+    Ok(label(label(label(facts, "lock", queued), "choice", action), "commit", text(item, "commit")))
+}
+
+fn recovery_files(server: Server, item: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let report = saved_review(server, item)?;
+    let folder = text(item, "package");
+    let dir = text(item, "staging");
+    let registry = path.join(registry_dir(folder), "pending-apply");
+    let typed = text(report, "plan_revision") != "";
+    let key = text(item, "request");
+    let mut paths: Vec[String] = [];
+    let mut changed: Vec[String] = [];
+    let direct = direct_paths(report);
+    let mut partial = false;
+    for file in values(field(report, "diff")) {
+        let name = text(file, "path");
+        if !safe_leaf(folder, name) { return Err("unsafe_path"); };
+        paths = vec.push(paths, name);
+        let live = path.join(folder, name);
+        let backup = staged_file(dir, name, "old-");
+        let before = field(file, "before");
+        let after = field(file, "after");
+        let moved = vec.contains(direct, name) && entry_kind(live) == 0 && side_matches(backup, before);
+        if !side_matches(live, before) {
+            if !side_matches(live, after) && !moved { changed = vec.push(changed, name); };
+            if vec.contains(direct, name) {
+                partial = true;
+                if !side_matches(backup, before) { changed = unique_names(changed, [name]); };
+            };
+        };
+    };
+    let facts = put(label(success(), "base", text(item, "base")), "paths", strings(paths));
+    if entry_kind(registry) != 0 {
+        let record = record_at(path.join(registry, "transaction.json"));
+        if entry_kind(registry) != 1 || text(record, "request_id") != "team-" + crypto.sha256(key)
+            || text(record, "revision") != text(report, "plan_revision") { return Err("different_registry_transaction"); };
+        let state = label(facts, "journal", crypto.sha256(record.raw));
+        return Ok(label(state, "choice", if changed.len == 0 { "recover_registry" } else { "inspect_divergence" }));
+    };
+    let current = live_tree(folder, "")?;
+    let base = expected_tree(server, folder);
+    for name in changes(base, current) {
+        if !vec.contains(paths, name) { changed = unique_names(changed, [name]); };
+    };
+    let mut choice = "finish_files";
+    let mut recorded = "";
+    if typed {
+        let state = compiler_request(server, folder, report, key, "handover")?;
+        recorded = text(state, "request_status");
+        if recorded == "published" {
+            for entry in values(field(state, "completed")) {
+                if !flag(entry, "outputs_match") { choice = "inspect_divergence"; };
+            };
+        } else if recorded == "unrecorded" && text(current, "revision") == text(item, "base") {
+            choice = "abort_files";
+        } else { choice = "inspect_divergence"; };
+    } else if text(item, "step") == "staging" {
+        choice = if text(current, "revision") == text(item, "base") { "abort_files" } else { "inspect_divergence" };
+    };
+    if text(current, "git") != text(item, "git") || changed.len > 0 { choice = "inspect_divergence"; };
+    let result = put(label(label(facts, "registry", recorded), "choice", choice), "diverged", strings(changed));
+    let undo = !typed && choice == "finish_files" && json.is_null(outcome(server, key));
+    let reply = put(put(result, "can_rollback", json.encode_bool(undo)), "partial", json.encode_bool(partial));
+    Ok(label(reply, "revision", text(current, "revision")))
+}
+
+fn preview_recovery(server: Server, row: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let state = if text(row, "kind") == "commit" { recovery_git(server, row)? } else { recovery_files(server, row)? };
+    let result = label(label(state, "request", text(row, "request")), "step", text(row, "step"));
+    Ok(label(result, "observed", crypto.sha256(row.raw + result.raw)))
+}
+
+fn undo_files(server: Server, item: JsonValue, report: JsonValue) -> Result[Bool, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let folder = text(item, "package");
+    let dir = text(item, "staging");
+    for change in values(field(report, "diff")) {
+        let name = text(change, "path");
+        let live = path.join(folder, name);
+        let old = staged_file(dir, name, "old-");
+        let fresh = staged_file(dir, name, "new-");
+        let before = field(change, "before");
+        let after = field(change, "after");
+        if !side_matches(live, before) {
+            if !safe_leaf(folder, name) || !side_matches(old, before) { return Err("diverged"); };
+            if entry_kind(live) != 0 && (!side_matches(live, after) || !move_new(live, fresh)) { return Err("diverged"); };
+            if !json.is_null(before) && !move_new(old, live) { return Err("diverged"); };
+            if !fs.sync_dir(path.dirname(live)).unwrap_or(false) || !fs.sync_dir(dir).unwrap_or(false) { return Err("sync_failed"); };
+            let _ = journal(server, item, "rolling_back")?;
+        };
+    };
+    if text(capture(folder, "")?, "revision") != text(item, "base") { return Err("diverged"); };
+    Ok(true)
+}
+
+fn aborted(server: Server, item: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, rand, time } capabilities { fs, env, rand, time } {
+    let result = completion(item, "rolled_back", "operator_recovery");
+    if !record_outcome(server, result) || !clear_journal(server) { return Err("reconcile_completion"); };
+    Ok(result)
+}
+
+fn recover(server: Server, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !pending(server) {
+        let known = outcome(server, text(request, "request"));
+        if !json.is_null(known) { return Ok(public_outcome(known)); };
+        return Ok(label(success(), "state", "clean"));
+    };
+    let item = interrupted(server)?;
+    let preview = preview_recovery(server, item)?;
+    if text(request, "op") == "recovery.preview" { return Ok(preview); };
+    let key = text(item, "request");
+    if text(request, "observed") != text(preview, "observed") || text(request, "request") != key {
+        return Err("stale_recovery");
+    };
+    let choice = text(request, "choice");
+    if choice == "inspect_divergence" || (choice != text(preview, "choice")
+        && !(choice == "rollback" && flag(preview, "can_rollback"))) { return Err("manual_reconciliation"); };
+    let folder = text(item, "package");
+    let dir = text(item, "staging");
+    if choice == "recover_registry" {
+        let result = session(server.info.compiler, folder, "cli", "recover", json.object_empty(), ["recover"]);
+        if !flag(result, "ok") { return Err("registry_diverged"); };
+        // Require a new decision after the compiler has reconciled.
+        return preview_recovery(server, item);
+    };
+    let saved = outcome(server, key);
+    let result = if !json.is_null(saved) {
+        if !vec.contains(["committed", "published", "rolled_back"], text(saved, "state")) { return Err("unknown_outcome"); };
+        if text(saved, "state") == "committed" { let _ = verify_commit(server, saved)?; };
+        if text(saved, "state") == "published" && text(live_tree(folder, "")?, "revision") != text(saved, "revision") {
+            return Err("diverged");
+        };
+        if !record_outcome(server, saved) || !clear_journal(server) { return Err("reconcile_completion"); };
+        saved
+    } else if choice == "finish_commit" {
+        let lock = index_lock(server);
+        if entry_kind(lock) != 0 {
+            if index_hash(lock)? != text(item, "new_index") || index_hash(index_file(server))? != text(item, "index")
+                || !fs.move(lock, index_file(server)).unwrap_or(false)
+                || !fs.sync_dir(server.info.project.git_dir).unwrap_or(false) { return Err("index_changed"); };
+        };
+        finish_commit(server, item, false)?
+    } else if choice == "abort_commit" {
+        let lock = index_lock(server);
+        if entry_kind(lock) != 0 && (index_hash(lock)? != text(item, "new_index") || !fs.delete(lock).unwrap_or(false)) {
+            return Err("index_changed");
+        };
+        aborted(server, item)?
+    } else if choice == "finish_files" {
+        let report = saved_review(server, item)?;
+        finish_files(server, item, report, false)?
+    } else {
+        if choice == "rollback" {
+            let report = saved_review(server, item)?;
+            let guard = writer_guard(folder)?;
+            let restored = undo_files(server, item, report);
+            if !end_reader(guard) { return Err("unlock_failed"); };
+            let _ = restored?;
+        };
+        if text(live_tree(folder, "")?, "revision") != text(item, "base") { return Err("diverged"); };
+        aborted(server, item)?
+    };
+    if entry_kind(dir) == 1 && !discard_private(dir) { return Err("cleanup_required"); };
+    if !retire_previous(server) || !set_phase(server, "ready") { return Err("recovery_incomplete"); };
+    Ok(public_outcome(result))
+}
+
+pub fn recover_operator(server: Server, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !server.info.check.isolated || !only(request, ["op", "request", "observed", "choice"]) {
+        return refusal("invalid_control", "check_arguments");
+    };
+    match recover(server, request) {
+        Ok(summary) => summary,
+        Err(why) => refusal(why, "recovery.preview"),
+    }
+}

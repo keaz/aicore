@@ -1,0 +1,87 @@
+module team.history;
+
+import std.crypto;
+import std.env;
+import std.fs;
+import std.path;
+import std.time;
+import std.json;
+import std.string;
+import std.vec;
+import team.authority;
+import team.host;
+import team.storage;
+import team.wire;
+
+fn activity_path(server: Server, folder: String) -> String {
+    path.join(server.store, "activity-" + crypto.sha256(folder))
+}
+
+fn retention() -> Int effects { env } capabilities { env } {
+    let configured = string.parse_int(env.get("LIYANA_TEAM_HISTORY").unwrap_or("")).unwrap_or(256);
+    if configured >= 8 && configured <= 1024 { configured } else { 256 }
+}
+
+fn activity_state(server: Server, folder: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let file = activity_path(server, folder);
+    if entry_kind(file) == 0 { return Ok(count_field(put(json.object_empty(), "events", entries([])), "latest", 0)); };
+    let stored = record_at(file);
+    if number(stored, "latest") < 1 || values(field(stored, "events")).len == 0 { return Err("activity_unavailable"); };
+    Ok(stored)
+}
+
+// The only fields admitted are coordinator-issued IDs, states and
+// digests. No display label, path, ticket, test output or source.
+pub fn history_event(server: Server, folder: String, actor: String, op: String, data: JsonValue) -> Bool
+    effects { fs, env, rand, time } capabilities { fs, env, rand, time } {
+    let Ok(log) = activity_state(server, folder) else { return false; };
+    let n = number(log, "latest") + 1;
+    let keep = n - retention();
+    let mut events: Vec[JsonValue] = [];
+    for previous in values(field(log, "events")) {
+        if op == "outcome" && text(previous, "request") == text(data, "request")
+            && text(previous, "kind") == op { return true; };
+        if number(previous, "cursor") > keep { events = vec.push(events, previous); };
+    };
+    let mut item = count_field(count_field(json.object_empty(), "cursor", n), "at_ms", time.now_ms());
+    item = label(label(label(item, "kind", op), "participant", actor), "epoch", server.epoch);
+    for key in ["request", "state", "reason", "proposal", "review", "approval", "tree", "revision", "candidate",
+                "run", "scope", "commit", "git_tree", "publication", "previous", "lease_state", "schedule"] {
+        let value = text(data, key);
+        if value != "" && string.byte_count(value) <= 128 { item = label(item, key, value); };
+    };
+    let updated = put(count_field(json.object_empty(), "latest", n), "events", entries(vec.push(events, item)));
+    save_record(activity_path(server, folder), updated)
+}
+
+pub fn record_action(server: Server, person: JsonValue, request: JsonValue, result: JsonValue) -> Bool
+    effects { fs, env, rand, time } capabilities { fs, env, rand, time } {
+    if !flag(result, "ok") { return true; };
+    let op = text(request, "op");
+    if !vec.contains(["reserve", "release", "leave", "edit", "move", "remove", "refresh.accept", "discard",
+                      "propose", "reconcile.accept", "validate", "format", "approve", "git.approve", "task.start",
+                      "task.submit", "review.request"], op) { return true; };
+    let data = if !json.is_null(field(result, "draft")) { label(result, "tree", text(field(result, "draft"), "tree")) } else { result };
+    history_event(server, text(person, "package"), text(person, "id"), op, data)
+}
+
+pub fn activity(server: Server, folder: String, request: JsonValue) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    if !only(request, ["op", "after", "limit"]) { return Err("invalid_request"); };
+    let cursor = if json.is_null(field(request, "after")) { 0 } else { number(request, "after") };
+    let limit = if json.is_null(field(request, "limit")) { 64 } else { number(request, "limit") };
+    let log = activity_state(server, folder)?;
+    let events = values(field(log, "events"));
+    let last = number(log, "latest");
+    if cursor < 0 || cursor > last || limit < 1 || limit > 128 { return Err("invalid_cursor"); };
+    let first = if events.len > 0 { number(events[0], "cursor") } else { 1 };
+    let mut page: Vec[JsonValue] = [];
+    let mut next = cursor;
+    for event in events {
+        if page.len < limit && number(event, "cursor") > cursor {
+            page = vec.push(page, event);
+            next = number(event, "cursor");
+        };
+    };
+    let result = count_field(count_field(count_field(success(), "earliest", first), "latest", last), "next", next);
+    Ok(put(put(result, "events", entries(page)), "gap", json.encode_bool(cursor + 1 < first)))
+}
