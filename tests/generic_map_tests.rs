@@ -302,6 +302,83 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+#[test]
+fn unused_snapshot_changes_warn_only_for_unobserved_copies() {
+    let source = r#"
+fn demo() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let a = try_arc_new(map.new_map::[Int, Int]())?;
+    let first = arc_get(a)?;
+    map.insert(first, 1, 2);
+    let Ok(second) = arc_get(a) else { return Ok(1) };
+    map.clear(second);
+    let rw = try_new_rwlock(set.new_set::[Int]())?;
+    let mine = read_lock(rw)?;
+    set.add(mine, 1);
+    let t = try_thread_local(|| -> Map[Int, Int] { map.new_map::[Int, Int]() })?;
+    map.remove(tl_get(t), 2);
+    let used = tl_get(t);
+    map.insert(used, 1, 2);
+    let normal: Map[Int, Int] = map.new_map();
+    map.insert(normal, 1, 2);
+    Ok(map.size(used))
+}
+fn main() -> Int { 0 }
+"#;
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("main.liy");
+    std::fs::write(&path, format!("{PRELUDE}{source}")).unwrap();
+    let front = run_on_compiler_stack("snapshot warning", move || run_frontend(&path))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !front
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.severity, Severity::Error)),
+        "{:?}",
+        front.diagnostics
+    );
+    let warnings: Vec<_> = front
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "E6011")
+        .collect();
+    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    for name in ["arc_get", "read_lock", "tl_get"] {
+        assert!(warnings
+            .iter()
+            .any(|d| d.message.contains(name) && matches!(d.severity, Severity::Warning)));
+    }
+}
+
+#[test]
+fn thread_local_reads_isolate_maps_sets_and_nested_values() {
+    assert_lines(
+        r#"
+struct Local { names: Set[String], counts: Vec[Map[Int, String]] }
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(t) = try_thread_local(|| -> Map[String, Int] { map.new_map::[String, Int]() }) else { return 1 };
+    let _ = map.insert(tl_get(t), "a", 1);
+    println_int(map.size(tl_get(t)));
+    let prior = tl_get(t);
+    tl_set(t, map.insert(tl_get(t), "a", 2));
+    let changed = map.remove(tl_get(t), "a");
+    println_str(f"{map.size(prior)} {map.size(changed)} {map.size(tl_get(t))}");
+    let Ok(store) = try_thread_local(|| -> Local {
+        Local { names: set.add(set.new_set(), "a"), counts: [map.insert(map.new_map(), 1, "old")] }
+    }) else { return 2 };
+    let snapshot = tl_get(store);
+    let names = set.add(snapshot.names, "b");
+    for m in snapshot.counts { map.insert(m, 1, "new"); };
+    println_str(f"{set.set_size(names)} {set.set_size(tl_get(store).names)}");
+    for m in tl_get(store).counts { println_str(map.get(m, 1).unwrap_or("missing")); };
+    0
+}
+"#,
+        &["0", "0 0 1", "2 1", "old"],
+    );
+}
+
 /// A map from a reader lock or an `Arc` is a map of its own, wherever it is in the value (#746).
 /// No change of it reaches the shared value, and no later change of that one reaches it.
 #[test]

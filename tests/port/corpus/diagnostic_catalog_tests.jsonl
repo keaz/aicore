@@ -199,6 +199,7 @@
 {"files": {"main.liy": "enum E { A(Int), B } fn main() -> Int { let e = B(); 0 }"}, "id": "5c44fb3ad3b3ad78c903"}
 {"files": {"main.liy": "total fn f(n: Int) -> Int decreases n { if n <= 0 { 0 } else { f(n - 1) } } fn main() -> Int { 0 }"}, "id": "5d85102f0f18265a58eb"}
 {"files": {"main.liy": "enum W[T] { V(T), N } fn main() -> Int { N(); 0 }"}, "id": "5de27e907c2ef670102e"}
+{"files": {"main.liy": "import std.concurrent; import std.map; fn main() -> Int effects { concurrency } capabilities { concurrency } { let Ok(t) = try_arc_new(map.new_map::[Int, Int]()) else { return 1 }; let Ok(m) = arc_get(t) else { return 2 }; map.clear(m); map.size(m) }"}, "id": "5e5369db7fd3fbfa5cc1"}
 {"files": {"main.liy": "import std.testing; fn half(n: Int) -> Int { n / 2 } #[test] fn t() -> () effects { panic } { let x = half(4); assert_eq(x, 2); } fn main() -> Int { 0 }"}, "id": "5e64f8a5a774c6a062f0"}
 {"files": {"main.liy": "fn apply(f: Fn(Int) -> Int) -> Int { f(1) } fn main() -> Int { apply(|a: Int| -> Int { a }) }"}, "id": "5f2bdf6ea8dc27152c81"}
 {"files": {"main.liy": "fn f(x: Int) -> Int requires x >= 0 { x } fn main() -> Int { f(-1) }"}, "id": "6022cb496a5295a9c31a"}
@@ -608,6 +609,7 @@
 {"files": {"main.liy": "import std.io; trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; } trait Named { fn id(self: Self) -> Int; } struct Lease { n: Int } impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { print_int(self.n) } } impl Named[Lease] { fn id(self: Lease) -> Int { self.n } } fn hide(l: Lease) -> dyn Named { l } fn main() -> Int { 0 }"}, "id": "f93d1768318d5df92cba"}
 {"files": {"main.liy": "fn half(n: Int) -> Int requires n > 0 { 100 / n } #[no_panic] fn f(n: Int) -> Int { if n > 0 { half(n) } else { 0 } } fn main() -> Int { f(1) }"}, "id": "fa041e2e1ac1a0cfaa4c"}
 {"files": {"main.liy": "pub fn twice(x: Int) -> Int { x * 2 }"}, "id": "fa0e09ac53bad0637d02"}
+{"files": {"main.liy": "import std.concurrent; import std.map; fn main() -> Int effects { concurrency } capabilities { concurrency } { let Ok(t) = try_arc_new(map.new_map::[Int, Int]()) else { return 1 }; let Ok(m) = arc_get(t) else { return 2 }; map.clear(m); 0 }"}, "id": "fa26e811cfaecdbb5adf"}
 {"files": {"main.liy": "struct Even { n: Int } invariant n % 2 == 0 fn set(e: RefMut[Even]) -> () { e.n = 4; } fn main() -> Int { let mut e = Even { n: 2 }; set(&mut e); e.n }"}, "id": "fa3b840d9a8213fd83fc"}
 {"files": {"main.liy": "fn main() -> Int { let x = !1; 0 }"}, "id": "fa50c5346d67e2b1c08c"}
 {"files": {"main.liy": "fn main() -> Int { 0"}, "id": "fa6585a3cf471726ad23"}

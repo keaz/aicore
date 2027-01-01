@@ -4885,6 +4885,12 @@ static int64_t aic_rt_conc_tl_put(int64_t handle, void* block) {
         memset(locals->values + locals->len, 0, added);
         locals->len = len;
     }
+    /* A fork can share the entries of a map. Give their blocks shared counts
+     * before a reader can send the fork to another thread. */
+    const AicRtBoxOps* ops = block == NULL ? NULL : aic_rt_block_of(block)->meta.ops;
+    if (ops != NULL && (ops->parts & AIC_RT_PART_MAP) != 0) {
+        aic_rt_box_contents_hand_over(block, AIC_RT_SHARE);
+    }
     void* before = locals->values[index].block;
     locals->values[index] = (AicConcThreadLocalValue){handle, block};
     /* This can run a `drop` method that uses thread-locals, so it comes last. */
@@ -4931,19 +4937,21 @@ static void aic_rt_conc_value_take(
     }
 }
 
-/* Writes a second owner of the value to `out`. Its blocks are shared, so this
- * takes the same time for a value of any size, but for the parts that hold maps:
- * each map becomes one of its own, see AIC_RT_FORK. The table keeps the value, and
- * the caller has the lock of its slot. */
-static void aic_rt_conc_value_share(AicConcValue* value, void* out) {
-    if (value->ops != NULL && value->ops->share != NULL) {
-        value->ops->share(out, aic_rt_conc_value_ptr(value));
-        if ((value->ops->parts & AIC_RT_PART_MAP) != 0) {
-            aic_rt_contents_hand_over(out, value->ops, AIC_RT_FORK);
+/* The caller holds the lock or owns the thread-local slot. Retain the value
+ * before forking the maps inside it, including those in boxes and vectors. */
+static void aic_rt_conc_snapshot(void* out, void* src, int64_t size, const AicRtBoxOps* ops) {
+    if (ops != NULL && ops->share != NULL) {
+        ops->share(out, src);
+        if ((ops->parts & AIC_RT_PART_MAP) != 0) {
+            aic_rt_contents_hand_over(out, ops, AIC_RT_FORK);
         }
-    } else if (value->size > 0) {
-        aic_rt_copy_value(out, aic_rt_conc_value_ptr(value), (size_t)value->size);
+    } else if (size > 0) {
+        aic_rt_copy_value(out, src, (size_t)size);
     }
+}
+
+static void aic_rt_conc_value_share(AicConcValue* value, void* out) {
+    aic_rt_conc_snapshot(out, aic_rt_conc_value_ptr(value), value->size, value->ops);
 }
 
 /* Moves the value to `out`, which has room for `size` bytes. */

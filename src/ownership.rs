@@ -475,6 +475,8 @@ enum Counted {
     NotMustEnd,
     /// [`Self::All`] without the elements of vectors.
     OutsideOfVec,
+    /// The parts a shared read keeps after forking its maps and sets.
+    OutsideOfMaps,
 }
 
 /// Whether a type holds a handle or a part with a `drop` method.
@@ -1455,6 +1457,13 @@ impl<'a> Analysis<'a> {
             return Holds::Generic(BTreeSet::from([base.to_string()]));
         }
         let short = short_name(ty);
+        if counted == Counted::OutsideOfMaps && matches!(short, "Map" | "Set") {
+            // The handle is independent, but its entries can still contain
+            // resources with a drop method that the original map owns.
+            return type_args(ty).iter().fold(Holds::No, |found, arg| {
+                found.join(self.holds_at(arg, generics, counted, open))
+            });
+        }
         match self.category_of_name(short) {
             Some(ValueCategory::Unique) => return Holds::Yes,
             Some(_) => return Holds::No,
@@ -4863,7 +4872,15 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             join_views(&mut result.views, flow.views.clone());
         }
-        if summary.borrowed_result {
+        // The three shared reads fork every map and set. A caller may give
+        // that snapshot to tl_set or another task. Keep the loan for a file,
+        // socket, custom drop or unresolved generic anywhere else in it.
+        if summary.borrowed_result
+            && self
+                .analysis
+                .holds_at(ty, &self.generics, Counted::OutsideOfMaps, &mut Vec::new())
+                .any()
+        {
             let owner = Owner::Other("the shared value".to_string());
             join_views(&mut result.views, [(owner, only_if)]);
         }

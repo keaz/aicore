@@ -517,9 +517,8 @@ static int64_t aic_rt_conc_tl_init(int64_t handle) {
     return aic_rt_conc_tl_put(handle, block);
 }
 
-/* The value stays with the runtime. The caller makes a copy of it. `tl_get` returns
- * a value and no error, so there is nothing to go on with when there is none. */
-int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
+/* The caller gets a snapshot. A missing local breaks the contract of tl_get. */
+int64_t aic_rt_conc_tl_get(int64_t handle, void* out, int64_t size) {
     AicConcThreadLocalValue* value = NULL;
     if (aic_rt_slot_get(&aic_rt_conc_tls, handle) != NULL) {
         value = aic_rt_conc_tl_find(handle);
@@ -532,7 +531,14 @@ int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
         int64_t len = (int64_t)sizeof(message) - 1;
         aic_rt_panic(message, len, len, 0, 0, NULL);
     }
-    *out_value_raw = (int64_t)(intptr_t)value->block;
+    if (size != 0) {
+        void* block = value->block;
+        const AicRtBoxOps* ops = block == NULL ? NULL : aic_rt_block_of(block)->meta.ops;
+        if (ops == NULL || ops->size != size || out == NULL) {
+            return 4;
+        }
+        aic_rt_conc_snapshot(out, block, size, ops);
+    }
     return 0;
 }
 

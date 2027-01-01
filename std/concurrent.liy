@@ -1973,8 +1973,8 @@ fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] ef
 }
 
 /// The value of this thread. The first call in a thread makes it with `init`. The result is a value
-/// of its own: call `tl_set` to change that of the thread. Only a `Map` or `Set` is the one of the
-/// thread itself. The `requires` clause is always true for the result of `try_thread_local`, and
+/// of its own, including each `Map` and `Set` inside it. Call `tl_set` to save a change.
+/// The `requires` clause is always true for the result of `try_thread_local`, and
 /// false for a `thread_local` that failed.
 ///
 /// ## Example

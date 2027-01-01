@@ -1,0 +1,1 @@
+- **Breaking change** (#746). `tl_get` returns an independent snapshot of maps and sets, including nested ones. Write changes back with `tl_set`. The new warning `E6011` flags unused changes to snapshots from `tl_get`, `arc_get` and `read_lock`.

@@ -583,8 +583,8 @@ fn lent_all(a: Map[String, Info], r: RefMut[Vec[Map[String, Info]]]) -> String {
     );
 }
 
-/// Each function can get the map of a `ThreadLocal` and change it, so a read of a map of
-/// such a type gives an owner.
+/// Reading another snapshot or replacing the thread-local value leaves
+/// previously read entries intact.
 #[test]
 fn a_map_in_a_thread_local_keeps_no_borrowed_value() {
     let functions = r#"

@@ -3290,18 +3290,6 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let out_value_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", out_value_slot));
-        fctx.lines
-            .push(format!("  store i64 0, i64* {}", out_value_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_tl_get(i64 {}, i64* {})",
-            err,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string()),
-            out_value_slot
-        ));
         let result_ty = if let Some(expected) = expected_ty {
             expected.clone()
         } else if let Some(sig) = self.fn_sig(name) {
@@ -3317,70 +3305,9 @@ impl<'a> Generator<'a> {
         };
         let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
 
-        let ok_payload = if ok_ty == LType::Unit {
-            Value {
-                ty: LType::Unit,
-                repr: None,
-            }
-        } else {
-            let out_value = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load i64, i64* {}",
-                out_value, out_value_slot
-            ));
-            let ok_llvm = llvm_type(&ok_ty);
-            let ok_stack = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = alloca {}", ok_stack, ok_llvm));
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                ok_llvm,
-                default_value(&ok_ty),
-                ok_llvm,
-                ok_stack
-            ));
-
-            let has_ptr = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = icmp ne i64 {}, 0", has_ptr, out_value));
-            let load_label = self.new_label("conc_tl_get_load");
-            let cont_label = self.new_label("conc_tl_get_cont");
-            fctx.lines.push(format!(
-                "  br i1 {}, label %{}, label %{}",
-                has_ptr, load_label, cont_label
-            ));
-            fctx.lines.push(format!("{}:", load_label));
-            let raw_ptr = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = inttoptr i64 {} to i8*", raw_ptr, out_value));
-            let typed_ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = bitcast i8* {} to {}*",
-                typed_ptr, raw_ptr, ok_llvm
-            ));
-            let loaded = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                loaded, ok_llvm, ok_llvm, typed_ptr
-            ));
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                ok_llvm, loaded, ok_llvm, ok_stack
-            ));
-            fctx.lines.push(format!("  br label %{}", cont_label));
-            fctx.lines.push(format!("{}:", cont_label));
-            let final_ok = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                final_ok, ok_llvm, ok_llvm, ok_stack
-            ));
-            // The slot of the thread keeps its own reference.
-            let current = Value {
-                ty: ok_ty,
-                repr: Some(final_ok),
-            };
-            self.emit_retain(&current, fctx)
-        };
+        let id = handle.repr.unwrap_or_else(|| "0".to_string());
+        let call = format!("@aic_rt_conc_tl_get(i64 {id}");
+        let (ok_payload, err) = self.emit_value_from_runtime(ok_ty, &call, fctx);
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 

@@ -3222,5 +3222,12 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             trigger: "Produced by a use of such a part. No part of `std` has the mark yet. Exercised by `tests/unstable_std_tests.rs::a_package_names_the_unstable_parts_that_it_uses`.",
             fix: "Use a stable part, or add the line of the help to `[package]`, such as `unstable = [\"std.concurrent.select_any\"]`.",
         },
+        DiagnosticCode {
+            code: "E6011",
+            mode: "check",
+            description: "A statement changes a map or set in a snapshot that nobody reads afterwards. This is a warning.",
+            trigger: "`import std.concurrent; import std.map; fn main() -> Int effects { concurrency } capabilities { concurrency } { let Ok(t) = try_arc_new(map.new_map::[Int, Int]()) else { return 1 }; let Ok(m) = arc_get(t) else { return 2 }; map.clear(m); 0 }`",
+            fix: "`import std.concurrent; import std.map; fn main() -> Int effects { concurrency } capabilities { concurrency } { let Ok(t) = try_arc_new(map.new_map::[Int, Int]()) else { return 1 }; let Ok(m) = arc_get(t) else { return 2 }; map.clear(m); map.size(m) }`",
+        },
     ]
 }

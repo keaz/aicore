@@ -79,16 +79,49 @@ struct Finder<'c, 'p, 'e> {
     checker: &'c Checker<'p>,
     returns: String,
     found: Vec<Unused<'e>>,
+    // A later use of the local (including one in a nested block) observes
+    // the change. Keep only changes still waiting for such a use.
+    pending: BTreeMap<&'e str, Diagnostic>,
+    warnings: Vec<Diagnostic>,
 }
 
 impl<'e> Finder<'_, '_, 'e> {
     fn visit_block(&mut self, block: &'e ir::Block, fate: Fate) {
+        // Only infer origins for locals introduced here. In particular, a loop
+        // may read a changed outer local on its next iteration.
+        let mut origins = BTreeMap::new();
         for stmt in &block.stmts {
             match stmt {
-                ir::Stmt::Expr { expr, .. } => self.visit_expr(expr, Fate::Statement),
-                ir::Stmt::Let { expr, .. }
-                | ir::Stmt::Assign { expr, .. }
-                | ir::Stmt::Assert { expr, .. } => self.visit_expr(expr, Fate::Used),
+                ir::Stmt::Expr { expr, .. } => {
+                    self.visit_expr(expr, Fate::Statement);
+                    if let Some(target) = self.checker.snapshot_change(expr) {
+                        let root = self.checker.borrowed_path(target).map(|(root, _)| root);
+                        let origin = root
+                            .and_then(|name| origins.get(name).copied())
+                            .or_else(|| self.checker.snapshot_origin(target));
+                        if let Some(origin) = origin {
+                            let warning = self.checker.lost_snapshot(expr, origin);
+                            if let Some(name) = root {
+                                self.pending.insert(name, warning);
+                            } else {
+                                self.warnings.push(warning);
+                            }
+                        }
+                    }
+                }
+                ir::Stmt::Let { name, expr, .. } => {
+                    self.visit_expr(expr, Fate::Used);
+                    origins.remove(name.as_str());
+                    if let Some(origin) = self.checker.snapshot_origin(expr) {
+                        origins.insert(name.as_str(), origin);
+                    }
+                }
+                ir::Stmt::Assign { target, expr, .. } => {
+                    self.visit_expr(expr, Fate::Used);
+                    origins.remove(target.as_str());
+                    self.pending.remove(target.as_str());
+                }
+                ir::Stmt::Assert { expr, .. } => self.visit_expr(expr, Fate::Used),
                 ir::Stmt::Return { expr, .. } => {
                     if let Some(expr) = expr {
                         self.visit_expr(expr, Fate::Used);
@@ -99,10 +132,19 @@ impl<'e> Finder<'_, '_, 'e> {
         if let Some(tail) = &block.tail {
             self.visit_expr(tail, fate);
         }
+        for name in origins.keys() {
+            if let Some(warning) = self.pending.remove(name) {
+                self.warnings.push(warning);
+            }
+        }
     }
 
     fn visit_expr(&mut self, expr: &'e ir::Expr, fate: Fate) {
         match &expr.kind {
+            ir::ExprKind::Var(name) => {
+                self.pending.remove(name.as_str());
+                self.visit_value(expr, fate);
+            }
             ir::ExprKind::If {
                 cond,
                 then_block,
@@ -194,9 +236,12 @@ impl Checker<'_> {
             checker: self,
             returns: returns.unwrap_or_default(),
             found: Vec::new(),
+            pending: BTreeMap::new(),
+            warnings: Vec::new(),
         };
         finder.visit_block(&func.body, Fate::Used);
         let found = finder.found;
+        self.diagnostics.extend(finder.warnings);
         for unused in found.iter().filter(|unused| unused.does_nothing) {
             let value = self.unchanged_value(unused.expr);
             if let Some((root, _)) = value.and_then(|value| self.borrowed_path(value)) {
@@ -247,6 +292,64 @@ impl Checker<'_> {
         let args = extract_generic_args(&ty).unwrap_or_default();
         let mut parts = args.into_iter().chain(self.member_types(&ty));
         parts.any(|part| self.must_be_ended(&part, seen))
+    }
+
+    fn resolved_std_call(&self, expr: &ir::Expr) -> Option<(&str, &str)> {
+        let symbol = self.call_symbols.get(&expr.node)?;
+        Some((
+            self.function_module_by_symbol.get(symbol)?,
+            self.function_names_by_symbol.get(symbol)?,
+        ))
+    }
+
+    // The compiler lowers a single-binding let-else to a match. Follow the
+    // successful value, but never infer a snapshot from a user-defined getter.
+    fn snapshot_origin(&self, expr: &ir::Expr) -> Option<&str> {
+        let value = match &expr.kind {
+            ir::ExprKind::Try { expr } => expr.as_ref(),
+            ir::ExprKind::Match { expr, arms } if arms.iter().any(|arm| {
+                matches!(&arm.pattern.kind, ir::PatternKind::Var(n) if n == crate::ast::LET_ELSE_BINDING)
+            }) => expr.as_ref(),
+            ir::ExprKind::FieldAccess { base, .. } => return self.snapshot_origin(base),
+            ir::ExprKind::Call { .. } => expr,
+            _ => return None,
+        };
+        match self.resolved_std_call(value)? {
+            ("std.concurrent", name @ ("read_lock" | "arc_get" | "tl_get")) => Some(name),
+            _ => None,
+        }
+    }
+
+    fn snapshot_change<'e>(&self, expr: &'e ir::Expr) -> Option<&'e ir::Expr> {
+        let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+            return None;
+        };
+        let ty = match self.resolved_std_call(expr)? {
+            ("std.map", "insert" | "remove" | "clear" | "update") => "Map",
+            ("std.set", "add" | "discard") => "Set",
+            _ => return None,
+        };
+        if let ir::ExprKind::FieldAccess { base, .. } = &callee.kind {
+            if base_type_name(&self.checked_type(base)) == ty {
+                return Some(base);
+            }
+        }
+        args.first()
+    }
+
+    fn lost_snapshot(&self, expr: &ir::Expr, origin: &str) -> Diagnostic {
+        let help = match origin {
+            "tl_get" => "save the changed value with `tl_set`",
+            "read_lock" => "use `write_lock` to change the stored value",
+            _ => "put the collection in a `Mutex` inside the `Arc` to share changes",
+        };
+        Diagnostic::warning(
+            "E6011",
+            format!("this change only affects the copy from `{origin}`, which is never read again"),
+            self.file,
+            expr.span,
+        )
+        .with_help(format!("use the changed copy, or {help}"))
     }
 
     fn only_gives_a_result(&self, expr: &ir::Expr) -> bool {

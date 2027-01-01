@@ -241,29 +241,37 @@ fn main() -> Int effects { io } capabilities { io } {
 fn a_panic_in_the_function_loses_only_its_entry() {
     assert_lines(
         r#"
-fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
-    let Ok(local) = try_thread_local(start) else { return 1; };
-    let fails = |key: Int, fails: Bool| -> Bool {
-        panic.catch(|| {
-            map.update(tl_get(local), key, [key, 8], |v| {
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let local = start();
+    // The closure owns the map across calls, even when an update unwinds.
+    let apply = |key: Int, fails: Bool, name: String| -> () {
+        if key < 0 {
+            let mut found = 0;
+            for k in 100..130 { if map.contains_key(local, k) { found = found + 1; }; };
+            if key == -2 {
+                show(f"found {found},", local);
+                for k in 100..130 { map.remove(local, k); };
+                show("removed", local);
+            } else { show(name, local); };
+        } else {
+            map.update(local, key, [key, 8], |v| {
                 if fails { panic(f"no {v.debug()}") } else { vec.push(v, 9) }
             });
-        }).is_err()
+        };
+    };
+    let fails = |key: Int, fails: Bool| -> Bool {
+        panic.catch(|| { apply(key, fails, ""); }).is_err()
     };
     // A known key, a new one, and the lost one again.
     let results = [fails(1, true), fails(8, true), fails(2, false), fails(1, false)];
-    show(results.debug(), tl_get(local));
+    apply(-1, false, results.debug());
     // Many lost entries, in a map with an index.
     for turn in 0..40 {
         for key in 100..130 { let _ = fails(key, false); };
         for key in 100..130 { let _ = fails(key, key % 3 != 0); };
     };
-    let m = tl_get(local);
-    let mut found = 0;
-    for key in 100..130 { if map.contains_key(m, key) { found = found + 1; }; };
-    show(f"found {found},", m);
-    for key in 100..130 { map.remove(m, key); };
-    show("removed", m);
+
+    apply(-2, false, "");
     0
 }
 "#,
@@ -294,7 +302,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     for id in [1, 2, 3, 1] {
         let end = panic.catch(|| {
             let key = Key { id: id, name: f"key {id}" };
-            map.update(tl_get(local), key, [f"first {id}"], |v| vec.push(v, f"turn {id}"));
+            tl_set(local, map.update(tl_get(local), key, [f"first {id}"], |v| vec.push(v, f"turn {id}")));
         });
         println_str(f"{end.is_err()} {map.values(tl_get(local)).debug()}");
     };
@@ -406,9 +414,8 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     );
 }
 
-/// A map that only one thread has can also reach the function: through a `RefMut` or a
-/// `ThreadLocal`. It does not have the key while the function runs, and the result of the
-/// function is what stays.
+/// A callback can reach the same map through a mutable reference. A second
+/// thread-local read sees an independent snapshot, including the original key.
 #[test]
 fn the_function_can_use_the_same_map_in_one_thread() {
     assert_lines(
@@ -437,7 +444,11 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     let mut g = start(); others(&mut g); show("others", g);
 
     let Ok(local) = try_thread_local(start) else { return 1; };
-    map.update(tl_get(local), 1, [], |v| { map.insert(tl_get(local), 7, v); vec.push(v, map.size(tl_get(local))) });
+    let mine = map.update(tl_get(local), 1, [], |v| {
+        tl_set(local, map.insert(tl_get(local), 7, v));
+        vec.push(v, map.size(tl_get(local)))
+    });
+    show("mine", mine);
     show("thread", tl_get(local));
     0
 }
@@ -450,7 +461,8 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
             "clears 2: 1=[1, 7] 8=[]",
             "nested 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
             "others 5: 0=[0] 1=[1, 7] 2=[2, 5] 3=[3] 8=[5]",
-            "thread 5: 0=[0] 1=[1, 4] 2=[2] 3=[3] 7=[1]",
+            "mine 4: 0=[0] 1=[1, 5] 2=[2] 3=[3]",
+            "thread 5: 0=[0] 1=[1] 2=[2] 3=[3] 7=[1]",
         ],
     );
 }

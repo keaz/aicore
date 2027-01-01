@@ -367,6 +367,17 @@ fn moves_follow_control_flow() {
 }
 
 #[test]
+fn a_shared_socket_still_belongs_to_its_arc() {
+    check_programs(&[
+        (
+            "a resource inside an Arc is still borrowed",
+            "import std.concurrent; import std.net; fn close(a: Arc[TcpStream]) -> () effects { net, concurrency } capabilities { net, concurrency } { let Ok(s) = arc_get(a) else { return }; let _ = net.tcp_close(s); } fn main() -> Int { 0 }",
+            &["E1327 cannot move 's': it belongs to the shared value, which keeps it"],
+        ),
+    ]);
+}
+
+#[test]
 fn parts_move_on_their_own() {
     check_all(&[
         (
@@ -455,9 +466,9 @@ fn parts_move_on_their_own() {
             &["E1277 use of moved value 'w': its owner 'v' no longer holds it"],
         ),
         (
-            "value inside an Arc",
+            "a Map returned by arc_get is an independent handle",
             "fn main() -> Int effects { concurrency } capabilities { concurrency } { let shared = arc_new(open()); match arc_get(shared) { Ok(m) => finish(m), Err(_) => 0 } }",
-            &["E1327 cannot move 'm': it belongs to the shared value, which keeps it"],
+            &[],
         ),
         (
             "borrowed value",

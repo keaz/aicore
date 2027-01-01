@@ -2586,7 +2586,7 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_conc_tl_new(i64, i64, i64, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_conc_tl_get(i64, i64*)"));
+        .contains("declare i64 @aic_rt_conc_tl_get(i64, i8*, i64)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_conc_tl_set(i64, i8*, i64)"));
@@ -2957,7 +2957,7 @@ fn panic_runtime_and_ir_abi_match() {
         "int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_size, int64_t* out_handle)"
     ));
     assert!(runtime_c_source()
-        .contains("int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw)"));
+        .contains("int64_t aic_rt_conc_tl_get(int64_t handle, void* out, int64_t size)"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_tl_set(int64_t handle, void* block, int64_t value_size)"));
     assert!(runtime_c_source().contains("#include <stdatomic.h>"));

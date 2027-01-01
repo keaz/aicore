@@ -443,6 +443,8 @@ fn thread_local_demo() -> Result[Int, ConcurrencyError] effects { concurrency } 
 
 Key guarantees:
 - Values are isolated per thread.
+- Each `tl_get` returns a snapshot. A change to a map or set in it stays local to the snapshot, even inside a struct. Use `tl_set(t, map.insert(tl_get(t), key, value))` to save an update. A socket or lock in the value still refers to the same object.
+- Warning `E6011` points out a discarded change to a snapshot. The checker follows direct reads and local bindings in the same block, including `?` and `let Ok(..) = .. else`. It treats a later use of the binding as an observation. It does not trace aliases through other functions.
 - Initialization is lazy: the `init` closure runs on first `tl_get` per thread.
 - `tl_get`/`tl_set` avoid cross-thread locking because each thread owns its local value.
 
