@@ -1,0 +1,12 @@
+# Official Liyana icon
+
+[![A gold fountain pen writing a blue L](liyana-64.png)](liyana.png)
+
+The official Liyana icon is a gold fountain pen nib drawing a blue **L**. Use the [original transparent PNG](liyana.png) for new sizes. Keep the square canvas, transparent background and original colors.
+
+| Size | Use |
+| --- | --- |
+| [1254 × 1254](liyana.png) | Original artwork |
+| [128 × 128](../../tools/vscode-aic/assets/icon.png) | VS Code extension and Marketplace listing |
+| [64 × 64](liyana-64.png) | Repository README |
+| [32 × 32](../../tools/vscode-aic/assets/liyana-file.png) | VS Code file icon for both light and dark themes |
