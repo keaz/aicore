@@ -298,3 +298,31 @@ case, unsupported names and oversized inputs fail closed. Limits per copy
 are 512 files, 1 MiB per file and 16 MiB total. Read up to 64 paths and
 512 KiB of encoded contents at once. Exact diffs are limited to 384 KiB.
 The request and reply limit is 1 MiB each.
+
+## Keep an assignment active
+
+A worker sends `{"op":"reserve","selectors":["price","tax"]}`. The
+compiler checks the full batch against its strict index before changing
+any owner. A refusal reports all blockers. The reply includes the
+generation, expiry and an opaque `lease` for this set of grants.
+
+Send `{"op":"heartbeat"}` at the returned `pulse_ms` interval.
+The default lease lasts 120 seconds. The coordinator checks every
+half second between operations and on requests. It renews during the
+last third, using each current handle and generation. Compare `lease`
+with the prior response. A change requires a fresh review. To pause a
+worker, send `release` with its current `lease`. The operator's `pause`
+and `drain` release all managed reservations. `leave` closes the session.
+None of these actions deletes a saved draft.
+
+After half a term without a pulse or three terms without work, renewal
+stops and the coordinator attempts to release the exact grants. A clock
+jump, sleep through expiry, failed renewal or restart also invalidates
+the reservation. The compiler enforces expiry even if the supervisor is
+busy. A heartbeat can report the new owner. It never reacquires. Inspect
+the preserved draft, explicitly reserve again and repeat review.
+The operator may set `LIYANA_TEAM_LEASE_MS` from 10000 to 600000 before
+starting the coordinator. No participant can set the time or lease length.
+
+Run `python3 -B packages/team/tests/test_leases.py` to reproduce a missed
+heartbeat, renewal, delayed release and reassignment with local processes.

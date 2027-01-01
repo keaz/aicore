@@ -16,6 +16,7 @@ import team.channel;
 import team.doctor;
 import team.host;
 import team.layout;
+import team.leases;
 import team.storage;
 import team.views;
 import team.wire;
@@ -56,6 +57,7 @@ fn control(server: Server, command: JsonValue) -> JsonValue
         if phase(server) == "recovering" || phase(server) == "degraded" { return refusal("not_ready", "reconcile"); };
         let next = if op == "pause" { "paused" } else if op == "drain" { "draining" } else { "ready" };
         if !set_phase(server, next) { return refusal("storage_unavailable", "reconcile"); };
+        if next != "ready" && !sweep(server, false) { return refusal("release_pending", "reconcile"); };
         return describe(server);
     };
     refusal("invalid_control", "check_arguments")
@@ -63,22 +65,35 @@ fn control(server: Server, command: JsonValue) -> JsonValue
 
 fn request(server: Server, envelope: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
-    let member = identify(server, envelope);
-    if json.is_null(member) { return refusal("retired_connection", "reconnect"); };
+    let attached = identify(server, envelope);
+    if json.is_null(attached) { return refusal("retired_connection", "reconnect"); };
     let command = field(envelope, "request");
     let op = text(command, "op");
-    let role = text(member, "role");
+    let role = text(attached, "role");
     if op == "status" && only(command, ["op"]) {
-        return label(label(describe(server), "role", role), "participant", text(member, "id"));
+        return label(label(describe(server), "role", role), "participant", text(attached, "id"));
     };
     if op == "leave" && only(command, ["op"]) {
-        return if detach(server, member) { success() } else { refusal("disconnect_pending", "reconcile") };
+        return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
     if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
+    let Ok(member) = before_work(server, attached, vec.contains(view_ops(), op)) else {
+        return refusal("lease_unavailable", "reconcile");
+    };
+    if role == "worker" && op == "heartbeat" && only(command, ["op"]) {
+        return ownership(server, member);
+    };
+    if role == "worker" && op == "release" && only(command, ["op", "lease"]) {
+        if text(command, "lease") != proof_of(member) || text(member, "lease_state") != "active" {
+            return refusal("stale_generation", "heartbeat");
+        };
+        let Ok(cleared) = stop_renewal(server, member, "released") else { return refusal("release_pending", "reconcile"); };
+        return lease_report(cleared);
+    };
     if role == "worker" && vec.contains(view_ops(), op) { return access_view(server, member, command); };
     if role == "worker" && op == "reserve" {
         if !only(command, ["op", "selectors"]) { return refusal("invalid_request", "check_arguments"); };
-        return reserve(server.info.compiler, member, field(command, "selectors"));
+        return acquire(server, member, field(command, "selectors"));
     };
     refusal("not_authorized", "check_role")
 }
@@ -112,7 +127,14 @@ fn supervise(server: Server) -> Int
     if !save_record(address, registered) { return 1; };
     io.println_str(registered.raw);
     io.flush_stdout();
+    let mut tick = time.monotonic_ms();
     while true {
+        if time.monotonic_ms() >= tick {
+            if !sweep(server, phase(server) == "ready") {
+                let _ = set_phase(server, "recovering");
+            };
+            tick = time.monotonic_ms() + 500;
+        };
         if serve_one(server, admin, true) { break; };
         let _ = serve_one(server, clients, false);
     };

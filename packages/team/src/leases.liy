@@ -1,0 +1,223 @@
+module team.leases;
+
+import std.crypto;
+import std.env;
+import std.fs;
+import std.path;
+import std.json;
+import std.time;
+import std.vec;
+import std.string;
+import team.authority;
+import team.storage;
+import team.backend;
+import team.wire;
+
+// The operator chooses a duration, never the current time. Longer tasks
+// need a pulse every quarter term and real activity every three terms.
+pub fn term() -> Int effects { env } capabilities { env } {
+    let configured = string.parse_int(env.get("LIYANA_TEAM_LEASE_MS").unwrap_or("")).unwrap_or(120000);
+    if configured >= 10000 && configured <= 600000 { configured } else { 120000 }
+}
+
+pub fn remaining_until(locks: Vec[JsonValue]) -> Int {
+    let mut expires = -1;
+    for grant in locks {
+        let end = number(grant, "expires_ms");
+        if expires == -1 || end < expires { expires = end; };
+    };
+    expires
+}
+
+// A pure transition so tests exercise exact boundary times without
+// exposing a clock through the server, client or their configuration.
+pub fn policy(duration: Int, expires: Int, wall: Int, steady: Int, seen: Int, at: Int, work: Int) -> String {
+    if wall >= expires { return "expired"; };
+    let elapsed = steady - seen;
+    let skew = wall - at - elapsed;
+    if elapsed < 0 || skew < -2000 || skew > 2000 || work > steady { return "clock_changed"; };
+    if steady - work >= duration * 3 { return "idle"; };
+    if elapsed >= duration / 2 { return "unreachable"; };
+    if expires - wall <= duration / 3 { return "renew"; };
+    "active"
+}
+
+pub fn same_grant(a: JsonValue, b: JsonValue) -> Bool {
+    text(a, "handle") != "" && text(a, "handle") == text(b, "handle")
+        && number(a, "generation") == number(b, "generation")
+        && text(a, "session_id") == text(b, "session_id")
+        && text(field(a, "target"), "key") == text(field(b, "target"), "key")
+}
+
+pub fn proof_of(member: JsonValue) -> String {
+    let mut parts = [text(member, "epoch"), text(member, "id"), text(member, "session")];
+    for grant in values(field(member, "locks")) {
+        let generation = number(grant, "generation");
+        parts = vec.append(parts, [text(grant, "handle"), f"{generation}", text(field(grant, "target"), "key")]);
+    };
+    crypto.sha256(string.join(parts, "\n"))
+}
+
+pub fn verified_grants(server: Server, member: JsonValue, margin: Int) -> Bool
+    effects { env, proc, time } capabilities { env, proc, time } {
+    if text(member, "epoch") != server.epoch || text(member, "state") != "attached"
+        || text(member, "lease_state") != "active" { return false; };
+    let current = list_sessions(server.info.compiler, text(member, "package"));
+    if text(current, "command") != "list" { return false; };
+    let locks = values(field(member, "locks"));
+    if locks.len == 0 || remaining_until(locks) <= time.now_ms() + margin { return false; };
+    for grant in locks {
+        let mut found = false;
+        for item in values(field(current, "locks")) {
+            if same_grant(grant, item) && !flag(item, "expired") { found = true; };
+        };
+        if !found { return false; };
+    };
+    true
+}
+
+pub fn lease_report(member: JsonValue) -> JsonValue effects { env } capabilities { env } {
+    let locks = field(member, "locks");
+    let result = label(put(success(), "locks", locks), "lease_state", text(member, "lease_state"));
+    let times = count_field(count_field(result, "expires_ms", remaining_until(values(locks))), "pulse_ms", term() / 4);
+    label(count_field(times, "idle_ms", term() * 3), "lease", proof_of(member))
+}
+
+fn pulse(member: JsonValue, work: Bool) -> JsonValue effects { time } capabilities { time } {
+    let steady = time.monotonic_ms();
+    let member_seen = count_field(count_field(member, "last_seen", steady), "wall", time.now_ms());
+    if work { count_field(member_seen, "last_work", steady) } else { member_seen }
+}
+
+fn clear_grants(server: Server, member: JsonValue, grants: Vec[JsonValue], why: String) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    // Only release the observed generation. An old owner cannot change a
+    // grant that was renewed or reassigned while this request waited.
+    let mut ok = true;
+    for grant in grants {
+        let response = change_lease(server.info.compiler, member, grant, 0);
+        let reason = text(field(response, "error"), "kind");
+        if !flag(response, "ok") && !vec.contains(["unknown_handle", "lock_ownership", "stale_generation", "lock_expired"], reason) {
+            ok = false;
+        };
+    };
+    let lost = put(put(member, "previous_locks", entries(grants)), "locks", entries([]));
+    let cleared = label(lost, "lease_state", if ok { why } else { "release_pending" });
+    if !save_member(server, cleared) || !ok { return Err("release_pending"); };
+    Ok(cleared)
+}
+
+pub fn stop_renewal(server: Server, member: JsonValue, why: String) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    clear_grants(server, member, values(field(member, "locks")), why)
+}
+
+fn renew_all(server: Server, member: JsonValue, duration: Int) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let mut all: Vec[JsonValue] = [];
+    let mut failed = false;
+    for grant in values(field(member, "locks")) {
+        if failed { all = vec.push(all, grant); }
+        else {
+            let reply = change_lease(server.info.compiler, member, grant, duration);
+            let next = field(reply, "lock");
+            if !flag(reply, "ok") || text(next, "handle") != text(grant, "handle")
+                || number(next, "generation") <= number(grant, "generation") {
+                failed = true;
+                all = vec.push(all, grant);
+            } else { all = vec.push(all, next); };
+        };
+    };
+    let renewed = put(member, "locks", entries(all));
+    if failed || !save_member(server, renewed) { return clear_grants(server, member, all, "lost"); };
+    Ok(renewed)
+}
+
+pub fn maintain(server: Server, member: JsonValue, enabled: Bool) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if text(member, "lease_state") != "active" { return Ok(member); };
+    if !enabled { return stop_renewal(server, member, "paused"); };
+    let end = remaining_until(values(field(member, "locks")));
+    let decision = policy(term(), end, time.now_ms(), time.monotonic_ms(),
+                          number(member, "last_seen"), number(member, "wall"), number(member, "last_work"));
+    if decision == "active" { return Ok(member); };
+    if decision == "renew" { return renew_all(server, member, term()); };
+    stop_renewal(server, member, decision)
+}
+
+pub fn members(server: Server) -> Result[Vec[JsonValue], String] effects { fs } capabilities { fs } {
+    let dir = path.join(server.store, "members");
+    let Ok(names) = fs.list_dir(dir) else { return Err("roster_unavailable"); };
+    let mut found: Vec[JsonValue] = [];
+    for name in names {
+        if valid_key(name) {
+            let existing = record_at(member_path(server, name));
+            if text(existing, "id") != name { return Err("roster_unavailable"); };
+            if text(existing, "epoch") == server.epoch && text(existing, "state") == "attached" {
+                found = vec.push(found, existing);
+            };
+        };
+    };
+    Ok(found)
+}
+
+pub fn sweep(server: Server, enabled: Bool) -> Bool
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let Ok(rows) = members(server) else { return false; };
+    let mut good = true;
+    for row in rows {
+        if maintain(server, row, enabled).is_err() { good = false; };
+    };
+    good
+}
+
+// The caller has checked the role, target set and package. Preserve all
+// prior grants on ordinary refusal. The compiler serializes the batch.
+pub fn acquire(server: Server, member: JsonValue, selectors: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let reply = reserve(server.info.compiler, member, selectors, term());
+    if !flag(reply, "ok") { return reply; };
+    let granted = values(field(reply, "locks"));
+    if granted.len == 0 || !flag(field(reply, "index"), "complete") {
+        let _ = clear_grants(server, member, vec.append(values(field(member, "locks")), granted), "lost");
+        return refusal("incomplete_index", "repair_index");
+    };
+    let mut all = granted;
+    for prior in values(field(member, "locks")) {
+        let mut held = false;
+        for grant in granted {
+            if text(field(prior, "target"), "key") == text(field(grant, "target"), "key") { held = true; };
+        };
+        if !held { all = vec.push(all, prior); };
+    };
+    let active = pulse(label(put(member, "locks", entries(all)), "lease_state", "active"), true);
+    if !save_member(server, active) {
+        let _ = clear_grants(server, member, all, "lost");
+        return refusal("registration_failed", "reconcile");
+    };
+    label(count_field(reply, "pulse_ms", term() / 4), "lease", proof_of(active))
+}
+
+pub fn before_work(server: Server, member: JsonValue, working: Bool) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let current = maintain(server, member, true)?;
+    if text(current, "lease_state") != "active" { return Ok(current); };
+    let seen = pulse(current, working);
+    if !save_member(server, seen) { return Err("registration_failed"); };
+    Ok(seen)
+}
+
+pub fn ownership(server: Server, member: JsonValue) -> JsonValue effects { env, proc } capabilities { env, proc } {
+    let report = lease_report(member);
+    if text(member, "lease_state") == "active" || values(field(member, "previous_locks")).len == 0 { return report; };
+    let current = list_sessions(server.info.compiler, text(member, "package"));
+    let mut owners: Vec[JsonValue] = [];
+    for grant in values(field(current, "locks")) {
+        for old in values(field(member, "previous_locks")) {
+            if !flag(grant, "expired") && text(field(grant, "target"), "key") == text(field(old, "target"), "key") {
+                owners = vec.push(owners, label(put(json.object_empty(), "target", field(grant, "target")), "owner", text(grant, "session_id")));
+            };
+        };
+    };
+    label(put(report, "owners", entries(owners)), "recovery", "reserve_again")
+}

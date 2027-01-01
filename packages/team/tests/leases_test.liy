@@ -1,0 +1,30 @@
+module team.leases_test;
+
+import std.json;
+import std.vec;
+import team.leases;
+import team.wire;
+
+#[test]
+fn test_exact_deadlines_and_clock_changes() -> () {
+    assert_eq(policy(12000, 22000, 17999, 7999, 6500, 16500, 0), "active");
+    assert_eq(policy(12000, 22000, 18000, 8000, 6500, 16500, 0), "renew");
+    assert_eq(policy(12000, 22000, 21999, 11999, 11000, 21000, 0), "renew");
+    assert_eq(policy(12000, 22000, 22000, 12000, 11000, 21000, 0), "expired");
+    assert_eq(policy(12000, 22000, 16000, 6000, 0, 10000, 0), "unreachable");
+    assert_eq(policy(12000, 52000, 46000, 36000, 35000, 45000, 0), "idle");
+    assert_eq(policy(12000, 52000, 46000, 36000, 35000, 47001, 0), "clock_changed");
+    assert_eq(policy(12000, 52000, 46000, 36000, 35000, 42000, 0), "clock_changed");
+}
+
+#[test]
+fn test_review_identity_changes_with_each_generation() -> () {
+    let old = count_field(label(json.object_empty(), "handle", "fixed"), "generation", 5);
+    let next = count_field(old, "generation", 6);
+    let saved = put(json.object_empty(), "locks", entries([old]));
+    assert(same_grant(old, old));
+    assert(!same_grant(old, next));
+    assert(!same_grant(old, label(old, "handle", "reacquired")));
+    assert(proof_of(saved) != proof_of(put(saved, "locks", entries([next]))));
+    assert(proof_of(saved) != proof_of(label(saved, "epoch", "new")));
+}

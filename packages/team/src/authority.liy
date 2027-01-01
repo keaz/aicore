@@ -102,6 +102,9 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
         if session_id == "" { return refusal("session_unavailable", "check_registry"); };
     };
     member = label(label(member, "session", session_id), "state", "attached");
+    member = label(put(member, "locks", entries([])), "lease_state", "unreserved");
+    member = count_field(member, "last_work", time.monotonic_ms());
+    member = count_field(member, "wall", time.now_ms());
     member = count_field(member, "last_seen", time.monotonic_ms());
     if !save_member(server, member) {
         let _ = retire(server.info.compiler, member);

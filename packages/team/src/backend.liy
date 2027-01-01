@@ -54,11 +54,11 @@ pub fn create_session(cli: String, dir: String, transport: String, display: Stri
     text(field(created, "session"), "id")
 }
 
-pub fn reserve(cli: String, member: JsonValue, selectors: JsonValue) -> JsonValue
+pub fn reserve(cli: String, member: JsonValue, selectors: JsonValue, duration: Int) -> JsonValue
     effects { proc, env } capabilities { proc, env } {
     let wanted = values(selectors);
     if wanted.len == 0 || wanted.len > 64 { return refusal("invalid_targets", "select_symbols"); };
-    let mut args = ["lock", "acquire-many", text(member, "session"), "--lease-ms", "120000"];
+    let mut args = ["lock", "acquire-many", text(member, "session"), "--lease-ms", f"{duration}"];
     let mut unique: Vec[String] = [];
     for value in wanted {
         let selector = json.decode_string(value).unwrap_or("");
@@ -71,8 +71,22 @@ pub fn reserve(cli: String, member: JsonValue, selectors: JsonValue) -> JsonValu
             args = vec.append(args, ["--for", selector]);
         };
     };
-    let params = put(count_field(json.object_empty(), "lease_ms", 120000), "targets", strings(unique));
+    let params = put(count_field(json.object_empty(), "lease_ms", duration), "targets", strings(unique));
     for_member(cli, member, "lock.acquire_many", params, args)
+}
+
+pub fn change_lease(cli: String, member: JsonValue, grant: JsonValue, duration: Int) -> JsonValue
+    effects { proc, env } capabilities { proc, env } {
+    let handle = text(grant, "handle");
+    let generation = number(grant, "generation");
+    let action = if duration > 0 { "renew" } else { "release" };
+    let mut params = count_field(label(json.object_empty(), "handle", handle), "generation", generation);
+    let mut args = ["lock", action, text(member, "session"), "--handle", handle, "--generation", f"{generation}"];
+    if duration > 0 {
+        params = count_field(params, "lease_ms", duration);
+        args = vec.append(args, ["--lease-ms", f"{duration}"]);
+    };
+    for_member(cli, member, f"lock.{action}", params, args)
 }
 
 pub fn retire(cli: String, member: JsonValue) -> Bool effects { proc, env } capabilities { proc, env } {
