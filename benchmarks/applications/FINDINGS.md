@@ -18,7 +18,7 @@ The release compiler came from `1775e000`. The benchmark sources are at `704b16d
 
 ## #765 · Pack labels that stay resident
 
-Use [the packed collection](packed_labels/workload.aic.in) when many labels stay in memory and only some are retrieved. Keep the ordinary vector for frequent reads.
+Use [the packed collection](packed_labels/workload.liy.in) when many labels stay in memory and only some are retrieved. Keep the ordinary vector for frequent reads.
 
 Side A reserves a vector and pushes 500,000 strings. Side B packs consecutive groups of up to 512 labels into byte pages with one end offset per label. A lookup checks the index and byte range, then validates the extracted text as UTF-8. There is no delimiter and no regeneration during reads. A partial final page holds the last 288 labels. The [inventory](packed_labels/run.json) records 977 retained pages, 500,000 end offsets and storage for 524,288 offsets. The ordinary vector has room for 524,288 strings.
 
@@ -28,7 +28,7 @@ Side A reserves a vector and pushes 500,000 strings. Side B packs consecutive gr
 
 ## #766 · Keep the existing typed decoder
 
-Neither [application alternative](typed_roundtrip/workload.aic.in) reached the 15% CPU goal. For 300 rounds of 200 records, the reference encodes the records, parses the resulting bytes and decodes them into typed values each time. The [original fixture](../speed/json.aic) and both alternatives returned 60,000. All four fields and every tag were checked outside timing.
+Neither [application alternative](typed_roundtrip/workload.liy.in) reached the 15% CPU goal. For 300 rounds of 200 records, the reference encodes the records, parses the resulting bytes and decodes them into typed values each time. The [original fixture](../speed/json.liy) and both alternatives returned 60,000. All four fields and every tag were checked outside timing.
 
 * In `encode-parse`, A measures encoding and B measures parsing the wire text. They took 14.654 ms and 9.121 ms of CPU respectively. In the two decode comparisons A took 18.319 and 18.807 ms. Typed decoding was the largest component. Stage runs include process startup and preparing their inputs, so summing them overstates the cost of one round trip.
 * In `marker`, B supplies `None` with the required vector type instead of a live vector. Both decode-only sides used 300,714 allocations. This variant won 11 of the 24 complete 200-record pairs. The small difference is within the observed spread. The `harness` row compares the unchanged fixture with the parameterized control.
@@ -37,7 +37,7 @@ Neither [application alternative](typed_roundtrip/workload.aic.in) reached the 1
 
 ## #767 · Batch large integer fills selectively
 
-For large reserved vectors, consider [the block builder](reserved_fill/workload.aic.in). It initializes a 512-element scratch vector, overwrites every slot of each complete block, appends it and pushes the remainder in order. The comparison includes initialization, 7,812 block copies totaling 31,997,952 bytes and an extra 4,096-byte allocation. The single-owner control checked uniqueness 4,000,001 times against 24,205 for the block variant. These counts describe the work and do not isolate a single cause of the speedup.
+For large reserved vectors, consider [the block builder](reserved_fill/workload.liy.in). It initializes a 512-element scratch vector, overwrites every slot of each complete block, appends it and pushes the remainder in order. The comparison includes initialization, 7,812 block copies totaling 31,997,952 bytes and an extra 4,096-byte allocation. The single-owner control checked uniqueness 4,000,001 times against 24,205 for the block variant. These counts describe the work and do not isolate a single cause of the speedup.
 
 * Rows beginning with `preone`, `pretwo`, `one` and `two` run the [unchanged programs](../comparison/programs) on A. On B only the fill loop is replaced. All four return 4,000,122. The `fill` rows use the same parameterized harness on both sides and stop before the edit. The block builder won all 24 reserved fill pairs at unchanged 32.094 MiB peak RSS. The alternative with eight checked pushes per loop saved 2.7% on this fill.
 * The `phases` rows measure reservation, filling and the first write separately over 16 repetitions per sample. Reservation and the unshared first write were below millisecond resolution. With a snapshot the median per-pass fill changed from 6.156 to 4.000 ms, while the first shared write took 1.531 and 1.500 ms. Both snapshot programs detached once, copying 32,000,000 bytes for that edit. The unshared programs had zero detaches.

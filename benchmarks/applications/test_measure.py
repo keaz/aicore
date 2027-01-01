@@ -29,7 +29,7 @@ class Workloads(unittest.TestCase):
 
     def test_unchanged_vectors_and_generated_variants(self):
         for name in m.VECTORS:
-            original = (m.CONTROL / (name + ".aic")).read_text()
+            original = (m.CONTROL / (name + ".liy")).read_text()
             self.assertEqual(m.vector_source(name, "push"), original)
             for method in m.METHODS:
                 source = m.vector_source(name, method)
@@ -74,8 +74,8 @@ class Workloads(unittest.TestCase):
                 "pairs": 12, "flags": list(m.OPT), "count_flags": list(m.COUNT),
                 "harness_sha256": m.digest(Path(m.__file__)),
                 "sources": {
-                    study: m.digest(m.HERE / study / "workload.aic.in"),
-                    "original-json": m.digest(m.ROOT / "benchmarks/speed/json.aic"),
+                    study: m.digest(m.HERE / study / "workload.liy.in"),
+                    "original-json": m.digest(m.ROOT / "benchmarks/speed/json.liy"),
                 },
             })
             n = len(list(m.cases(study)))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in application measurements. Requires Python 3 and the matching release aic."""
+"""Opt-in application measurements. Requires Python 3 and the matching release liyana."""
 from __future__ import annotations
 
 import argparse
@@ -29,6 +29,8 @@ METHODS = ("block", "eight")
 OPT = ("--release",)
 COUNT = ("-O", "2", "--count-memory")
 CONTROL = ROOT / "benchmarks/comparison/programs"
+# The checked-in runs are from this version of the file. It differs in names only: `aic`, `.aic`.
+FORMER_HARNESS = "9244248b873f58cbb6b437d98e191b15667e6a0ac2dc5931fd97295153e16e75"
 
 
 def require(condition, message):
@@ -46,8 +48,8 @@ def save(path, value):
 
 def environment():
     # Keep sanitizer, proof, allocator and count settings out of measurements.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AIC_")}
-    return dict(env, AIC_STD_ROOT=str(ROOT / "std"))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LIYANA_", "AIC_"))}
+    return dict(env, LIYANA_STD_ROOT=str(ROOT / "std"))
 
 
 def replace_one(source, original, replacement):
@@ -58,9 +60,9 @@ def replace_one(source, original, replacement):
 def vector_source(case, method, verify=False):
     """Keep the original reservation, snapshot, edit and observation verbatim."""
     require(case in VECTORS and method in ("push", *METHODS), (case, method))
-    source = (CONTROL / f"{case}.aic").read_text()
+    source = (CONTROL / f"{case}.liy").read_text()
     if method != "push":
-        app = (HERE / FILL / "workload.aic.in").read_text()
+        app = (HERE / FILL / "workload.liy.in").read_text()
         functions = app[app.index("fn element("):app.index("fn matches(")]
         source = replace_one(source, "fn main()", functions + "fn main()")
         loop = "    for i in 0..4000000 {\n        items = vec.push(items, i);\n    };"
@@ -84,16 +86,16 @@ def vector_source(case, method, verify=False):
 
 
 class Builds:
-    def __init__(self, aic, folder):
-        self.compiler = aic.resolve(strict=True)
+    def __init__(self, liyana, folder):
+        self.compiler = liyana.resolve(strict=True)
         self.folder = folder.resolve()
         self.folder.mkdir(parents=True, exist_ok=False)
-        self.env = dict(environment(), AIC_BUILD_CACHE=str(self.folder / "cache"))
+        self.env = dict(environment(), LIYANA_BUILD_CACHE=str(self.folder / "cache"))
         self.inputs = {}
 
     def add(self, name, source, instrument=True):
         if isinstance(source, str):
-            path = self.folder / (name + ".aic")
+            path = self.folder / (name + ".liy")
             path.write_text(source, encoding="utf-8")
         else:
             path = source
@@ -111,12 +113,12 @@ class Builds:
         print("Built", name, flush=True)
 
     def build(self, study):
-        self.add(study, (HERE / study / "workload.aic.in").read_text(encoding="utf-8"))
+        self.add(study, (HERE / study / "workload.liy.in").read_text(encoding="utf-8"))
         if study == JSON:
-            self.add("original-json", ROOT / "benchmarks/speed/json.aic")
+            self.add("original-json", ROOT / "benchmarks/speed/json.liy")
         if study == FILL:
             for case in VECTORS:
-                self.add(case, CONTROL / f"{case}.aic")
+                self.add(case, CONTROL / f"{case}.liy")
                 for method in METHODS:
                     self.add(case + "-" + method, vector_source(case, method))
                 for method in ("push", *METHODS):
@@ -142,10 +144,12 @@ def wire(n):
 
 
 def label_sum(kind, n, random=False):
-    source = (HERE / LABELS / "workload.aic.in").read_text()
+    source = (HERE / LABELS / "workload.liy.in").read_text()
     table = source.split("fn paths()", 1)[1].split("{", 1)[1].split("}", 1)[0]
     paths = ast.literal_eval(table.strip())
-    require(len(paths) == 16 and all((ROOT / p).is_file() for p in paths), "source locations")
+    # The labels have the names of the measured run: four of these files ended in `.aic` then.
+    files = [ROOT / p.replace(".aic", ".liy") for p in paths]
+    require(len(paths) == 16 and all(p.is_file() for p in files), "source locations")
     state, total = 31, 0
     for i in range(n):
         if random:
@@ -307,7 +311,7 @@ def memory(folder, env, case, job):
     dest = folder / "memory.json"
     dest.unlink(missing_ok=True)
     p = subprocess.run(
-        job.command(folder, count=True), env=dict(env, AIC_COUNT_MEMORY_OUTPUT=str(dest)),
+        job.command(folder, count=True), env=dict(env, LIYANA_COUNT_MEMORY_OUTPUT=str(dest)),
         capture_output=True, timeout=180, check=True,
     )
     require(not p.stderr, p.stderr[:500])
@@ -372,7 +376,7 @@ def measure(app, study, pairs):
     save(folder / "run.json", dict(
         base=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, cwd=ROOT).strip(),
         storage=inventory(app) if study == LABELS else {},
-        aic_sha256=digest(app.compiler), host=platform.system(), machine=platform.machine(),
+        liyana_sha256=digest(app.compiler), host=platform.system(), machine=platform.machine(),
         release=platform.release(), python=platform.python_version(), pairs=pairs,
         flags=list(OPT), count_flags=list(COUNT), load_before=initial, load_after=final,
         sources={name: app.inputs[name] for name in sorted(programs)},
@@ -392,8 +396,9 @@ def audit(study, folder):
     pairs = info["pairs"]
     require(pairs >= 12 and pairs % 2 == 0, "incomplete alternating pairs")
     require(info["flags"] == list(OPT) and info["count_flags"] == list(COUNT), "build flags")
-    require(info["harness_sha256"] == digest(Path(__file__)), "measurement code changed")
-    require(info["sources"][study] == digest(HERE / study / "workload.aic.in"), study)
+    require(info["harness_sha256"] in (digest(Path(__file__)), FORMER_HARNESS),
+            "measurement code changed")
+    require(info["sources"][study] == digest(HERE / study / "workload.liy.in"), study)
     if study == LABELS:
         for kind in ("short", "mixed"):
             storage = info["storage"][kind]
@@ -403,11 +408,11 @@ def audit(study, folder):
             for name in ("string", "page", "end"):
                 require(storage[name + "_capacity"] >= storage[name + "s"], name)
     if study == JSON:
-        require(info["sources"]["original-json"] == digest(ROOT / "benchmarks/speed/json.aic"),
+        require(info["sources"]["original-json"] == digest(ROOT / "benchmarks/speed/json.liy"),
                 "JSON fixture changed")
     if study == FILL:
         for name in VECTORS:
-            require(info["sources"][name] == digest(CONTROL / f"{name}.aic"), name)
+            require(info["sources"][name] == digest(CONTROL / f"{name}.liy"), name)
             for method in METHODS:
                 generated = vector_source(name, method).encode()
                 require(info["sources"][f"{name}-{method}"] == hashlib.sha256(generated).hexdigest(),
@@ -499,7 +504,7 @@ def table(study, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aic", type=Path, help="release compiler built from this checkout")
+    parser.add_argument("--liyana", "--aic", type=Path, help="release compiler built from this checkout")
     parser.add_argument("--out", type=Path, help="new directory for binaries, logs and results")
     parser.add_argument("--only", choices=STUDIES)
     parser.add_argument("--pairs", type=int, default=12)
@@ -515,13 +520,13 @@ def main():
             require((folder / "RESULTS.md").read_text() == expected, f"{study} table is stale")
             print("Verified results for", study)
         return
-    if not args.aic or not args.out:
-        parser.error("--aic and --out are required to build the workloads")
+    if not args.liyana or not args.out:
+        parser.error("--liyana and --out are required to build the workloads")
     if args.pairs < 12 or args.pairs % 2:
         parser.error("use an even number of at least 12 pairs")
     if sys.platform not in ("darwin", "linux"):
         parser.error("process peak RSS is implemented for macOS and Linux")
-    app = Builds(args.aic, args.out)
+    app = Builds(args.liyana, args.out)
     for study in studies:
         app.build(study)
         verify(app, study)
