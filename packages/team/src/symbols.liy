@@ -1,0 +1,256 @@
+module team.symbols;
+
+import std.bytes;
+import std.crypto;
+import std.json;
+import std.fs;
+import std.path;
+import std.vec;
+import std.string;
+import team.wire;
+import team.host;
+import team.shield;
+import team.layout;
+import team.authority;
+import team.tree;
+import team.storage;
+
+pub fn source_file(file: String) -> Bool {
+    string.ends_with(file, ".liy") || string.ends_with(file, ".aic")
+}
+
+pub fn in_copy(server: Server, dir: String, args: Vec[String], timeout: Int) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let job = cage(dir, server.info.compiler, server.info.std_root);
+    let command = vec.append([server.info.compiler], args);
+    let Ok(reply) = confined(job, command, timeout) else { return Err("compiler_unavailable"); };
+    if string.byte_count(reply.stdout) > 8388608 { return Err("index_limit"); };
+    let parsed = parse_or_null(reply.stdout);
+    if reply.status != 0i32 || json.is_null(parsed) {
+        for conflict in values(field(parsed, "conflicts")) {
+            if text(conflict, "kind") == "validate_semantics" { return Err("compiler_semantics"); };
+        };
+        return Err("compiler_refused");
+    };
+    Ok(parsed)
+}
+
+// Use byte offsets from the compiler, including for non-ASCII source.
+// Resolve the qualified owner from the enclosing declaration's span.
+fn relative_symbols(folder: String, rows: Vec[JsonValue]) -> Result[JsonValue, String] {
+    if rows.len > 4096 { return Err("index_limit"); };
+    let mut clean: Vec[JsonValue] = [];
+    for row in rows {
+        let loc = field(row, "location");
+        let full = text(loc, "file");
+        if !string.starts_with(full, f"{folder}/") { return Err("foreign_dependency"); };
+        let file = bytes.byte_substring(full, string.byte_count(folder) + 1, string.byte_count(full));
+        let kind = text(row, "kind");
+        let name = text(row, "name");
+        let module_name = text(row, "module");
+        let mut anchor = if kind == "impl" { f"impl {name}" } else { name };
+        let start = number(loc, "span_start");
+        let end = number(loc, "span_end");
+        if !supported(file) || !source_file(file) || start < 0 || end < start { return Err("incomplete_index"); };
+        if text(row, "container") != "" {
+            let mut count = 0;
+            for parent in rows {
+                let place = field(parent, "location");
+                if text(place, "file") == full && number(place, "span_start") < start && number(place, "span_end") >= end
+                    && vec.contains(["impl", "trait", "enum"], text(parent, "kind")) {
+                    let owner = text(parent, "name");
+                    anchor = f"{owner}::{name}";
+                    count = count + 1;
+                };
+            };
+            if count != 1 { return Err("ambiguous_owner"); };
+        };
+        let selector_name = if kind == "impl" { name } else { anchor };
+        let qualified = if module_name == "" { selector_name } else { f"{module_name}.{selector_name}" };
+        let item = label(label(label(json.object_empty(), "path", file), "kind", kind), "anchor", anchor);
+        let ranged = count_field(count_field(item, "start", start), "end", end);
+        let bound = label(label(ranged, "selector", f"{kind} {qualified}"), "name", name);
+        clean = vec.push(clean, label(bound, "signature", text(row, "signature")));
+    };
+    Ok(entries(clean))
+}
+
+pub fn index_here(server: Server, work: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
+    let Ok(index) = in_copy(server, work, ["symbols", "--strict-index", "--project", ".", "--json"], 20000)
+        else { return Err("incomplete_index"); };
+    let rows = values(field(index, "symbols"));
+    if !flag(index, "ok") || number(index, "files_skipped") != 0 || number(index, "symbol_count") != rows.len
+        || number(index, "files_scanned") != number(index, "files_indexed") { return Err("incomplete_index"); };
+    relative_symbols(work, rows)
+}
+
+pub fn indexed(server: Server, dir: String, tree: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let base = scratch_in(server.info.project.scratch);
+    if base == "" { return Err("scratch_unavailable"); };
+    let work = path.join(base, "index");
+    let result = if make_private(work) && copy_version(dir, tree, work).is_ok() { index_here(server, work) }
+        else { Err("copy_failed") };
+    if !discard_private(base) { return Err("cleanup_required"); };
+    result
+}
+
+fn head(source: String, start: Int) -> Int {
+    let before = bytes.byte_substring(source, 0, start);
+    let lines = string.split(before, "\n");
+    if lines.len == 0 { return start; };
+    let tail = lines[lines.len - 1];
+    let prefix = string.trim_start(tail);
+    let mut offset = start;
+    if prefix == "pub " || prefix == "pub(crate) " || prefix == "async " || prefix == "pub async " {
+        offset = offset - string.byte_count(prefix);
+    };
+    let mut i = lines.len - 1;
+    let mut line = start - string.byte_count(tail);
+    while i > 0 {
+        i = i - 1;
+        let part = lines[i];
+        let tag = string.trim_start(part);
+        if !string.starts_with(tag, "#[") { break; };
+        line = line - string.byte_count(part) - 1;
+        offset = line + string.byte_count(part) - string.byte_count(tag);
+    };
+    offset
+}
+
+pub fn declarations(rows: JsonValue, file: String, source: String) -> Result[JsonValue, String] {
+    let mut result = json.object_empty();
+    for row in values(rows) {
+        let kind = text(row, "kind");
+        if text(row, "path") == file && kind != "module" && kind != "variant" {
+            let start = number(row, "start");
+            let end = number(row, "end");
+            if start < 0 || end <= start || end > string.byte_count(source) { return Err("stale_index"); };
+            let anchor = text(row, "selector");
+            if !json.is_null(field(result, anchor)) { return Err("ambiguous_declaration"); };
+            let body = bytes.byte_substring(source, head(source, start), end);
+            result = put(result, anchor, label(row, "source", body));
+        };
+    };
+    Ok(result)
+}
+
+fn operation(kind: String, name: String) -> JsonValue {
+    label(label(json.object_empty(), "kind", kind), "target_file", name)
+}
+
+fn replace_declaration(file: String, prior: JsonValue, next: JsonValue) -> JsonValue {
+    let key = text(prior, "anchor");
+    let old = text(prior, "source");
+    let body = text(next, "source");
+    let start = string.index_of(body, "{").unwrap_or(-1);
+    if text(prior, "kind") == "function" && text(prior, "signature") == text(next, "signature")
+        && start > 0 && string.ends_with(body, "}") && !string.contains(body, "effects {")
+        && !string.contains(body, "capabilities {") && string.starts_with(old, string.substring(body, 0, start + 1)) {
+        let inside = string.substring(body, start + 1, string.char_count(body) - 1);
+        if string.trim(inside) != "" && string.contains(inside, "\n") {
+            let op = label(operation("replace_function_body", file), "target_function", key);
+            return label(op, "new_body", string.trim(inside));
+        };
+    };
+    label(label(operation("replace_item", file), "symbol", key), "source", body)
+}
+
+pub fn imports(source: String) -> Vec[String] {
+    let mut names: Vec[String] = [];
+    for line in string.split(source, "\n") {
+        let trimmed = string.trim(line);
+        if string.starts_with(trimmed, "import ") && string.ends_with(trimmed, ";") {
+            names = vec.push(names, string.trim(string.substring(trimmed, 7, string.char_count(trimmed) - 1)));
+        };
+    };
+    names
+}
+
+fn affected_child(row: JsonValue, own: JsonValue, other: JsonValue) -> Bool {
+    for key in json.object_keys(own).unwrap_or([]) {
+        let part = field(own, key);
+        if number(part, "start") > number(row, "start") && number(part, "end") <= number(row, "end")
+            && text(part, "source") != text(field(other, key), "source") { return true; };
+    };
+    false
+}
+
+// These edits are suggestions. They become a proposal only after the
+// compiler reproduces every changed byte and every other byte stays put.
+pub fn derive(name: String, before: String, after: String, first: JsonValue, second: JsonValue)
+    -> Result[JsonValue, String] {
+    let old = declarations(first, name, before)?;
+    let new = declarations(second, name, after)?;
+    let mut selectors: Vec[String] = [];
+    let mut items: Vec[JsonValue] = [];
+    let previous = imports(before);
+    let current = imports(after);
+    let mut exclusive = false;
+    for dep in previous {
+        if !vec.contains(current, dep) {
+            items = vec.push(items, label(operation("remove_item", name), "import", dep));
+            exclusive = true;
+        };
+    };
+    for dep in current {
+        if !vec.contains(previous, dep) {
+            items = vec.push(items, label(operation("add_import", name), "module", dep));
+            exclusive = true;
+        };
+    };
+    for key in json.object_keys(old).unwrap_or([]) {
+        let original = field(old, key);
+        let changed = field(new, key);
+        if text(original, "source") != text(changed, "source") {
+            if vec.contains(["trait", "impl"], text(original, "kind"))
+                && (affected_child(original, old, new) || affected_child(changed, new, old)) {
+                if json.is_null(changed) { return Err("block_requires_review"); };
+            } else {
+                selectors = vec.push(selectors, key);
+                if json.is_null(changed) {
+                    items = vec.push(items, label(operation("remove_item", name), "symbol", text(original, "anchor")));
+                } else { items = vec.push(items, replace_declaration(name, original, changed)); };
+            };
+        };
+    };
+    for key in json.object_keys(new).unwrap_or([]) {
+        if json.is_null(field(old, key)) {
+            let row = field(new, key);
+            let mut op = label(operation("add_item", name), "source", text(row, "source"));
+            let mut end = -1;
+            let mut last = "";
+            let method = string.contains(text(row, "anchor"), "::");
+            for other in json.object_keys(old).unwrap_or([]) {
+                let prior = field(new, other);
+                let anchor = text(prior, "anchor");
+                if !json.is_null(prior) && number(prior, "end") <= number(row, "start")
+                    && number(prior, "end") > end && string.contains(anchor, "::") == method {
+                    last = anchor;
+                    end = number(prior, "end");
+                };
+            };
+            if last != "" { op = label(op, "after_symbol", last); };
+            items = vec.push(items, op);
+            exclusive = true;
+        };
+    };
+    if items.len == 0 { return Err("file_review_required"); };
+    let record = put(put(json.object_empty(), "operations", entries(items)), "selectors", strings(selectors));
+    Ok(put(record, "exclusive", json.encode_bool(exclusive)))
+}
+
+pub fn rehearsal(server: Server, work: String, patch: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    if values(field(patch, "operations")).len == 0 { return private_tree(work); };
+    let file = path.join(work, ".typed.json");
+    if !fs.write_text(file, patch.raw).unwrap_or(false) { return Err("scratch_unavailable"); };
+    // Standalone patch is only used on a disposable copy for exact byte
+    // comparison. Publishing typed edits always goes through Session 1.2.
+    let report = match in_copy(server, work, ["patch", ".typed.json", "--apply", "--project", ".", "--json"], 30000) {
+        Ok(value) => value,
+        Err(reason) => return Err(if reason == "compiler_semantics" { reason } else { "conversion_refused" }),
+    };
+    if !flag(report, "ok") || text(report, "phase") != "patch" { return Err("conversion_refused"); };
+    private_tree(work)
+}

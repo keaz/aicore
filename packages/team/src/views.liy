@@ -14,6 +14,7 @@ import team.authority;
 import team.shield;
 import team.storage;
 import team.tree;
+import team.claims;
 
 pub fn view_base(member: JsonValue) -> JsonValue {
     field(field(member, "view"), "base")
@@ -132,16 +133,19 @@ fn query_symbol(server: Server, folder: String, tree: JsonValue, request: JsonVa
     Ok(put(success(), "context", result))
 }
 
-fn edit(member: JsonValue, tree: JsonValue, request: JsonValue) -> Result[JsonValue, String] effects { fs, rand } capabilities { fs, rand } {
+fn edit(member: JsonValue, tree: JsonValue, request: JsonValue) -> Result[JsonValue, String] effects { fs, rand, env, proc } capabilities { fs, rand, env, proc } {
     let op = text(request, "op");
     if !only(request, ["op", "tree", "path", "content", "to"]) { return Err("invalid_request"); };
     let name = text(request, "path");
     let folder = draft_dir(member);
+    let problem = path_problem(text(member, "package"), name);
+    if problem != "" { return Err(problem); };
     if !supported(name) || !safe_leaf(folder, name) { return Err("unsafe_path"); };
     let current = hash_at(tree, name);
     let file = path.join(folder, name);
     if op == "edit" {
         let Ok(content) = json.decode_string(field(request, "content")) else { return Err("invalid_content"); };
+        if string.contains(content, "\u{0}") { return Err("binary_content"); };
         let mut bytes = number(tree, "bytes") + string.byte_count(content);
         if current != "" { bytes = bytes - string.byte_count(load_text(folder, name)?); }
         else {
@@ -167,6 +171,8 @@ fn edit(member: JsonValue, tree: JsonValue, request: JsonValue) -> Result[JsonVa
             if !fs.delete(file).unwrap_or(false) { return Err("delete_failed"); };
         } else if op == "move" {
             let to = text(request, "to");
+            let issue = path_problem(text(member, "package"), to);
+            if issue != "" { return Err(issue); };
             if !supported(to) || !safe_leaf(folder, to) { return Err("unsafe_path"); };
             for existing in files_of(tree) {
                 if string.to_lower(existing) == string.to_lower(to) { return Err("destination_exists"); };

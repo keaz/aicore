@@ -1,0 +1,130 @@
+module team.claims;
+
+import std.json;
+import std.string;
+import std.path;
+import std.vec;
+import std.fs;
+import team.tree;
+import team.authority;
+import team.backend;
+import team.wire;
+import team.host;
+import team.symbols;
+import team.leases;
+import team.command;
+
+// Match the compiler's .aic/.liy migration identity. Conservatively
+// reserve case variants together even on a case-sensitive host.
+pub fn address_of(name: String) -> String {
+    let key = string.to_lower(name);
+    if !string.ends_with(key, ".aic") { return key; };
+    let stem = string.substring(key, 0, string.char_count(key) - 4);
+    f"{stem}.liy"
+}
+
+pub fn reserved_path(name: String) -> Bool {
+    let leaf = string.to_lower(path.basename(name));
+    !supported(name) || vec.contains(["agents.md", "claude.md", "liyana-team.toml", "liyana-team.json"], leaf)
+        || string.starts_with(leaf, "mcp.") || string.starts_with(leaf, "liyana-team.")
+}
+
+pub fn path_problem(folder: String, name: String) -> String effects { fs, env, proc } capabilities { fs, env, proc } {
+    if reserved_path(name) || !safe_leaf(folder, name) { return "unsafe_path"; };
+    if nested(folder, name) { return "cross_package"; };
+    if string.contains(name, "/") && vec.contains(["aic.toml", "liyana.toml"], path.basename(name)) {
+        return "cross_package";
+    };
+    let Ok(ignore) = invoke("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", name],
+                            folder, "", [], 10000) else { return "git_unavailable"; };
+    if ignore.status != 1i32 { return "ignored_path"; };
+    ""
+}
+
+pub fn path_matches(paths: Vec[String], name: String) -> Bool {
+    for existing in paths {
+        if address_of(existing) == address_of(name) { return true; };
+    };
+    false
+}
+
+fn blocked(owner: String, file: String, reason: String) -> JsonValue {
+    let details = label(label(json.object_empty(), "owner", owner), "path", file);
+    let item = put(label(label(json.object_empty(), "kind", reason), "recovery", "wait"), "details", details);
+    put(refusal(reason, "wait"), "blockers", entries([item]))
+}
+
+fn could_match(selector: String, row: JsonValue) -> Bool {
+    let full = text(row, "selector");
+    let name = text(row, "name");
+    let anchor = text(row, "anchor");
+    let kind = text(row, "kind");
+    let trimmed = string.trim(selector);
+    if trimmed == full || trimmed == name || trimmed == anchor || trimmed == f"{kind} {anchor}" { return true; };
+    let words = string.split(trimmed, " ");
+    if words.len == 0 { return false; };
+    let last = words[words.len - 1];
+    last == name || last == anchor || string.ends_with(full, f" {last}") || string.ends_with(last, f".{name}")
+}
+
+fn overlaps(row: JsonValue, target: JsonValue) -> Bool {
+    if address_of(text(row, "path")) != address_of(text(target, "file")) { return false; };
+    let start = number(row, "start");
+    let end = number(row, "end");
+    let first = number(target, "span_start");
+    let last = number(target, "span_end");
+    if first == start && last == end { return false; };
+    start < last && end > first
+}
+
+pub fn coordinated(server: Server, member: JsonValue, selectors: JsonValue, paths: Vec[String], known: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let folder = text(member, "package");
+    if paths.len > 64 { return refusal("path_limit", "split_change"); };
+    for name in paths {
+        let why = path_problem(folder, name);
+        if why != "" { return label(refusal(why, "choose_package"), "path", name); };
+    };
+    let Ok(active) = members(server) else { return refusal("roster_unavailable", "reconcile"); };
+    let mut joined: Vec[JsonValue] = [];
+    for other in active {
+        if text(other, "package") == folder && text(other, "id") != text(member, "id")
+            && text(other, "lease_state") == "active" { joined = vec.push(joined, other); };
+    };
+    let mut index = known;
+    let requested = string_list(selectors);
+    if requested.len > 0 && joined.len > 0 && json.is_null(index) {
+        let Ok(live) = live_tree(folder, "") else { return refusal("retry_read", "retry"); };
+        let Ok(checked) = indexed(server, folder, live) else { return refusal("incomplete_index", "repair_index"); };
+        index = checked;
+    };
+    if paths.len > 0 {
+        let existing = list_sessions(server.info.compiler, folder);
+        if text(existing, "command") != "list" { return refusal("registry_unavailable", "reconcile"); };
+        for grant in values(field(existing, "locks")) {
+            let name = text(field(grant, "target"), "file");
+            if !flag(grant, "expired") && text(grant, "session_id") != text(member, "session") && path_matches(paths, name) {
+                return blocked(text(grant, "session_id"), name, "path_ownership");
+            };
+        };
+    };
+    for other in joined {
+        let owner = text(other, "session");
+        let occupied = string_list(field(other, "paths"));
+        for name in paths {
+            if path_matches(occupied, name) { return blocked(owner, name, "path_ownership"); };
+        };
+        for row in values(index) {
+            for selector in requested {
+                if could_match(selector, row) {
+                    let name = text(row, "path");
+                    if path_matches(occupied, name) { return blocked(owner, name, "path_ownership"); };
+                    for held in values(field(other, "locks")) {
+                        if overlaps(row, field(held, "target")) { return blocked(owner, name, "enclosing_declaration"); };
+                    };
+                };
+            };
+        };
+    };
+    acquire_all(server, member, selectors, paths)
+}

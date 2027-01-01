@@ -18,6 +18,8 @@ import team.host;
 import team.layout;
 import team.leases;
 import team.storage;
+import team.claims;
+import team.proposals;
 import team.views;
 import team.wire;
 
@@ -91,9 +93,13 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
         return lease_report(cleared);
     };
     if role == "worker" && vec.contains(view_ops(), op) { return access_view(server, member, command); };
+    if role == "worker" && op == "propose" { return propose(server, member, command); };
+    if role == "worker" && op == "proposal" && only(command, ["op", "proposal"]) {
+        return worker_copy(server, member, text(command, "proposal"));
+    };
     if role == "worker" && op == "reserve" {
-        if !only(command, ["op", "selectors"]) { return refusal("invalid_request", "check_arguments"); };
-        return acquire(server, member, field(command, "selectors"));
+        if !only(command, ["op", "selectors", "paths"]) { return refusal("invalid_request", "check_arguments"); };
+        return coordinated(server, member, field(command, "selectors"), string_list(field(command, "paths")), json.encode_null());
     };
     refusal("not_authorized", "check_role")
 }

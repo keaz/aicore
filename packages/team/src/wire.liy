@@ -77,3 +77,19 @@ pub fn strings(items: Vec[String]) -> JsonValue {
 pub fn entries(items: Vec[JsonValue]) -> JsonValue {
     json.array_of(items).unwrap_or(json.encode_null())
 }
+
+pub fn string_list(value: JsonValue) -> Vec[String] {
+    let mut items: Vec[String] = [];
+    for item in values(value) {
+        items = vec.push(items, json.decode_string(item).unwrap_or(""));
+    };
+    items
+}
+
+pub fn unique_names(first: Vec[String], next: Vec[String]) -> Vec[String] {
+    let mut result = first;
+    for name in next {
+        if !vec.contains(result, name) { result = vec.push(result, name); };
+    };
+    result
+}

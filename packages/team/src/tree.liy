@@ -71,12 +71,25 @@ pub fn git_revision(folder: String) -> Result[String, String] effects { env, pro
     Ok(crypto.sha256(string.join([head, branch, actual], "\n")))
 }
 
-fn selected(folder: String) -> Result[Vec[String], String] effects { env, proc } capabilities { env, proc } {
+pub fn nested(folder: String, name: String) -> Bool effects { fs } capabilities { fs } {
+    if !relative(name) { return true; };
+    let mut parent = path.dirname(path.join(folder, name));
+    while parent != folder {
+        if parent == "/" || parent == "." || parent == "" { return true; };
+        if entry_kind(path.join(parent, "liyana.toml")) != 0 || entry_kind(path.join(parent, "aic.toml")) != 0 {
+            return true;
+        };
+        parent = path.dirname(parent);
+    };
+    false
+}
+
+fn selected(folder: String) -> Result[Vec[String], String] effects { env, proc, fs } capabilities { env, proc, fs } {
     let listed = git_output(folder, ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", "."])?;
     let mut names: Vec[String] = [];
     for name in string.split(listed, "\n") {
         if string.starts_with(name, "\"") { return Err("unsupported_name"); };
-        if supported(name) {
+        if supported(name) && !nested(folder, name) {
             if names.len >= 512 { return Err("file_limit"); };
             names = vec.push(names, name);
         };
@@ -129,6 +142,7 @@ pub fn load_text(folder: String, name: String) -> Result[String, String] effects
     let Ok(dir) = fs.open_dir(folder) else { return Err("unavailable_root"); };
     let Ok(content) = dir.read_text(name) else { return Err("unreadable_view"); };
     if string.byte_count(content) != meta.size { return Err("retry_read"); };
+    if string.contains(content, "\u{0}") { return Err("binary_content"); };
     Ok(content)
 }
 

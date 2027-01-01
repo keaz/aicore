@@ -103,6 +103,7 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
     };
     member = label(label(member, "session", session_id), "state", "attached");
     member = label(put(member, "locks", entries([])), "lease_state", "unreserved");
+    member = label(put(member, "paths", entries([])), "path_grant", "");
     member = count_field(member, "last_work", time.monotonic_ms());
     member = count_field(member, "wall", time.now_ms());
     member = count_field(member, "last_seen", time.monotonic_ms());

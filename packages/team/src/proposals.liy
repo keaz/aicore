@@ -1,0 +1,171 @@
+module team.proposals;
+
+import std.crypto;
+import std.json;
+import std.fs;
+import std.path;
+import std.string;
+import std.vec;
+import std.time;
+import team.host;
+import team.shield;
+import team.authority;
+import team.symbols;
+import team.claims;
+import team.layout;
+import team.wire;
+import team.storage;
+import team.tree;
+import team.views;
+import team.leases;
+
+pub fn digest_id(id: String) -> Bool { string.len(id) == 64 && crypto.hex_decode(id).is_ok() }
+
+pub fn proposal_file(server: Server, id: String) -> String {
+    path.join(path.join(server.store, "proposals"), id)
+}
+
+pub fn saved_proposal(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !digest_id(id) { return json.encode_null(); };
+    let record = record_at(proposal_file(server, id));
+    if text(record, "proposal") != id { return json.encode_null(); };
+    record
+}
+
+pub fn worker_copy(server: Server, member: JsonValue, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    let record = saved_proposal(server, id);
+    if text(record, "participant") != text(member, "id") { return refusal("unknown_proposal", "inspect_view"); };
+    record
+}
+
+fn empty_patch(items: Vec[JsonValue]) -> JsonValue {
+    put(json.object_empty(), "operations", entries(items))
+}
+
+fn shape(server: Server, member: JsonValue, tree: JsonValue, files: Vec[String], work: String)
+    -> Result[JsonValue, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    let base = view_base(member);
+    let from = original_dir(member);
+    let draft = draft_dir(member);
+    let affected = changes(base, tree);
+    if affected.len == 0 { return Err("empty_draft"); };
+    if affected.len > 64 { return Err("path_limit"); };
+    for option in files {
+        if !vec.contains(affected, option) || !source_file(option) { return Err("invalid_file_review"); };
+    };
+    for name in affected {
+        let why = path_problem(text(member, "package"), name);
+        if why != "" { return Err(why); };
+        for existing in files_of(tree) {
+            if existing != name && address_of(existing) == address_of(name) && hash_at(tree, name) != "" {
+                return Err("ambiguous_destination");
+            };
+        };
+    };
+    let diff = difference(from, base, draft, tree)?;
+    let _ = copy_version(from, base, work)?;
+    let first = index_here(server, work)?;
+    let second = indexed(server, draft, tree)?;
+    let mut operations: Vec[JsonValue] = [];
+    let mut selectors: Vec[String] = [];
+    let mut paths: Vec[String] = [];
+    let mut direct: Vec[String] = [];
+    for name in affected {
+        if source_file(name) && !vec.contains(files, name) {
+            if hash_at(base, name) == "" || hash_at(tree, name) == "" || mode_at(base, name) != mode_at(tree, name) {
+                return Err("file_review_required");
+            };
+            let part = derive(name, load_text(from, name)?, load_text(draft, name)?, first, second)?;
+            operations = vec.append(operations, values(field(part, "operations")));
+            selectors = unique_names(selectors, string_list(field(part, "selectors")));
+            if flag(part, "exclusive") { paths = vec.push(paths, name); };
+        } else {
+            paths = vec.push(paths, name);
+            direct = vec.push(direct, name);
+        };
+    };
+    let patch = empty_patch(operations);
+    // Never widen a conversion failure to a file save. Explicit path
+    // coverage is recorded in the immutable proposal and reviewed again.
+    let _ = rehearsal(server, work, patch)?;
+    for file in direct {
+        let _ = transfer(draft, work, tree, file)?;
+    };
+    if text(private_tree(work)?, "tree") != text(tree, "tree") { return Err("file_review_required"); };
+    let selection = put(put(json.object_empty(), "selectors", strings(selectors)), "paths", strings(paths));
+    let result = put(put(put(selection, "files", strings(direct)), "diff", diff), "patch", patch);
+    if string.byte_count(result.raw) > 786432 { return Err("diff_limit"); };
+    Ok(put(result, "index", first))
+}
+
+fn inspect_change(server: Server, member: JsonValue, tree: JsonValue, files: Vec[String]) -> Result[JsonValue, String]
+    effects { env, fs, proc } capabilities { env, fs, proc } {
+    let dir = scratch_in(server.info.project.scratch);
+    if dir == "" { return Err("scratch_unavailable"); };
+    let work = path.join(dir, "rehearsal");
+    let result = if make_private(work) { shape(server, member, tree, files, work) } else { Err("scratch_unavailable") };
+    if !discard_private(dir) { return Err("cleanup_required"); };
+    result
+}
+
+fn create_proposal(server: Server, member: JsonValue, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !only(request, ["op", "tree", "files", "depends_on", "previous"]) { return Err("invalid_request"); };
+    if !checked_view(server, member) { return Err("open_view"); };
+    if !vec.contains(["unreserved", "active"], text(member, "lease_state")) { return Err("reserve_again"); };
+    let tree = private_tree(draft_dir(member))?;
+    let digest = text(request, "tree");
+    if digest != text(tree, "tree") { return Err("stale_draft"); };
+    let folder = text(member, "package");
+    let revision = text(view_base(member), "revision");
+    if revision != text(live_tree(folder, "")?, "revision") { return Err("stale_revision"); };
+    let prior = text(request, "previous");
+    if prior != "" && !flag(worker_copy(server, member, prior), "ok") { return Err("unknown_proposal"); };
+    let depends = string_list(field(request, "depends_on"));
+    if depends.len > 32 { return Err("dependency_limit"); };
+    for ref in depends {
+        if !digest_id(ref) || json.is_null(saved_proposal(server, ref)) { return Err("unknown_dependency"); };
+    };
+    let parts = inspect_change(server, member, tree, string_list(field(request, "files")))?;
+    if text(private_tree(draft_dir(member))?, "tree") != digest { return Err("stale_draft"); };
+    if revision != text(live_tree(folder, "")?, "revision") { return Err("stale_revision"); };
+    let dir = path.join(server.store, "proposals");
+    if !ensure_private(dir) { return Err("storage_unavailable"); };
+    let Ok(rows) = fs.list_dir(dir) else { return Err("storage_unavailable"); };
+    if rows.len >= 512 { return Err("proposal_limit"); };
+    let selectors = field(parts, "selectors");
+    let paths = field(parts, "paths");
+    let grants = coordinated(server, member, selectors, string_list(paths), field(parts, "index"));
+    if !flag(grants, "ok") { return Ok(grants); };
+    let mut record = label(label(success(), "participant", text(member, "id")), "session", text(member, "session"));
+    record = label(label(record, "revision", revision), "tree", digest);
+    record = label(put(record, "depends_on", strings(depends)), "previous", prior);
+    for key in ["selectors", "paths", "files", "patch", "diff"] {
+        record = put(record, key, field(parts, key));
+    };
+    let operation = crypto.sha256(record.raw);
+    record = label(label(record, "operation_id", operation), "compiler", server.info.build);
+    record = label(label(record, "lease", text(grants, "lease")), "epoch", server.epoch);
+    let id = crypto.sha256(record.raw);
+    let file = proposal_file(server, id);
+    let existing = saved_proposal(server, id);
+    if !json.is_null(existing) { return Ok(existing); };
+    let stored = label(record, "proposal", id);
+    if entry_kind(file) != 0 || !save_record(file, stored) { return Err("storage_unavailable"); };
+    Ok(stored)
+}
+
+pub fn propose(server: Server, member: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    match create_proposal(server, member, request) {
+        Ok(reply) => reply,
+        Err(kind) => {
+            let recovery = if kind == "file_review_required" || kind == "conversion_refused" || kind == "block_requires_review" {
+                "review_whole_file"
+            } else if kind == "compiler_semantics" { "update_callers" }
+            else if kind == "stale_revision" { "refresh" }
+            else if kind == "reserve_again" { "inspect_owners" } else { "inspect_view" };
+            refusal(kind, recovery)
+        },
+    }
+}

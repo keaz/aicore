@@ -326,3 +326,46 @@ starting the coordinator. No participant can set the time or lease length.
 
 Run `python3 -B packages/team/tests/test_leases.py` to reproduce a missed
 heartbeat, renewal, delayed release and reassignment with local processes.
+
+## Review an editor save
+
+Call `propose` with the hash in `draft.tree` from a saved view. The
+companion indexes both versions with `liyana symbols --strict-index` in
+isolated copies. It pairs declarations by qualified name, kind and
+containing block, using the compiler's byte spans. It builds typed
+operations for bodies, methods, signatures, declarations and imports.
+A disposable rehearsal must reproduce every byte. An unresolved caller,
+a duplicate declaration, a skipped file or a different result prevents
+submission. Fix callers alongside the declaration when the compiler
+reports `compiler_semantics`.
+
+A successful proposal includes `selectors`, `paths`, `files`, a typed
+`patch`, a complete `diff`, and immutable operation and proposal IDs.
+A retry of identical content under the same grants returns the same
+record. Later saves do not update that record. Read it with `proposal`
+and its proposal ID. The proposal author may inspect only their own
+records through that operation.
+
+Imports and new declarations take an exclusive path reservation as
+they have no existing declaration to lease. Metadata and documentation
+always need path coverage. A source creation, deletion, move, mode
+change or a save outside a declaration may need explicit whole-file
+review. Inspect both sides and repeat `propose` with the affected source
+paths in `files`. File review records the exact bytes and absences.
+It requires a separate reviewer and the combined validation before
+publication. A failed symbol conversion never triggers this choice.
+
+Use `reserve` with `paths` to cover names before editing. Include both
+ends of a move. A path and a declaration inside it conflict in either
+order. Names differing only by case or by the legacy source extension
+share a reservation. Each package has its own assignments. Separate
+nested packages, project policy, ignored names, hidden files and binary
+data are outside ordinary changes. Use the operator's own workflow to
+change policy. Never treat a successfully prepared proposal as permission
+to write to the checkout.
+
+Run `python3 -B packages/team/tests/test_proposals.py` to exercise
+independent changes in the same file, including a real Session 1.2
+plan and apply control in both orders. Run
+`python3 -B packages/team/tests/test_paths.py` for the mixed source,
+test, guide, manifest and lockfile preview.
