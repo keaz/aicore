@@ -1,6 +1,6 @@
 # Liyana
 
-<a href="assets/brand/README.md"><img align="right" src="assets/brand/liyana-64.png" alt="Liyana’s gold fountain pen writing a blue L" width="64" height="64"></a>
+<a href="assets/brand/README.md"><img align="right" src="assets/brand/liyana-64.png" alt="Liyana’s black fountain pen writing a green L" width="64" height="64"></a>
 
 Liyana is a compiled programming language for programs that AI agents write and people review. It has static types without `null`, effects that a function has to declare, contracts (`requires`, `ensures`), memory that is freed without a garbage collector, and error messages that a program can read. The compiler `liyana` makes native programs with LLVM. Before version 0.3.0, the language was called AICore, and the command was `aic`.
 

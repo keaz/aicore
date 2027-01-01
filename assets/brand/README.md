@@ -1,8 +1,8 @@
 # Official Liyana icon
 
-[![A gold fountain pen writing a blue L](liyana-64.png)](liyana.png)
+[![A black fountain pen writing a green L](liyana-64.png)](liyana.png)
 
-The official Liyana icon is a gold fountain pen nib drawing a blue **L**. Use the [original transparent PNG](liyana.png) for new sizes. Keep the square canvas, transparent background and original colors.
+The official Liyana icon shows a black fountain pen nib drawing an emerald-green **L**. Columns of glowing code run through the ink. Use the [original transparent PNG](liyana.png) for new sizes. Keep the square canvas, transparent background and original colors.
 
 | Size | Use |
 | --- | --- |
