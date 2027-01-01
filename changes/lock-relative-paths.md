@@ -1,0 +1,2 @@
+- `liyana lock` writes the path of each package in a folder from the folder of `liyana.lock`, also for a package outside the project, such as `../lib`. So you can commit the lock file of such a project, and it works on each computer. A file with full paths still works in its place until the next `liyana lock` ([lock file](../docs/package-workflow.md#lockfile)).
+| A version before says `E2106` for a lock file with a package outside the project that this version wrote. | Use this version on each computer and in CI, or run `liyana lock` there. |
