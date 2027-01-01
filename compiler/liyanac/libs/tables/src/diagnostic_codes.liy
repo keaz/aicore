@@ -3069,6 +3069,13 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             fix: "Use functions of `std` in place of the C code. For a program that you trust, use a policy that denies nothing.",
         },
         DiagnosticCode {
+            code: "E5042",
+            mode: "cli",
+            description: "The output of a build is the name of a folder, and a build writes a file. Without `-o`, the output has the name of the input and lies in the current folder, so `liyana build app` in the folder above the package `app` gets the folder of the package. A name with a `/` at its end is the name of a folder too.",
+            trigger: "Produced by `liyana build` and by a `build` of the daemon, before `clang` runs. Exercised by `tests/e7_cli_tests.rs::a_build_stops_before_clang_when_its_output_is_a_folder`.",
+            fix: "Name a file with `-o`, for example `liyana build app -o app/main`, or run `liyana build` in the folder of the package.",
+        },
+        DiagnosticCode {
             code: "E5101",
             mode: "retired",
             description: "An error of the first compiler in Liyana, which `#672` removed. Its LLVM backend had no code for a statement or an expression.",
