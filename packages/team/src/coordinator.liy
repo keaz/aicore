@@ -28,6 +28,7 @@ import team.drift;
 import team.delivery;
 import team.catalog;
 import team.tasks;
+import team.reconcile;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
@@ -41,6 +42,7 @@ fn control(server: Server, command: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let op = text(command, "op");
     if string.starts_with(op, "editor.") { return editor_command(server, command); };
+    if op == "proposal.withdraw" || op == "proposal.resume" { return manage_proposal(server, command); };
     if op == "schedule" {
         if phase(server) != "ready" || !unchanged(server) { return refusal("not_ready", "inspect_status"); };
         return schedule_control(server, command);
@@ -112,7 +114,9 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
     if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
     if vec.contains(["reserve", "propose", "validate", "publish", "approve", "queue", "commit", "task.start", "task.submit"], op)
         && !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
-    let working = vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate"], op);
+    let refreshing = op == "reconcile" || op == "reconcile.accept";
+    if refreshing && !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
+    let working = refreshing || vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate"], op);
     let Ok(member) = before_work(server, attached, working) else {
         return refusal("lease_unavailable", "reconcile");
     };
@@ -132,6 +136,7 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
         return validate(server, member, command);
     };
     if role == "worker" && op == "propose" { return propose(server, member, command); };
+    if role == "worker" && refreshing { return reconcile(server, member, command); };
     if role == "worker" && op == "proposal" && only(command, ["op", "proposal"]) {
         return worker_copy(server, member, text(command, "proposal"));
     };

@@ -115,6 +115,7 @@ pub fn safe_result(op: String, raw: JsonValue) -> JsonValue {
     let mut reply = label(refusal(kind, next), "operation", op);
     if conflicts.len != 0 { reply = put(reply, "blockers", entries(conflicts)); };
     if text(raw, "revision") != "" { reply = label(reply, "revision", text(raw, "revision")); };
+    if values(field(raw, "paths")).len != 0 { reply = put(reply, "paths", field(raw, "paths")); };
     reply
 }
 

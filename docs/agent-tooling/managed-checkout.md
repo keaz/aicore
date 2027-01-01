@@ -507,3 +507,25 @@ or approve a change. Required test names from the schedule are added
 to every combined run. Run `python3 -B packages/team/tests/test_tasks.py`
 to see four individually passing drafts fail together, then pass after
 the fourth author corrects the test expectation.
+
+## Refresh a prepared change
+
+Use `reconcile` with your immutable `proposal` and original draft
+`tree`. Compare `outside` (old base to observed checkout) with `diff`
+(observed checkout to your proposed result). The preview never writes
+the checkout or replaces your draft. If a declaration you own changed,
+a file moved, its imports changed or a destination appeared, inspect
+the reported paths and resolve the conflict explicitly.
+
+To accept the preview, send `reconcile.accept` with those same arguments
+and the returned `token`. The coordinator rereads the base and grant
+generation, replays the typed operations on a fresh private copy and
+reserves the new proposal. Its `previous` ID links to the original.
+Update obsolete prerequisites with a new proposal, resubmit assignments
+and run combined validation again. Approval never follows the old ID.
+
+The fourth distinct observed base parks the proposal. An operator can
+send `proposal.resume` or `proposal.withdraw` with the original proposal
+ID. Withdrawal leaves the worker's draft intact. Run
+`python3 -B packages/team/tests/test_reconcile.py` for both orders of
+edits in one file and for the conflict, retry and parking cases.

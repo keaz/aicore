@@ -39,6 +39,8 @@ pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
             definition("release", "lease:s", "lease_state:s", "Release this exact reservation set and keep the draft.", true),
             definition("propose", "tree:s files:a? depends_on:a? previous:s?", "proposal:s diff:v operation_id:s selectors:a paths:a", "Prepare an immutable exact diff. Name whole source files in files only after explicit file-level review.", true),
             definition("proposal", "proposal:s", "proposal:s diff:v patch:o", "Read your stored proposal independently of later draft edits.", false),
+            definition("reconcile", "proposal:s tree:s", "revision:s base:s outside:v diff:v token:s tree:s", "Compare the prior base, outside changes and a new private diff. Independent symbols may share a file.", false),
+            definition("reconcile.accept", "proposal:s tree:s token:s", "proposal:s previous:s revision:s diff:v", "Accept the exact refreshed draft and reserve its new proposal. Supply the original draft tree. Validate and review again.", true),
         ]);
         if managed {
             tools = vec.push(tools, definition("format", "path:s tree:s", "run:s state:s", "Format one private source file and retain a diff. Poll result.", true));

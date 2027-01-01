@@ -1,0 +1,185 @@
+module team.reconcile;
+
+import std.fs;
+import std.crypto;
+import std.path;
+import std.json;
+import std.string;
+import std.vec;
+import team.authority;
+import team.candidates;
+import team.claims;
+import team.host;
+import team.leases;
+import team.layout;
+import team.proposals;
+import team.storage;
+import team.symbols;
+import team.tree;
+import team.views;
+import team.wire;
+
+fn counter(server: Server, id: String) -> String {
+    path.join(server.store, "refresh-" + id)
+}
+
+// Count distinct moving bases, never RPC retries. Only an operator can
+// unpark an exhausted proposal. The draft remains readable in all cases.
+fn observe_base(server: Server, id: String, revision: String) -> Result[Bool, String]
+    effects { fs, rand } capabilities { fs, rand } {
+    let file = counter(server, id);
+    let known = record_at(file);
+    if entry_kind(file) != 0 && json.is_null(known) { return Err("reconcile_required"); };
+    if number(known, "attempts") > 3 { return Err("parked"); };
+    if text(known, "revision") == revision { return Ok(true); };
+    let next = if json.is_null(known) { 1 } else { number(known, "attempts") + 1 };
+    let record = count_field(label(json.object_empty(), "revision", revision), "attempts", next);
+    if !save_record(file, record) { return Err("storage_unavailable"); };
+    if next > 3 { return Err("parked"); };
+    Ok(true)
+}
+
+pub fn manage_proposal(server: Server, request: JsonValue) -> JsonValue effects { fs, rand } capabilities { fs, rand } {
+    let id = text(request, "proposal");
+    if !only(request, ["op", "proposal"]) || json.is_null(saved_proposal(server, id)) {
+        return refusal("unknown_proposal", "inspect_tasks");
+    };
+    let dir = path.join(server.store, "withdrawn");
+    let retired = path.join(dir, id);
+    if text(request, "op") == "proposal.withdraw" {
+        if !ensure_private(dir) || !save_record(retired, label(success(), "proposal", id)) {
+            return refusal("storage_unavailable", "reconcile");
+        };
+        return label(success(), "state", "withdrawn");
+    };
+    if entry_kind(retired) != 0 { return refusal("withdrawn", "prepare_new_proposal"); };
+    if !save_record(counter(server, id), count_field(json.object_empty(), "attempts", 0)) {
+        return refusal("storage_unavailable", "reconcile");
+    };
+    label(success(), "state", "resumed")
+}
+
+// Require identical source for every target on an overlapping file.
+// Re-resolve both sides with the same compiler, including enclosing
+// declarations. Never merge a path reservation or an import change.
+fn independent(server: Server, earlier: JsonValue, next: JsonValue, item: JsonValue, overlap: Vec[String])
+    -> Result[Bool, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    if overlap.len == 0 { return Ok(true); };
+    let first = view_base(earlier);
+    let second = view_base(next);
+    let old_index = indexed(server, original_dir(earlier), first)?;
+    let new_index = indexed(server, original_dir(next), second)?;
+    for name in overlap {
+        if hash_at(first, name) == "" { return Err("destination_occupied"); };
+        if hash_at(second, name) == "" { return Err("deleted_or_moved"); };
+        if mode_at(first, name) != mode_at(second, name) || path_matches(string_list(field(item, "paths")), name) {
+            return Err("path_conflict");
+        };
+        let old = load_text(original_dir(earlier), name)?;
+        let new = load_text(original_dir(next), name)?;
+        if strings(imports(old)).raw != strings(imports(new)).raw { return Err("imports_changed"); };
+        let before = declarations(old_index, name, old)?;
+        let after = declarations(new_index, name, new)?;
+        let mut count = 0;
+        for key in string_list(field(item, "selectors")) {
+            let target = field(before, key);
+            if !json.is_null(target) {
+                count = count + 1;
+                if text(field(after, key), "source") != text(target, "source") { return Err("symbol_conflict"); };
+            };
+        };
+        if count == 0 { return Err("ambiguous_owner"); };
+    };
+    Ok(true)
+}
+
+fn refresh_result(server: Server, member: JsonValue, next: JsonValue, item: JsonValue, request: JsonValue)
+    -> Result[JsonValue, String] effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let id = text(item, "proposal");
+    let before = view_base(member);
+    let current = view_base(next);
+    let revision = text(current, "revision");
+    let _ = observe_base(server, id, revision)?;
+    let draft = private_tree(draft_dir(member))?;
+    if text(draft, "tree") != text(request, "tree") || text(item, "tree") != text(draft, "tree")
+        || text(item, "revision") != text(before, "revision") { return Err("draft_changed"); };
+    if text(private_tree(original_dir(member))?, "tree") != text(before, "tree") { return Err("base_changed"); };
+    let edited = changes(before, draft);
+    let intervening = changes(before, current);
+    let overlap = intersect_paths(edited, intervening);
+    for file in edited {
+        for path_name in files_of(current) {
+            if path_name != file && address_of(path_name) == address_of(file) { return Err("destination_occupied"); };
+        };
+    };
+    let _ = independent(server, member, next, item, overlap)?;
+    let work = draft_dir(next);
+    let applied = rehearsal(server, work, field(item, "patch"))?;
+    let _ = apply_files(work, applied, [item])?;
+    let final_tree = private_tree(work)?;
+    let intended = difference(original_dir(next), current, work, final_tree)?;
+    if values(intended).len != edited.len { return Err("partial_refresh"); };
+    let outside = difference(original_dir(member), before, original_dir(next), current)?;
+    let digest = text(final_tree, "tree");
+    let token = crypto.sha256(string.join([id, revision, digest, server.info.build, proof_of(member)], "\n"));
+    if revision != text(live_tree(text(member, "package"), "")?, "revision") { return Err("stale_revision"); };
+    if text(request, "op") == "reconcile" {
+        let result = label(label(label(success(), "token", token), "previous", id), "revision", revision);
+        let detail = put(put(put(result, "outside", outside), "diff", intended), "overlap", strings(overlap));
+        if string.byte_count(detail.raw) > 900000 { return Err("diff_limit"); };
+        return Ok(label(label(detail, "base", text(before, "revision")), "tree", digest));
+    };
+    if text(request, "token") != token { return Err("stale_review"); };
+    if text(member, "lease_state") == "release_pending" { return Err("release_pending"); };
+    let ready = if text(next, "lease_state") == "active" { next } else { label(next, "lease_state", "unreserved") };
+    let direct = vec.filter_vec(string_list(field(item, "files")), |name: String| -> Bool { source_file(name) });
+    let args = label(label(label(json.object_empty(), "op", "propose"), "tree", digest), "previous", id);
+    let linked = put(put(args, "files", strings(direct)), "depends_on", field(item, "depends_on"));
+    let result = propose(server, ready, linked);
+    if !flag(result, "ok") { return Ok(result); };
+    let accepted = label(label(json.object_empty(), "token", token), "proposal", text(result, "proposal"));
+    let updated = record_at(member_path(server, text(member, "id")));
+    if view_dir(updated) != view_dir(next) || !save_member(server, put(updated, "refreshed", accepted)) {
+        return Err("storage_unavailable");
+    };
+    let _ = discard_private(view_dir(member));
+    Ok(result)
+}
+
+pub fn reconcile(server: Server, member: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !only(request, ["op", "proposal", "tree", "token"]) || !checked_view(server, member) {
+        return refusal("invalid_request", "inspect_view");
+    };
+    let id = text(request, "proposal");
+    let item = worker_copy(server, member, id);
+    if !flag(item, "ok") { return item; };
+    if entry_kind(path.join(path.join(server.store, "withdrawn"), id)) != 0 {
+        return refusal("withdrawn", "prepare_new_proposal");
+    };
+    let previous = field(member, "refreshed");
+    if text(request, "op") == "reconcile.accept" && digest_id(text(request, "token"))
+        && text(previous, "token") == text(request, "token") {
+        let replay = worker_copy(server, member, text(previous, "proposal"));
+        if text(replay, "previous") != id || text(request, "tree") != text(item, "tree") {
+            return refusal("request_mismatch", "inspect_view");
+        };
+        return replay;
+    };
+    let Ok(next) = snapshot(server, member) else { return refusal("retry_read", "retry"); };
+    let result = refresh_result(server, member, next, item, request);
+    let current = record_at(member_path(server, text(member, "id")));
+    if view_dir(current) != view_dir(next) { let _ = discard_private(view_dir(next)); };
+    match result {
+        Ok(reply) => reply,
+        Err(reason) => {
+            let recovery = if reason == "parked" { "operator_resume_or_withdraw" }
+                else if reason == "stale_review" || reason == "stale_revision" { "reconcile" }
+                else { "compare_and_resolve" };
+            let mut paths: Vec[String] = [];
+            for change in values(field(item, "diff")) { paths = vec.push(paths, text(change, "path")); };
+            let detail = label(refusal(reason, recovery), "revision", text(view_base(next), "revision"));
+            put(detail, "paths", strings(paths))
+        },
+    }
+}
