@@ -67,7 +67,7 @@ fn emit(frame: JsonValue) -> Bool effects { io } capabilities { io } {
     count == string.byte_count(line) + 1
 }
 
-fn hello(version: String) -> JsonValue {
+fn initialize_result(version: String) -> JsonValue {
     let chosen = if version == "2025-06-18" { version } else { "2025-11-25" };
     let tools = put(json.object_empty(), "listChanged", json.encode_bool(false));
     let caps = put(json.object_empty(), "tools", tools);
@@ -205,7 +205,7 @@ fn frame(client: Link, state: JsonValue, line: String) -> JsonValue
             let _ = emit(rpc_error(id, -32602, "Invalid initialization"));
             return state;
         };
-        let _ = emit(response(id, hello(text(params, "protocolVersion"))));
+        let _ = emit(response(id, initialize_result(text(params, "protocolVersion"))));
         return label(state, "phase", "initializing");
     };
     if current != "ready" || method == "initialize" {

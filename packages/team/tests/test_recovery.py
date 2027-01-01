@@ -142,6 +142,7 @@ class BetweenFiles(Crash):
         self.assertTrue(report["partial"])
         first = self.root / "first.md"
         self.assertEqual(first.read_text(), "one\n")
+        installed_mode = first.stat().st_mode & 0o777
         first.write_text("my later edit\n")
         self.assertFalse(self.accept(report)["ok"])
         changed = self.preview()
@@ -153,6 +154,11 @@ class BetweenFiles(Crash):
         self.assertTrue((Path(tx["staging"]) / "review.json").exists())
         first.rename(self.parent / "preserved.md")
         first.write_text("one\n")
+        # Recovery checks permissions as well as content. Recreating the file
+        # under a different umask must not silently authorize a mode change.
+        first.chmod(installed_mode ^ 0o100)
+        self.assertEqual(self.preview()["diverged"], ["first.md"])
+        first.chmod(installed_mode)
         self.recovered(self.preview(), "published")
         self.assertEqual((self.parent / "preserved.md").read_text(), "my later edit\n")
         self.assertEqual((self.root / "second.md").read_text(), "two\n")
