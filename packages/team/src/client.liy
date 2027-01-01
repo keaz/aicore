@@ -102,6 +102,7 @@ fn announce(info: Admission, record: JsonValue, mode: String, version: String) -
     let details = label(label(label(summary, "role", "worker"), "root", info.project.root), "mode", "managed");
     let status = label(label(details, "participant", text(field(record, "grant"), "id")), "compiler", info.build);
     let mut out = put(status, "tools", strings(names));
+    out = label(out, "library", info.library);
     for key in ["workspace", "tree", "revision", "origin", "catalog"] { out = label(out, key, text(record, key)); };
     io.println_str(one_line(out));
     io.flush_stdout();

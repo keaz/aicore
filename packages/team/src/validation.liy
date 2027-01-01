@@ -12,10 +12,10 @@ import team.authority;
 import team.candidates;
 import team.tasks;
 import team.claims;
+import team.doctor;
 import team.host;
 import team.history;
 import team.layout;
-import team.probe;
 import team.proposals;
 import team.shield;
 import team.storage;
@@ -51,7 +51,7 @@ fn persist(server: Server, job: JsonValue) -> Bool effects { fs, rand } capabili
 pub fn evidence(job: JsonValue) -> JsonValue {
     let mut record = success();
     for key in ["run", "participant", "started_ms", "ended_ms", "state", "stage", "commands",
-                "scope", "revision", "tree", "compiler", "candidate", "environment", "timeout_ms",
+                "scope", "revision", "tree", "compiler", "library", "candidate", "environment", "timeout_ms",
                 "required", "results", "error_kind", "changed", "cleaned", "options"] {
         let item = field(job, key);
         if !json.is_null(item) { record = put(record, key, item); };
@@ -130,7 +130,8 @@ fn start_run(server: Server, member: JsonValue, request: JsonValue, dir: String)
     let before = path.join(dir, "base");
     let work = path.join(dir, "work");
     if !ensure_private(before) || !make_private(work) { return Err("scratch_unavailable"); };
-    if fingerprint(server.info.compiler) != server.info.build { return Err("compiler_changed"); };
+    let mismatch = toolchain_error(server.info);
+    if mismatch != "" { return Err(mismatch); };
     let input = if ids.len == 0 { draft_input(server, member, request, before, work)? } else {
         let combined = create_candidate(server, member, ids, before, work)?;
         required = unique_names(required, string_list(field(combined, "required")));
@@ -151,6 +152,7 @@ fn start_run(server: Server, member: JsonValue, request: JsonValue, dir: String)
         };
     };
     job = label(label(job, "compiler", server.info.build), "environment", "private-home-tmp-no-network-v1");
+    job = label(job, "library", server.info.library);
     job = put(job, "options", strings(offline_options(work)?));
     job = count_field(count_field(job, "started_ms", time.now_ms()), "timeout_ms", timeout);
     job = count_field(job, "deadline", time.monotonic_ms() + timeout);
@@ -245,6 +247,8 @@ fn advance(server: Server, job: JsonValue, stop: String) -> Bool
         };
     };
     let progress = put(job, "results", entries(vec.push(values(field(job, "results")), detail)));
+    let mismatch = toolchain_error(server.info);
+    if mismatch != "" { return complete(server, progress, "failed", mismatch); };
     let work = path.join(text(job, "directory"), "work");
     let Ok(after) = private_tree(work) else { return complete(server, progress, "failed", "unsafe_output"); };
     if text(after, "tree") != text(job, "tree") { return changed_inputs(server, progress, after); };
@@ -252,7 +256,6 @@ fn advance(server: Server, job: JsonValue, stop: String) -> Bool
     if stage == "check" { return launch(server, progress, "build"); };
     if stage == "build" { return launch(server, progress, "test"); };
     if stage == "fmt" { return complete(server, progress, "formatted", ""); };
-    if server.info.build != fingerprint(server.info.compiler) { return complete(server, progress, "failed", "compiler_changed"); };
     complete(server, progress, "passed", "")
 }
 

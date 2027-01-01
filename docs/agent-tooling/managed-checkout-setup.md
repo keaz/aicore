@@ -71,8 +71,8 @@ and available across restarts. Run both checks again after a change.
 
 The setup preview shows `file`, `change`, `before`, `after` and `apply`.
 `after` is the project profile. The installed format is `liyana-team/1`
-and the mode is `managed`. The operator pins `root`, `scratch`, `compiler`
-and `catalog`. The last two fields are digests. The command creates its
+and the mode is `managed`. The operator pins `root`, `scratch`, `compiler`,
+`library` and `catalog`. The last three fields are digests. The command creates its
 own profile from the checked inputs. Review the preview before applying.
 Recheck the report after applying if another operator may be present.
 
@@ -109,7 +109,7 @@ macOS binaries and local scripted responses, run
 source tree. This uses disposable shops. It never sends a prompt upstream.
 
 The operator's `inspect` report is private. Check `configured`, `mode`,
-`state`, `isolated`, `root`, `protected`, `build`, `daemon`, `session`,
+`state`, `isolated`, `root`, `protected`, `build`, `library`, `daemon`, `session`,
 `protocol` and `catalog`. The `participants` list separates attached roles
 and retained drafts. It includes provider and reported CLI version for an
 active launcher, base revision, captured draft tree, changed paths, current
@@ -162,9 +162,9 @@ Wait for `serve` to exit. Never remove a lock to speed up shutdown.
 
 ## Upgrade, recover or remove
 
-- **Changed compiler or catalog.** Keep the previous binary and standard
+- **Changed compiler, library or catalog.** Keep the previous binary and standard
   library. Drain and stop. Point the operator variables at the new build,
-  rerun `doctor` and preview `setup`. Check both digests. Apply, restart
+  rerun `doctor` and preview `setup`. Check all three digests. Apply, restart
   and resume. Revalidate drafts and decisions. To roll back, repeat with
   the previous binaries and verify the old digests.
 - **Older CLI or registry.** A failed capability check stops installation.

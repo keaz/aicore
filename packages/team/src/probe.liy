@@ -25,6 +25,34 @@ pub fn fingerprint(program: String) -> String effects { fs } capabilities { fs }
     crypto.sha256(image.data)
 }
 
+// A compiler executable can stay unchanged while an operator installs a
+// different standard library. Bind the source names as well as their bytes.
+fn module_hash(dir: String, depth: Int) -> Result[String, String] effects { fs } capabilities { fs } {
+    if depth > 8 || canonical(dir) != dir { return Err("stdlib_layout"); };
+    let Ok(children) = fs.list_dir(dir) else { return Err("stdlib_layout"); };
+    if children.len > 4096 { return Err("stdlib_layout"); };
+    let mut sources = json.object_empty();
+    for name in vec.sort(children, |a: String, b: String| -> Bool { string.compare(a, b) < 0 }) {
+        let file = path.join(dir, name);
+        let kind = entry_kind(file);
+        if kind == 1 {
+            sources = label(sources, name, module_hash(file, depth + 1)?);
+        } else if kind != 2 { return Err("stdlib_layout"); }
+        else if string.ends_with(name, ".liy") || string.ends_with(name, ".aic") {
+            let digest = fingerprint(file);
+            if digest == "" { return Err("stdlib_layout"); };
+            sources = label(sources, name, digest);
+        };
+    };
+    Ok(crypto.sha256(sources.raw))
+}
+
+pub fn standard_digest(dir: String) -> String effects { fs } capabilities { fs } {
+    if dir == "" || entry_kind(path.join(dir, "json.liy")) != 2
+        || entry_kind(path.join(dir, "io.liy")) != 2 { return ""; };
+    module_hash(dir, 0).unwrap_or("")
+}
+
 pub fn catalog_ok(catalog: JsonValue) -> Bool {
     if text(field(catalog, "protocol"), "selected_version") != "1.2" { return false; };
     let versions = field(field(field(catalog, "schemas"), "session"), "newer_versions");

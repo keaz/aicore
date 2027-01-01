@@ -46,7 +46,7 @@ fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let base = label(label(label(success(), "epoch", server.epoch), "mode", server.info.check.mode), "state", state);
     let record = put(base, "isolated", json.encode_bool(server.info.check.isolated));
     let status = label(put(record, "ready", json.encode_bool(state == "ready")), "catalog", server.info.catalog);
-    label(status, "reason", text(mode_record(server), "reason"))
+    label(label(status, "library", server.info.library), "reason", text(mode_record(server), "reason"))
 }
 
 fn control(server: Server, command: JsonValue) -> JsonValue

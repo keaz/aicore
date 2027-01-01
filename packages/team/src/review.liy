@@ -9,8 +9,8 @@ import std.time;
 import std.vec;
 import team.authority;
 import team.candidates;
+import team.doctor;
 import team.host;
-import team.probe;
 import team.proposals;
 import team.storage;
 import team.tasks;
@@ -45,7 +45,12 @@ fn document(server: Server, folder: String, run: String, margin: Int) -> Result[
     let records = records_for(server, folder, revision, ids, margin)?;
     let group = task_requirements(server, folder, revision, ids)?;
     if text(group, "schedule") != text(candidate, "schedule") { return Err("stale_schedule"); };
-    if text(candidate, "compiler") != server.info.build || fingerprint(server.info.compiler) != server.info.build
+    let mismatch = toolchain_error(server.info);
+    if mismatch != "" { return Err(mismatch); };
+    if text(candidate, "library") != server.info.library || text(job, "library") != server.info.library {
+        return Err("stdlib_changed");
+    };
+    if text(candidate, "compiler") != server.info.build
         || text(job, "compiler") != server.info.build { return Err("compiler_changed"); };
     if plan_digest(candidate_dir(server, id), records)? != text(candidate, "plan_digest") { return Err("plan_changed"); };
     let mut report = put(put(candidate, "validation", evidence(job)), "tasks", field(group, "tasks"));

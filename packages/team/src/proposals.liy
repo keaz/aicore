@@ -145,6 +145,7 @@ fn create_proposal(server: Server, member: JsonValue, request: JsonValue) -> Res
     };
     let operation = crypto.sha256(record.raw);
     record = label(label(record, "operation_id", operation), "compiler", server.info.build);
+    record = label(record, "library", server.info.library);
     record = label(label(record, "lease", text(grants, "lease")), "epoch", server.epoch);
     let id = crypto.sha256(record.raw);
     let file = proposal_file(server, id);

@@ -21,6 +21,7 @@ pub struct Admission {
     pub compiler: String,
     pub daemon: String,
     pub std_root: String,
+    pub library: String,
     pub filesystem: String,
     pub build: String,
     pub catalog: String,
@@ -43,6 +44,8 @@ fn remedy(code: String) -> String {
         "volume_unsupported" => "Use a qualified local APFS, ext4 or XFS volume.",
         "volume_probe" => "Check directory permissions, shared and exclusive locking, links, sync and rename.",
         "stdlib_missing" => "Select the matching standard library with LIYANA_STD_ROOT.",
+        "stdlib_changed" => "Restore the standard library or restart and review the upgraded profile.",
+        "stdlib_layout" => "Use a readable standard library directory with ordinary source files and no links.",
         "stdlib_check" => "Check the compiler and standard library together on a disposable project.",
         "session_contract" => "Install a Liyana compiler advertising all Session 1.2 operations.",
         "daemon_protocol" => "Use a daemon that accepts the Session 1.2 handshake.",
@@ -78,12 +81,19 @@ pub fn admit(input: String, managed: Bool) -> Admission effects { env, fs, proc 
 
 // A server may outlive a compiler upgrade or a sandbox configuration
 // change. Refuse the next enrollment before opening a compiler session.
+pub fn toolchain_error(info: Admission) -> String effects { fs } capabilities { fs } {
+    if fingerprint(info.compiler) != info.build { return "compiler_changed"; };
+    if info.daemon != info.compiler && fingerprint(info.daemon) != info.build { return "daemon_mismatch"; };
+    let library = standard_digest(info.std_root);
+    if library == "" { return "stdlib_missing"; };
+    if library != info.library { return "stdlib_changed"; };
+    ""
+}
+
 pub fn recheck(info: Admission) -> Result[Bool, String]
     effects { env, fs, proc } capabilities { env, fs, proc } {
-    if fingerprint(info.compiler) != info.build { return Err("compiler_changed"); };
-    if info.daemon != info.compiler && fingerprint(info.daemon) != info.build { return Err("daemon_mismatch"); };
-    if canonical(info.std_root) != info.std_root || entry_kind(path.join(info.std_root, "json.liy")) != 2
-        || entry_kind(path.join(info.std_root, "io.liy")) != 2 { return Err("stdlib_missing"); };
+    let why = toolchain_error(info);
+    if why != "" { return Err(why); };
     if info.check.isolated && !verify_isolation(info.compiler, info.std_root, info.project.scratch) {
         return Err("isolation_unverified");
     };
@@ -97,15 +107,18 @@ pub fn admit_host(input: String, managed: Bool, allow_recovery: Bool) -> Admissi
     let project = locate(input, env.get("LIYANA_TEAM_SCRATCH").unwrap_or(""));
     let filesystem = volume(project.root);
     let digest = fingerprint(cli);
-    let catalog = catalog_digest(digest);
+    let library = standard_digest(lib);
+    let catalog = catalog_digest(digest, library);
     let recovery = managed && allow_recovery && entry_kind(path.join(project.git_dir, "liyana-team/pending.json")) == 2;
     let mut error = check_inputs(project, filesystem, cli, daemon, lib, digest, recovery);
+    if error == "" && library == "" { error = "stdlib_layout"; };
+    if error == "" && library != standard_digest(lib) { error = "stdlib_changed"; };
     if error == "" && env.get("LIYANA_TEAM_BUILD").unwrap_or(digest) != digest { error = "compiler_changed"; };
     if error == "" && env.get("LIYANA_TEAM_CATALOG").unwrap_or(catalog) != catalog { error = "stale_catalog"; };
     let phase = if error == "pending_publication" { "recovering" } else { "ready" };
     let isolated = managed && error == "" && verify_isolation(cli, lib, project.scratch);
     let check = status(managed, isolated, phase, error);
-    Admission { project: project, compiler: cli, daemon: daemon, std_root: lib,
+    Admission { project: project, compiler: cli, daemon: daemon, std_root: lib, library: library,
         filesystem: filesystem, build: digest, catalog: catalog, check: check, remediation: remedy(check.reason) }
 }
 
@@ -133,12 +146,14 @@ pub fn doctor() -> Int effects { env, fs, proc, io } capabilities { env, fs, pro
         let compiler = info.compiler;
         let daemon = info.daemon;
         let lib = info.std_root;
+        let library = info.library;
         let root = layout.root;
         let package_dir = layout.package_dir;
         let registry = layout.registry;
         let scratch = layout.scratch;
         let files = info.filesystem;
         io.println_str(f"Liyana team {mode} ({state})\nCLI {compiler}\nDaemon {daemon}\nStandard library {lib}");
+        if library != "" { io.println_str(f"Library digest {library}"); };
         io.println_str(f"Checkout {root}\nPackage {package_dir}\nRegistry {registry}\nScratch {scratch} ({files})");
         if !info.check.ready { io.println_str(info.check.reason); io.println_str(info.remediation); };
     };

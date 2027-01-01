@@ -44,7 +44,7 @@ fn connect(ticket: JsonValue) -> Result[Link, String] effects { fs, env, net, ti
     let status = send_to(ticket, simple("status"), 5000);
     if !flag(status, "ok") { return Err("coordinator_unavailable"); };
     let role = text(status, "role");
-    let catalog = catalog_digest(text(status, "compiler"));
+    let catalog = catalog_digest(text(status, "compiler"), text(status, "library"));
     if role != text(ticket, "role") || text(status, "participant") != text(field(ticket, "grant"), "id")
         || text(ticket, "catalog") != catalog || text(status, "catalog") != catalog { return Err("stale_catalog"); };
     let relay = flag(status, "relay");

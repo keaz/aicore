@@ -64,6 +64,7 @@ pub fn current_input(server: Server, record: JsonValue, folder: String, revision
     let owner = proposal_owner(server, record);
     if text(owner, "package") != folder { return "cross_package"; };
     if text(record, "compiler") != server.info.build { return "compiler_changed"; };
+    if text(record, "library") != server.info.library { return "stdlib_changed"; };
     if text(record, "revision") != revision { return "stale_revision"; };
     if text(owner, "session") != text(record, "session") || text(owner, "epoch") != server.epoch
         || proof_of(owner) != text(record, "lease") || !verified_grants(server, owner, margin) {
@@ -264,6 +265,7 @@ pub fn create_candidate(server: Server, owner: JsonValue, requested: Vec[String]
     let mut record = label(label(success(), "candidate", id), "revision", revision);
     record = put(put(put(record, "proposals", strings(ids)), "owners", strings(people)), "selectors", strings(selectors));
     record = label(label(record, "compiler", server.info.build), "tree", text(after, "tree"));
+    record = label(record, "library", server.info.library);
     record = label(label(record, "plan_digest", plan_digest(dir, rows)?), "typed_tree", text(applied, "tree"));
     let mut inputs: Vec[JsonValue] = [];
     for row in rows {

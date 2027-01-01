@@ -20,7 +20,7 @@ import team.wire;
 fn profile(info: Admission) -> JsonValue {
     let kind = label(label(json.object_empty(), "format", "liyana-team/1"), "mode", "managed");
     let local = label(label(kind, "root", info.project.root), "scratch", info.project.scratch);
-    label(label(local, "compiler", info.build), "catalog", info.catalog)
+    label(label(label(local, "compiler", info.build), "library", info.library), "catalog", info.catalog)
 }
 
 pub fn prior_profile(dir: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
@@ -30,10 +30,11 @@ pub fn prior_profile(dir: String) -> Result[JsonValue, String] effects { fs } ca
     if entry_kind(file) == 0 { return Ok(json.encode_null()); };
     if mode_bits(file) != 384 || canonical(file) != file { return Err("unsafe_profile"); };
     let earlier = record_at(file);
-    if !only(earlier, ["format", "mode", "root", "scratch", "compiler", "catalog"])
+    if !only(earlier, ["format", "mode", "root", "scratch", "compiler", "library", "catalog"])
         || text(earlier, "format") != "liyana-team/1" || text(earlier, "mode") != "managed"
         || text(earlier, "root") == "" || text(earlier, "scratch") == ""
-        || !digest_id(text(earlier, "compiler")) || !digest_id(text(earlier, "catalog")) {
+        || !digest_id(text(earlier, "compiler")) || !digest_id(text(earlier, "library"))
+        || !digest_id(text(earlier, "catalog")) {
         return Err("unsafe_profile");
     };
     Ok(earlier)
@@ -47,6 +48,7 @@ pub fn require_profile(info: Admission, dir: String) -> Result[Bool, String] eff
         return Err("profile_moved");
     };
     if text(prior, "compiler") != info.build { return Err("compiler_changed"); };
+    if text(prior, "library") != info.library { return Err("stdlib_changed"); };
     if text(prior, "catalog") != info.catalog { return Err("stale_catalog"); };
     Ok(true)
 }
@@ -166,6 +168,8 @@ pub fn guidance(reason: String) -> String {
         "editor_busy" => "Close the managed client before changing the profile.",
         "editor_unavailable" => "Restore the retained private directory before changing the profile.",
         "compiler_changed" => "Restore the pinned compiler or stop all writers and review setup before upgrading.",
+        "stdlib_changed" => "Restore the pinned standard library or stop all writers and review setup before upgrading.",
+        "stdlib_missing" => "Restore the standard library and check its path and source files.",
         "stale_catalog" => "Restart with the pinned tools or review a profile upgrade.",
         "managed_required" => "The installed profile requires managed operation. Verify the host boundary.",
         "outside_edit" => "Compare editor.preview with the draft and preserve both versions until reviewed.",
@@ -207,7 +211,8 @@ pub fn setup_command() -> Int effects { io, fs, proc, rand, env } capabilities {
             if !json.is_null(record) {
                 let build = text(record, "compiler");
                 let catalog = text(record, "catalog");
-                io.println_str(f"{key} compiler {build}\n{key} catalog {catalog}");
+                let library = text(record, "library");
+                io.println_str(f"{key} compiler {build}\n{key} library {library}\n{key} catalog {catalog}");
             };
         };
         io.println_str("The checkout, Git index, private drafts, credentials and receipts are preserved.");

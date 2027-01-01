@@ -10,6 +10,7 @@ import std.vec;
 import team.authority;
 import team.backend;
 import team.drift;
+import team.doctor;
 import team.gitcommit;
 import team.gitplan;
 import team.host;
@@ -32,6 +33,9 @@ fn interrupted(server: Server) -> Result[JsonValue, String] effects { fs } capab
 
 fn saved_review(server: Server, item: JsonValue) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
     let report = record_at(path.join(text(item, "staging"), "review.json"));
+    let mismatch = toolchain_error(server.info);
+    if mismatch != "" { return Err(mismatch); };
+    if text(report, "library") != server.info.library { return Err("stdlib_changed"); };
     if crypto.sha256(report.raw) != text(item, "report_digest") || text(report, "compiler") != server.info.build
         || text(report, "candidate") != text(item, "candidate") || text(report, "review") != text(item, "review") {
         return Err("review_changed");

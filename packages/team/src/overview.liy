@@ -19,7 +19,6 @@ import team.host;
 import team.layout;
 import team.leases;
 import team.ledger;
-import team.probe;
 import team.proposals;
 import team.review;
 import team.setup;
@@ -154,11 +153,11 @@ fn snapshot_status(server: Server) -> Result[JsonValue, String] effects { fs, pr
     let mode = mode_record(server);
     let mut reason = text(mode, "reason");
     if reason == "" && phase(server) != "ready" { reason = phase(server); };
-    let current = fingerprint(info.compiler);
+    let problem = toolchain_error(info);
     let mut version = "";
-    if current == info.build {
+    if problem == "" {
         version = output(info.compiler, ["--version"], project.root);
-    } else { reason = "compiler_changed"; };
+    } else { reason = problem; };
     let mut resources = [project.root, project.git_dir, path.join(project.git_dir, "index"), server.store, project.registry];
     let mut queue: Vec[JsonValue] = [];
     for entry in read_queue(server)? { queue = vec.push(queue, public_outcome(entry)); };
@@ -166,6 +165,7 @@ fn snapshot_status(server: Server) -> Result[JsonValue, String] effects { fs, pr
     let mut data = put(put(overview, "isolated", json.encode_bool(info.check.isolated)), "configured", json.encode_bool(!json.is_null(profile)));
     data = label(label(label(data, "reason", reason), "recovery", guidance(reason)), "session", "1.2");
     data = label(label(label(data, "compiler", info.compiler), "version", version), "build", info.build);
+    data = label(data, "library", info.library);
     data = label(label(label(data, "catalog", info.catalog), "protocol", catalog_version()), "filesystem", info.filesystem);
     data = label(label(data, "daemon", info.daemon), "epoch", server.epoch);
     if pending(server) {
@@ -200,6 +200,7 @@ fn display(report: JsonValue) -> () effects { io } capabilities { io } {
     let compiler = text(report, "compiler");
     let protocol = text(report, "protocol");
     let build = text(report, "build");
+    let library = text(report, "library");
     let catalog = text(report, "catalog");
     let daemon = text(report, "daemon");
     let filesystem = text(report, "filesystem");
@@ -207,6 +208,7 @@ fn display(report: JsonValue) -> () effects { io } capabilities { io } {
     let head = text(git, "head");
     let branch = text(git, "branch");
     io.println_str(f"{mode} ({state}) {root} ({filesystem})\n{version} {compiler}\nBuild {build}\nDaemon {daemon}");
+    io.println_str(f"Library {library}");
     io.println_str(f"{protocol} with Session 1.2\nCatalog {catalog}\nGit {branch} {head}");
     if flag(report, "configured") { io.println_str("Project profile installed"); };
     if !json.is_null(field(report, "pending")) { io.println_str(one_line(field(report, "pending"))); };

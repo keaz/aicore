@@ -74,6 +74,15 @@ afterwards. A client can pin `LIYANA_TEAM_BUILD` and
 `LIYANA_TEAM_CATALOG` to the values from a verified run. Clear a stale
 pin only after inspecting the new toolchain and reconnecting.
 
+The catalog includes the compiler and standard library fingerprints.
+Use a local standard library with ordinary files and directories. Admission
+hashes the sorted names and bytes of its `.liy` and `.aic` sources. An
+observed change at enrollment, during a check, at review or before
+publication invalidates that operation. On `stdlib_changed`, restore the
+previous build or [upgrade the profile](managed-checkout-setup.md#upgrade-recover-or-remove).
+Keep the host's OS tools, linker, headers and build settings stable as
+well. The companion does not freeze the entire host toolchain.
+
 The default scratch parent is the parent of the Git checkout. Set
 `LIYANA_TEAM_SCRATCH` to select another writable local directory outside
 the project on the same volume. A private probe checks shared and
