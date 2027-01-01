@@ -129,7 +129,7 @@ pub fn path_in_project(path: &Path) -> io::Result<String> {
     Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
-fn has_manifest(dir: &Path) -> bool {
+pub(crate) fn has_manifest(dir: &Path) -> bool {
     dir.join(MANIFEST_NAME).exists()
 }
 

@@ -3693,7 +3693,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     label,
                     now_ms,
                 } => {
-                    let project_root = resolve_project_root(&project);
+                    let project_root = project;
                     let response =
                         match session::create_session(&project_root, label.as_deref(), now_ms) {
                             Ok(response) => response,
@@ -3710,7 +3710,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     EXIT_OK
                 }
                 SessionSubcommand::List { project, now_ms } => {
-                    let project_root = resolve_project_root(&project);
+                    let project_root = project;
                     let response = match session::list_sessions(&project_root, now_ms) {
                         Ok(response) => response,
                         Err(err) => {
@@ -3734,7 +3734,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         project,
                         now_ms,
                     } => {
-                        let project_root = resolve_project_root(&project);
+                        let project_root = project;
                         let response = match session::acquire_lock(
                             &project_root,
                             &session_id,
@@ -3766,7 +3766,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         project,
                         now_ms,
                     } => {
-                        let project_root = resolve_project_root(&project);
+                        let project_root = project;
                         let response = match session::release_lock(
                             &project_root,
                             &session_id,
@@ -3792,7 +3792,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     }
                 },
                 SessionSubcommand::Conflicts { plan, project } => {
-                    let project_root = resolve_project_root(&project);
+                    let project_root = project;
                     let response = match session::detect_conflicts(&project_root, &plan) {
                         Ok(response) => response,
                         Err(err) => {
@@ -3817,7 +3817,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     offline,
                     now_ms,
                 } => {
-                    let project_root = resolve_project_root(&project);
+                    let project_root = project;
                     let response =
                         match session::validate_merge(&project_root, &plan, offline, now_ms) {
                             Ok(response) => response,

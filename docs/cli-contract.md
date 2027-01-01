@@ -1070,7 +1070,8 @@ JSON payloads:
 
 Session behavior:
 
-- session registry state is persisted under `.aic-sessions/state.json` inside the resolved project root
+- CLI and daemon resolve the same canonical directory from a file, directory or symlink using the nearest package manifest. A nested package has its own registry. For loose files use their directory, or the parent of the conventional `src/` tree. The plan path is relative to the process working directory. Patch paths in it are relative to the project.
+- The registry is `.aic-sessions/state.json` at that root. If an older daemon left another registry inside the package, stop writers and back up **both** directories outside the package. Compare outstanding work and owners, let leases expire or agree releases, then archive the nested directory and recreate the needed sessions and leases at the root. Never concatenate the files or assume duplicate session IDs refer to the same agent.
 - session ids are deterministic (`sess-0001`, `sess-0002`, ...)
 - lock ownership is exclusive per resolved symbol key; active conflicting acquisitions return `ok: false` with `denied_by`
 - expired leases are reclaimable deterministically; successful reclaims surface `reclaimed_from`

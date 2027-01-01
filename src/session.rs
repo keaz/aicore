@@ -238,6 +238,56 @@ impl Drop for StateLockGuard {
     }
 }
 
+/// Resolve once, before reading state or resolving a patch, for *both* transports.
+/// The path of the plan itself is still relative to the client's working directory.
+pub(crate) fn session_root(input: &Path) -> anyhow::Result<PathBuf> {
+    use crate::project_root::{find_manifest_root, project_dir};
+    let input = project_dir(input);
+    let canonical = fs::canonicalize(input)
+        .with_context(|| format!("cannot open session project {}", input.display()))?;
+    let manifest = find_manifest_root(input);
+    let root = if let Some(root) = &manifest {
+        fs::canonicalize(project_dir(root))?
+    } else {
+        let dir = if canonical.is_dir() {
+            canonical.as_path()
+        } else {
+            canonical.parent().context("missing source directory")?
+        };
+        // Convention for a loose project with the same src/ layout as a package.
+        dir.ancestors()
+            .find(|dir| dir.file_name().is_some_and(|name| name == "src"))
+            .and_then(Path::parent)
+            .unwrap_or(dir)
+            .to_owned()
+    };
+    // An older daemon accepted any subdirectory. Even a client starting at the
+    // correct root must not grant a second lease over such a registry.
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if !entry.file_type()?.is_dir()
+                || crate::package_workflow::is_hidden(&path)
+                || !crate::package_workflow::is_part_of_package(&path)
+                || crate::project_root::has_manifest(&path)
+                || (manifest.is_none() && dir == root && entry.file_name() != "src")
+            {
+                continue;
+            }
+            if state_path(&path).try_exists()? {
+                bail!(
+                    "divergent session registry at {}. Stop all writers, back up both registries, reconcile work and archive the nested registry before reacquiring leases at {}",
+                    state_path(&path).display(), root.display()
+                );
+            }
+            dirs.push(path);
+        }
+    }
+    Ok(root)
+}
+
 pub fn default_lease_ms() -> u64 {
     DEFAULT_LEASE_MS
 }
@@ -247,7 +297,7 @@ pub fn create_session(
     label: Option<&str>,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionCreateResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let label = label.map(str::trim).filter(|value| !value.is_empty());
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
     with_state_mut(&project_root, |state| {
@@ -278,7 +328,7 @@ pub fn list_sessions(
     project_root: &Path,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionListResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let state = load_state(&project_root)?;
     let now_ms = now_ms.unwrap_or_else(current_time_ms);
     let sessions = state
@@ -324,7 +374,7 @@ pub fn acquire_lock(
     operation_id: Option<&str>,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionLockResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     if lease_ms == 0 {
         bail!("--lease-ms must be greater than 0");
     }
@@ -408,7 +458,7 @@ pub fn release_lock(
     target_tokens: &[String],
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionLockResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let session_id = session_id.trim();
     if session_id.is_empty() {
         bail!("session id must not be empty");
@@ -480,7 +530,7 @@ pub fn detect_conflicts(
     project_root: &Path,
     plan_path: &Path,
 ) -> anyhow::Result<SessionConflictResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let plan = analyze_plan(&project_root, plan_path, false, None)?;
     Ok(SessionConflictResponse {
         protocol_version: CLI_CONTRACT_VERSION.to_string(),
@@ -499,7 +549,7 @@ pub fn validate_merge(
     offline: bool,
     now_ms: Option<u64>,
 ) -> anyhow::Result<SessionMergeResponse> {
-    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let project_root = session_root(project_root)?;
     let plan = analyze_plan(&project_root, plan_path, true, now_ms)?;
     let operations = summarize_operations(&plan.operations);
     let mut conflicts = plan.conflicts;
