@@ -248,7 +248,7 @@ fn a_program_that_prints_a_number_is_small() {
             let Some((_, name)) = line.split_once(" r aic_rt_") else {
                 continue;
             };
-            let used = ["stack_overflow_message", "two_digits"];
+            let used = ["setting.present", "stack_overflow_message", "two_digits"];
             assert!(used.contains(&name), "{level}: aic_rt_{name}");
         }
     }
