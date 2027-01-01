@@ -645,6 +645,7 @@ jobs:
       - quality
       - tests-linux-full
       - memory-linux
+      - team
       - execution-matrix
       - execution-levels
       - cross-platform-build
