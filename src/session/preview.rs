@@ -184,7 +184,7 @@ pub(super) fn check_context(root: &Path, plan: &PlanAnalysis) -> anyhow::Result<
     Ok(())
 }
 
-fn moved(path: Option<&Path>) -> Problem {
+pub(super) fn moved(path: Option<&Path>) -> Problem {
     Problem::new(
         "stale_revision",
         "inputs changed during validation",

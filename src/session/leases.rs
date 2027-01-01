@@ -20,6 +20,9 @@ impl SessionState {
                 self.locks[i].generation = generation;
                 self.locks[i].requires_handle = false;
             }
+            self.schema_version = 3;
+        }
+        if self.schema_version == 3 {
             self.schema_version = SESSION_SCHEMA_VERSION;
         }
         if self.schema_version != SESSION_SCHEMA_VERSION {

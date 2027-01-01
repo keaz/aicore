@@ -172,3 +172,60 @@ requires absence, including every new file. External inputs use canonical
 paths. Reviews are checkout-specific. Do not publish receipts containing
 private paths. The receipt does not snapshot environment variables, future
 resolution of external services, or arbitrary files outside compiler reads.
+
+## Publish and recover
+
+Review the combined preview first. Save only its `receipt` field. Supply a
+unique request ID and persist the original plan, patch documents and receipt
+until the outcome is known.
+
+```bash
+aic session apply plans/dependencies.json --receipt receipt.json --request-id change-1 --json
+# After a lost response, repeat the identical request, even after daemon restart.
+aic session apply plans/dependencies.json --receipt receipt.json --request-id change-1 --json
+```
+
+RPC `session.apply` uses `plan`, `request_id`, `receipt` (object or path),
+`project` and optional `offline`. Keep the preview's offline setting. The
+compiler reconstructs the plan on disk, checks all owners and generations,
+validates the combined result, and compares the entire receipt before writing.
+A completed request returns its recorded result even if later edits have
+changed those files. A second ID cannot republish any completed operation.
+The completion ledger is retained for the lifetime of the local registry.
+Registry format 4 upgrades version 3 grants without changing their handles.
+
+For `plan_rejected`, inspect `error.details.conflicts[].cause`. For
+`stale_revision`, inspect the reported paths. Refresh context, resolve the
+conflict with the owner and reacquire as needed. Re-run `session plan`, review
+the new edits, and submit a fresh request. Never substitute an updated
+receipt for a previously approved revision. After `request_reuse` or
+`operation_published`, check the prior publication before planning new work.
+
+### What coordinates with publication
+
+* Local session writers, checkpoint create and checkpoint restore take the
+  same project lock. A registry mutation then takes the state lock. Readers
+  of plans take a shared project lock. A timeout is a reason to retry.
+* Private stages hold both originals and approved outputs. A pending journal
+  precedes file installation. The registry replacement commits the request.
+  Before that point recovery restores originals, including missing files.
+  After it, recovery verifies all approved output hashes.
+* On interruption, retry the identical apply or run `aic session recover --json`
+  (RPC `session.recover`). Outcomes are `clean`, `rolled_back` and `committed`.
+  Other cooperating writers refuse to proceed with a pending journal. If
+  recovery reports divergence, stop writers, back up the checkout and
+  `.aic-sessions/pending-apply`, and compare the paths and before/after
+  hashes in `transaction.json` with the originals in `old-N` (zero-based).
+  Preserve independent edits separately. Restore a matching version for each
+  affected path, then run recovery again. Do not discard the pending journal.
+* Use a local filesystem supporting exclusive and shared file locks, hard
+  links and atomic rename within the checkout. File data is synced, as are
+  containing directories on Unix. Power-loss durability also depends on the
+  filesystem. This protocol coordinates processes. An external reader may
+  see intermediate files. Editors, Git operations, standalone patches,
+  separate worktrees and other nonparticipating writers are outside it.
+
+Standalone patch 1.0 retains its original overwrite behavior. Patch 1.1 checks
+its own receipt for staleness. Neither checks session ownership. For shared
+changes, use the combined preview and guarded apply. A receipt detects drift
+in a trusted checkout. It does not authenticate a reviewer.

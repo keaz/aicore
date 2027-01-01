@@ -403,3 +403,24 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - A cursor is `<section>.<offset>.<query>.<state>`. `query` is a digest of the entry file, the target and the depth. `state` is a digest of the version of `aic`, of `revision`, and of the entries of the section in their order. The entries are in it because a file can change between the analysis and `revision_of`. A new option that changes the entries has to go into `query`.
 - `CallGraph::reach` finds what a list of functions leaves out: functions one call farther than the depth, and modules that the symbol index of the project does not have.
 - `ContextReport` always has the pages, and the text output shows them. `without_pages` gives the answer of version 1.0.
+
+### Local session coordination
+
+- `src/session/client.rs` is the shared command dispatch for CLI and daemon.
+  Keep protocol 1.0 field sets intact and update the 1.2 schema when changing
+  extended results. See [the workflow](../../agent-tooling/sessions.md).
+- Normalize the submitted documents before consulting mutable project state.
+  `session/plan.rs` deduplicates typed operations and orders dependencies.
+  `check_ordered` resolves selectors and checks leases. `validate_overlay` is
+  the only document loop for merge and combined review. The checked paths
+  from `PatchedProject` include inputs that the final program may no longer use.
+- `session/preview.rs` binds those inputs and the net outputs to a receipt.
+  `session/publish.rs` recognizes completed requests before revalidation.
+  Under the project writer and then the registry guard, `session/journal.rs`
+  stages, syncs and installs files. The atomic registry replacement determines
+  which side of a crash to recover. Only apply and recover may enter a
+  pending transaction. Never unlink the project lock to recover a stale PID.
+- The process and schema regressions live in `tests/session_workflow_tests.rs`.
+  The interruption harness in `src/session/journal/tests.rs` exits a real child
+  unit-test process before and after commit. Fault injection is compiled only
+  into that test binary.

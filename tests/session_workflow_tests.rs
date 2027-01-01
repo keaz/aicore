@@ -1605,3 +1605,376 @@ fn rejected_previews_have_no_receipt_and_never_publish_partial_work() {
     rejected(200, "outside_project");
     assert!(!dir.path().join("util/src/extra.aic").exists());
 }
+
+const RECEIPT: &str = "receipt.json";
+fn approval(root: &Path) -> Value {
+    let review = review(root, 100, 0);
+    write_json(&root.join(RECEIPT), &review["receipt"]);
+    review
+}
+
+fn apply_plan(root: &Path, request: &str, now: u64, code: i32) -> Value {
+    modern(
+        root,
+        &[
+            "apply",
+            PLAN,
+            "--receipt",
+            RECEIPT,
+            "--request-id",
+            request,
+            "--now-ms",
+            &now.to_string(),
+        ],
+        code,
+    )
+}
+
+fn sha256(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(fs::read(path).unwrap()))
+}
+
+#[test]
+fn apply_requires_review_and_replays_exactly_once_after_restart() {
+    let dir = combined_fixture();
+    let root = &dir.path().join("app");
+    let before = fs::read(root.join(ENTRY)).unwrap();
+    let state = fs::read(root.join(STATE)).unwrap();
+    let review = approval(root);
+    let receipt = &review["receipt"];
+    let mut daemon = Daemon::start(root);
+    assert_eq!(
+        modern(root, &["apply", PLAN, "--request-id", "r1"], 1)["error"]["kind"],
+        "missing_receipt"
+    );
+    write_json(&root.join(RECEIPT), &json!({}));
+    assert_eq!(
+        apply_plan(root, "r1", 101, 1)["error"]["kind"],
+        "invalid_receipt"
+    );
+    for (field, kind) in [
+        ("edits", "edits_changed"),
+        ("compiler", "compiler_changed"),
+        ("project_root", "other_project"),
+    ] {
+        let mut tampered = receipt.clone();
+        tampered[field] = json!("changed");
+        write_json(&root.join(RECEIPT), &tampered);
+        let rejected = apply_plan(root, "r1", 101, 1);
+        assert_eq!(rejected["error"]["kind"], kind);
+        assert_eq!(
+            rejected,
+            daemon.rpc(
+                "session.apply",
+                json!({"plan":PLAN,"receipt":tampered,"request_id":"r1","now_ms":101})
+            )
+        );
+    }
+    let mut tampered = receipt.clone();
+    tampered["outputs"][ENTRY] = json!("someone else's bytes");
+    write_json(&root.join(RECEIPT), &tampered);
+    assert_eq!(
+        apply_plan(root, "r1", 101, 1)["error"]["kind"],
+        "edits_changed"
+    );
+    write_json(&root.join(RECEIPT), receipt);
+    let mut plan = read_json(&root.join(PLAN));
+    plan["operations"].as_array_mut().unwrap().swap(1, 2);
+    write_json(&root.join(PLAN), &plan);
+    assert_eq!(
+        apply_plan(root, "r1", 101, 1)["error"]["kind"],
+        "operations_changed"
+    );
+    plan["operations"].as_array_mut().unwrap().swap(1, 2);
+    write_json(&root.join(PLAN), &plan);
+    assert_eq!(fs::read(root.join(ENTRY)).unwrap(), before);
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+    assert!(!root.join(ADDED).exists());
+    let params = json!({"plan":PLAN,"request_id":"r1","receipt":receipt,"now_ms":102});
+    let approved = daemon.rpc("session.apply", params.clone());
+    drop(daemon);
+    schema(&approved);
+    assert_eq!(approved["ok"], true, "{approved}");
+    assert_eq!(approved["revision"], review["revision"]);
+    assert_eq!(approved["published"], json!([ADDED, ENTRY]));
+    for file in [ENTRY, ADDED] {
+        assert_eq!(sha256(&root.join(file)), receipt["outputs"][file]);
+    }
+    let state = fs::read(root.join(STATE)).unwrap();
+    let main = fs::read_to_string(root.join(ENTRY)).unwrap() + "\n// later independent change\n";
+    fs::write(root.join(ENTRY), &main).unwrap();
+    let modified = fs::metadata(root.join(ENTRY)).unwrap().modified().unwrap();
+    let mut restarted = Daemon::start(root);
+    assert_eq!(approved, restarted.rpc("session.apply", params));
+    assert_eq!(approved, apply_plan(root, "r1", 12000, 0));
+    assert_eq!(
+        apply_plan(root, "r2", 103, 1)["error"]["kind"],
+        "operation_published"
+    );
+    write_json(
+        &root.join("patches/valid_modify.json"),
+        &body_edit("handle_result", "42"),
+    );
+    assert_eq!(
+        apply_plan(root, "r1", 103, 1)["error"]["kind"],
+        "request_reuse"
+    );
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+    assert_eq!(fs::read_to_string(root.join(ENTRY)).unwrap(), main);
+    assert_eq!(
+        fs::metadata(root.join(ENTRY)).unwrap().modified().unwrap(),
+        modified
+    );
+    assert_eq!(
+        modern(root, &["recover"], 0),
+        restarted.rpc("session.recover", json!({}))
+    );
+}
+
+#[test]
+fn apply_rechecks_dependency_absence_expiry_and_grant_generation() {
+    let dir = combined_fixture();
+    let root = &dir.path().join("app");
+    let original = fs::read(root.join(ENTRY)).unwrap();
+    let approved = approval(root);
+    let reject = |now, expected: &str| {
+        let state = fs::read(root.join(STATE)).unwrap();
+        let denied = apply_plan(root, "request", now, 1);
+        assert_eq!(denied["error"]["kind"], expected, "{denied}");
+        assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+        assert_eq!(fs::read(root.join(ENTRY)).unwrap(), original);
+        denied
+    };
+    assert_eq!(
+        reject(1010, "plan_rejected")["error"]["details"]["conflicts"][0]["cause"]["kind"],
+        "lock_expired"
+    );
+    let util = dir.path().join("util/src/main.aic");
+    let text = fs::read_to_string(&util).unwrap();
+    fs::write(&util, text.clone() + "\n// changed dependency\n").unwrap();
+    let stale = reject(102, "stale_revision");
+    assert!(stale["error"]["details"]["paths"][0]
+        .as_str()
+        .unwrap()
+        .ends_with("util/src/main.aic"));
+    fs::write(&util, text).unwrap();
+    fs::create_dir_all(root.join("src/demo")).unwrap();
+    fs::write(
+        root.join(ADDED),
+        "module demo.extra;\nfn other() -> Int { 1 }\n",
+    )
+    .unwrap();
+    reject(102, "plan_rejected");
+    assert!(fs::read_to_string(root.join(ADDED))
+        .unwrap()
+        .contains("other"));
+    fs::remove_file(root.join(ADDED)).unwrap();
+    let grant = &approved["receipt"]["leases"][0];
+    let id = grant["session_id"].as_str().unwrap();
+    let mut daemon = Daemon::start(root);
+    assert_eq!(
+        daemon.rpc("session.lock.renew", by_handle(id, grant, 104))["ok"],
+        true
+    );
+    reject(105, "lease_changed");
+    let changed = approval(root);
+    assert_ne!(approved["revision"], changed["revision"]);
+    modern(root, &["close", id, "--now-ms", "106"], 0);
+    assert_eq!(
+        reject(107, "plan_rejected")["error"]["details"]["conflicts"][0]["cause"]["kind"],
+        "closed_session"
+    );
+    assert!(!root.join(ADDED).exists());
+}
+
+fn checkpoint_copy(root: &Path, checkpoint: &Value) -> TempDir {
+    let snapshot = tempdir().unwrap();
+    let id = checkpoint["checkpoint"]["id"].as_str().unwrap();
+    let sub = Path::new(".aic-checkpoints").join(id);
+    copy_tree(&root.join(&sub), &snapshot.path().join(&sub));
+    cli(snapshot.path(), &["checkpoint", "restore", id], 0);
+    snapshot
+}
+
+#[test]
+fn two_publishers_and_a_checkpoint_observe_only_whole_revisions() {
+    for round in 0..3 {
+        let dir = combined_fixture();
+        let root = &dir.path().join("app");
+        let original = sha256(&root.join(ENTRY));
+        let mut requests = vec![];
+        let mut reviews = vec![];
+        for id in ["111", "222"] {
+            let mut plan = read_json(&root.join(PLAN));
+            let doc = format!("{id}.json");
+            write_json(&root.join(&doc), &body_edit("handle_result", id));
+            plan["operations"][0]["patch"] = json!(doc);
+            for entry in plan["operations"].as_array_mut().unwrap() {
+                entry["operation_id"] =
+                    json!(format!("{id}-{}", entry["operation_id"].as_str().unwrap()));
+            }
+            plan["operations"][0]["depends_on"] = json!([format!("{id}-op-valid-add")]);
+            let plan_path = format!("plan-{id}.json");
+            write_json(&root.join(&plan_path), &plan);
+            let reviewed = modern(root, &["plan", &plan_path, "--now-ms", "60"], 0);
+            let rec = format!("review-{id}.json");
+            write_json(&root.join(&rec), &reviewed["receipt"]);
+            reviews.push(reviewed);
+            requests.push(args(&[
+                "session",
+                "apply",
+                &plan_path,
+                "--receipt",
+                &rec,
+                "--request-id",
+                id,
+                "--now-ms",
+                "100",
+            ]));
+        }
+        if round % 2 == 1 {
+            requests.reverse();
+            reviews.reverse();
+        }
+        requests.push(args(&["checkpoint", "create"]));
+        let replies = race(root, &requests);
+        let winner = replies[..2].iter().position(|v| v["ok"] == true).unwrap();
+        let loser = &replies[1 - winner];
+        assert_eq!(loser["ok"], false, "{loser}");
+        assert_eq!(replies[winner]["revision"], reviews[winner]["revision"]);
+        let output = &reviews[winner]["receipt"]["outputs"];
+        for file in [ENTRY, ADDED] {
+            assert_eq!(sha256(&root.join(file)), output[file]);
+        }
+        let copy = checkpoint_copy(root, &replies[2]);
+        let snap = sha256(&copy.path().join(ENTRY));
+        if snap == original {
+            assert!(!copy.path().join(ADDED).exists());
+        } else {
+            assert_eq!(snap, output[ENTRY]);
+            assert_eq!(sha256(&copy.path().join(ADDED)), output[ADDED]);
+        }
+        assert_eq!(
+            read_json(&root.join(STATE))["completed"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn publication_renewal_close_and_restore_share_a_lock_order() {
+    for _ in 0..2 {
+        // The project is an isolated disposable copy. This race uses two
+        // existing items so that a restore can replace the complete file set.
+        let dir = fixture();
+        let root = dir.path();
+        create(root);
+        let owner = create(root);
+        let grant = acquire(root, &owner, "handle_result", 10, 5000);
+        let checkpoint = cli(root, &["checkpoint", "create"], 0);
+        let original = sha256(&root.join(ENTRY));
+        let review = approval(root);
+        let results = race(
+            root,
+            &[
+                args(&[
+                    "session",
+                    "apply",
+                    PLAN,
+                    "--receipt",
+                    RECEIPT,
+                    "--request-id",
+                    "r",
+                    "--now-ms",
+                    "101",
+                ]),
+                args(&[
+                    "session",
+                    "lock",
+                    "renew",
+                    &owner,
+                    "--handle",
+                    grant["handle"].as_str().unwrap(),
+                    "--generation",
+                    &grant["generation"].to_string(),
+                    "--now-ms",
+                    "101",
+                ]),
+                args(&["session", "close", &owner, "--now-ms", "101"]),
+                args(&[
+                    "checkpoint",
+                    "restore",
+                    checkpoint["checkpoint"]["id"].as_str().unwrap(),
+                ]),
+            ],
+        );
+        assert_eq!(results[2]["ok"], true);
+        assert_eq!(
+            results[3]["checkpoint"]["id"],
+            checkpoint["checkpoint"]["id"]
+        );
+        let final_hash = sha256(&root.join(ENTRY));
+        assert!(
+            final_hash == original
+                || (results[0]["ok"] == true && final_hash == review["receipt"]["outputs"][ENTRY])
+        );
+        if results[0]["ok"] == false {
+            assert_eq!(final_hash, original);
+            assert!(matches!(
+                results[0]["error"]["kind"].as_str(),
+                Some("lease_changed" | "plan_rejected")
+            ));
+        }
+        assert_eq!(modern(root, &["list"], 0)["locks"], json!([]));
+    }
+}
+
+#[test]
+fn standalone_patch_versions_keep_their_documented_ownership_boundary() {
+    let dir = fixture();
+    let root = dir.path();
+    let owner = create(root);
+    acquire(root, &owner, "handle_result", 10, 5000);
+    let state = fs::read(root.join(STATE)).unwrap();
+    for value in ["111", "222"] {
+        let name = format!("{value}.json");
+        let mut doc = body_edit("handle_result", value);
+        write_json(&root.join(&name), &doc);
+        let preview = cli(root, &["patch", "--preview", &name, "--protocol", "1.1"], 0);
+        doc["receipt"] = preview["receipt"].clone();
+        write_json(&root.join(format!("guarded-{name}")), &doc);
+    }
+    for value in ["111", "222"] {
+        let name = format!("{value}.json");
+        assert_eq!(cli(root, &["patch", "--apply", &name], 0)["ok"], true);
+        assert!(fs::read_to_string(root.join(ENTRY))
+            .unwrap()
+            .contains(value));
+    }
+    let path = "guarded-111.json";
+    let stale = cli(root, &["patch", "--apply", path, "--protocol", "1.1"], 1);
+    assert_eq!(stale["conflicts"][0]["reason"], "files_changed");
+    assert!(fs::read_to_string(root.join(ENTRY))
+        .unwrap()
+        .contains("222"));
+    let mut doc = read_json(&root.join("111.json"));
+    doc["receipt"] = cli(
+        root,
+        &["patch", "--preview", "111.json", "--protocol", "1.1"],
+        0,
+    )["receipt"]
+        .clone();
+    write_json(&root.join(path), &doc);
+    assert_eq!(
+        cli(root, &["patch", "--apply", path, "--protocol", "1.1"], 0)["ok"],
+        true
+    );
+    assert!(fs::read_to_string(root.join(ENTRY))
+        .unwrap()
+        .contains("111"));
+    assert_eq!(fs::read(root.join(STATE)).unwrap(), state);
+}

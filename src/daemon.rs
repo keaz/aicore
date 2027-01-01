@@ -243,6 +243,8 @@ pub fn run_stdio() -> anyhow::Result<()> {
             | "session.lock.acquire_many"
             | "session.close"
             | "session.conflicts"
+            | "session.apply"
+            | "session.recover"
             | "session.plan"
             | "session.merge" => {
                 state.stats.session_requests += 1;
@@ -740,6 +742,22 @@ fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
             plan: request_path(params, "plan")?,
             overlap_only: flag("overlap_only")?,
             strict: flag("strict")?,
+        },
+        "session.recover" => SessionAction::Recover,
+        "session.apply" => SessionAction::Apply {
+            plan: request_path(params, "plan")?,
+            request_id: request_string(params, "request_id")?,
+            receipt: match params.get("receipt") {
+                Some(value @ Value::Object(_)) => {
+                    Some(session::ReceiptSource::Inline(value.clone()))
+                }
+                Some(Value::String(_)) => Some(session::ReceiptSource::File(request_path(
+                    params, "receipt",
+                )?)),
+                Some(_) => anyhow::bail!("parameter 'receipt' must be a path or an object"),
+                None => None,
+            },
+            offline: flag("offline")?,
         },
         "session.plan" => SessionAction::Plan {
             plan: request_path(params, "plan")?,

@@ -90,7 +90,18 @@ pub fn project_dir(root: &Path) -> &Path {
 /// transactions. Removing it would allow another process to lock a different
 /// inode. Closing the descriptor (including on process exit) releases the lock.
 pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
+    let guard = publisher_guard(root)?;
+    crate::session::require_clean(root)?;
+    Ok(guard)
+}
+
+/// Only publication and explicit recovery may enter an interrupted transaction.
+pub(crate) fn publisher_guard(root: &Path) -> anyhow::Result<fs::File> {
     let folder = root.join(".aic-sessions");
+    anyhow::ensure!(
+        !folder.is_symlink() && !folder.join(".writer.lock").is_symlink(),
+        "the session registry and its lock must be local to the project"
+    );
     fs::create_dir_all(&folder)?;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -104,11 +115,13 @@ pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
 /// Preview must not create even an empty registry. Once there is a writer
 /// lock file, hold a shared lock throughout a consistent read.
 pub(crate) fn session_reader(root: &Path) -> anyhow::Result<Option<fs::File>> {
-    match fs::File::open(root.join(".aic-sessions").join(".writer.lock")) {
-        Ok(file) => lock_session_file(file, true).map(Some),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.into()),
-    }
+    let guard = match fs::File::open(root.join(".aic-sessions").join(".writer.lock")) {
+        Ok(file) => Some(lock_session_file(file, true)?),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    crate::session::require_clean(root)?;
+    Ok(guard)
 }
 
 fn lock_session_file(file: fs::File, shared: bool) -> anyhow::Result<fs::File> {

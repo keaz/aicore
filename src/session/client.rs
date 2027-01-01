@@ -30,6 +30,18 @@ pub enum SessionAction {
         #[arg(long)]
         strict: bool,
     },
+    /// Publish only the exact change returned by session plan.
+    Apply {
+        plan: PathBuf,
+        #[arg(long)]
+        request_id: String,
+        #[arg(long, value_name = "FILE")]
+        receipt: Option<ReceiptSource>,
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Finish or roll back an interrupted local publication.
+    Recover,
     /// Review the combined overlay and obtain a receipt for a valid plan.
     Plan {
         plan: PathBuf,
@@ -323,6 +335,8 @@ impl SessionAction {
     fn needs_extended(&self) -> bool {
         match self {
             Self::Close { .. }
+            | Self::Apply { .. }
+            | Self::Recover
             | Self::Plan { .. }
             | Self::Lock {
                 command:
@@ -503,6 +517,13 @@ fn run(
                 .with_conflicts(&r.conflicts, extended)
                 .with_index(&index.status, extended))
         }
+        Apply {
+            plan,
+            request_id,
+            receipt,
+            offline,
+        } => publish::apply(project, &plan, &request_id, receipt, offline, now_ms),
+        Recover => publish::recover(project),
         Plan { plan, offline } => preview::command(project, &plan, offline, now_ms),
         Merge {
             plan,

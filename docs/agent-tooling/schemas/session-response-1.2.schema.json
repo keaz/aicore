@@ -10,7 +10,19 @@
     "phase": {"const": "session"},
     "command": {
       "type": "string",
-      "enum": ["create", "list", "lock", "conflicts", "merge", "error", "close", "acquire_many", "plan"]
+      "enum": [
+        "create",
+        "list",
+        "lock",
+        "conflicts",
+        "merge",
+        "error",
+        "close",
+        "acquire_many",
+        "plan",
+        "apply",
+        "recover"
+      ]
     },
     "action": {"type": "string", "enum": ["acquire", "release", "renew"]},
     "session": {"$ref": "#/$defs/session_summary"},
@@ -40,7 +52,12 @@
     "revision": {"type": "string"},
     "receipt": {"$ref": "#/$defs/receipt"},
     "edits": {"type": "array", "items": {"$ref": "#/$defs/reviewed_edit"}},
-    "context_revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    "context_revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "request_id": {"type": "string"},
+    "published": {"type": "array", "items": {"type": "string"}},
+    "applied_ms": {"type": "integer", "minimum": 0},
+    "completed_operations": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}},
+    "outcome": {"enum": ["clean", "rolled_back", "committed"]}
   },
   "oneOf": [
     {"required": ["session"], "properties": {"command": {"const": "create"}}},
@@ -91,7 +108,12 @@
           "not": {"required": ["receipt"]}
         }
       ]
-    }
+    },
+    {
+      "properties": {"command": {"const": "apply"}},
+      "required": ["ok", "request_id", "revision", "published", "completed_operations", "applied_ms"]
+    },
+    {"properties": {"command": {"const": "recover"}}, "required": ["ok", "outcome"]}
   ],
   "$defs": {
     "session_summary": {

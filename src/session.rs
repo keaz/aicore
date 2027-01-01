@@ -1,9 +1,12 @@
 mod client;
+mod journal;
 mod leases;
 mod plan;
 mod preview;
+mod publish;
 pub use client::{execute, json_failure, LockAction, SessionAction, SessionReply};
 use client::{IndexStatus, Problem, SessionIndex};
+pub use publish::ReceiptSource;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -21,7 +24,7 @@ use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
-const SESSION_SCHEMA_VERSION: u32 = 3;
+const SESSION_SCHEMA_VERSION: u32 = 4;
 const SESSION_PHASE: &str = "session";
 const SESSIONS_DIR_NAME: &str = ".aic-sessions";
 const STATE_FILE_NAME: &str = "state.json";
@@ -167,6 +170,8 @@ pub struct SessionMergeResponse {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct SessionState {
+    #[serde(default)]
+    completed: BTreeMap<String, publish::Published>,
     #[serde(default = "default_session_schema_version")]
     schema_version: u32,
     #[serde(default = "default_next_session_seq")]
@@ -1497,10 +1502,18 @@ fn summarize_operations(operations: &[PlannedOperation]) -> Vec<SessionOperation
         .collect()
 }
 
+pub(crate) fn require_clean(root: &Path) -> anyhow::Result<()> {
+    if journal::pending(root)? {
+        return Err(journal::repair(root, "an interrupted transaction is pending").into());
+    }
+    Ok(())
+}
+
 fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
     let path = state_path(project_root);
     if !path.exists() {
         return Ok(SessionState {
+            completed: BTreeMap::new(),
             schema_version: SESSION_SCHEMA_VERSION,
             next_session_seq: default_next_session_seq(),
             next_generation: 1,
@@ -1780,16 +1793,7 @@ fn process_is_alive(pid: u32) -> Option<bool> {
 }
 
 fn write_state(project_root: &Path, state: &SessionState) -> anyhow::Result<()> {
-    let root = sessions_root(project_root);
-    fs::create_dir_all(&root).with_context(|| format!("failed to create {}", root.display()))?;
-    let path = state_path(project_root);
-    let temp_path = root.join(format!(".state-{}.tmp", std::process::id()));
-    let encoded = serde_json::to_vec_pretty(state)?;
-    fs::write(&temp_path, encoded)
-        .with_context(|| format!("failed to write {}", temp_path.display()))?;
-    fs::rename(&temp_path, &path)
-        .with_context(|| format!("failed to replace {}", path.display()))?;
-    Ok(())
+    journal::replace_state(project_root, state)
 }
 
 fn sessions_root(project_root: &Path) -> PathBuf {
@@ -1871,7 +1875,7 @@ mod tests {
         assert_eq!(fs::read(state_path(root)).unwrap(), before);
     }
 
-    fn write_session_fixture(root: &Path) {
+    pub(super) fn write_session_fixture(root: &Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
         fs::write(
             root.join("aic.toml"),
@@ -2101,7 +2105,7 @@ mod tests {
     }
 
     /// One plan entry for each document, each with a session of its own.
-    fn write_plan(root: &Path, documents: &[serde_json::Value]) -> PathBuf {
+    pub(super) fn write_plan(root: &Path, documents: &[serde_json::Value]) -> PathBuf {
         let mut entries = Vec::new();
         for (index, operations) in documents.iter().enumerate() {
             let session = create_session(root, None, Some(10)).expect("create session");
