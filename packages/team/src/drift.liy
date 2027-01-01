@@ -1,0 +1,243 @@
+module team.drift;
+
+import std.crypto;
+import std.json;
+import std.fs;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.leases;
+import team.validation;
+import team.storage;
+import team.proposals;
+import team.host;
+import team.layout;
+import team.wire;
+import team.tree;
+
+fn state_path(server: Server) -> String {
+    path.join(server.store, "mode.json")
+}
+
+pub fn mode_record(server: Server) -> JsonValue effects { fs } capabilities { fs } {
+    let file = state_path(server);
+    if entry_kind(file) == 0 { return label(json.object_empty(), "state", "ready"); };
+    record_at(file)
+}
+
+pub fn phase(server: Server) -> String effects { fs } capabilities { fs } {
+    let status = text(mode_record(server), "state");
+    if vec.contains(["ready", "paused", "recovering", "draining"], status) { status } else { "degraded" }
+}
+
+pub fn transition(server: Server, state: String, reason: String) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    save_record(state_path(server), label(label(json.object_empty(), "state", state), "reason", reason))
+}
+
+pub fn set_phase(server: Server, state: String) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    transition(server, state, "")
+}
+
+fn observations(server: Server) -> String { path.join(server.store, "observed") }
+
+pub fn marker(server: Server, folder: String) -> String {
+    path.join(observations(server), crypto.sha256(folder))
+}
+
+pub fn expected_tree(server: Server, folder: String) -> JsonValue effects { fs } capabilities { fs } {
+    field(record_at(marker(server, folder)), "tree")
+}
+
+// The operator's comparison copy stays private in the Git directory.
+// Only a complete second read of the same revision can replace it.
+pub fn remember(server: Server, folder: String, revision: String) -> Result[Bool, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    if !server.info.check.isolated { return Ok(true); };
+    let dir = observations(server);
+    if !ensure_private(dir) { return Err("storage_unavailable"); };
+    let file = marker(server, folder);
+    let old = record_at(file);
+    let copy = scratch_in(dir);
+    if copy == "" { return Err("storage_unavailable"); };
+    let result = live_tree(folder, copy);
+    let Ok(current) = result else {
+        let _ = discard_private(copy);
+        return Err("retry_read");
+    };
+    if revision != "" && text(current, "revision") != revision {
+        let _ = discard_private(copy);
+        return Err("stale_revision");
+    };
+    let entry = label(label(json.object_empty(), "package", folder), "copy", copy);
+    if !save_record(file, put(entry, "tree", current)) {
+        let _ = discard_private(copy);
+        return Err("storage_unavailable");
+    };
+    let previous = text(old, "copy");
+    if previous != "" && path.dirname(previous) == dir && private_directory(previous)
+        && string.starts_with(path.basename(previous), ".team-") && previous != copy {
+        if !discard_private(previous) { return Err("cleanup_required"); };
+    };
+    Ok(true)
+}
+
+pub fn observe_member(server: Server, reply: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand } capabilities { env, fs, proc, rand } {
+    if !server.info.check.isolated || !flag(reply, "ok") || text(reply, "role") != "worker" { return reply; };
+    let member = record_at(member_path(server, text(field(reply, "grant"), "id")));
+    let folder = text(member, "package");
+    if entry_kind(marker(server, folder)) != 0 { return reply; };
+    match remember(server, folder, "") {
+        Ok(_) => reply,
+        Err(why) => {
+            let _ = detach(server, member);
+            refusal(why, "inspect_inputs")
+        },
+    }
+}
+
+pub fn tracked(server: Server) -> Result[Vec[JsonValue], String] effects { fs } capabilities { fs } {
+    let dir = observations(server);
+    if entry_kind(dir) == 0 { return Ok([]); };
+    if !private_directory(dir) { return Err("storage_unavailable"); };
+    let Ok(items) = fs.list_dir(dir) else { return Err("storage_unavailable"); };
+    let mut rows: Vec[JsonValue] = [];
+    for key in vec.sort(items, |a: String, b: String| -> Bool { string.compare(a, b) < 0 }) {
+        if !string.starts_with(key, ".") {
+            let row = record_at(path.join(dir, key));
+            let folder = text(row, "package");
+            let copy = text(row, "copy");
+            if key != crypto.sha256(folder) || !below(server.info.project.root, folder) || canonical(folder) != folder
+                || path.dirname(copy) != dir || canonical(copy) != copy || !private_directory(copy)
+                || !digest_id(text(field(row, "tree"), "revision")) { return Err("invalid_baseline"); };
+            rows = vec.push(rows, row);
+        };
+    };
+    Ok(rows)
+}
+
+fn package_label(server: Server, folder: String) -> String {
+    let root = server.info.project.root;
+    if root == folder { "." } else { string.substring(folder, string.char_count(root) + 1, string.char_count(folder)) }
+}
+
+fn comparison(server: Server, detailed: Bool) -> Result[JsonValue, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    let mut differences: Vec[JsonValue] = [];
+    let mut revisions: Vec[String] = [];
+    let mut size = 0;
+    for row in tracked(server)? {
+        let folder = text(row, "package");
+        let old = field(row, "tree");
+        let current = live_tree(folder, "")?;
+        let revision = text(current, "revision");
+        revisions = vec.append(revisions, [folder, revision]);
+        if text(old, "revision") != revision {
+            let item = label(label(json.object_empty(), "package", package_label(server, folder)), "revision", revision);
+            let mut report = put(item, "git_changed", json.encode_bool(text(old, "git") != text(current, "git")));
+            report = put(report, "paths", strings(changes(old, current)));
+            if detailed {
+                let diff = difference(text(row, "copy"), old, folder, current)?;
+                report = put(report, "diff", diff);
+            };
+            size = size + string.byte_count(report.raw);
+            if size > 900000 { return Err("diff_limit"); };
+            differences = vec.push(differences, report);
+        };
+    };
+    let result = put(success(), "changes", entries(differences));
+    Ok(label(result, "observed", crypto.sha256(string.join(revisions, "\n"))))
+}
+
+pub fn halt_external(server: Server, why: String) -> Bool
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let interrupted = vec.contains(["pending_publication", "invalid_baseline"], why);
+    let next = if interrupted { "recovering" } else { "paused" };
+    if !transition(server, next, why) { return false; };
+    let stopped = advance_runs(server, why);
+    if interrupted { return stopped; };
+    stopped && sweep(server, false)
+}
+
+// Re-read at decision points even if periodic checks have not run.
+pub fn unchanged(server: Server) -> Bool effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if !server.info.check.isolated { return true; };
+    let why = match comparison(server, false) {
+        Ok(report) => if values(field(report, "changes")).len == 0 { "" } else { "outside_edit" },
+        Err(reason) => reason,
+    };
+    if why == "" { return true; };
+    if why != "retry_read" { let _ = halt_external(server, why); };
+    false
+}
+
+pub fn needs_decision(server: Server) -> Bool effects { fs } capabilities { fs } {
+    text(mode_record(server), "reason") != ""
+}
+
+fn accept_editor(server: Server, command: JsonValue) -> Result[JsonValue, String]
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    if phase(server) != "paused" || !only(command, ["op", "observed", "choice", "proposal"]) { return Err("pause_required"); };
+    let choice = text(command, "choice");
+    if !vec.contains(["incorporate", "preserve", "withdraw"], choice) { return Err("decision_required"); };
+    let token = text(command, "observed");
+    let report = comparison(server, true)?;
+    if token != text(report, "observed") { return Err("stale_revision"); };
+    if choice == "preserve" {
+        if !transition(server, "paused", "preserved") { return Err("storage_unavailable"); };
+        return Ok(label(report, "state", "paused"));
+    };
+    if choice == "withdraw" {
+        let id = text(command, "proposal");
+        let item = saved_proposal(server, id);
+        if json.is_null(item) { return Err("unknown_proposal"); };
+        let dir = path.join(server.store, "withdrawn");
+        if !ensure_private(dir) || !save_record(path.join(dir, id), label(json.object_empty(), "observed", token)) {
+            return Err("storage_unavailable");
+        };
+    };
+    if !sweep(server, false) { return Err("release_pending"); };
+    for change in values(field(report, "changes")) {
+        let folder = canonical(path.join(server.info.project.root, text(change, "package")));
+        if !below(server.info.project.root, folder) { return Err("cross_package"); };
+        let _ = remember(server, folder, text(change, "revision"))?;
+    };
+    if !unchanged(server) || !set_phase(server, "ready") { return Err("stale_revision"); };
+    Ok(label(label(success(), "state", "ready"), "recovery", "refresh_views"))
+}
+
+pub fn editor_command(server: Server, command: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
+    if !server.info.check.isolated { return refusal("cooperative", "inspect_manually"); };
+    let op = text(command, "op");
+    if op == "editor.accept" {
+        return match accept_editor(server, command) {
+            Ok(result) => result,
+            Err(why) => refusal(why, "editor.preview"),
+        };
+    };
+    if !only(command, ["op"]) { return refusal("invalid_control", "check_arguments"); };
+    if op == "editor.begin" {
+        if !vec.contains(["ready", "paused", "draining"], phase(server)) || needs_decision(server) {
+            return refusal("not_ready", "editor.preview");
+        };
+        let Ok(active) = members(server) else { return refusal("roster_unavailable", "reconcile"); };
+        for participant in active {
+            if text(participant, "lease_state") == "active" { return refusal("busy", "drain"); };
+        };
+        let running = path.join(server.store, "running");
+        if entry_kind(running) != 0 && fs.list_dir(running).unwrap_or(["unknown"]).len != 0 { return refusal("busy", "drain"); };
+        if !transition(server, "paused", "editor") { return refusal("storage_unavailable", "reconcile"); };
+        return label(success(), "state", "paused");
+    };
+    if op == "editor.preview" {
+        return match comparison(server, true) {
+            Ok(result) => {
+                if phase(server) == "ready" && values(field(result, "changes")).len > 0 { let _ = halt_external(server, "outside_edit"); };
+                label(result, "state", phase(server))
+            },
+            Err(kind) => refusal(kind, "inspect_inputs"),
+        };
+    };
+    refusal("invalid_control", "check_arguments")
+}

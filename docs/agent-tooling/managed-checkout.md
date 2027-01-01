@@ -403,3 +403,37 @@ draft and validate the resulting change.
 Run `python3 -B packages/team/tests/test_validation.py` to reproduce
 parallel cart totals, a failing combined test and its correction, a
 missing required test, formatter contention, cancellation and expiry.
+
+## Hand the checkout to an editor
+
+When the first managed worker joins a package the coordinator keeps
+a private comparison copy under Git metadata. It compares the branch,
+HEAD, staged entries, raw index, package file set, modes and exact
+contents every three seconds between operations. It also checks before
+reservations, proposals and integration decisions. It needs no editor
+plugin or file notification. The index limit is 16 MiB. The comparison
+copy has the same limits as a view.
+
+For a planned change, send `{"op":"editor.begin"}` through `liyana-team
+ctl`. If it reports busy, let validation finish and release reservations
+or explicitly drain work first. Wait for the paused state. Make the
+edit, then send `{"op":"editor.preview"}`. Unexpected changes also pause
+intake and retire active reservations. Inspect the operator-only diff
+and Git flag. Participants can still read their drafts. A plain resume
+cannot accept an outside edit.
+
+Send `editor.accept` with the exact `observed` token and a `choice`.
+Use `preserve` to stay paused with the private drafts and outside
+version intact. Use `incorporate` to adopt the observed baseline or
+`withdraw` with a proposal ID to retire that proposal and adopt the
+baseline. All workers must explicitly refresh, reserve and review
+again. A second outside edit requires another preview. None of these
+commands writes to the live source or the Git index.
+
+An arbitrary host process can still save between filesystem checks.
+Do not rely on detection to protect a racing editor. Pause first.
+Stop on a pending journal or an ambiguous installation. Keep both
+versions and the journal for inspection. Run
+`python3 -B packages/team/tests/test_drift.py` to check a timestamp-
+preserving edit, a planned handoff, an added file and independent
+branch, commit and index changes.

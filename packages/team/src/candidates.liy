@@ -37,6 +37,7 @@ pub fn proposal_owner(server: Server, record: JsonValue) -> JsonValue effects { 
 pub fn current_input(server: Server, record: JsonValue, folder: String, revision: String, margin: Int) -> String
     effects { fs, env, proc, time } capabilities { fs, env, proc, time } {
     if !digest_id(text(record, "proposal")) { return "unknown_proposal"; };
+    if entry_kind(path.join(path.join(server.store, "withdrawn"), text(record, "proposal"))) != 0 { return "withdrawn"; };
     let owner = proposal_owner(server, record);
     if text(owner, "package") != folder { return "cross_package"; };
     if text(record, "compiler") != server.info.build { return "compiler_changed"; };

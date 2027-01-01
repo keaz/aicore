@@ -63,12 +63,19 @@ pub fn git_output(folder: String, args: Vec[String]) -> Result[String, String] e
     Ok(reply.stdout)
 }
 
-pub fn git_revision(folder: String) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+pub fn git_revision(folder: String) -> Result[String, String] effects { env, proc, fs } capabilities { env, proc, fs } {
     let head = git_output(folder, ["rev-parse", "--verify", "HEAD"])?;
     let branch = git_output(folder, ["symbolic-ref", "HEAD"])?;
     let all = git_output(folder, ["rev-parse", "--show-toplevel"])?;
-    let actual = git_output(string.trim_end(all), ["ls-files", "--stage", "--full-name"])?;
-    Ok(crypto.sha256(string.join([head, branch, actual], "\n")))
+    let actual = git_output(string.trim_end(all), ["ls-files", "-v", "--stage", "--full-name"])?;
+    let metadata = string.trim_end(git_output(folder, ["rev-parse", "--absolute-git-dir"])?);
+    let index = path.join(metadata, "index");
+    if mode_bits(index) < 0 { return Err("index_unavailable"); };
+    let Ok(details) = fs.metadata(index) else { return Err("index_unavailable"); };
+    if details.size > 16777216 { return Err("index_limit"); };
+    let Ok(data) = fs.read_bytes(index) else { return Err("index_unavailable"); };
+    let digest = crypto.sha256(crypto.hex_encode(data));
+    Ok(crypto.sha256(string.join([head, branch, actual, digest], "\n")))
 }
 
 pub fn nested(folder: String, name: String) -> Bool effects { fs } capabilities { fs } {

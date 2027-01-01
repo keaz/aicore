@@ -24,41 +24,33 @@ import team.validation;
 import team.proposals;
 import team.views;
 import team.wire;
-
-fn state_path(server: Server) -> String {
-    path.join(server.store, "mode.json")
-}
-
-pub fn phase(server: Server) -> String effects { fs } capabilities { fs } {
-    let file = state_path(server);
-    if entry_kind(file) == 0 { return "ready"; };
-    let status = text(record_at(file), "state");
-    if vec.contains(["ready", "paused", "recovering", "draining"], status) { status } else { "degraded" }
-}
-
-pub fn set_phase(server: Server, state: String) -> Bool effects { fs, rand } capabilities { fs, rand } {
-    save_record(state_path(server), label(json.object_empty(), "state", state))
-}
+import team.drift;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
     let base = label(label(label(success(), "epoch", server.epoch), "mode", server.info.check.mode), "state", state);
     let record = put(base, "isolated", json.encode_bool(server.info.check.isolated));
-    label(put(record, "ready", json.encode_bool(state == "ready")), "catalog", server.info.catalog)
+    let status = label(put(record, "ready", json.encode_bool(state == "ready")), "catalog", server.info.catalog);
+    label(status, "reason", text(mode_record(server), "reason"))
 }
 
 fn control(server: Server, command: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let op = text(command, "op");
+    if string.starts_with(op, "editor.") { return editor_command(server, command); };
     if op == "enroll" {
         if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
-        return enroll(server, command);
+        if !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
+        return observe_member(server, enroll(server, command));
     };
     if !only(command, ["op"]) { return refusal("invalid_control", "check_arguments"); };
     if op == "status" { return describe(server); };
     if op == "stop" { return label(success(), "action", "stop"); };
     if op == "pause" || op == "resume" || op == "drain" {
         if phase(server) == "recovering" || phase(server) == "degraded" { return refusal("not_ready", "reconcile"); };
+        if needs_decision(server) || (op == "resume" && !unchanged(server)) {
+            return refusal("editor_decision_required", "editor.preview");
+        };
         let next = if op == "pause" { "paused" } else if op == "drain" { "draining" } else { "ready" };
         if !set_phase(server, next) { return refusal("storage_unavailable", "reconcile"); };
         if next == "paused" && !advance_runs(server, "paused") { return refusal("cleanup_required", "reconcile"); };
@@ -82,7 +74,11 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
     if op == "result" || op == "cancel" { return result_for(server, attached, command); };
+    if phase(server) == "paused" && role == "worker" && checked_view(server, attached)
+        && vec.contains(["view", "read", "search", "refresh"], op) { return access_view(server, attached, command); };
     if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
+    if vec.contains(["reserve", "propose", "validate", "publish", "approve", "queue", "commit"], op)
+        && !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
     let working = vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate"], op);
     let Ok(member) = before_work(server, attached, working) else {
         return refusal("lease_unavailable", "reconcile");
@@ -143,7 +139,12 @@ fn supervise(server: Server) -> Int
     io.flush_stdout();
     let mut tick = time.monotonic_ms();
     let mut jobs = tick;
+    let mut observe = tick;
     while true {
+        if time.monotonic_ms() >= observe {
+            if phase(server) == "ready" { let _ = unchanged(server); };
+            observe = time.monotonic_ms() + 3000;
+        };
         if time.monotonic_ms() >= jobs {
             if !advance_runs(server, "") { let _ = set_phase(server, "recovering"); };
             jobs = time.monotonic_ms() + 100;
