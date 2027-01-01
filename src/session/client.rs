@@ -100,6 +100,16 @@ impl SessionReply {
         })
     }
 
+    fn with_operations(mut self, operations: &[SessionOperationSummary], extended: bool) -> Self {
+        if extended {
+            for (i, operation) in operations.iter().enumerate() {
+                self.json["operations"][i]["fingerprint"] = json!(operation.fingerprint);
+                self.json["operations"][i]["depends_on"] = json!(operation.dependencies);
+            }
+        }
+        self
+    }
+
     fn with_conflicts(mut self, conflicts: &[SessionConflictEntry], extended: bool) -> Self {
         for (i, conflict) in conflicts.iter().enumerate() {
             let cause = conflict.problem();
@@ -473,6 +483,7 @@ fn run(
             let analysis = analyze_plan(&root, &plan, !overlap_only, now_ms, &index.symbols)?;
             let r = conflict_report(&plan, overlap_only, analysis);
             Ok(SessionReply::new(&r, format_conflicts_text(&r), r.ok)?
+                .with_operations(&r.operations, extended)
                 .with_conflicts(&r.conflicts, extended)
                 .with_index(&index.status, extended))
         }
@@ -486,6 +497,7 @@ fn run(
             let analysis = analyze_plan(&root, &plan, true, now_ms, &index.symbols)?;
             let r = merge_report(&root, &plan, offline, analysis)?;
             Ok(SessionReply::new(&r, format_merge_text(&r), r.ok)?
+                .with_operations(&r.operations, extended)
                 .with_conflicts(&r.conflicts, extended)
                 .with_index(&index.status, extended))
         }

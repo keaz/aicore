@@ -101,3 +101,37 @@ and owners. To detect movement since a previous response, pass its `revision`
 as `--if-revision` or RPC `if_revision`. This selection revision covers package
 source and package metadata, including paths and missing manifest or lockfile.
 It confers no right to publish. Checks apply within one checkout and package.
+
+## Identify and order edits
+
+An operation key is the pair `(session_id, operation_id)`. Surrounding whitespace
+is trimmed. Choose a new ID for a revised operation. The fingerprint is SHA-256
+over a JSON tuple of the typed patch document (including an optional patch
+receipt) and the sorted, distinct list of resolved prerequisite keys. Operation
+order within the document, target and body text matter. Object member order,
+formatting outside strings and the name of the patch file do not.
+
+In one plan, identical deliveries collapse to their first position. Changed
+content under the same key causes `operation_reuse` with both zero-based
+indices, files and fingerprints. Checking a plan consumes no IDs. Successful
+publication reserves every key for the lifetime of the registry, including
+after the session closes. Use the original request to retry a publication.
+
+Set `protocol_version` in the [plan](schemas/session-plan-1.2.schema.json) to
+`1.2` to use `depends_on`. Select `--protocol 1.2` in the client to see
+fingerprints and qualified prerequisites in the output. Use the actual IDs
+from session creation in these examples.
+
+* [Helper before its caller](../../examples/e7/session_protocol/plans/dependencies.json)
+  lists the caller first. The caller depends on the helper, so the helper
+  runs first. When several edits are ready, the earliest submitted wins.
+  Without edges the order is exactly the submitted order.
+* [Cycle](../../examples/e7/session_protocol/plans/cycle.json) also makes the
+  helper depend on the caller. Inspect `conflicts[].cause.details.chain`.
+  A short string reference must identify exactly one key across all sessions.
+  Otherwise supply both IDs. Missing and self references also reject the plan.
+
+Use an explicit direct or transitive dependency for successive edits to the
+same symbol by one session. Different sessions cannot edit the same symbol.
+An edge gives no ownership and each document still has to pass its individual
+checks before the combined frontend check.

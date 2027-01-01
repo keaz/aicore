@@ -1,0 +1,21 @@
+{
+  "protocol_version": "1.2",
+  "operations": [
+    {
+      "session_id": "sess-0002",
+      "operation_id": "caller",
+      "patch": "patches/valid_modify.json",
+      "depends_on": [
+        {
+          "session_id": "sess-0001",
+          "operation_id": "helper"
+        }
+      ]
+    },
+    {
+      "session_id": "sess-0001",
+      "operation_id": "helper",
+      "patch": "patches/valid_add.json"
+    }
+  ]
+}

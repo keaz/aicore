@@ -110,12 +110,14 @@
     "operation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["session_id", "operation_id", "patch", "symbols"],
+      "required": ["session_id", "operation_id", "patch", "symbols", "fingerprint", "depends_on"],
       "properties": {
         "session_id": {"type": "string"},
         "operation_id": {"type": "string"},
         "patch": {"type": "string"},
-        "symbols": {"type": "array", "items": {"$ref": "#/$defs/symbol"}}
+        "symbols": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
+        "fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "depends_on": {"type": "array", "items": {"$ref": "#/$defs/operation_key"}}
       }
     },
     "conflict": {
@@ -163,6 +165,12 @@
         "recovery": {"type": "string"},
         "details": {"type": "object"}
       }
+    },
+    "operation_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "operation_id"],
+      "properties": {"session_id": {"type": "string"}, "operation_id": {"type": "string"}}
     }
   }
 }

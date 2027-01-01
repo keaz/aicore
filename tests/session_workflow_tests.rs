@@ -1212,3 +1212,211 @@ fn intersecting_and_disjoint_batches_never_split_or_deadlock() {
         }
     }
 }
+
+fn body_edit(name: &str, value: &str) -> Value {
+    json!({"operations":[{"kind":"replace_function_body","target_file":ENTRY,"target_function":name,"new_body":value}]})
+}
+
+fn operation(owner: &str, id: &str, path: &str) -> Value {
+    json!({"session_id":owner,"operation_id":id,"patch":path})
+}
+
+fn ordered_checks(root: &Path, daemon: &mut Daemon, plan: &Value, code: i32) -> Value {
+    let src = fs::read(root.join(ENTRY)).unwrap();
+    let state = fs::read(root.join(STATE)).unwrap();
+    write_json(&root.join(PLAN), plan);
+    let check = |daemon: &mut Daemon, cmd: &str| {
+        let result = modern(root, &[cmd, PLAN, "--now-ms", "200"], code);
+        assert_eq!(
+            result,
+            daemon.rpc(
+                &format!("session.{cmd}"),
+                json!({"protocol":"1.2","plan":PLAN,"now_ms":200})
+            )
+        );
+        result
+    };
+    let pre = check(daemon, "conflicts");
+    let merged = check(daemon, "merge");
+    assert_eq!(pre["operations"], merged["operations"]);
+    assert_eq!(pre["conflicts"], merged["conflicts"]);
+    assert_eq!(src, fs::read(root.join(ENTRY)).unwrap());
+    assert_eq!(state, fs::read(root.join(STATE)).unwrap());
+    merged
+}
+
+#[test]
+fn delivery_identity_includes_targets_text_and_preconditions_but_not_patch_paths() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let b = create(root);
+    let mut daemon = Daemon::start(root);
+    acquire(root, &a, "handle_result", 10, 500);
+    acquire(root, &b, "main", 10, 500);
+    let edit = body_edit("handle_result", "11");
+    write_json(&root.join("one.json"), &edit);
+    fs::write(root.join("retry.json"), r#"{"operations":[{"target_function":"handle_result","new_body":"11","target_file":"src/main.aic","kind":"replace_function_body"}]}"#).unwrap();
+    let mut plan = json!({"protocol_version":"1.2","operations":[operation(&a,"edit","one.json"),operation(&a,"edit","retry.json")]});
+    let once = ordered_checks(root, &mut daemon, &plan, 0);
+    assert_eq!(once["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(once["operations"][0]["depends_on"], json!([]));
+    let mut guarded = edit.clone();
+    guarded["receipt"] = cli(
+        root,
+        &["patch", "--preview", "one.json", "--protocol", "1.1"],
+        0,
+    )["receipt"]
+        .clone();
+    for revised in [
+        guarded,
+        body_edit("main", "11"),
+        body_edit("handle_result", "22"),
+    ] {
+        write_json(&root.join("retry.json"), &revised);
+        let rejected = ordered_checks(root, &mut daemon, &plan, 1);
+        let conflict = &rejected["conflicts"][0];
+        assert_eq!(conflict["kind"], "operation_reuse");
+        let entries = &conflict["cause"]["details"]["entries"];
+        assert_eq!(entries[0]["index"], 0);
+        assert_eq!(entries[1]["index"], 1);
+        assert_ne!(entries[0]["fingerprint"], entries[1]["fingerprint"]);
+    }
+    plan["operations"][1]["operation_id"] = json!("second");
+    assert_eq!(
+        ordered_checks(root, &mut daemon, &plan, 1)["conflicts"][0]["kind"],
+        "sequence_required"
+    );
+    plan["operations"][1]["depends_on"] = json!(["edit"]);
+    assert_eq!(
+        ordered_checks(root, &mut daemon, &plan, 0)["operations"][1]["depends_on"][0]["session_id"],
+        a
+    );
+    plan["operations"][1]["session_id"] = json!(b);
+    let contested = ordered_checks(root, &mut daemon, &plan, 1);
+    let kinds: Vec<_> = contested["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["lock_ownership", "symbol_overlap"]);
+    plan["operations"][1] = operation(&b, "edit", "retry.json");
+    write_json(&root.join("retry.json"), &body_edit("main", "12"));
+    assert_eq!(
+        ordered_checks(root, &mut daemon, &plan, 0)["operations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    plan["operations"].as_array_mut().unwrap().push(
+        json!({"session_id":a,"operation_id":"next","patch":"one.json","depends_on":["edit"]}),
+    );
+    let bad = ordered_checks(root, &mut daemon, &plan, 1);
+    assert_eq!(bad["conflicts"][0]["kind"], "ambiguous_dependency");
+    assert_eq!(
+        bad["conflicts"][0]["cause"]["details"]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    plan["operations"][2]["depends_on"] = json!([{"session_id":a,"operation_id":"edit"}]);
+    ordered_checks(root, &mut daemon, &plan, 0);
+}
+
+#[test]
+fn dependency_examples_order_a_caller_before_validation_and_reject_bad_graphs() {
+    let location = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/e7/session_protocol/plans");
+    for swap in [false, true] {
+        let dir = fixture();
+        let root = dir.path();
+        let first = create(root);
+        let second = create(root);
+        let mut daemon = Daemon::start(root);
+        let (adder, caller) = if swap {
+            (&second, &first)
+        } else {
+            (&first, &second)
+        };
+        acquire(root, caller, "handle_result", 10, 500);
+        let mut valid = read_json(&location.join("dependencies.json"));
+        let mut cycle = read_json(&location.join("cycle.json"));
+        for doc in [&mut valid, &mut cycle] {
+            doc["operations"][0]["session_id"] = json!(caller);
+            doc["operations"][0]["depends_on"][0]["session_id"] = json!(adder);
+            doc["operations"][1]["session_id"] = json!(adder);
+        }
+        let result = ordered_checks(root, &mut daemon, &valid, 0);
+        assert_eq!(result["operations"][0]["operation_id"], "helper");
+        assert_eq!(result["operations"][1]["operation_id"], "caller");
+        let denied = ordered_checks(root, &mut daemon, &cycle, 1);
+        assert_eq!(denied["conflicts"][0]["kind"], "dependency_cycle");
+        let chain = &denied["conflicts"][0]["cause"]["details"]["chain"];
+        assert_eq!(chain[0], chain[2]);
+        assert_eq!(chain[1]["operation_id"], "helper");
+        for (id, kind) in [
+            ("typo", "missing_dependency"),
+            ("caller", "self_dependency"),
+        ] {
+            let mut malformed = valid.clone();
+            malformed["operations"][0]["depends_on"] = json!([id]);
+            let err = ordered_checks(root, &mut daemon, &malformed, 1);
+            assert_eq!(err["conflicts"][0]["kind"], kind);
+            assert_eq!(err["conflicts"][0]["cause"]["details"]["chain"][1], id);
+        }
+        // A valid dependency never bypasses an invalid intermediate document.
+        let mut doc = read_json(&root.join("patches/valid_add.json"));
+        doc["operations"][0]["function"]["body"] = json!("no_such_function(0)");
+        write_json(&root.join("patches/valid_add.json"), &doc);
+        write_json(&root.join(PLAN), &valid);
+        let failed = modern(root, &["merge", PLAN, "--now-ms", "200"], 1);
+        assert_eq!(failed["conflicts"][0]["operation_ids"][0], "helper");
+        assert_eq!(failed["conflicts"][0]["cause"]["kind"], "patch_conflict");
+    }
+}
+
+#[test]
+fn a_diamond_uses_first_delivery_order_for_newly_ready_branches() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let mut daemon = Daemon::start(root);
+    let mut entries = vec![];
+    for (id, deps) in [
+        ("join", vec!["left", "right"]),
+        ("right", vec!["base"]),
+        ("left", vec!["base"]),
+        ("base", vec![]),
+        ("independent", vec![]),
+    ] {
+        let path = format!("{id}.json");
+        let mut patch = read_json(&root.join("patches/valid_add.json"));
+        patch["operations"][0]["function"]["name"] = json!(id);
+        write_json(&root.join(&path), &patch);
+        entries.push(json!({"session_id":a,"operation_id":id,"patch":path,"depends_on":deps}));
+    }
+    entries.push(entries[1].clone());
+    let valid = json!({"protocol_version":"1.2","operations":entries});
+    let result = ordered_checks(root, &mut daemon, &valid, 0);
+    let ids: Vec<_> = result["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|op| op["operation_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["base", "right", "left", "join", "independent"]);
+    let mut bad = valid.clone();
+    bad["operations"][5]["depends_on"] = json!([]);
+    assert_eq!(
+        ordered_checks(root, &mut daemon, &bad, 1)["conflicts"][0]["kind"],
+        "operation_reuse"
+    );
+    bad.as_object_mut().unwrap().remove("protocol_version");
+    write_json(&root.join(PLAN), &bad);
+    assert_eq!(
+        modern(root, &["merge", PLAN], 1)["error"]["kind"],
+        "plan_version"
+    );
+}

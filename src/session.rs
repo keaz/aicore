@@ -1,5 +1,6 @@
 mod client;
 mod leases;
+mod plan;
 pub use client::{execute, json_failure, LockAction, SessionAction, SessionReply};
 use client::{IndexStatus, Problem, SessionIndex};
 use serde_json::json;
@@ -111,6 +112,10 @@ pub struct SessionLockResponse {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SessionOperationSummary {
+    #[serde(skip)]
+    dependencies: Vec<plan::OperationKey>,
+    #[serde(skip)]
+    fingerprint: String,
     pub session_id: String,
     pub operation_id: String,
     pub patch: String,
@@ -159,18 +164,6 @@ pub struct SessionMergeResponse {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct SessionPlanDocument {
-    operations: Vec<SessionPlanOperation>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct SessionPlanOperation {
-    session_id: String,
-    operation_id: String,
-    patch: String,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct SessionState {
     #[serde(default = "default_session_schema_version")]
@@ -216,6 +209,9 @@ struct TargetSelector {
 
 #[derive(Debug, Clone)]
 struct PlannedOperation {
+    ordinal: usize,
+    dependencies: Vec<plan::OperationKey>,
+    fingerprint: String,
     session_id: String,
     operation_id: String,
     patch_display: String,
@@ -927,101 +923,57 @@ fn analyze_plan(
 ) -> anyhow::Result<PlanAnalysis> {
     let state = load_state(project_root)?;
 
-    let plan = read_plan_document(plan_path)?;
-    let mut operations = Vec::new();
-    let mut conflicts = Vec::new();
+    let plan = plan::normalize(project_root, plan_path)?;
+    Ok(check_ordered(
+        project_root,
+        plan,
+        &state,
+        enforce_locks,
+        now_ms,
+        symbols,
+    ))
+}
 
-    for item in plan.operations {
-        let session_id = item.session_id.trim().to_string();
-        let operation_id = item.operation_id.trim().to_string();
-        let patch_path = resolve_support_path(project_root, &item.patch);
-        let patch_display = display_path(&patch_path);
-        if session_id.is_empty() || operation_id.is_empty() {
-            conflicts.push(SessionConflictEntry {
-                cause: None,
-                kind: "invalid_operation".to_string(),
-                symbol: None,
-                sessions: vec![session_id.clone()],
-                operation_ids: vec![operation_id.clone()],
-                patches: vec![patch_display],
-                message: "session plan entries require non-empty session_id and operation_id"
-                    .to_string(),
-            });
-            continue;
-        }
-        if let Err(cause) = ensure_session_exists(&state, &session_id) {
-            conflicts.push(SessionConflictEntry {
-                kind: cause.kind.into(),
-                symbol: None,
-                sessions: vec![session_id],
-                operation_ids: vec![operation_id],
-                patches: vec![patch_display],
-                message: cause.message.clone(),
-                cause: Some(cause),
-            });
-            continue;
-        }
-
-        let document = match patch_protocol::read_patch_document(&patch_path) {
-            Ok(document) => document,
-            Err(err) => {
-                conflicts.push(SessionConflictEntry {
-                    cause: None,
-                    kind: "patch_document".to_string(),
-                    symbol: None,
-                    sessions: vec![session_id.clone()],
-                    operation_ids: vec![operation_id.clone()],
-                    patches: vec![patch_display],
-                    message: format!("{err:#}"),
-                });
-                continue;
-            }
-        };
-        let stale = patch_protocol::check_receipt(project_root, &document);
-        if !stale.is_empty() {
-            conflicts.extend(stale.into_iter().map(|conflict| SessionConflictEntry {
-                cause: Some(Problem::patch(&conflict)),
-                kind: "patch_receipt".to_string(),
-                symbol: None,
-                sessions: vec![session_id.clone()],
-                operation_ids: vec![operation_id.clone()],
-                patches: vec![patch_display.clone()],
-                message: conflict.message,
-            }));
-            continue;
-        }
-
-        let symbols_for_operation =
-            match touched_symbols_for_document(project_root, symbols, &document) {
-                Ok(symbols_for_operation) => symbols_for_operation,
-                Err(err) => {
-                    conflicts.push(SessionConflictEntry {
-                        cause: Some(err.clone()),
-                        kind: "symbol_resolution".to_string(),
-                        symbol: None,
-                        sessions: vec![session_id.clone()],
-                        operation_ids: vec![operation_id.clone()],
-                        patches: vec![patch_display],
-                        message: err.message,
-                    });
-                    continue;
-                }
-            };
-
-        operations.push(PlannedOperation {
-            session_id,
-            operation_id,
-            patch_display,
-            document,
-            symbols: symbols_for_operation,
-        });
+fn check_ordered(
+    project_root: &Path,
+    mut plan: PlanAnalysis,
+    state: &SessionState,
+    enforce_locks: bool,
+    now_ms: Option<u64>,
+    symbols: &[SymbolRecord],
+) -> PlanAnalysis {
+    if !plan.conflicts.is_empty() {
+        return plan;
     }
-
-    // This vector drives the overlay, so preserve submission order. Only the
-    // independent conflict summaries below have a presentation sort.
-
+    let conflicts = &mut plan.conflicts;
+    for operation in &mut plan.operations {
+        let key = operation.key();
+        let patch = &operation.patch_display;
+        if let Err(cause) = ensure_session_exists(state, &key.session_id) {
+            conflicts.push(plan::conflict(&key, patch, cause));
+            continue;
+        }
+        let stale = patch_protocol::check_receipt(project_root, &operation.document);
+        if !stale.is_empty() {
+            conflicts.extend(
+                stale
+                    .iter()
+                    .map(|c| plan::conflict(&key, patch, Problem::patch(c))),
+            );
+            continue;
+        }
+        match touched_symbols_for_document(project_root, symbols, &operation.document) {
+            Ok(touched) => operation.symbols = touched,
+            Err(cause) => {
+                let mut entry = plan::conflict(&key, patch, cause);
+                entry.kind = "symbol_resolution".into();
+                conflicts.push(entry);
+            }
+        }
+    }
+    let operations = &plan.operations;
     let mut by_symbol = BTreeMap::<String, Vec<&PlannedOperation>>::new();
-    for operation in &operations {
+    for operation in operations {
         for key in operation
             .symbols
             .iter()
@@ -1037,7 +989,10 @@ fn analyze_plan(
             .iter()
             .map(|operation| operation.session_id.clone())
             .collect::<BTreeSet<_>>();
-        if distinct_sessions.len() <= 1 {
+        let same_owner = distinct_sessions.len() == 1;
+        if operations_for_symbol.len() < 2
+            || (same_owner && plan::sequenced(operations, operations_for_symbol))
+        {
             continue;
         }
         let symbol = operations_for_symbol.iter().find_map(|operation| {
@@ -1048,8 +1003,10 @@ fn analyze_plan(
                 .cloned()
         });
         conflicts.push(SessionConflictEntry {
-            cause: None,
-            kind: "symbol_overlap".to_string(),
+            cause: same_owner.then(|| Problem::new("sequence_required",
+                "edits by the same session require an explicit dependency","order_edits",
+                json!({"entries":operations_for_symbol.iter().map(|op|op.ordinal).collect::<Vec<_>>()}))),
+            kind: if same_owner {"sequence_required"} else {"symbol_overlap"}.to_string(),
             symbol,
             sessions: operations_for_symbol
                 .iter()
@@ -1065,13 +1022,15 @@ fn analyze_plan(
                 .iter()
                 .map(|operation| operation.patch_display.clone())
                 .collect(),
-            message: format!("multiple sessions modify the same symbol {}", symbol_key),
+            message: if same_owner {
+                format!("order edits to {symbol_key} with depends_on")
+            } else {format!("multiple sessions modify the same symbol {}", symbol_key)},
         });
     }
 
     if enforce_locks {
         let now_ms = now_ms.unwrap_or_else(current_time_ms);
-        for operation in &operations {
+        for operation in operations {
             for symbol in &operation.symbols {
                 if symbol.synthetic {
                     continue;
@@ -1154,10 +1113,7 @@ fn analyze_plan(
             )
     });
 
-    Ok(PlanAnalysis {
-        operations,
-        conflicts,
-    })
+    plan
 }
 
 fn touched_symbols_for_document(
@@ -1512,23 +1468,14 @@ fn summarize_operations(operations: &[PlannedOperation]) -> Vec<SessionOperation
     operations
         .iter()
         .map(|operation| SessionOperationSummary {
+            dependencies: operation.dependencies.clone(),
+            fingerprint: operation.fingerprint.clone(),
             session_id: operation.session_id.clone(),
             operation_id: operation.operation_id.clone(),
             patch: operation.patch_display.clone(),
             symbols: operation.symbols.clone(),
         })
         .collect()
-}
-
-fn read_plan_document(path: &Path) -> anyhow::Result<SessionPlanDocument> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("failed to read session plan {}", path.display()))?;
-    let plan = serde_json::from_str::<SessionPlanDocument>(&raw)
-        .with_context(|| format!("failed to parse session plan {}", path.display()))?;
-    if plan.operations.is_empty() {
-        bail!("session plan must contain at least one operation");
-    }
-    Ok(plan)
 }
 
 fn load_state(project_root: &Path) -> anyhow::Result<SessionState> {
