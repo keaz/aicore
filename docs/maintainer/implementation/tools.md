@@ -152,7 +152,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - two rows share a trigger program, or two non-`reserved` rows share a description (the placeholder
     pattern this test replaced);
   - a trigger does not report its code, or a fix reports it or any error.
-- `E5040` (a program with TLS and no OpenSSL) comes from `compile_with_clang_artifact_with_options_and_runtime` as a `DiagnosticError` (`src/diagnostics.rs`)., the type that errors of `liyana.toml` have too. The daemon puts it into `diagnostics`. Use it for each error that the user has to fix and that a step after the check finds.
+- `E5040` (a program with TLS and no OpenSSL) comes from `compile_with_clang_artifact_with_options_and_runtime` as a `DiagnosticError` (`src/diagnostics.rs`), the type that errors of `liyana.toml` have too. The daemon puts it into `diagnostics`. Use it for each error that the user has to fix and that a step after the check finds. `E5042` (the output is a folder) comes from the same function, before it looks for `clang`, so the command, the daemon and each other caller have one check. A link to a folder is no error for a program or a library, because `ar` and the linker of macOS replace it.
 - `E5037` and `E5039` are the only `build` rows. `E5039` (an executable without `main`) comes from
   `FrontendOutput::build_diagnostics`, which each command that makes an executable asks before code
   generation. `Resolution::entry_main` is the `main` that starts the program; code generation gives it

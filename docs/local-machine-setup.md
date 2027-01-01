@@ -171,6 +171,14 @@ export LIYANA_STD_ROOT="$HOME/.liyana/toolchains/manual/std"
 export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
 ```
 
+### `error[E5042]`: the output is the name of a folder
+
+`liyana build hello_liyana` from the folder above the project wants to write the program to `hello_liyana`, and this is the folder of the project. Name a file, or build in the project:
+
+```bash
+liyana build hello_liyana -o hello_liyana/main
+```
+
 ### `std.*` imports fail
 
 - Read the help of the error `E2100`. It says when `liyana` cannot write the folder, when the folder has the `std` of another compiler, or when a compiler that is not installed lost its source folder.

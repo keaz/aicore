@@ -296,6 +296,7 @@ Notes on some codes. The catalog has all of them:
 - `E5039`: an executable was asked for, but the entry file has no `main` function; build a library with `--artifact lib`, or run the tests with `liyana test`.
 - `E5040`: the program can open a TLS connection, and the build finds no OpenSSL or no `pkg-config`.
 - `E5041`: the sandbox policy of `liyana run` denies something, and the program has C code, which the runtime cannot stop.
+- `E5042`: the output of `liyana build` is the name of a folder; name a file with `-o`.
 - `E6003`: typed hole (`_`) warning with inferred type/context.
 - `E6004`: unused import warning with safe remove-import autofix.
 - `E6005`: warning for a function, a method, a constant or a type that no code can reach.
@@ -313,7 +314,7 @@ A program that passes `liyana check` must also build. `tests/check_build_parity_
 |---|---|
 | `E5037` | Mutual polymorphic recursion (`f[T]` -> `g[Option[T]]` -> `f`) needs whole-program instantiation; the checker catches the direct form (`E1293`). |
 
-`E5039` does not belong to this list. It is about what the build makes: a file without `main` is right as a library, and `liyana check` does not know that an executable is wanted. `E5040` does not belong to it either: the program is right, and the computer that builds it has no OpenSSL. `E5041` is about the policy that `liyana run` has, and not about the program.
+`E5039` does not belong to this list. It is about what the build makes: a file without `main` is right as a library, and `liyana check` does not know that an executable is wanted. `E5040` does not belong to it either: the program is right, and the computer that builds it has no OpenSSL. `E5041` is about the policy that `liyana run` has, and `E5042` about the place of the output. Both say nothing about the program.
 
 Any other `E5xxx` after a clean check is a compiler bug: add a checker rule (or fix code generation) and keep the gate green.
 

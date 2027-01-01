@@ -3036,6 +3036,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     check_options(artifact, &options, runtime)?;
     let target_triple = options.target_triple.as_deref();
     let wasm_target = target_is_wasm(target_triple);
+    check_output_is_no_folder(output_path, artifact, wasm_target)?;
     let _backend = telemetry::work::phase("backend");
     let prepare = telemetry::work::phase("prepare");
     let started = Instant::now();
@@ -4105,6 +4106,42 @@ const WASM_SPAWN_WITH_STACK: &str = r"define internal i64 @aic_rt_conc_spawn_fn_
   ret i64 7
 }
 ";
+
+/// Stops a build whose output is a folder. The linker, `ar` and the copy of an object
+/// would each fail with another text.
+fn check_output_is_no_folder(
+    output: &Path,
+    artifact: ArtifactKind,
+    is_wasm: bool,
+) -> Result<(), DiagnosticError> {
+    // `ar` and the linker of macOS write their file in place of a link to a folder.
+    let replaces_link = artifact != ArtifactKind::Obj && !is_wasm;
+    let is_folder = output.is_dir() && !(replaces_link && output.is_symlink());
+    let ends_as_folder = (output.to_string_lossy()).ends_with(std::path::is_separator);
+    if !is_folder && !ends_as_folder {
+        return Ok(());
+    }
+    // The names that a build in the folder of a package gives.
+    let file = match artifact {
+        ArtifactKind::Exe if is_wasm => "main.wasm",
+        ArtifactKind::Exe => "main",
+        ArtifactKind::Obj => "main.o",
+        ArtifactKind::Lib => "libmain.a",
+    };
+    let message = format!(
+        "the output `{}` is the name of a folder, and a build writes a file",
+        output.display()
+    );
+    let help = format!(
+        "name a file with `-o`, for example `-o {}`; without `-o`, the output has the name of the input",
+        output.join(file).display()
+    );
+    let mut diagnostic =
+        Diagnostic::error("E5042", message, "", crate::span::Span::new(0, 0)).with_help(help);
+    // It is about the command and not about a place in the program.
+    diagnostic.spans.clear();
+    Err(diagnostic.into())
+}
 
 fn ensure_parent_dir(path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {

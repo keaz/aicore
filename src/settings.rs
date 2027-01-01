@@ -8,6 +8,7 @@
 use std::env::{self, VarError};
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
+use std::sync::OnceLock;
 
 const PREFIX: &str = "LIYANA_";
 const OLD_PREFIX: &str = "AIC_";
@@ -20,9 +21,27 @@ pub fn names_of(name: &str) -> [String; 2] {
     [PREFIX, OLD_PREFIX].map(|prefix| format!("{prefix}{rest}"))
 }
 
-/// The value of the setting `name`, `LIYANA_STD_ROOT`.
+/// The value of the setting `name`, `LIYANA_STD_ROOT`. Telemetry asks for its own in each
+/// phase, so a setting that is not set costs one lookup when there is no old name at all.
 pub fn var_os(name: &str) -> Option<OsString> {
-    names_of(name).into_iter().find_map(env::var_os)
+    let Some(rest) = name.strip_prefix(PREFIX) else {
+        return names_of(name).into_iter().find_map(env::var_os);
+    };
+    let value = env::var_os(name);
+    if value.is_some() || !has_old_names() {
+        return value;
+    }
+    env::var_os([OLD_PREFIX, rest].concat())
+}
+
+/// Whether the environment had a setting with its old name at the first call. It is enough to
+/// look once: this program gives itself a setting only with both names.
+fn has_old_names() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let mut names = env::vars_os().map(|(name, _)| name);
+        names.any(|name| name.as_encoded_bytes().starts_with(OLD_PREFIX.as_bytes()))
+    })
 }
 
 /// The same for a value that has to be UTF-8.

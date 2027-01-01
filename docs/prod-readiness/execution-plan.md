@@ -1050,12 +1050,13 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E5039` | no `main` in the entry file of an executable |
 | `E5040` | a program with TLS and no OpenSSL at build time |
 | `E5041` | a program with C code under a sandbox policy that denies something |
+| `E5042` | [#809] the output of a build is a folder |
 | `E6008` | [#550] (2.10): an unused result of a call that does nothing else |
 | `E6009` | [#550] (2.10): an ignored `Result` |
 | `E2132`-`E2134` | [#557] packages from git |
 | `E2135`-`E2137`, `E6010` | [#573] the language of a package and the unstable parts of `std` that it uses |
 | `E2138` | [#773] a file of the project with both of its names |
-| `E0012`+, `E1112`-`E1199`, `E2139`+, `E5042`+, `E6011`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E0012`+, `E1112`-`E1199`, `E2139`+, `E5043`+, `E6011`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 
@@ -1273,3 +1274,4 @@ The roadmap's exit criteria and the waves that meet them:
 [#742]: https://github.com/keaz/aicore/issues/742
 [#743]: https://github.com/keaz/aicore/issues/743
 [#773]: https://github.com/keaz/aicore/issues/773
+[#809]: https://github.com/keaz/aicore/issues/809

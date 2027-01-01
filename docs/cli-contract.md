@@ -340,6 +340,7 @@ Stable `pkg` flags include:
 
 Stable `build` flags include:
 
+- `-o <FILE>`, `--output <FILE>` (the [file that the build writes](#the-output-of-a-build); a folder is `E5042`)
 - `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`; `exe` and `lib` need OpenSSL and `pkg-config` when the program opens TLS connections, else `E5040`)
 - `--compiler-mode <mode>` (`reference`, the Rust compiler, is the only one, see below)
 - `--debug-info`
@@ -1446,6 +1447,28 @@ Agent tooling references:
 | `liyana build --manifest <path>` | also the manifest: the hash of the output, and its paths from the folder of the manifest |
 | `liyana test` | `test_results.json` and `replay/` in `.liyana-cache/test/` of the project; outside a project, in the folder of the tests |
 | `liyana test --output-dir <DIR>` | the same files in `<DIR>`, for CI |
+
+### The output of a build
+
+Without `-o`, the output has the name of the input and lies in the current folder:
+
+| Command | Output |
+|---|---|
+| `liyana build` in a package with `src/main.liy` | `main` |
+| `liyana build work/app.liy`, or `liyana build work/app` for a package | `app` |
+| `liyana build work/app --target wasm32` | `app.wasm` |
+| `liyana build work/app --artifact obj` | `app.o` |
+| `liyana build work/app --artifact lib` | `libapp.a` |
+
+A build writes a file. When the output is a folder, it stops before `clang` runs, with the error `E5042` and the exit code `1`. This happens in the folder above a package, because the output of `liyana build app` has the name of the folder of the package there. Name a file with `-o`:
+
+```bash
+liyana build app -o app/main
+```
+
+`app/main` is also the output of `liyana build` in the folder `app`, and the `.gitignore` of `liyana init` hides it. A name with a `/` at its end, such as `-o out/`, is the name of a folder too, also when there is no such folder.
+
+### What git sees
 
 `.liyana/` and `.liyana-cache/test/` hide themselves from git with a `.gitignore` of their own. `liyana init` writes a `.gitignore` for the project too, with a line for the default output `main`.
 
