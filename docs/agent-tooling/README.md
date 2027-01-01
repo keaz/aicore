@@ -83,7 +83,7 @@ Diagnostic transport note:
 - `aic synthesize --from spec <name> --project . --json`
 - `aic testgen --strategy boundary --for function <name> --project . --json`
 - `aic checkpoint diff <checkpoint> [--to <checkpoint>] --project . --json`
-- [Run the collaboration walkthrough in a disposable project](protocol-v1.md#collaboration-session-workflow-ag-t8).
+- Validate a plan in memory with `aic session merge`. [Run the collaboration walkthrough in a disposable project](protocol-v1.md#collaboration-session-workflow-ag-t8).
 - `aic patch --preview patches/valid_patch.json --project examples/e7/patch_protocol --json`
 - `aic diag apply-fixes <path> --dry-run --json`
 - `aic lsp`

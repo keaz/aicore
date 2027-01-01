@@ -93,6 +93,14 @@ Each request is a single JSON line. Each response is a single JSON line.
 
 Returns request counters and cache hit/miss counters.
 
+## Session versions
+
+Pass `"protocol":"1.2"` in `params` for [structured recovery and index status](sessions.md). The CLI and the daemon dispatch to the same command. A malformed parameter is a transport error. Expected domain failures in 1.2 return a result with `ok: false`. For example, after creating a session, substitute its ID below.
+
+```json
+{"jsonrpc":"2.0","id":8,"method":"session.lock.acquire","params":{"project":".","protocol":"1.2","strict":true,"session_id":"sess-0001","target":["function","demo.session.handle_result"]}}
+```
+
 ## `session.create` request
 
 Use a disposable copy. The following messages illustrate a fresh registry. Substitute the returned IDs in both the lock request and a copy of the plan before sending the requests. See the [executable walkthrough](protocol-v1.md#collaboration-session-workflow-ag-t8).

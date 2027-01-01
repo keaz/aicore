@@ -690,7 +690,13 @@ enum Command {
     },
     Session {
         #[command(subcommand)]
-        command: SessionSubcommand,
+        command: session::SessionAction,
+        #[arg(long, global = true, default_value = ".")]
+        project: PathBuf,
+        #[arg(long, global = true, value_name = "N")]
+        now_ms: Option<u64>,
+        #[arg(long, global=true, value_name="VERSION",value_parser=parse_protocol_flag)]
+        protocol: Option<&'static str>,
         #[arg(long, global = true)]
         json: bool,
     },
@@ -1003,73 +1009,6 @@ enum CheckpointSubcommand {
         to: Option<String>,
         #[arg(long, default_value = ".")]
         project: PathBuf,
-    },
-}
-
-#[derive(Debug, Clone, Subcommand)]
-enum SessionSubcommand {
-    Create {
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-        #[arg(long)]
-        label: Option<String>,
-        #[arg(long, value_name = "N")]
-        now_ms: Option<u64>,
-    },
-    List {
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-        #[arg(long, value_name = "N")]
-        now_ms: Option<u64>,
-    },
-    Lock {
-        #[command(subcommand)]
-        command: SessionLockSubcommand,
-    },
-    Conflicts {
-        plan: PathBuf,
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-        /// Explore overlaps before acquiring leases. This cannot authorize a write.
-        #[arg(long)]
-        overlap_only: bool,
-        #[arg(long, value_name = "N")]
-        now_ms: Option<u64>,
-    },
-    Merge {
-        plan: PathBuf,
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-        #[arg(long)]
-        offline: bool,
-        #[arg(long, value_name = "N")]
-        now_ms: Option<u64>,
-    },
-}
-
-#[derive(Debug, Clone, Subcommand)]
-enum SessionLockSubcommand {
-    Acquire {
-        session: String,
-        #[arg(long = "for", value_name = "TARGET", num_args = 1..)]
-        target: Vec<String>,
-        #[arg(long, default_value_t = session::default_lease_ms(), value_name = "N")]
-        lease_ms: u64,
-        #[arg(long)]
-        operation_id: Option<String>,
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-        #[arg(long, value_name = "N")]
-        now_ms: Option<u64>,
-    },
-    Release {
-        session: String,
-        #[arg(long = "for", value_name = "TARGET", num_args = 1..)]
-        target: Vec<String>,
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-        #[arg(long, value_name = "N")]
-        now_ms: Option<u64>,
     },
 }
 
@@ -3691,165 +3630,37 @@ fn run_cli() -> anyhow::Result<i32> {
             };
             result
         }
-        Command::Session { command, json } => {
-            let result = match command {
-                SessionSubcommand::Create {
-                    project,
-                    label,
-                    now_ms,
-                } => {
-                    let project_root = project;
-                    let response =
-                        match session::create_session(&project_root, label.as_deref(), now_ms) {
-                            Ok(response) => response,
-                            Err(err) => {
-                                eprintln!("session: {err}");
-                                return Ok(EXIT_DIAGNOSTIC_ERROR);
-                            }
-                        };
-                    if json {
-                        println!("{}", serde_json::to_string_pretty(&response)?);
-                    } else {
-                        println!("{}", session::format_create_text(&response));
-                    }
+        Command::Session {
+            command,
+            json,
+            project,
+            now_ms,
+            protocol,
+        } => match session::execute(&project, now_ms, protocol, command) {
+            Ok(response) => {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&response.json)?);
+                } else {
+                    println!("{}", response.text);
+                }
+                if response.ok {
                     EXIT_OK
+                } else {
+                    EXIT_DIAGNOSTIC_ERROR
                 }
-                SessionSubcommand::List { project, now_ms } => {
-                    let project_root = project;
-                    let response = match session::list_sessions(&project_root, now_ms) {
-                        Ok(response) => response,
-                        Err(err) => {
-                            eprintln!("session: {err}");
-                            return Ok(EXIT_DIAGNOSTIC_ERROR);
-                        }
-                    };
-                    if json {
-                        println!("{}", serde_json::to_string_pretty(&response)?);
-                    } else {
-                        println!("{}", session::format_list_text(&response));
-                    }
-                    EXIT_OK
+            }
+            Err(err) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&session::json_failure(&err))?
+                    );
+                } else {
+                    eprintln!("session: {err}");
                 }
-                SessionSubcommand::Lock { command } => match command {
-                    SessionLockSubcommand::Acquire {
-                        session: session_id,
-                        target,
-                        lease_ms,
-                        operation_id,
-                        project,
-                        now_ms,
-                    } => {
-                        let project_root = project;
-                        let response = match session::acquire_lock(
-                            &project_root,
-                            &session_id,
-                            &target,
-                            lease_ms,
-                            operation_id.as_deref(),
-                            now_ms,
-                        ) {
-                            Ok(response) => response,
-                            Err(err) => {
-                                eprintln!("session: {err}");
-                                return Ok(EXIT_DIAGNOSTIC_ERROR);
-                            }
-                        };
-                        if json {
-                            println!("{}", serde_json::to_string_pretty(&response)?);
-                        } else {
-                            println!("{}", session::format_lock_text(&response));
-                        }
-                        if response.ok {
-                            EXIT_OK
-                        } else {
-                            EXIT_DIAGNOSTIC_ERROR
-                        }
-                    }
-                    SessionLockSubcommand::Release {
-                        session: session_id,
-                        target,
-                        project,
-                        now_ms,
-                    } => {
-                        let project_root = project;
-                        let response = match session::release_lock(
-                            &project_root,
-                            &session_id,
-                            &target,
-                            now_ms,
-                        ) {
-                            Ok(response) => response,
-                            Err(err) => {
-                                eprintln!("session: {err}");
-                                return Ok(EXIT_DIAGNOSTIC_ERROR);
-                            }
-                        };
-                        if json {
-                            println!("{}", serde_json::to_string_pretty(&response)?);
-                        } else {
-                            println!("{}", session::format_lock_text(&response));
-                        }
-                        if response.ok {
-                            EXIT_OK
-                        } else {
-                            EXIT_DIAGNOSTIC_ERROR
-                        }
-                    }
-                },
-                SessionSubcommand::Conflicts {
-                    plan,
-                    project,
-                    overlap_only,
-                    now_ms,
-                } => {
-                    let response = match session::check_plan(&project, &plan, overlap_only, now_ms)
-                    {
-                        Ok(response) => response,
-                        Err(err) => {
-                            eprintln!("session: {err}");
-                            return Ok(EXIT_DIAGNOSTIC_ERROR);
-                        }
-                    };
-                    if json {
-                        println!("{}", serde_json::to_string_pretty(&response)?);
-                    } else {
-                        println!("{}", session::format_conflicts_text(&response));
-                    }
-                    if response.ok {
-                        EXIT_OK
-                    } else {
-                        EXIT_DIAGNOSTIC_ERROR
-                    }
-                }
-                SessionSubcommand::Merge {
-                    plan,
-                    project,
-                    offline,
-                    now_ms,
-                } => {
-                    let project_root = project;
-                    let response =
-                        match session::validate_merge(&project_root, &plan, offline, now_ms) {
-                            Ok(response) => response,
-                            Err(err) => {
-                                eprintln!("session: {err}");
-                                return Ok(EXIT_DIAGNOSTIC_ERROR);
-                            }
-                        };
-                    if json {
-                        println!("{}", serde_json::to_string_pretty(&response)?);
-                    } else {
-                        println!("{}", session::format_merge_text(&response));
-                    }
-                    if response.valid {
-                        EXIT_OK
-                    } else {
-                        EXIT_DIAGNOSTIC_ERROR
-                    }
-                }
-            };
-            result
-        }
+                EXIT_DIAGNOSTIC_ERROR
+            }
+        },
         Command::Grammar { ebnf, json } => {
             debug_assert!(ebnf ^ json);
             if json {

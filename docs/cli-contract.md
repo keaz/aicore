@@ -230,6 +230,9 @@ Stable `checkpoint` flags include:
 
 Stable `session` flags include:
 
+- `--protocol 1.2` to request [extended session results](agent-tooling/sessions.md)
+- `lock acquire --strict`, `conflicts --strict` and `merge --strict` to require a complete index
+- `conflicts --overlap-only` for exploration and `conflicts --now-ms <N>` for tests
 - `create --project <path>` (create a deterministic collaboration session rooted at the resolved project path)
 - `create --label <name>` (attach a human-readable label to the session)
 - `create --now-ms <N>` (override lease/event clock for deterministic automation/testing)

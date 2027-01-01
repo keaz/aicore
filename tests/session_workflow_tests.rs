@@ -743,3 +743,175 @@ fn concurrent_checkpoint_creators_publish_distinct_restorable_snapshots() {
             .starts_with(".tmp-create")));
     }
 }
+
+fn modern(root: &Path, args: &[&str], code: i32) -> Value {
+    let response = session(root, &[&["--protocol", "1.2"][..], args].concat(), code);
+    assert_eq!(response["protocol_version"], "1.2");
+    schema(&response);
+    response
+}
+
+#[test]
+fn incomplete_indexes_block_strict_requests_and_recover_without_restart() {
+    let dir = fixture();
+    let root = dir.path();
+    create(root);
+    let b = create(root);
+    let mut daemon = Daemon::start(root);
+    let path = root.join("src/other.aic");
+    let original = fs::read(root.join(STATE)).unwrap();
+    for bytes in [&b"module demo.other;\nfn handle_result("[..], &[0xff, 0xff]] {
+        fs::write(&path, bytes).unwrap();
+        let mut params =
+            json!({"session_id":b,"target":["handle_result"],"protocol":"1.2","strict":true});
+        let err = daemon.rpc("session.lock.acquire", params.clone());
+        assert_eq!(err["error"]["kind"], "symbol_index_partial");
+        assert_eq!(
+            err,
+            modern(
+                root,
+                &["lock", "acquire", &b, "--for", "handle_result", "--strict"],
+                1
+            )
+        );
+        assert_eq!(fs::read(root.join(STATE)).unwrap(), original);
+        let status = &err["error"]["details"]["index"];
+        assert_eq!(status["complete"], false);
+        assert_eq!(status["skipped_files"][0]["file"], "src/other.aic");
+        assert!(!status["skipped_files"][0]["codes"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        for command in ["conflicts", "merge"] {
+            assert_eq!(err, modern(root, &[command, PLAN, "--strict"], 1));
+            assert_eq!(
+                err,
+                daemon.rpc(
+                    &format!("session.{command}"),
+                    json!({"plan":PLAN,"strict":true})
+                )
+            );
+        }
+        params["strict"] = json!(false);
+        let warning = daemon.rpc("session.lock.acquire", params);
+        assert_eq!(warning["ok"], true);
+        schema(&warning);
+        assert_eq!(warning["index"], *status);
+        assert_eq!(modern(root, &["conflicts", PLAN], 0)["index"], *status);
+        session(root, &["lock", "release", &b, "--for", "handle_result"], 0);
+    }
+    fs::write(
+        &path,
+        "module demo.other;\nfn handle_result() -> Int { 2 }\n",
+    )
+    .unwrap();
+    let ambiguous = modern(
+        root,
+        &["lock", "acquire", &b, "--for", "handle_result", "--strict"],
+        1,
+    );
+    assert_eq!(ambiguous["error"]["kind"], "ambiguous_symbol");
+    assert_eq!(
+        ambiguous["error"]["details"]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let grant = daemon.rpc(
+        "session.lock.acquire",
+        json!({"session_id":b,"target":["demo.session.handle_result"],"strict":true}),
+    );
+    assert_eq!(grant["index"], json!({"complete":true,"skipped_files":[]}));
+    assert_eq!(grant["ok"], true);
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        daemon.rpc("session.merge", json!({"plan":PLAN,"strict":true}))["valid"],
+        true
+    );
+}
+
+#[test]
+fn versioned_session_conflicts_preserve_patch_causes_and_transport_errors() {
+    let dir = fixture();
+    let root = dir.path();
+    let a = create(root);
+    let b = create(root);
+    let mut daemon = Daemon::start(root);
+    let invalid = daemon.request(
+        "session.lock.acquire",
+        json!({"protocol":"1.2","session_id":b,"target":42}),
+    );
+    assert_eq!(invalid["error"]["code"], -32602);
+    let unknown = modern(
+        root,
+        &["lock", "acquire", "does-not-exist", "--for", "main"],
+        1,
+    );
+    assert_eq!(unknown["error"]["kind"], "unknown_session");
+    assert_eq!(
+        unknown,
+        daemon.rpc(
+            "session.lock.acquire",
+            json!({"protocol":"1.2","session_id":"does-not-exist","target":["main"]})
+        )
+    );
+    assert_eq!(
+        session(root, &["lock", "acquire", "missing", "--for", "main"], 1)["error"]["kind"],
+        "unknown_session"
+    );
+    let missing = modern(root, &["conflicts", PLAN], 1);
+    assert_eq!(missing["conflicts"][0]["cause"]["recovery"], "reacquire");
+    lock(root, &a, "handle_result", 100, 0);
+    let denied = modern(
+        root,
+        &[
+            "lock",
+            "acquire",
+            &b,
+            "--for",
+            "handle_result",
+            "--now-ms",
+            "200",
+        ],
+        1,
+    );
+    assert_eq!(denied["error"]["recovery"], "wait");
+    assert_eq!(denied["error"]["details"]["owner"], a);
+    let foreign = modern(root, &["merge", PLAN, "--now-ms", "200"], 1);
+    assert_eq!(
+        foreign["conflicts"][0]["cause"]["details"]["expires_ms"],
+        30_100
+    );
+    let patch = "patches/valid_add.json";
+    let preview = cli(root, &["patch", "--preview", patch, "--protocol", "1.1"], 0);
+    let mut doc = read_json(&root.join(patch));
+    doc["receipt"] = preview["receipt"].clone();
+    write_json(&root.join(patch), &doc);
+    let text = fs::read_to_string(root.join(ENTRY)).unwrap() + "\n// new revision\n";
+    fs::write(root.join(ENTRY), &text).unwrap();
+    lock(root, &b, "handle_result", 31_000, 0);
+    for method in ["conflicts", "merge"] {
+        let result = modern(root, &[method, PLAN, "--now-ms", "31001"], 1);
+        assert_eq!(
+            result,
+            daemon.rpc(
+                &format!("session.{method}"),
+                json!({"protocol":"1.2","plan":PLAN,"now_ms":31001})
+            )
+        );
+        let conflict = &result["conflicts"][0];
+        assert_eq!(conflict["operation_ids"][0], "op-valid-add");
+        assert!(conflict["patches"][0].as_str().unwrap().ends_with(patch));
+        assert_eq!(conflict["cause"]["recovery"], "preview_again");
+        let detail = &conflict["cause"]["details"];
+        assert_eq!(detail["reason"], "files_changed");
+        assert_eq!(detail["kind"], "receipt");
+        assert!(detail["operation_index"].is_number());
+        assert!(detail["paths"][0].as_str().unwrap().ends_with(ENTRY));
+        let legacy = session(root, &[method, PLAN, "--now-ms", "31001"], 1);
+        assert!(legacy["conflicts"][0].get("cause").is_none());
+        schema(&legacy);
+    }
+    assert_eq!(fs::read_to_string(root.join(ENTRY)).unwrap(), text);
+}

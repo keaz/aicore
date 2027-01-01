@@ -235,29 +235,14 @@ pub fn run_stdio() -> anyhow::Result<()> {
                 state.stats.build_requests += 1;
                 state.handle_build(&params)
             }
-            "session.create" => {
+            "session.create"
+            | "session.list"
+            | "session.lock.acquire"
+            | "session.lock.release"
+            | "session.conflicts"
+            | "session.merge" => {
                 state.stats.session_requests += 1;
-                state.handle_session_create(&params)
-            }
-            "session.list" => {
-                state.stats.session_requests += 1;
-                state.handle_session_list(&params)
-            }
-            "session.lock.acquire" => {
-                state.stats.session_requests += 1;
-                state.handle_session_lock_acquire(&params)
-            }
-            "session.lock.release" => {
-                state.stats.session_requests += 1;
-                state.handle_session_lock_release(&params)
-            }
-            "session.conflicts" => {
-                state.stats.session_requests += 1;
-                state.handle_session_conflicts(&params)
-            }
-            "session.merge" => {
-                state.stats.session_requests += 1;
-                state.handle_session_merge(&params)
+                handle_session(method, &params)
             }
             "stats" => {
                 state.stats.stats_requests += 1;
@@ -590,82 +575,6 @@ impl DaemonState {
         }))
     }
 
-    fn handle_session_create(&mut self, params: &Value) -> anyhow::Result<Value> {
-        let project = request_project_path(params);
-        let label = params.get("label").and_then(Value::as_str);
-        let now_ms = optional_u64(params, "now_ms")?;
-        Ok(serde_json::to_value(session::create_session(
-            &project, label, now_ms,
-        )?)?)
-    }
-
-    fn handle_session_list(&mut self, params: &Value) -> anyhow::Result<Value> {
-        let project = request_project_path(params);
-        let now_ms = optional_u64(params, "now_ms")?;
-        Ok(serde_json::to_value(session::list_sessions(
-            &project, now_ms,
-        )?)?)
-    }
-
-    fn handle_session_lock_acquire(&mut self, params: &Value) -> anyhow::Result<Value> {
-        let project = request_project_path(params);
-        let session_id = request_string(params, "session_id")?;
-        let target = request_string_array(params, "target")?;
-        let lease_ms = optional_u64(params, "lease_ms")?.unwrap_or_else(session::default_lease_ms);
-        let operation_id = params.get("operation_id").and_then(Value::as_str);
-        let now_ms = optional_u64(params, "now_ms")?;
-        Ok(serde_json::to_value(session::acquire_lock(
-            &project,
-            &session_id,
-            &target,
-            lease_ms,
-            operation_id,
-            now_ms,
-        )?)?)
-    }
-
-    fn handle_session_lock_release(&mut self, params: &Value) -> anyhow::Result<Value> {
-        let project = request_project_path(params);
-        let session_id = request_string(params, "session_id")?;
-        let target = request_string_array(params, "target")?;
-        let now_ms = optional_u64(params, "now_ms")?;
-        Ok(serde_json::to_value(session::release_lock(
-            &project,
-            &session_id,
-            &target,
-            now_ms,
-        )?)?)
-    }
-
-    fn handle_session_conflicts(&mut self, params: &Value) -> anyhow::Result<Value> {
-        let project = request_project_path(params);
-        let plan = request_path(params, "plan")?;
-        let overlap_only = match params.get("overlap_only") {
-            None => false,
-            Some(Value::Bool(value)) => *value,
-            _ => anyhow::bail!("parameter 'overlap_only' must be a boolean"),
-        };
-        Ok(serde_json::to_value(session::check_plan(
-            &project,
-            &plan,
-            overlap_only,
-            optional_u64(params, "now_ms")?,
-        )?)?)
-    }
-
-    fn handle_session_merge(&mut self, params: &Value) -> anyhow::Result<Value> {
-        let project = request_project_path(params);
-        let plan = request_path(params, "plan")?;
-        let offline = params
-            .get("offline")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let now_ms = optional_u64(params, "now_ms")?;
-        Ok(serde_json::to_value(session::validate_merge(
-            &project, &plan, offline, now_ms,
-        )?)?)
-    }
-
     fn frontend_output(
         &mut self,
         input: &Path,
@@ -747,12 +656,66 @@ fn request_path(params: &Value, key: &str) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(raw))
 }
 
-fn request_project_path(params: &Value) -> PathBuf {
-    params
-        .get("project")
-        .and_then(Value::as_str)
+fn handle_session(method: &str, params: &Value) -> anyhow::Result<Value> {
+    use session::{LockAction, SessionAction};
+    if !params.is_object() {
+        anyhow::bail!("parameter 'params' must be an object");
+    }
+    let optional = |key: &str| {
+        params
+            .get(key)
+            .map(|_| request_string(params, key))
+            .transpose()
+    };
+    let flag = |key: &str| match params.get(key) {
+        None => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        _ => Err(anyhow::anyhow!("parameter '{key}' must be a boolean")),
+    };
+    let project = optional("project")?
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let now_ms = optional_u64(params, "now_ms")?;
+    let protocol = optional("protocol")?
+        .map(|version| {
+            crate::cli_contract::parse_protocol_flag(&version)
+                .map_err(|err| anyhow::anyhow!("parameter 'protocol' is invalid: {err}"))
+        })
+        .transpose()?;
+    let action = match method {
+        "session.create" => SessionAction::Create {
+            label: optional("label")?,
+        },
+        "session.list" => SessionAction::List,
+        "session.lock.acquire" => SessionAction::Lock {
+            command: LockAction::Acquire {
+                session: request_string(params, "session_id")?,
+                target: request_string_array(params, "target")?,
+                operation_id: optional("operation_id")?,
+                lease_ms: optional_u64(params, "lease_ms")?
+                    .unwrap_or_else(session::default_lease_ms),
+                strict: flag("strict")?,
+            },
+        },
+        "session.lock.release" => SessionAction::Lock {
+            command: LockAction::Release {
+                session: request_string(params, "session_id")?,
+                target: request_string_array(params, "target")?,
+            },
+        },
+        "session.conflicts" => SessionAction::Conflicts {
+            plan: request_path(params, "plan")?,
+            overlap_only: flag("overlap_only")?,
+            strict: flag("strict")?,
+        },
+        "session.merge" => SessionAction::Merge {
+            plan: request_path(params, "plan")?,
+            offline: flag("offline")?,
+            strict: flag("strict")?,
+        },
+        _ => anyhow::bail!("unknown session method {method}"),
+    };
+    Ok(session::execute(&project, now_ms, protocol, action)?.json)
 }
 
 fn request_string(params: &Value, key: &str) -> anyhow::Result<String> {
