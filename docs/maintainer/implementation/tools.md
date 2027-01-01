@@ -424,3 +424,14 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   The interruption harness in `src/session/journal/tests.rs` exits a real child
   unit-test process before and after commit. Fault injection is compiled only
   into that test binary.
+
+- Compiler and package discovery must agree on accepted source names. Normalize
+  a migrated source suffix only in the opaque declaration identity. Keep
+  filenames in receipt inputs, output digests and navigation literal. Resolve
+  both the writer lock and state from `sessions_root`. The [integration
+  checks](../../agent-tooling/session-verification.md) cover these boundaries.
+- `session/impact.rs` joins original and candidate call graphs with the changes
+  from each document. `session/groups.rs` suggests preparation stages without
+  changing execution order. `session/activity.rs` derives lease events from
+  committed state changes and joins the publication ledger to saved reviews.
+  Keep failed attempts and retries out of the committed activity stream.

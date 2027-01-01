@@ -127,7 +127,7 @@ pub(super) fn validate_path(root: &Path, path: &Path) -> Result<(), Problem> {
         )
     };
     let relative = path.strip_prefix(root).map_err(|_| invalid())?;
-    if path.extension().is_none_or(|ext| ext != "aic") {
+    if !crate::package_workflow::is_source(path) {
         return Err(invalid());
     }
     let mut prefix = root.to_owned();

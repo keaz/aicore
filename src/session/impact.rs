@@ -24,7 +24,7 @@ pub(super) struct Change {
 }
 
 fn qualified(module: &str, name: &str) -> String {
-    if module.ends_with(".aic") {
+    if crate::package_workflow::is_source(Path::new(module)) {
         format!("{module}::{name}")
     } else {
         format!("{module}.{name}")
@@ -169,7 +169,7 @@ fn graph(
     files.extend(sources.keys().cloned());
     let mut loaded = BTreeSet::new();
     for path in files {
-        if path.extension().is_none_or(|ext| ext != "aic")
+        if !crate::package_workflow::is_source(&path)
             || loaded.contains(&path)
             || crate::project_root::find_manifest_root(&path).is_some_and(|owner| owner != root)
         {

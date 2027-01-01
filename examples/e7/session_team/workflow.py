@@ -1,5 +1,7 @@
 """Prepare a three-author change in an isolated copy. Set AIC to the compiler."""
+import argparse
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import json
 import os
 from pathlib import Path
@@ -23,8 +25,11 @@ def prepare(root):
         for task in assignments
     }
 
+    start = Barrier(len(assignments), timeout=30)
+
     def reserve(task):
         selectors = [word for name in assignments[task] for word in ("--for", name)]
+        start.wait()
         return run(root, "session", "lock", "acquire-many", owners[task], *selectors,
                    "--lease-ms", "60000", "--now-ms", "20")["locks"]
 
@@ -59,6 +64,68 @@ def prepare(root):
     return owners, fresh, schedule
 
 
+def sources(root):
+    return {file.relative_to(root).as_posix(): file.read_bytes()
+            for folder in ("src", "tests") for file in (root / folder).rglob("*")
+            if file.is_file()}
+
+
+def publish(root, original, review):
+    if sources(root) != original or not review["valid"] or not review["impact"]["complete"]:
+        raise RuntimeError("review changed the source or has gaps")
+    tested = {item["key"]["operation_id"] for item in review["impact"]["findings"]
+              if any(test["selector"] == "shop.cart_test.cart_total" for test in item["tests"])}
+    if not tested.issuperset({"price", "tax"}):
+        raise RuntimeError("missing cart coverage")
+    expected = original.copy()
+    expected["src/math.aic"] = original["src/math.aic"].replace(
+        b"2 * units", b"3 * units").replace(b"    units\n", b"    2 * units\n")
+    expected["src/main.aic"] = original["src/main.aic"].replace(
+        b"+ tax(units)", b"+ tax(units) - units")
+    expected["tests/cart_test.aic"] = original["tests/cart_test.aic"].replace(
+        b"total(2), 6", b"total(2), 8")
+
+    # Review the combined outputs and keep this exact input for retries.
+    receipt = review["receipt"]
+    (root / "receipt.json").write_text(json.dumps(receipt))
+    request_id = "checkout-1"
+    inputs = ["plan.json", "--receipt", "receipt.json", "--request-id", request_id]
+    ready = run(root, "session", "handover", *inputs, "--now-ms", "60")
+    if ready["review_status"] != "validated" or ready["current_revision"] != review["revision"]:
+        raise RuntimeError("review is out of date")
+    checkpoint = run(root, "checkpoint", "create")["checkpoint"]["id"]
+    message = {"jsonrpc": "2.0", "id": 1, "method": "session.apply",
+               "params": {"plan": "plan.json", "receipt": receipt,
+                          "request_id": request_id, "now_ms": 65}}
+    # Discard the daemon's reply. A new client must reconcile before trying again.
+    subprocess.run([os.environ["AIC"], "daemon"], cwd=root, text=True, timeout=90,
+                   input=json.dumps(message) + "\n", stdout=subprocess.DEVNULL, check=True)
+    resumed = run(root, "session", "handover", *inputs, "--now-ms", "70000")
+    activity = ["session", "activity", "--after", str(ready["latest"])]
+    once = run(root, *activity)
+    if (resumed["request_status"] != "published" or resumed["remaining"]
+            or not resumed["completed"][0]["outputs_match"] or sources(root) != expected
+            or [event["kind"] for event in once["events"]] != ["apply"]):
+        raise RuntimeError("the daemon did not publish the reviewed files exactly once")
+    replay = run(root, "session", "apply", *inputs, "--now-ms", "70000")
+    if (replay["applied_ms"] != 65 or sources(root) != expected or run(root, *activity) != once
+            or [op["operation_id"] for op in replay["completed_operations"]] != ["price", "tax", "cart"]):
+        raise RuntimeError("retry changed the recorded outcome")
+
+    tests = run(root, "test", ".")
+    if tests["passed"] != 1 or tests["failed"] or "cart_total" not in tests["cases"][0]["file"]:
+        raise RuntimeError(tests)
+    with tempfile.TemporaryDirectory() as temp:
+        isolated = Path(temp)
+        snapshot = Path(".aic-checkpoints") / checkpoint
+        shutil.copytree(root / snapshot, isolated / snapshot)
+        run(isolated, "checkpoint", "restore", checkpoint)
+        if sources(isolated) != original or sources(root) != expected:
+            raise RuntimeError("checkpoint did not restore the isolated copy")
+    return {"before": ready, "after": resumed, "replay": replay, "activity": once,
+            "passed": tests["passed"], "restored": True}
+
+
 def copy_example(root):
     here = Path(__file__).resolve().parent
     shutil.copyfile(here / "aic.toml", root / "aic.toml")
@@ -67,6 +134,12 @@ def copy_example(root):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--publish", action="store_true",
+                        help="publish and test the reviewed plan in the temporary project")
+    parser.add_argument("--evidence", action="store_true",
+                        help="include the plan and full session responses for schema validation")
+    args = parser.parse_args()
     compiler = shutil.which(os.environ.get("AIC", "aic"))
     if not compiler:
         raise SystemExit("Set AIC to the compiler executable.")
@@ -74,9 +147,19 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         copy_example(root)
+        original = sources(root)
         owners, fresh, schedule = prepare(root)
-        print(json.dumps({"assignments": owners, "prepare": schedule,
-                          "revision": fresh["revision"], "valid": fresh["valid"]}))
+        result = {"assignments": owners, "prepare": schedule,
+                  "revision": fresh["revision"], "valid": fresh["valid"]}
+        if args.evidence:
+            result.update(plan=json.loads((root / "plan.json").read_text()), review=fresh)
+        if args.publish:
+            evidence = publish(root, original, fresh)
+            result.update(published=evidence["replay"]["published"],
+                          passed=evidence["passed"], restored=evidence["restored"])
+            if args.evidence:
+                result.update(evidence)
+        print(json.dumps(result))
 
 
 if __name__ == "__main__":

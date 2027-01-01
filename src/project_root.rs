@@ -97,7 +97,7 @@ pub(crate) fn writer_guard(root: &Path) -> anyhow::Result<fs::File> {
 
 /// Only publication and explicit recovery may enter an interrupted transaction.
 pub(crate) fn publisher_guard(root: &Path) -> anyhow::Result<fs::File> {
-    let folder = root.join(".aic-sessions");
+    let folder = crate::session::sessions_root(root);
     anyhow::ensure!(
         !folder.is_symlink() && !folder.join(".writer.lock").is_symlink(),
         "the session registry and its lock must be local to the project"
@@ -115,7 +115,7 @@ pub(crate) fn publisher_guard(root: &Path) -> anyhow::Result<fs::File> {
 /// Preview must not create even an empty registry. Once there is a writer
 /// lock file, hold a shared lock throughout a consistent read.
 pub(crate) fn session_reader(root: &Path) -> anyhow::Result<Option<fs::File>> {
-    let guard = match fs::File::open(root.join(".aic-sessions").join(".writer.lock")) {
+    let guard = match fs::File::open(crate::session::sessions_root(root).join(".writer.lock")) {
         Ok(file) => Some(lock_session_file(file, true)?),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(err.into()),

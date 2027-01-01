@@ -187,7 +187,7 @@ pub(super) fn revision_of(files: BTreeSet<PathBuf>) -> String {
         .map(|p| canonical_machine_path_buf(p))
         .collect();
     for file in canonical {
-        let text = fs::read(&file).ok().map(|bytes| Sha256::digest(bytes));
+        let text = fs::read(&file).ok().map(Sha256::digest);
         all.update(normalize_separators_path(&file));
         all.update([0, u8::from(text.is_some())]);
         all.update(text.unwrap_or_default());

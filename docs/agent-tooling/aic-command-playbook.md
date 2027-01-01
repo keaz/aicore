@@ -121,7 +121,8 @@ Reasoning metadata notes:
 | `aic synthesize --from spec <name> [--emit-dir <dir>] [--json]` | Spec-first function, and tests that check the function of the project against the spec | Text/JSON artifact bundle |
 | `aic testgen --strategy <strategy> --for <selector> [--emit-dir <dir>] [--json]` | Deterministic harness fixture generation from contracts/types/effects | Text/JSON artifact bundle |
 | `aic checkpoint create/list/restore/diff ...` | Deterministic workspace snapshot, diff, and rollback protocol | Text/JSON checkpoint responses |
-| `aic session create/list/lock/conflicts/merge ...` | Collaboration session registry, symbol lock leasing, overlap detection, and validation-only merge protocol | Text/JSON session responses |
+| `aic session create/list/lock/close/conflicts/merge ...` | Manage leases, check ownership and validate a merged program in memory | Text or JSON responses |
+| `aic session plan/apply/recover/activity/handover ...` | [Review and publish changes together](sessions.md), reconcile an interruption or inspect remaining work | Session 1.2 responses |
 | `aic patch --preview|--apply <patch.json>` | Structured edits by symbol intent: add, replace and remove items, change signatures and bodies; request schema lives in `docs/agent-tooling/patch-authoring.md` | Text/JSON patch response |
 | `aic metrics <input> [--check]` | Complexity/perf guardrails in CI | JSON metrics/check status |
 | `aic ir-migrate <ir.json>` | Upgrading legacy IR snapshots | Migrated IR JSON |

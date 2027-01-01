@@ -48,7 +48,8 @@ fn cli(root: &Path, args: &[&str], status: i32) -> Value {
     assert_eq!(
         out.status.code(),
         Some(status),
-        "{args:?} {stderr} {stdout}"
+        "{args:?} {} {stderr} {stdout}",
+        out.status
     );
     serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("{args:?} {stderr} {stdout}: {e}"))
@@ -383,6 +384,15 @@ fn selectors_distinguish_owners_and_modules_and_never_follow_a_reused_offset() {
     let p = lock(root, &a, "P::f", 1, 0);
     let q = lock(root, &b, "Q::f", 2, 0);
     assert_ne!(p["target"]["key"], q["target"]["key"]);
+    let history = modern(root, &["activity", "--after", "2"], 0);
+    assert_eq!(
+        history["events"][0]["selectors"],
+        json!(["function demo.app.P::f"])
+    );
+    assert_eq!(
+        history["events"][1]["selectors"],
+        json!(["function demo.app.Q::f"])
+    );
     assert_eq!(lock(root, &b, "demo.app.P::f", 3, 1)["denied_by"], a);
     let left = lock(root, &a, "demo.app.named", 4, 0);
     let right = lock(root, &b, "demo.other.named", 5, 0);
@@ -420,43 +430,28 @@ fn eight_processes_have_one_winner_before_and_after_an_offset_change() {
     let dir = fixture();
     let root = dir.path();
     let ids: Vec<_> = (0..8).map(|_| create(root)).collect();
+    let requests: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            args(&[
+                "session",
+                "lock",
+                "acquire",
+                id,
+                "--for",
+                "handle_result",
+                "--now-ms",
+                "12",
+            ])
+        })
+        .collect();
+    let mut owner = None;
     for round in 0..2 {
-        let start = std::sync::Barrier::new(ids.len());
-        let results = std::thread::scope(|scope| {
-            let threads: Vec<_> = ids
-                .iter()
-                .map(|id| {
-                    let start = &start;
-                    scope.spawn(move || {
-                        start.wait();
-                        let output = Command::new(support::aic())
-                            .current_dir(root)
-                            .args([
-                                "session",
-                                "lock",
-                                "acquire",
-                                id,
-                                "--for",
-                                "handle_result",
-                                "--now-ms",
-                                "12",
-                                "--json",
-                            ])
-                            .output()
-                            .unwrap();
-                        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
-                        assert_eq!(output.status.success(), response["ok"] == true);
-                        response
-                    })
-                })
-                .collect();
-            threads
-                .into_iter()
-                .map(|thread| thread.join().unwrap())
-                .collect::<Vec<_>>()
-        });
+        let results = race(root, &requests);
         let winners: Vec<_> = results.iter().filter(|r| r["ok"] == true).collect();
         assert_eq!(winners.len(), 1, "{results:?}");
+        let current = &winners[0]["session_id"];
+        assert_eq!(owner.get_or_insert_with(|| current.clone()), current);
         for other in results.iter().filter(|r| r["ok"] == false) {
             assert_eq!(other["denied_by"], winners[0]["session_id"]);
         }
@@ -628,7 +623,7 @@ fn race(root: &Path, requests: &[Vec<String>]) -> Vec<Value> {
             .iter()
             .map(|args| {
                 let barrier = &barrier;
-                scope.spawn(move || {
+                scope.spawn(support::corpus::in_new_thread(move || {
                     barrier.wait();
                     let mut child = Command::new(compiler)
                         .current_dir(root)
@@ -665,7 +660,7 @@ fn race(root: &Path, requests: &[Vec<String>]) -> Vec<Value> {
                         "{json}"
                     );
                     json
-                })
+                }))
             })
             .collect();
         handles
@@ -2474,4 +2469,67 @@ fn handover_reconciles_lease_loss_reassignment_closure_and_lost_responses() {
     let changed = modern(root, &["handover", "--request-id", "transfer"], 0);
     assert_eq!(changed["completed"][0]["outputs_match"], false);
     assert_eq!(changed["request_status"], "published");
+}
+
+fn plan_schema() -> jsonschema::JSONSchema {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("docs/agent-tooling/schemas/session-plan-1.2.schema.json");
+    jsonschema::JSONSchema::compile(&read_json(&path)).unwrap()
+}
+
+#[test]
+fn plan_examples_follow_the_wire_schema_and_graph_validation_is_separate() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/e7/session_protocol/plans");
+    let validator = plan_schema();
+    // A cycle is representable on the wire. Resolution reports the actual cycle.
+    for file in ["dependencies.json", "cycle.json"] {
+        let plan = read_json(&folder.join(file));
+        assert!(validator.is_valid(&plan), "{file}");
+        for (field, value) in [
+            ("session_id", json!(" ")),
+            ("operation_id", Value::Null),
+            ("patch", json!("")),
+            ("depends_on", json!([{"operation_id":"helper"}])),
+            ("depends", json!(["helper"])),
+        ] {
+            let mut invalid = plan.clone();
+            invalid["operations"][0][field] = value;
+            assert!(!validator.is_valid(&invalid), "{invalid}");
+        }
+    }
+}
+
+#[test]
+fn published_team_walkthrough_survives_a_lost_rpc_response() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/e7/session_team/workflow.py");
+    let isolated = tempdir().unwrap();
+    let output = Command::new("python3")
+        .env("AIC", support::aic())
+        .current_dir(isolated.path())
+        .arg(path)
+        .args(["--publish", "--evidence"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(plan_schema().is_valid(&report["plan"]));
+    for name in ["review", "before", "after", "activity", "replay"] {
+        schema(&report[name]);
+    }
+    assert_eq!(report["prepare"], json!([["price", "tax"], ["cart"]]));
+    assert_eq!(
+        report["review"]["revision"],
+        report["activity"]["events"][0]["revision"]
+    );
+    assert_eq!(report["before"]["review_status"], "validated");
+    assert_eq!(report["after"]["request_status"], "published");
+    assert_eq!(report["after"]["remaining"], json!([]));
+    assert_eq!(report["replay"]["applied_ms"], 65);
+    assert_eq!(report["passed"], 1);
+    assert_eq!(report["restored"], true);
+    assert!(fs::read_dir(isolated.path()).unwrap().next().is_none());
 }

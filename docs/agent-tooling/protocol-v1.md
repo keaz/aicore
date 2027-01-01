@@ -20,13 +20,13 @@ Negotiation rules:
 - no compatible match => `protocol.compatible=false` and exit status `1`
 - no requested version => version `1.0`
 
-An answer has the negotiated version only when the call asks for it with `--protocol <version>`. Without this flag, each command answers in version `1.0`, so older clients see no change. `schemas.<phase>.newer_versions` in the contract has the schemas of the later versions.
+Ask for a version with `--protocol <version>`. Existing requests keep their version `1.0` default. New session commands and options select 1.2 by default. `schemas.<phase>.newer_versions` in the contract has the schemas of the later versions.
 
 | Version | What it adds |
 | --- | --- |
-| `1.0` | All commands |
+| `1.0` | Original commands and session operations |
 | `1.1` | `aic patch`: the preview gives a `receipt`, and the apply needs it ([guide](patch-authoring.md#apply-only-what-you-previewed))<br>`aic context`: the answer says how much of each section it has, and gives cursors for the rest ([reference](../cli-contract.md#pages-of-aic-context)) |
-| `1.2` | `aic context` and `aic query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-aic-context-and-aic-query)) |
+| `1.2` | `aic context` and `aic query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-aic-context-and-aic-query))<br>[Session plans](sessions.md) with guarded publication, lease generations, impact, groups and handover |
 
 ## Published schemas
 
@@ -42,7 +42,7 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - Build response: `docs/agent-tooling/schemas/build-response.schema.json`
 - Fix response: `docs/agent-tooling/schemas/fix-response.schema.json`
 - Testgen response: `docs/agent-tooling/schemas/testgen-response.schema.json`
-- Session response: `docs/agent-tooling/schemas/session-response.schema.json`
+- Session [1.0 response](schemas/session-response.schema.json), [1.2 response](schemas/session-response-1.2.schema.json) and [plan](schemas/session-plan-1.2.schema.json)
 - Patch response: `docs/agent-tooling/schemas/patch-response.schema.json`, version 1.1: `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
 - Validate-call response: `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - Validate-type response: `docs/agent-tooling/schemas/validate-type-response.schema.json`
@@ -83,6 +83,8 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
   - `aic testgen --json`
 - `docs/agent-tooling/schemas/session-response.schema.json`
+- `docs/agent-tooling/schemas/session-response-1.2.schema.json`
+- `docs/agent-tooling/schemas/session-plan-1.2.schema.json`
   - `aic session ... --json`
 - `docs/agent-tooling/schemas/patch-response.schema.json`
   - `aic patch --json`
@@ -227,7 +229,7 @@ Includes unknown-method error response examples for client fallback handling.
 See `docs/agent-tooling/incremental-daemon.md` for:
 
 - daemon methods (`parse`, `check`, `build`, `stats`, `shutdown`)
-- session methods (`session.create`, `session.list`, `session.lock.acquire`, `session.lock.release`, `session.conflicts`, `session.merge`)
+- session methods (`session.create`, `session.list`, `session.lock.acquire`, `session.lock.release`, `session.conflicts`, `session.merge`) and [1.2 methods for lifecycle, planning, publication and handover](incremental-daemon.md#supported-methods)
 - stable daemon JSON-RPC error taxonomy via `error.data.kind`
 - cache invalidation rules based on content hashes
 - warm/cold parity verification via `output_sha256`
@@ -245,7 +247,7 @@ The [walkthrough](../../examples/e7/session_protocol/walkthrough.py) copies the 
 
 The caller editor leases `function handle_result`. The author attempts the same lease and checks exit 1 and `denied_by`. Both `session conflicts` and `session merge` must succeed. Merge validates the documents and the combined program in memory. The script compares the source bytes and explicitly releases the lease. Each line reports the two returned IDs and the result.
 
-Serialize integration in a shared checkout. Sessions do not isolate the Git index. Use separate worktrees for independent writers and review again after integration. For a standalone write use [patch protocol 1.1](patch-authoring.md#apply-only-what-you-previewed). Preview the document, review it, attach the exact receipt and apply with `--protocol 1.1`. On `files_changed` or `preview_again`, read the changed files, reconcile with their owners, and preview and review again. A standalone receipt conveys no lease ownership.
+Use [combined review and guarded apply](sessions.md#publish-and-recover) to publish a team plan. Serialize integration in a shared checkout. Sessions do not isolate the Git index. Use separate worktrees for independent writers and review again after integration. For a standalone write use [patch protocol 1.1](patch-authoring.md#apply-only-what-you-previewed). Preview the document, review it, attach the exact receipt and apply with `--protocol 1.1`. On `files_changed` or `preview_again`, read the changed files, reconcile with their owners, and preview and review again. A standalone receipt conveys no lease ownership.
 
 ## Structured patch workflow (AG-T7)
 

@@ -1215,9 +1215,15 @@ pub(crate) struct PackageRevision {
     pub reusable: bool,
 }
 
+/// Session preview and caller analysis must recognize exactly the sources
+/// picked up by package discovery, including a file that is about to be added.
+pub(crate) fn is_source(path: &Path) -> bool {
+    path.extension() == Some(OsStr::new("aic"))
+}
+
 pub(crate) fn package_revision(root: &Path) -> anyhow::Result<PackageRevision> {
     checksum_of(root, |name| {
-        name == "aic.toml" || Path::new(name).extension() == Some(OsStr::new("aic"))
+        name == "aic.toml" || is_source(Path::new(name))
     })
 }
 
@@ -1421,8 +1427,7 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     for entry in entries {
         let path = entry.path();
         let is_dir = path.is_dir();
-        let is_source = is_dir || path.extension() == Some(OsStr::new("aic"));
-        if !is_source || is_hidden(&path) || !is_part_of_package(&path) {
+        if (!is_dir && !is_source(&path)) || is_hidden(&path) || !is_part_of_package(&path) {
             continue;
         }
         if is_dir {

@@ -38,6 +38,12 @@ impl SessionState {
                 bail!("duplicate session identity in registry. Back up state and reconcile owners");
             }
         }
+        let active: BTreeSet<_> = self
+            .sessions
+            .iter()
+            .filter(|session| session.closed_ms.is_none())
+            .map(|session| &session.id)
+            .collect();
         if self.next_generation == 0
             || self.locks.iter().any(|lock| {
                 lock.generation == 0
@@ -45,10 +51,7 @@ impl SessionState {
                     || lock.handle.is_empty()
                     || !handles.insert(&lock.handle)
                     || !keys.insert(&lock.target.key)
-                    || !self
-                        .sessions
-                        .iter()
-                        .any(|s| s.id == lock.session_id && s.closed_ms.is_none())
+                    || !active.contains(&lock.session_id)
             })
         {
             bail!("inconsistent session grants. Back up state and reconcile owners");

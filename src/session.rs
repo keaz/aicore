@@ -1471,6 +1471,16 @@ fn lock_is_expired(lock: &StoredLock, now_ms: u64) -> bool {
     now_ms >= lock.expires_ms
 }
 
+/// Spelling in the registry predates the .liy migration. Only a resolved
+/// declaration uses this key. Display paths, receipts and edits always keep
+/// the actual filename, so a rename still invalidates prior reviews.
+fn identity_path(file: &str) -> std::borrow::Cow<'_, str> {
+    match file.strip_suffix(".liy") {
+        Some(stem) => format!("{stem}.aic").into(),
+        None => file.into(),
+    }
+}
+
 fn symbol_to_session_symbol(project_root: &Path, symbol: &SymbolRecord) -> SessionSymbol {
     let file = relativize_path(project_root, Path::new(&symbol.location.file));
     let module = symbol.module.clone();
@@ -1483,7 +1493,7 @@ fn symbol_to_session_symbol(project_root: &Path, symbol: &SymbolRecord) -> Sessi
     }
     .map(|head| head.split_whitespace().collect::<String>());
     let key = serde_json::json!([
-        &file,
+        identity_path(&file),
         &module,
         symbol.kind.as_str(),
         head,
@@ -1569,8 +1579,10 @@ fn migrate_span_keys(root: &Path, state: &mut SessionState) -> anyhow::Result<()
                 symbol.kind.as_str() == old.kind
                     && symbol.name == old.name
                     && symbol.module == old.module
-                    && old.file.as_deref()
-                        == Some(&relativize_path(root, Path::new(&symbol.location.file)))
+                    && old.file.as_deref().is_some_and(|file| {
+                        let local = relativize_path(root, Path::new(&symbol.location.file));
+                        identity_path(file) == identity_path(&local)
+                    })
             });
             let candidate = matches.next().filter(|symbol| {
                 matches.next().is_none()
@@ -1813,7 +1825,7 @@ fn write_state(project_root: &Path, state: &SessionState) -> anyhow::Result<()> 
     journal::replace_state(project_root, state)
 }
 
-fn sessions_root(project_root: &Path) -> PathBuf {
+pub(crate) fn sessions_root(project_root: &Path) -> PathBuf {
     project_root.join(SESSIONS_DIR_NAME)
 }
 
@@ -1874,6 +1886,33 @@ mod tests {
     use crate::patch_protocol::PatchMode;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn source_migration_keeps_only_the_declaration_identity() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_session_fixture(root);
+        let canonical = session_root(root).unwrap();
+        let root = canonical.as_path();
+        let mut symbol = session_symbols(root)
+            .unwrap()
+            .into_iter()
+            .find(|symbol| symbol.name == "handle_result")
+            .unwrap();
+        let original = symbol_to_session_symbol(root, &symbol);
+        let new_path = Path::new(&symbol.location.file).with_extension("liy");
+        fs::rename(&symbol.location.file, &new_path).unwrap();
+        symbol.location.file = new_path.to_string_lossy().into_owned();
+        let renamed = symbol_to_session_symbol(root, &symbol);
+        assert_eq!(renamed.key, original.key);
+        assert_eq!(renamed.file.as_deref(), Some("src/main.liy"));
+        assert_ne!(identity_path("src/a.liy"), identity_path("src/b.aic"));
+        assert_ne!(
+            identity_path("src/a.liy.tmp"),
+            identity_path("src/a.aic.tmp")
+        );
+        assert_ne!(identity_path("src/a.liy"), identity_path("tests/a.aic"));
+    }
 
     #[test]
     fn batch_write_failure_preserves_prior_grants() {

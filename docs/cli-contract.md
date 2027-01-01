@@ -16,7 +16,7 @@ Agent JSON protocol negotiation:
 aic contract --json --accept-version 1.2,1.0
 ```
 
-The answer has the newest version that both sides know in `protocol.selected_version`. A command with the flag `--protocol <version>` gives its answer in this version. Without the flag, each command has version `1.0`. `schemas.<phase>.newer_versions` has the schemas of the later versions; a phase without this field has version `1.0` only. A version that this `aic` does not have is a usage error (exit status `2`).
+The answer has the newest version that both sides know in `protocol.selected_version`. A command with the flag `--protocol <version>` gives its answer in this version. Existing commands default to `1.0`. New session operations select `1.2` as [described below](#aic-session-output-modes). `schemas.<phase>.newer_versions` has the schemas of the later versions; a phase without this field has version `1.0` only. A version that this `aic` does not have is a usage error (exit status `2`).
 
 Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/query/symbols schemas:
 
@@ -31,7 +31,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
-- `docs/agent-tooling/schemas/session-response.schema.json`
+- `docs/agent-tooling/schemas/session-response.schema.json`, `docs/agent-tooling/schemas/session-response-1.2.schema.json` and `docs/agent-tooling/schemas/session-plan-1.2.schema.json`
 - `docs/agent-tooling/schemas/patch-response.schema.json`, and `docs/agent-tooling/schemas/patch-response-1.1.schema.json` with `--protocol 1.1`
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
@@ -1022,9 +1022,17 @@ Run the [collaboration walkthrough](agent-tooling/protocol-v1.md#collaboration-s
 
 ```bash
 python3 examples/e7/session_protocol/walkthrough.py
+python3 examples/e7/session_team/workflow.py --publish
 ```
 
-JSON payloads:
+The second example coordinates three sessions and runs the resulting project
+test. See [coordinated changes](agent-tooling/sessions.md) for the 1.2 JSON
+fields, plan schema, lock handles, acquire-many, renew, close, plan, apply,
+recover, activity and handover. New operations select 1.2 by default.
+For existing commands, request `--protocol 1.2` for index status, typed
+recovery and generations. Neither preflight nor merge publishes files.
+
+### Session JSON in version 1.0
 
 - common envelope:
   - `protocol_version`
@@ -1084,7 +1092,7 @@ Session behavior:
 - Without dependencies, both commands report the plan array in submitted order. The validator applies each document to the previous result in that order. Reassigning a session, changing an operation ID or renaming a patch cannot move the operation. Put a new helper before the caller that needs it. Conflict summaries are sorted separately.
 - `merge` is validation-only: it applies plan patches in memory, rejects individually invalid patch documents as `conflicts[]`, then runs the frontend on the merged result and rejects type/effect-invalid combined state with structured `diagnostics[]`
 - Treat the lock key as opaque. Within the canonical package it identifies the file, module, kind, qualified owner (including the implementation head) and declared name. Moving unrelated text changes navigation spans only. A rename, move to another module or deletion leaves the old key reserved until release or expiry. Reacquire the new selector explicitly. Ambiguous selectors fail. Reintroducing the *same* qualified declaration in the same file before expiry uses its existing reservation. No source history can tell a delete followed by an identical reintroduction from a body edit.
-- State format 2 replaces span keys. Stop older binaries before the first upgrade. The new reader re-resolves version 1 by file, module, kind and name and persists unique plain declarations on the next successful change. If a target disappeared, an owner was omitted or multiple grants collapse to one, the reader stops. Back up state, release the legacy grants with the old binary on the original sources or archive the registry after all clients stop and their leases expire. Recreate sessions and acquire again. Older binaries reject the new state version. CLI and RPC clients can still use the version 1.0 wire format.
+- The current registry uses format 5. Upgrades preserve existing grants. Format 2 replaces span keys, 3 adds handles and generations, 4 records completed requests and 5 adds bounded history. Stop older binaries before the first upgrade. The new reader re-resolves version 1 by file, module, kind and name and persists unique plain declarations on the next successful change. If a target disappeared, an owner was omitted or multiple grants collapse to one, the reader stops. Back up state, release the legacy grants with the old binary on the original sources or archive the registry after all clients stop and their leases expire. Recreate sessions and acquire again. Older binaries reject the new state version. CLI and RPC clients can still use the version 1.0 wire format.
 
 ## `aic metrics` JSON output
 

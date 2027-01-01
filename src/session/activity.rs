@@ -54,9 +54,20 @@ pub(super) fn selector(symbol: &SessionSymbol) -> String {
     if symbol.kind == "file" || symbol.name.contains(['/', '\\']) {
         return format!("file#{}", preview::digest(symbol.key.as_bytes()));
     }
+    // The 1.0 symbol shape has no owner field. The registry key stores it
+    // separately from the impl header, which may include generic arguments.
+    let declaration = symbol
+        .key
+        .strip_prefix("decl:")
+        .and_then(|key| serde_json::from_str::<serde_json::Value>(key).ok());
+    let owner = declaration.as_ref().and_then(|fields| fields[4].as_str());
+    let name = match owner {
+        Some(owner) if !owner.contains(['/', '\\']) => format!("{owner}::{}", symbol.name),
+        _ => symbol.name.clone(),
+    };
     let qualified = match &symbol.module {
-        Some(module) => format!("{module}.{}", symbol.name),
-        None => symbol.name.clone(),
+        Some(module) => format!("{module}.{name}"),
+        None => name,
     };
     format!("{} {qualified}", symbol.kind)
 }
@@ -130,8 +141,16 @@ pub(super) fn transitions(
         sessions,
         grants,
     ))?;
+    // Compare by identity, preserving registry order for the event stream.
+    let active: BTreeSet<_> = state.locks.iter().map(|lock| &lock.target.key).collect();
+    let prior_grants: BTreeMap<_, _> = old
+        .locks
+        .iter()
+        .map(|lock| (&lock.target.key, lock))
+        .collect();
+    let prior_sessions: BTreeMap<_, _> = old.sessions.iter().map(|s| (&s.id, s)).collect();
     for lock in &old.locks {
-        if !state.locks.iter().any(|l| l.target.key == lock.target.key) {
+        if !active.contains(&lock.target.key) {
             record(
                 &mut state.history,
                 Event::lease(Kind::Release, lock, now, &revision),
@@ -139,7 +158,7 @@ pub(super) fn transitions(
         }
     }
     for lock in &state.locks {
-        let previous = old.locks.iter().find(|l| l.target.key == lock.target.key);
+        let previous = prior_grants.get(&lock.target.key).copied();
         let kind = match previous {
             None => Kind::Acquire,
             Some(p) if p.generation == lock.generation => continue,
@@ -153,7 +172,7 @@ pub(super) fn transitions(
         record(&mut state.history, event)?;
     }
     for session in &state.sessions {
-        let prior = old.sessions.iter().find(|s| s.id == session.id);
+        let prior = prior_sessions.get(&session.id);
         let kind = match prior {
             None => Kind::Create,
             Some(s) if s.closed_ms != session.closed_ms => Kind::Close,

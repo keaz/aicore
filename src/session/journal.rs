@@ -40,7 +40,17 @@ pub(super) fn pending(root: &Path) -> anyhow::Result<bool> {
 }
 
 pub(super) fn repair(root: &Path, reason: impl std::fmt::Display) -> Problem {
-    Problem::new("recovery_required",format!("publication needs recovery: {reason}. Stop writers, preserve .aic-sessions/{PENDING}, and run session recover. If a file diverged, back it up and reconcile it with the recorded hashes before retrying"),"recover",json!({"journal":sessions_root(root).join(PENDING)}))
+    let journal = sessions_root(root).join(PENDING);
+    Problem::new(
+        "recovery_required",
+        format!(
+            "publication needs recovery: {reason}. Stop writers, preserve {}, and run session recover. \
+             If a file diverged, back it up and reconcile it with the recorded hashes before retrying",
+            journal.display()
+        ),
+        "recover",
+        json!({"journal": journal}),
+    )
 }
 
 #[cfg(unix)]

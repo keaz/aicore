@@ -5,6 +5,29 @@ CLI and daemon use the nearest package manifest, the same project-relative patch
 paths and the same registry. See [root selection and migration](../cli-contract.md#aic-session-output-modes).
 Keep one canonical checkout for a shared plan. Other worktrees have independent state.
 
+## Try the complete workflow
+
+Build the compiler and use it in a disposable project. Python 3 runs the client.
+The command below assumes a debug build from this checkout.
+
+```bash
+cargo build --locked
+AIC="$PWD/target/debug/aic" python3 examples/e7/session_team/workflow.py --publish
+```
+
+Three authors reserve their targets in parallel. The client checks the
+suggested order and test coverage, renews a lease, discards the stale review
+and saves a fresh one. It creates a checkpoint, sends one daemon apply and
+deliberately loses the reply. A new CLI process confirms completion through
+handover before repeating the request after expiry. The example checks the
+bytes of all three files and the single publication event, runs the cart test,
+and restores the original bytes in a separate directory. With no `--publish`
+flag the client stops after preparing the plan. Use `--evidence` for the
+plan and responses, which can contain local paths.
+
+The [verification guide](session-verification.md) covers failure cases,
+parallel writers and the source name transition.
+
 ## Choose a response version
 
 Pass `--protocol 1.2` to `session` or `"protocol":"1.2"` in JSON-RPC parameters.
@@ -69,7 +92,7 @@ and consult the current owner before proceeding. `session.close` takes
 `session_id`, releases only its grants, and reports the original close time on
 repeat. A closed ID cannot validate new work.
 
-Registry version 3 assigns handles to migrated grants in key order. See the
+The upgrade through registry version 3 assigns handles to migrated grants in key order. See the
 [legacy migration procedure](../cli-contract.md#aic-session-output-modes).
 A legacy acquisition supports selector-based release of the current legacy
 grant and reacquisition to extend it. This cannot protect delayed legacy
@@ -107,7 +130,8 @@ It confers no right to publish. Checks apply within one checkout and package.
 An operation key is the pair `(session_id, operation_id)`. Surrounding whitespace
 is trimmed. Choose a new ID for a revised operation. The fingerprint is SHA-256
 over a JSON tuple of the typed patch document (including an optional patch
-receipt) and the sorted, distinct list of resolved prerequisite keys. Operation
+receipt), the sorted, distinct list of resolved prerequisite keys and the optional
+originating context revision. Operation
 order within the document, target and body text matter. Object member order,
 formatting outside strings and the name of the patch file do not.
 
@@ -192,7 +216,8 @@ validates the combined result, and compares the entire receipt before writing.
 A completed request returns its recorded result even if later edits have
 changed those files. A second ID cannot republish any completed operation.
 The completion ledger is retained for the lifetime of the local registry.
-Registry format 4 upgrades version 3 grants without changing their handles.
+The upgrade through registry format 4 preserves version 3 handles.
+The current version, 5, retains completed requests and adds activity records.
 
 For `plan_rejected`, inspect `error.details.conflicts[].cause`. For
 `stale_revision`, inspect the reported paths. Refresh context, resolve the
