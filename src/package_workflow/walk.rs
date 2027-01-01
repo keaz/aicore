@@ -434,21 +434,31 @@ fn missing_folder(package_root: &Path, dependency: &ManifestDependency, path: &s
     Failure::new("E2107", message, help)
 }
 
-/// The way from the folder `from` to `to`, with `/`. Both are full paths, and `from` is a real
-/// one.
-fn relative_path(from: &Path, to: &Path) -> String {
+/// The full path `path` without `.` and `..`. The root has no folder above it.
+pub(super) fn without_dots(path: &Path) -> PathBuf {
     let mut parts: Vec<Component> = Vec::new();
-    for part in to.components() {
+    for part in path.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                parts.pop();
+                parts.pop_if(|last| matches!(last, Component::Normal(_)));
             }
             part => parts.push(part),
         }
     }
+    parts.into_iter().collect()
+}
+
+/// The way from the folder `from` to `to`, with `/`. Both are full paths, and `from` is a real
+/// one. There is no way to another drive of Windows, so the full path stays.
+pub(super) fn relative_path(from: &Path, to: &Path) -> String {
+    let to = without_dots(to);
+    let parts = to.components().collect::<Vec<_>>();
     let from = from.components().collect::<Vec<_>>();
     let same = from.iter().zip(&parts).take_while(|(a, b)| a == b).count();
+    if same == 0 {
+        return to.to_string_lossy().replace('\\', "/");
+    }
     let up = from[same..].iter().map(|_| "..".to_string());
     let down = parts[same..].iter();
     let down = down.map(|part| part.as_os_str().to_string_lossy().into_owned());
@@ -471,6 +481,7 @@ mod tests {
             ("/a/b", "/a/b/c/./d", "c/d"),
             ("/a/b", "/x", "../../x"),
             ("/a/b", "/a/b", "."),
+            ("/a/b", "/../x", "../../x"),
         ] {
             assert_eq!(relative_path(Path::new(from), Path::new(to)), path);
         }

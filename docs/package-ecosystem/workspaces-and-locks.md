@@ -33,7 +33,7 @@ Behavior guarantees:
 `liyana.lock` entries include:
 
 - dependency package name
-- resolved path
+- path from the folder of the lockfile, with `/` and also for a package outside of it (`../lib`)
 - dependency checksum (`sha256:...`)
 - resolved version (when dependency metadata is available)
 - source provenance (when dependency metadata is available)
@@ -43,6 +43,7 @@ Schema compatibility:
 
 - schema version `1` lockfiles remain readable.
 - new writes use schema version `2` with traceability metadata fields.
+- a lockfile with the full path of a package, from a version before, works in its place. `liyana lock` writes relative paths, so the file can be committed.
 
 Offline mode:
 
