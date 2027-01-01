@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import signal
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -62,6 +63,56 @@ class Validation(unittest.TestCase):
         self.assertEqual(workflow.sources(self.root), self.sources)
         self.assertFalse(list((self.store / "running").iterdir()))
 
+    def slow_group(self):
+        view = get(self.a, "view")
+        longer = slowed((self.root / CART).read_text(), 20000)
+        view = save(self.a, view, CART, longer)
+        run = get(self.a, "validate", tree=view["draft"]["tree"])
+        job = wait_result(self.a, run, stage="test")
+        self.assertEqual(job["state"], "running", job)
+        info = self.stored(job)
+        # Let the compiler enter its slow test before interrupting the host.
+        time.sleep(1)
+        self.assertGreater(info["leader"], 1)
+        self.assertNotEqual(info["leader"], os.getpgrp())
+        self.assertEqual(os.getpgid(info["child"]), info["leader"])
+        self.assertEqual(os.getpgid(info["leader"]), info["leader"])
+        return info, longer
+
+    def assert_group_stopped(self, info):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(info["leader"], 0)
+            except ProcessLookupError:
+                return
+            time.sleep(.05)
+        self.fail("the private validation process group survived its owner")
+
+    def test_coordinator_loss_stops_tests_and_retains_the_draft(self):
+        info, draft = self.slow_group()
+        self.server.proc.kill()
+        self.server.proc.wait(5)
+        self.assert_group_stopped(info)
+        with Coordinator(self.root, managed=True) as replacement:
+            worker = replacement.join(resume=self.a["grant"]["id"])
+            outcome = wait_result(worker, get(worker, "result", run=info["run"]))
+            self.assertEqual((outcome["state"], outcome["error_kind"]), ("interrupted", "previous_epoch"))
+            self.assertTrue(outcome["cleaned"])
+            self.assertFalse(Path(info["directory"]).exists())
+            self.assertEqual(read(worker, CART)[CART], draft)
+            self.pristine()
+
+    def test_loss_of_the_watcher_cannot_pass_validation(self):
+        info, _ = self.slow_group()
+        os.kill(info["leader"], signal.SIGKILL)
+        outcome = wait_result(self.a, get(self.a, "result", run=info["run"]), timeout=10)
+        self.assertEqual(outcome["state"], "failed")
+        self.assertEqual(outcome["error_kind"], "supervision_lost")
+        self.assertTrue(outcome["cleaned"])
+        self.assert_group_stopped(info)
+        self.pristine()
+
     def test_parallel_cart_revisions_and_cancellation(self):
         first, second = get(self.a, "view"), get(self.b, "view")
         source = read(self.a, MATH, CART)
@@ -103,6 +154,7 @@ class Validation(unittest.TestCase):
         self.assertEqual(get(self.a, "cancel", run=third["run"]), cancelled)
         with self.assertRaises(ProcessLookupError):
             os.kill(info["child"], 0)
+        self.assert_group_stopped(info)
         short = get(self.a, "validate", tree=slow["draft"]["tree"], timeout_ms=100)
         self.assertEqual(wait_result(self.a, short)["state"], "timeout")
         self.pristine()

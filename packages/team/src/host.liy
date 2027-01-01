@@ -1,6 +1,9 @@
 module team.host;
 
 import std.string;
+import std.vec;
+import std.time;
+import std.env;
 
 // The C views are borrowed. Copy the resolved path before the next call.
 extern "C" fn team_realpath(path: String) -> String effects { fs };
@@ -79,17 +82,50 @@ pub fn permissions(file: String, mode: Int) -> Bool effects { fs } capabilities 
     unsafe { team_permissions(file, mode) } == 1
 }
 
-extern "C" fn team_group_start(folder: String, words: String, output: String) -> Int effects { proc, fs };
-extern "C" fn team_group_poll(leader: Int, cancel: Int) -> Int effects { proc };
+extern "C" fn team_self_pid() -> Int effects { proc };
+extern "C" fn team_group_parent() -> Int effects { proc };
+extern "C" fn team_orphan_stop(parent: Int) -> Int effects { proc };
+extern "C" fn team_group_start(folder: String, words: String, output: String, group: Int) -> Int effects { proc, fs };
+extern "C" fn team_group_poll(leader: Int, child: Int, cancel: Int) -> Int effects { proc };
 
-pub fn start_group(folder: String, words: String, output: String) -> Int effects { proc, fs } capabilities { proc, fs } {
-    if !seal_descriptors() { return -1; };
-    unsafe { team_group_start(folder, words, output) }
+pub struct ChildGroup {
+    pub leader: Int,
+    pub child: Int,
 }
 
-pub fn poll_group(leader: Int, cancel: Bool) -> Int effects { proc } capabilities { proc } {
+// The watcher is a sibling of the compiler. It owns no checkout handle
+// and accepts no target PID. A parent lost before startup may already
+// have been replaced by init when the watcher first gets CPU time.
+pub fn watch_coordinator() -> Int effects { proc, env, time } capabilities { proc, env, time } {
+    let parent = string.parse_int(env.arg_at(2).unwrap_or("")).unwrap_or(-1);
+    if parent < 2 || env.arg_count() != 3 { return 2; };
+    let first = unsafe { team_group_parent() };
+    if first != parent && first != 1 { return 2; };
+    while unsafe { team_group_parent() } == parent {
+        time.sleep_ms(50);
+    };
+    let _ = unsafe { team_orphan_stop(parent) };
+    1
+}
+
+pub fn start_group(folder: String, tool: String, words: String, output: String) -> Result[ChildGroup, String]
+    effects { proc, fs } capabilities { proc, fs } {
+    if !seal_descriptors() || tool == "" { return Err("group_unavailable"); };
+    let parent = unsafe { team_self_pid() };
+    let args = string.join([tool, "watch-coordinator", f"{parent}"], "\u{0}");
+    let leader = unsafe { team_group_start(folder, args, output, 0) };
+    if leader < 2 { return Err("group_unavailable"); };
+    let child = unsafe { team_group_start(folder, words, output, leader) };
+    if child < 2 {
+        let _ = unsafe { team_group_poll(leader, 0, 1) };
+        return Err("group_unavailable");
+    };
+    Ok(ChildGroup { leader: leader, child: child })
+}
+
+pub fn poll_group(leader: Int, child: Int, cancel: Bool) -> Int effects { proc } capabilities { proc } {
     let stop = if cancel { 1 } else { 0 };
-    unsafe { team_group_poll(leader, stop) }
+    unsafe { team_group_poll(leader, child, stop) }
 }
 
 extern "C" fn team_poll_input(timeout: Int) -> Int effects { io };

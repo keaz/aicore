@@ -142,17 +142,17 @@ pub fn canary() -> Int effects { env, fs } capabilities { env, fs } {
     0
 }
 
-pub fn start_confined(boxed: Cage, command: Vec[String], report: String) -> Int
+pub fn start_confined(boxed: Cage, command: Vec[String], report: String) -> Result[ChildGroup, String]
     effects { proc, fs, env } capabilities { proc, fs, env } {
     let profile = profile_args(boxed);
     if profile.len == 0 || command.len == 0 || canonical(boxed.work) != boxed.work || !private_directory(boxed.work) {
-        return -1;
+        return Err("isolation_unavailable");
     };
     let words = vec.append(vec.append(clean_environment(boxed), profile), command);
     for item in words {
-        if string.contains(item, "\u{0}") { return -1; };
+        if string.contains(item, "\u{0}") { return Err("invalid_argument"); };
     };
-    start_group(boxed.work, string.join(words, "\u{0}"), report)
+    start_group(boxed.work, boxed.tool, string.join(words, "\u{0}"), report)
 }
 
 pub struct ClientCage {

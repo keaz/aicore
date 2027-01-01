@@ -67,7 +67,8 @@ fn complete(server: Server, job: JsonValue, state: String, reason: String) -> Bo
     let private = path.dirname(dir) == server.info.project.scratch && string.starts_with(path.basename(dir), ".team-")
         && private_directory(dir) && canonical(dir) == dir;
     let cleaned = private && discard_private(dir);
-    let stored = put(count_field(label(record, "directory", ""), "child", -1), "cleaned", json.encode_bool(cleaned));
+    let ended = count_field(count_field(label(record, "directory", ""), "child", -1), "leader", -1);
+    let stored = put(ended, "cleaned", json.encode_bool(cleaned));
     if !persist(server, stored) || !history_event(server, text(job, "package"), text(job, "participant"), "checked", stored) { return false; };
     fs.delete(active_path(server, id)).unwrap_or(false) && cleaned
 }
@@ -89,11 +90,12 @@ fn launch(server: Server, job: JsonValue, stage: String) -> Bool
     let box = cage(work, server.info.compiler, server.info.std_root);
     let args = arguments(job, stage);
     if args.len == 0 { return false; };
-    let child = start_confined(box, vec.append([server.info.compiler], args), output);
-    if child < 2 { return complete(server, job, "failed", "isolation_unavailable"); };
-    let running = count_field(label(job, "stage", stage), "child", child);
+    let Ok(group) = start_confined(box, vec.append([server.info.compiler], args), output) else {
+        return complete(server, job, "failed", "isolation_unavailable");
+    };
+    let running = count_field(count_field(label(job, "stage", stage), "child", group.child), "leader", group.leader);
     if !persist(server, running) {
-        let _ = poll_group(child, true);
+        let _ = poll_group(group.leader, group.child, true);
         return false;
     };
     true
@@ -232,8 +234,9 @@ fn advance(server: Server, job: JsonValue, stop: String) -> Bool
     if text(job, "state") != "running" { return fs.delete(active_path(server, text(job, "run"))).unwrap_or(false); };
     if text(job, "epoch") != server.epoch { return complete(server, job, "interrupted", "previous_epoch"); };
     let timed_out = time.monotonic_ms() >= number(job, "deadline") || time.now_ms() - number(job, "started_ms") >= number(job, "timeout_ms");
-    let status = poll_group(number(job, "child"), stop != "" || timed_out);
+    let status = poll_group(number(job, "leader"), number(job, "child"), stop != "" || timed_out);
     if status == -1 { return true; };
+    if status < 0 { return complete(server, job, "failed", "supervision_lost"); };
     if stop != "" { return complete(server, job, "cancelled", stop); };
     if timed_out { return complete(server, job, "timeout", "deadline"); };
     let stage = text(job, "stage");

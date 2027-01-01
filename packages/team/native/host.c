@@ -208,14 +208,28 @@ int64_t team_permissions(PATH_ARG, int64_t mode) {
     return ok;
 }
 
-// std.proc can kill one child. Validation needs a process group so
-// a cancelled compiler cannot leave its linker or its tests running.
+// A group leader watches the coordinator independently of the compiler.
+// It can signal only its own group, never a PID supplied by a client.
+int64_t team_self_pid(void) { return getpid(); }
+
+int64_t team_group_parent(void) {
+    return getpid() == getpgrp() && !isatty(0) ? getppid() : -1;
+}
+
+int64_t team_orphan_stop(int64_t parent) {
+    if (parent < 2 || parent > INT_MAX || getpid() != getpgrp() || getppid() == parent) return -1;
+    return kill(-getpid(), SIGKILL);
+}
+
+// A zero group starts the companion watcher. Validation joins that
+// private group before executing the confined compiler.
 // The companion supplies literal argv words. No command interpreter.
 int64_t team_group_start(PATH_ARG, const char *words, int64_t size, int64_t word_cap,
-                         const char *report, int64_t size_out, int64_t out_cap) {
+                         const char *report, int64_t size_out, int64_t out_cap, int64_t group) {
     READ_PATH(folder, -1);
     (void)word_cap;
     (void)out_cap;
+    if (group < 0 || group == 1 || group > INT_MAX) return -1;
     if (!words || size < 1 || size > 131072 || !report || size_out <= 0 || size_out >= PATH_MAX ||
         memchr(report, 0, (size_t)size_out)) return -1;
     char output[PATH_MAX];
@@ -244,11 +258,11 @@ int64_t team_group_start(PATH_ARG, const char *words, int64_t size, int64_t word
 #endif
         if (!result &&
             !posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) &&
-            !posix_spawn_file_actions_addopen(&actions, 1, output,
-                O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL, 0600) &&
+            !posix_spawn_file_actions_addopen(&actions, 1, group ? output : "/dev/null",
+                group ? (O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL) : O_WRONLY, 0600) &&
             !posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0) &&
             !posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETPGROUP) &&
-            !posix_spawnattr_setpgroup(&attrs, 0)) {
+            !posix_spawnattr_setpgroup(&attrs, (pid_t)group)) {
             if (posix_spawn(&child, argv[0], &actions, &attrs, argv, environment)) child = -1;
         }
         posix_spawnattr_destroy(&attrs);
@@ -258,25 +272,38 @@ int64_t team_group_start(PATH_ARG, const char *words, int64_t size, int64_t word
     return child;
 }
 
-// Keep the leader waitable until the group is stopped. A stale PID
-// after a restart cannot be used to signal an unrelated process.
-int64_t team_group_poll(int64_t value, int64_t cancel) {
-    if (value < 2 || value > INT_MAX) return -2;
-    pid_t child = (pid_t)value;
+static int exited_child(pid_t child) {
     siginfo_t info;
     memset(&info, 0, sizeof(info));
-    if (waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT))
-        return errno == EINTR ? -1 : -2;
-    if (!cancel && info.si_pid != child) return -1;
-    // Darwin returns EPERM for a group consisting only of its zombie.
-    // A still-running leader must always be signalled successfully.
-    if (kill(-child, SIGKILL) && errno != ESRCH &&
-        !(errno == EPERM && info.si_pid == child)) return -2;
+    while (waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT)) {
+        if (errno != EINTR) return -1;
+    }
+    return info.si_pid == child;
+}
+
+static int reap_child(pid_t child) {
     int status = 0;
     while (waitpid(child, &status, 0) < 0) {
         if (errno != EINTR) return -2;
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+// Keep the leader waitable until the group is stopped. A stale PID
+// after a restart cannot be used to signal an unrelated process.
+int64_t team_group_poll(int64_t group, int64_t value, int64_t cancel) {
+    if (group < 2 || group > INT_MAX || value > INT_MAX || (value < 2 && !(cancel && value == 0))) return -2;
+    pid_t leader = (pid_t)group, child = (pid_t)value;
+    int lost = exited_child(leader);
+    if (lost < 0 || leader == child) return -2;
+    int done = child ? exited_child(child) : 1;
+    if (!cancel && !lost && !done) return -1;
+    // Darwin can return EPERM when only zombies remain.
+    if (kill(-leader, SIGKILL) && errno != ESRCH &&
+        !(errno == EPERM && lost && done == 1)) return -2;
+    int result = child && done >= 0 ? reap_child(child) : -2;
+    if (reap_child(leader) < 0 || lost) return -2;
+    return result;
 }
 
 // std.io.read_line cannot enforce a maximum line length or a deadline.

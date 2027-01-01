@@ -403,6 +403,12 @@ eight jobs have independent homes, temporary files, compiler caches,
 reports and output binaries. The default deadline is 90 seconds, with
 `timeout_ms` bounded between 100 and 300000. Each command has a separate
 process group. Cancellation and timeout stop that group before cleanup.
+Each group has a watcher that checks the coordinator every 50 ms. If
+the coordinator exits abruptly, the watcher stops its own group. If
+the watcher exits first, the coordinator stops the remaining processes
+and reports `supervision_lost`. After a restart, inspect `result` for
+`interrupted` with `previous_epoch`. Reopen the retained draft and
+validate it again. A replacement coordinator never signals an old PID.
 
 For a combined run the coordinator rechecks the owners, dependencies,
 base revision and grant generations. It writes an exact Session 1.2 plan
@@ -424,7 +430,8 @@ draft and validate the resulting change.
 
 Run `python3 -B packages/team/tests/test_validation.py` to reproduce
 parallel cart totals, a failing combined test and its correction, a
-missing required test, formatter contention, cancellation and expiry.
+missing required test, formatter contention, cancellation, expiry and
+loss of either the host or the validation watcher.
 
 ## Hand the checkout to an editor
 
