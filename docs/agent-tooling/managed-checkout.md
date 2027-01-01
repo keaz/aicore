@@ -656,3 +656,63 @@ Run `python3 -B packages/team/tests/test_handover.py` and
 `python3 -B packages/team/tests/test_recovery.py` for an expired cursor,
 connection retirement and process interruption. The latter compiles
 a disposable instrumented copy. Production has no fault selector.
+
+## Let a remote worker join
+
+Remote participation is optional. A normal `serve` creates two private Unix
+sockets and no network listener. The active checkout, clock, toolchain, index,
+reviewer and publication queue stay on the host. Do not mount the project,
+registry, scratch space or Git directory on the client.
+
+1. Check out the project on the host, confirm managed admission and start the
+   coordinator there. Use a package whose entire selected view may be read
+   by that participant. A tracked configuration file can contain sensitive
+   data. Inspect that scope first.
+2. In an operator terminal create a separate private directory outside the
+   checkout. Save the result of `{"op":"remote.enroll","role":"worker"}` from
+   `liyana-team ctl PROJECT` in a new mode 0600 file there, with a 0700 parent.
+   Keep it on the host. Use a separate file and transport identity for each
+   person. Never send the grant to the peer.
+3. Have the administrator restrict that identity to the absolute command
+   `/path/to/liyana-team relay /private/dir/worker.json` with no shell,
+   forwarding, environment overrides, startup scripts or terminal. For
+   OpenSSH use a dedicated identity with [restrict and a forced command](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT).
+   Verify host identity and the effective server policy first. A general
+   login with checkout access is outside this boundary. The relay refuses
+   an extra client command or terminal. It never parses the remote command.
+4. Run the client with `ssh -T restricted-alias` as its MCP stdio transport.
+   Use protocol `2025-11-25` or `2025-06-18`. The host checks the ticket,
+   current epoch, catalog and worker role on connection. Hold one channel
+   per ticket. Call `liyana_heartbeat` every quarter of the lease term
+   during active work. The relay never renews on behalf of a silent peer.
+   No remote tool can approve, publish, restore, stage or commit.
+5. Reconnect to the same relay after a disconnect. Inspect a lost operation
+   via `liyana_request_status` and a queued or completed publication via
+   `liyana_publication` with its request ID. Only retry identical input.
+   On loss of ownership reserve and validate again. On host replacement
+   the operator must issue a fresh enrollment with `resume` set to the
+   previous participant ID. The old generation stays invalid.
+6. Revoke with `{"op":"remote.revoke","participant":"ID","epoch":"EPOCH"}`
+   through the **operator** socket. Remove the restricted identity and its
+   ticket. The checkout retains unsent drafts for explicit handover or
+   discard. Revocation also releases the host-side session. Review any
+   in-flight publication using its durable ID.
+
+Only protocol traffic passes over this channel. This includes requested
+package text and diffs, file names, hashes, test summaries, assignment and
+ownership metadata, activity and publication outcomes. It excludes host
+tickets, Git objects and private peer drafts. Initialization times out
+after 30 seconds. A silent peer loses renewal after half a lease term, and
+an entirely idle connected worker stops renewing after three terms. A
+partition cannot establish another owner or publish offline.
+
+Run `python3 -B packages/team/tests/ssh_trial.py host` in a disposable
+environment with the built binaries. The fixture prints the fixed relay
+command and base revision, then waits for a remote tax proposal. On the
+second host run `python3 -B packages/team/tests/ssh_trial.py client ssh -T restricted-alias`
+against that command. The test harness can also use a trusted VM runner to
+invoke the printed command directly over SSH. This tests transport and
+protocol behavior. Production SSH account restrictions need separate
+administrative verification. Compare both revision IDs, one worktree,
+unchanged index and the source digest. Run `tests/test_relay.py` through
+the package test target for the local two-endpoint fault cases.

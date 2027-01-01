@@ -64,6 +64,10 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
         return refusal("invalid_enrollment", "check_arguments");
     };
     let role = text(command, "role");
+    let relay = text(command, "op") == "remote.enroll";
+    if relay && (!server.info.check.isolated || role != "worker") {
+        return refusal("local_only", "use_managed_worker");
+    };
     let name = text(command, "label");
     let requested = text(command, "package");
     let choice = text(command, "transport");
@@ -84,7 +88,8 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
     if resumed != "" {
         if !valid_key(resumed) { return refusal("unknown_member", "inspect_members"); };
         member = record_at(member_path(server, resumed));
-        if text(member, "id") != resumed || text(member, "role") != role || text(member, "package") != folder {
+        if text(member, "id") != resumed || text(member, "role") != role || text(member, "package") != folder
+            || (relay && !flag(member, "relay")) {
             return refusal("different_assignment", "inspect_members");
         };
         if !detach(server, member) { return refusal("disconnect_pending", "reconcile"); };
@@ -95,6 +100,7 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
     let display = if name == "" { role } else { name };
     member = label(label(label(member, "id", id), "role", role), "label", display);
     member = label(label(member, "epoch", server.epoch), "proof", crypto.sha256(key));
+    member = put(member, "relay", json.encode_bool(relay));
     member = label(label(member, "package", folder), "transport", transport);
     let mut session_id = "";
     if role == "worker" {
@@ -113,7 +119,22 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
     };
     let grant = label(label(label(json.object_empty(), "id", id), "key", key), "epoch", server.epoch);
     let ticket = put(label(label(success(), "role", role), "address", server.address), "grant", grant);
-    label(ticket, "catalog", server.info.catalog)
+    let bound = label(ticket, "catalog", server.info.catalog);
+    if relay { put(bound, "relay", json.encode_bool(true)) } else { bound }
+}
+
+pub fn revoke_relay(server: Server, request: JsonValue) -> JsonValue
+    effects { env, fs, proc, rand } capabilities { env, fs, proc, rand } {
+    let id = text(request, "participant");
+    if !only(request, ["op", "participant", "epoch"]) || !valid_key(id) || text(request, "epoch") != server.epoch {
+        return refusal("invalid_control", "inspect_status");
+    };
+    let member = record_at(member_path(server, id));
+    if !flag(member, "relay") || text(member, "id") != id || text(member, "epoch") != server.epoch {
+        return refusal("unknown_relay", "inspect_status");
+    };
+    if !detach(server, member) { return refusal("disconnect_pending", "reconcile"); };
+    label(success(), "revoked", id)
 }
 
 pub fn retire_previous(server: Server) -> Bool effects { env, fs, proc, rand } capabilities { env, fs, proc, rand } {

@@ -20,10 +20,10 @@ def initialize(version="2025-11-25"):
 
 
 class Pipe:
-    def __init__(self, parent, member, *, ready=True, version="2025-11-25"):
-        self.ticket = ticket_file(parent, member)
+    def __init__(self, parent, member, *, ready=True, version="2025-11-25", command=None):
+        self.ticket = ticket_file(parent, member) if command is None else None
         self.member = member
-        self.proc = subprocess.Popen([TEAM, "mcp", self.ticket], cwd=parent,
+        self.proc = subprocess.Popen(command or [TEAM, "mcp", self.ticket], cwd=parent,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      bufsize=0)
         self.seq = 0

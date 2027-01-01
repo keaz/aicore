@@ -20,6 +20,7 @@ struct Link {
     grant: JsonValue,
     role: String,
     tools: Vec[JsonValue],
+    relay: Bool,
 }
 
 fn send_to(ticket: JsonValue, command: JsonValue, timeout: Int) -> JsonValue
@@ -44,8 +45,12 @@ fn connect(ticket: JsonValue) -> Result[Link, String] effects { fs, env, net, ti
     let catalog = catalog_digest(text(status, "compiler"));
     if role != text(ticket, "role") || text(status, "participant") != text(field(ticket, "grant"), "id")
         || text(ticket, "catalog") != catalog || text(status, "catalog") != catalog { return Err("stale_catalog"); };
+    let relay = flag(status, "relay");
+    if relay != flag(ticket, "relay") || (relay && (role != "worker" || !flag(status, "isolated"))) {
+        return Err("wrong_transport");
+    };
     let tools = definitions(role, flag(status, "isolated"));
-    Ok(Link { address: text(ticket, "address"), grant: field(ticket, "grant"), role: role, tools: tools })
+    Ok(Link { address: text(ticket, "address"), grant: field(ticket, "grant"), role: role, tools: tools, relay: relay })
 }
 
 fn response(id: JsonValue, result: JsonValue) -> JsonValue {
@@ -200,6 +205,10 @@ fn frame(client: Link, state: JsonValue, line: String) -> JsonValue
     };
     if method == "initialize" && current == "new" {
         let client_info = field(params, "clientInfo");
+        if client.relay && !vec.contains(["2025-11-25", "2025-06-18"], text(params, "protocolVersion")) {
+            let _ = emit(rpc_error(id, -32602, "Incompatible relay protocol"));
+            return json.encode_null();
+        };
         if text(params, "protocolVersion") == "" || json.object_keys(field(params, "capabilities")).is_err()
             || text(client_info, "name") == "" || text(client_info, "version") == "" {
             let _ = emit(rpc_error(id, -32602, "Invalid initialization"));
@@ -259,15 +268,17 @@ fn serve(client: Link) -> Int effects { fs, env, io, net, time } capabilities { 
             left = bytes.byte_substring(left, size + 1, string.byte_count(left));
             if json.is_null(state) { break; };
         };
-        if text(state, "phase") != "ready" && time.monotonic_ms() - start >= 30000 { break; };
+        if json.is_null(state) || (text(state, "phase") != "ready" && time.monotonic_ms() - start >= 30000) { break; };
         state = check_wait(client, state);
-        if client.role == "worker" && time.monotonic_ms() >= next && text(state, "phase") == "ready" {
+        // A host-side relay must never renew work for a partitioned peer.
+        // Only an explicit heartbeat from that client counts.
+        if !client.relay && client.role == "worker" && time.monotonic_ms() >= next && text(state, "phase") == "ready" {
             let heartbeat = remote(client, simple("heartbeat"));
             if text(field(heartbeat, "error"), "kind") == "retired_connection" { break; };
             next = time.monotonic_ms() + 2000;
         };
     };
-    let _ = remote(client, simple("leave"));
+    if !client.relay { let _ = remote(client, simple("leave")); };
     0
 }
 
@@ -302,6 +313,18 @@ pub fn mcp_stdio() -> Int effects { fs, env, io, net, time } capabilities { fs, 
         || mode_bits(file) != 384 { io.eprint_str("private_ticket_required"); return 2; };
     let Ok(meta) = fs.metadata(file) else { return 2; };
     if meta.size > 8192 { return 2; };
-    if env.arg_at(1).unwrap_or("") == "tool" { return single_call(record_at(file)); };
-    run_adapter(record_at(file))
+    let mode = env.arg_at(1).unwrap_or("");
+    let ticket = record_at(file);
+    if (mode == "relay") != flag(ticket, "relay") { io.eprint_str("wrong_transport"); return 2; };
+    if mode == "tool" { return single_call(ticket); };
+    if mode != "relay" { return run_adapter(ticket); };
+    if env.get("SSH_ORIGINAL_COMMAND").unwrap_or("") != "" || env.get("SSH_TTY").unwrap_or("") != "" {
+        io.eprint_str("stdio_only");
+        return 2;
+    };
+    let guard = take_writer(file);
+    if guard < 0 { io.eprint_str("relay_busy"); return 1; };
+    let result = run_adapter(ticket);
+    if !end_reader(guard) { return 1; };
+    result
 }
