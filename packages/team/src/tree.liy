@@ -183,7 +183,7 @@ pub fn private_tree(folder: String) -> Result[JsonValue, String] effects { fs } 
     scan(folder, private_names(folder)?, "")
 }
 
-fn capture(folder: String, dest: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
+pub fn capture(folder: String, dest: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
     let git = git_revision(folder)?;
     let record = scan(folder, selected(folder)?, dest)?;
     let digest = text(record, "tree");
@@ -193,9 +193,13 @@ fn capture(folder: String, dest: String) -> Result[JsonValue, String] effects { 
     Ok(label(label(record, "git", git), "revision", crypto.sha256(f"{git}:{digest}")))
 }
 
-pub fn live_tree(folder: String, dest: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
+pub fn registry_dir(folder: String) -> String effects { fs } capabilities { fs } {
     let root = if entry_kind(path.join(folder, ".liyana-sessions")) == 1 { ".liyana-sessions" } else { ".aic-sessions" };
-    let registry = path.join(folder, root);
+    path.join(folder, root)
+}
+
+pub fn live_tree(folder: String, dest: String) -> Result[JsonValue, String] effects { env, fs, proc } capabilities { env, fs, proc } {
+    let registry = registry_dir(folder);
     if entry_kind(registry) != 1 || canonical(folder) != folder { return Err("registry_unavailable"); };
     let handle = take_reader(path.join(registry, ".writer.lock"));
     if handle < 0 { return Err("retry_read"); };

@@ -1,0 +1,132 @@
+module team.review;
+
+import std.crypto;
+import std.fs;
+import std.path;
+import std.json;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.candidates;
+import team.host;
+import team.probe;
+import team.proposals;
+import team.storage;
+import team.tasks;
+import team.tree;
+import team.validation;
+import team.wire;
+
+fn decision_path(server: Server, id: String) -> String { path.join(path.join(server.store, "approvals"), id) }
+
+pub fn authorization(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !digest_id(id) { return json.encode_null(); };
+    let record = record_at(decision_path(server, id));
+    if crypto.sha256(record.raw) == id { record } else { json.encode_null() }
+}
+
+fn document(server: Server, folder: String, run: String, margin: Int) -> Result[JsonValue, String]
+    effects { fs, env, proc, time } capabilities { fs, env, proc, time } {
+    let job = job_at(server, run);
+    if text(job, "package") != folder || text(job, "scope") != "combined" { return Err("combined_run_required"); };
+    if text(job, "epoch") != server.epoch { return Err("stale_epoch"); };
+    let id = text(job, "candidate");
+    let candidate = candidate_record(server, id);
+    if !digest_id(id) || text(job, "input_digest") != crypto.sha256(label(candidate, "scope", "combined").raw)
+        || text(job, "tree") != text(candidate, "tree") || text(job, "revision") != text(candidate, "revision") {
+        return Err("candidate_changed");
+    };
+    if text(record_at(latest_job(server, id)), "run") != run { return Err("superseded_checks"); };
+    let revision = text(candidate, "revision");
+    let live = live_tree(folder, "")?;
+    if text(live, "revision") != revision { return Err("stale_revision"); };
+    let ids = string_list(field(candidate, "proposals"));
+    let records = records_for(server, folder, revision, ids, margin)?;
+    let group = task_requirements(server, folder, revision, ids)?;
+    if text(group, "schedule") != text(candidate, "schedule") { return Err("stale_schedule"); };
+    if text(candidate, "compiler") != server.info.build || fingerprint(server.info.compiler) != server.info.build
+        || text(job, "compiler") != server.info.build { return Err("compiler_changed"); };
+    if plan_digest(candidate_dir(server, id), records)? != text(candidate, "plan_digest") { return Err("plan_changed"); };
+    let mut report = put(put(candidate, "validation", evidence(job)), "tasks", field(group, "tasks"));
+    report = label(label(report, "git", text(live, "git")), "run", run);
+    report = label(label(report, "epoch", server.epoch), "catalog", server.info.catalog);
+    if string.byte_count(report.raw) > 950000 { return Err("review_limit"); };
+    Ok(label(report, "review", crypto.sha256(report.raw)))
+}
+
+fn checked_tests(report: JsonValue, acknowledge: Bool) -> Result[Bool, String] {
+    let job = field(report, "validation");
+    let checks = values(field(job, "results"));
+    if text(job, "state") != "passed" || !flag(job, "cleaned") || checks.len != 3
+        || field(job, "commands").raw != strings(["check", "build", "test"]).raw { return Err("checks_required"); };
+    for check in checks {
+        if number(check, "exit") != 0 { return Err("checks_required"); };
+    };
+    let covered = string_list(field(field(checks[2], "tests"), "covered"));
+    for required in unique_names(string_list(field(job, "required")), string_list(field(report, "required"))) {
+        if !vec.contains(covered, required) { return Err("missing_tests"); };
+    };
+    if !acknowledge && covered.len == 0 && values(field(field(report, "risk"), "uncertainty")).len > 0 {
+        return Err("coverage_review_required");
+    };
+    Ok(true)
+}
+
+fn decide(server: Server, person: JsonValue, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let approve = text(request, "op") == "approve";
+    let role = text(person, "role");
+    if approve && role != "reviewer" { return Err("not_authorized"); };
+    if (!approve && !only(request, ["op", "run"])) || !only(request, ["op", "run", "review", "acknowledge", "ttl_ms"]) {
+        return Err("invalid_request");
+    };
+    let run = text(request, "run");
+    let folder = text(person, "package");
+    let report = document(server, folder, run, 1500)?;
+    if role == "worker" && !vec.contains(string_list(field(report, "owners")), text(person, "id")) {
+        return Err("not_authorized");
+    };
+    if !approve { return Ok(report); };
+    let token = text(report, "review");
+    if text(request, "review") != token { return Err("stale_review"); };
+    let ack = flag(request, "acknowledge");
+    let _ = checked_tests(report, ack)?;
+    let duration = if json.is_null(field(request, "ttl_ms")) { 300000 } else { number(request, "ttl_ms") };
+    if duration < 100 || duration > 600000 { return Err("invalid_timeout"); };
+    let actor = label(label(json.object_empty(), "reviewer", text(person, "id")), "epoch", server.epoch);
+    let subject = label(label(label(actor, "run", run), "candidate", text(report, "candidate")), "review", token);
+    let until = time.now_ms() + duration;
+    let decision = put(count_field(subject, "expires_ms", until), "acknowledge", json.encode_bool(ack));
+    let record = count_field(label(decision, "connection", text(person, "proof")), "start_ms", time.now_ms());
+    let id = crypto.sha256(record.raw);
+    let file = decision_path(server, id);
+    if !ensure_private(path.dirname(file)) || !save_record(file, record) { return Err("storage_unavailable"); };
+    Ok(label(put(success(), "decision", decision), "approval", id))
+}
+
+pub fn review(server: Server, person: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    match decide(server, person, request) {
+        Ok(answer) => answer,
+        Err(kind) => refusal(kind, if kind == "not_authorized" { "check_role" } else { "inspect_run" }),
+    }
+}
+
+pub fn validate_approval(server: Server, folder: String, id: String) -> Result[JsonValue, String]
+    effects { fs, env, proc, time } capabilities { fs, env, proc, time } {
+    let record = authorization(server, id);
+    if text(record, "epoch") != server.epoch { return Err("unknown_approval"); };
+    let author = text(record, "reviewer");
+    if !valid_key(author) { return Err("unknown_approval"); };
+    let reviewer = record_at(member_path(server, author));
+    if text(reviewer, "package") != folder || text(reviewer, "role") != "reviewer"
+        || text(reviewer, "proof") != text(record, "connection") { return Err("retired_reviewer"); };
+    let report = document(server, folder, text(record, "run"), 1500)?;
+    if text(report, "review") != text(record, "review") { return Err("stale_review"); };
+    if time.now_ms() < number(record, "start_ms") || time.now_ms() >= number(record, "expires_ms") {
+        return Err("approval_expired");
+    };
+    let _ = checked_tests(report, flag(record, "acknowledge"))?;
+    Ok(report)
+}

@@ -153,14 +153,36 @@ done:
 
 // Match the compiler's shared .writer.lock guard. The caller never
 // enters a compiler operation while it holds this descriptor.
-int64_t team_reader(PATH_ARG) {
+static int64_t try_guard(PATH_ARG, int kind) {
     READ_PATH(path, -1);
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && !flock(fd, LOCK_SH | LOCK_NB)) return fd;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1
+        && !flock(fd, kind | LOCK_NB)) return fd;
     close(fd);
     return -1;
+}
+
+int64_t team_reader(PATH_ARG) { return try_guard(ptr, len, cap, LOCK_SH); }
+int64_t team_writer(PATH_ARG) { return try_guard(ptr, len, cap, LOCK_EX); }
+
+// std.fs.move may replace an existing destination. The coordinator
+// must keep a file that appeared after it examined a path.
+int64_t team_move_new(PATH_ARG, const char *dst, int64_t n, int64_t dst_cap) {
+    READ_PATH(path, 0);
+    (void)dst_cap;
+    char out[PATH_MAX];
+    if (!dst || n <= 0 || n >= PATH_MAX || memchr(dst, 0, (size_t)n)) return 0;
+    memcpy(out, dst, (size_t)n);
+    out[n] = 0;
+#ifdef __APPLE__
+    return renamex_np(path, out, RENAME_EXCL) == 0;
+#elif defined(__linux__)
+    return renameat2(AT_FDCWD, path, AT_FDCWD, out, RENAME_NOREPLACE) == 0;
+#else
+    return 0;
+#endif
 }
 
 int64_t team_end_read(int64_t descriptor) {

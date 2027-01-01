@@ -27,6 +27,10 @@ pub fn job_path(server: Server, id: String) -> String {
     path.join(path.join(server.store, "validation"), id)
 }
 
+pub fn latest_job(server: Server, id: String) -> String {
+    path.join(candidate_dir(server, id), "latest.json")
+}
+
 pub fn job_at(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
     if !valid_key(id) { return json.encode_null(); };
     let job = record_at(job_path(server, id));
@@ -139,6 +143,12 @@ fn start_run(server: Server, member: JsonValue, request: JsonValue, dir: String)
     job = label(label(label(job, "epoch", server.epoch), "package", text(member, "package")), "directory", dir);
     job = label(label(job, "state", "running"), "file", path_arg);
     for key in ["revision", "scope", "tree", "candidate"] { job = put(job, key, field(input, key)); };
+    if ids.len > 0 {
+        job = label(job, "input_digest", crypto.sha256(input.raw));
+        if !save_record(latest_job(server, text(input, "candidate")), label(json.object_empty(), "run", id)) {
+            return Err("storage_unavailable");
+        };
+    };
     job = label(label(job, "compiler", server.info.build), "environment", "private-home-tmp-no-network-v1");
     job = put(job, "options", strings(offline_options(work)?));
     job = count_field(count_field(job, "started_ms", time.now_ms()), "timeout_ms", timeout);

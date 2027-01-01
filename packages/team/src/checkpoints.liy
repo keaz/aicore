@@ -1,0 +1,90 @@
+module team.checkpoints;
+
+import std.fs;
+import std.path;
+import std.string;
+import std.json;
+import std.vec;
+import team.authority;
+import team.command;
+import team.host;
+import team.layout;
+import team.ledger;
+import team.storage;
+import team.tree;
+import team.wire;
+
+pub fn checkpoint(server: Server, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, time } capabilities { fs, env, proc, time } {
+    let folder = text(request, "package");
+    let live = live_tree(folder, "")?;
+    let Ok(reply) = invoke(server.info.compiler, ["checkpoint", "create", "--json"], folder, "", [], 30000)
+        else { return Err("checkpoint_unavailable"); };
+    let summary = field(parse_or_null(reply.stdout), "checkpoint");
+    if reply.status != 0i32 || !valid_delivery(text(summary, "id")) { return Err("checkpoint_failed"); };
+    let revision = text(live, "revision");
+    if revision != text(live_tree(folder, "")?, "revision") { return Err("stale_checkpoint"); };
+    let saved = put(label(request, "revision", revision), "checkpoint", summary);
+    Ok(completion(saved, "saved", ""))
+}
+
+fn copy_checkpoint(source: String, target: String, depth: Int, budget: Int) -> Result[Int, String]
+    effects { fs } capabilities { fs } {
+    if depth > 32 || canonical(source) != source || !ensure_private(target) { return Err("unsafe_checkpoint"); };
+    let Ok(items) = fs.list_dir(source) else { return Err("missing_checkpoint"); };
+    let mut left = budget;
+    for name in items {
+        let file = path.join(source, name);
+        let copy = path.join(target, name);
+        left = left - 1;
+        if left < 0 { return Err("checkpoint_limit"); };
+        if entry_kind(file) == 1 { left = copy_checkpoint(file, copy, depth + 1, left)?; }
+        else {
+            let Ok(meta) = fs.metadata(file) else { return Err("missing_checkpoint"); };
+            if mode_bits(file) < 0 || meta.size > 16777216 || !fs.copy(file, copy).unwrap_or(false) {
+                return Err("unsafe_checkpoint");
+            };
+        };
+    };
+    Ok(left)
+}
+
+fn verify_restore(server: Server, record: JsonValue, dir: String) -> Result[JsonValue, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let folder = text(record, "package");
+    let summary = field(record, "checkpoint");
+    let id = text(summary, "id");
+    let root = if entry_kind(path.join(folder, ".liyana-checkpoints")) == 1 { ".liyana-checkpoints" }
+        else { ".aic-checkpoints" };
+    let from = path.join(path.join(folder, root), id);
+    let dest = path.join(dir, root);
+    if !valid_delivery(id) || !ensure_private(dest) { return Err("invalid_restore"); };
+    let part = path.join(dest, id);
+    let _ = copy_checkpoint(from, part, 0, 2048)?;
+    let metadata = record_at(path.join(part, "metadata.json"));
+    if text(metadata, "digest") == "" || text(metadata, "digest") != text(summary, "digest") { return Err("changed_checkpoint"); };
+    let Ok(reply) = invoke(server.info.compiler, ["checkpoint", "restore", id, "--json"], dir, "", [], 30000)
+        else { return Err("restore_unavailable"); };
+    let restored = parse_or_null(reply.stdout);
+    if reply.status != 0i32 || text(restored, "command") != "restore" { return Err("restore_failed"); };
+    Ok(put(label(success(), "directory", dir), "checkpoint", summary))
+}
+
+// Only the operator can ask for a new private restore. No caller can
+// supply a destination or replace the managed checkout with this API.
+pub fn restore_checkpoint(server: Server, request: JsonValue) -> JsonValue
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let row = outcome(server, text(request, "request"));
+    if !only(request, ["op", "request"]) || text(row, "state") != "saved" || text(row, "kind") != "checkpoint" {
+        return refusal("unknown_checkpoint", "inspect_status");
+    };
+    let dir = scratch_in(server.info.project.scratch);
+    if dir == "" { return refusal("scratch_unavailable", "inspect_status"); };
+    match verify_restore(server, row, dir) {
+        Ok(reply) => reply,
+        Err(why) => {
+            let _ = discard_private(dir);
+            refusal(why, "inspect_checkpoint")
+        },
+    }
+}

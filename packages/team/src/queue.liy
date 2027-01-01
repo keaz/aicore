@@ -1,0 +1,157 @@
+module team.queue;
+
+import std.crypto;
+import std.env;
+import std.fs;
+import std.json;
+import std.path;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.checkpoints;
+import team.drift;
+import team.host;
+import team.install;
+import team.layout;
+import team.ledger;
+import team.proposals;
+import team.review;
+import team.storage;
+import team.wire;
+
+fn capacity() -> Int effects { env } capabilities { env } {
+    let limit = string.parse_int(env.get("LIYANA_TEAM_QUEUE_LIMIT").unwrap_or("")).unwrap_or(16);
+    if limit >= 1 && limit <= 64 { limit } else { 16 }
+}
+
+fn delay() -> Int effects { env } capabilities { env } {
+    let wait = string.parse_int(env.get("LIYANA_TEAM_QUEUE_MS").unwrap_or("")).unwrap_or(150);
+    if wait >= 0 && wait <= 10000 { wait } else { 150 }
+}
+
+fn same_request(prior: JsonValue, request: JsonValue) -> Bool {
+    text(prior, "kind") == text(request, "op") && text(prior, "approval") == text(request, "approval")
+}
+
+fn enqueue(server: Server, person: JsonValue, request: JsonValue, waiting: Vec[JsonValue])
+    -> Result[JsonValue, String] effects { fs, rand, env, time } capabilities { fs, rand, env, time } {
+    let kind = text(request, "op");
+    let role = text(person, "role");
+    if role != "integrator" || !vec.contains(["publish", "checkpoint"], kind) { return Err("not_authorized"); };
+    if !only(request, ["op", "request", "approval", "timeout_ms"]) { return Err("invalid_request"); };
+    if phase(server) != "ready" || pending(server) { return Err("not_ready"); };
+    if waiting.len >= capacity() { return Err("queue_full"); };
+    let id = text(request, "approval");
+    if kind == "publish" {
+        let record = authorization(server, id);
+        let actor = text(record, "reviewer");
+        if text(record, "epoch") != server.epoch || !valid_key(actor)
+            || text(record_at(member_path(server, actor)), "package") != text(person, "package") {
+            return Err("unknown_approval");
+        };
+        if time.now_ms() >= number(record, "expires_ms") { return Err("approval_expired"); };
+    } else if id != "" { return Err("invalid_request"); };
+    let timeout = if json.is_null(field(request, "timeout_ms")) { 45000 } else { number(request, "timeout_ms") };
+    if timeout < 100 || timeout > 300000 { return Err("invalid_timeout"); };
+    let now = time.now_ms();
+    let actor = label(label(json.object_empty(), "participant", text(person, "id")), "epoch", server.epoch);
+    let scope = label(label(actor, "package", text(person, "package")), "connection", text(person, "proof"));
+    let info = label(label(label(scope, "kind", kind), "request", text(request, "request")), "approval", id);
+    let stamp = count_field(count_field(info, "created_ms", now), "expires_ms", now + timeout);
+    let row = count_field(label(stamp, "state", "queued"), "ready_ms", time.monotonic_ms() + delay());
+    if !write_queue(server, vec.push(waiting, row)) { return Err("storage_unavailable"); };
+    Ok(count_field(public_outcome(row), "position", waiting.len + 1))
+}
+
+fn consult(server: Server, person: JsonValue, request: JsonValue)
+    -> Result[JsonValue, String] effects { fs, rand, env, time } capabilities { fs, rand, env, time } {
+    let op = text(request, "op");
+    let status = op == "publication";
+    let cancel = op == "publication.cancel";
+    if (status || cancel) && !only(request, ["op", "request"]) { return Err("invalid_request"); };
+    if !status && text(person, "role") != "integrator" { return Err("not_authorized"); };
+    let key = text(request, "request");
+    if !valid_delivery(key) { return Err("invalid_request_id"); };
+    let folder = text(person, "package");
+    let done = outcome(server, key);
+    if entry_kind(receipt_path(server, key)) != 0 {
+        if text(done, "request") != key || text(done, "package") != folder { return Err("request_mismatch"); };
+        if !status && !cancel && !same_request(done, request) { return Err("request_mismatch"); };
+        return Ok(public_outcome(done));
+    };
+    let waiting = read_queue(server)?;
+    let mut position = 0;
+    for row in waiting {
+        position = position + 1;
+        if text(row, "request") == key {
+            if text(row, "package") != folder { return Err("request_mismatch"); };
+            if cancel {
+                if text(row, "participant") != text(person, "id") { return Err("not_authorized"); };
+                if pending(server) { return Err("recovery_required"); };
+                let stopped = completion(row, "cancelled", "requested");
+                if !record_outcome(server, stopped) { return Err("storage_unavailable"); };
+                let keep = vec.filter_vec(waiting, |entry: JsonValue| -> Bool { text(entry, "request") != key });
+                if !write_queue(server, keep) { return Err("recovery_required"); };
+                return Ok(public_outcome(stopped));
+            };
+            if !status && !same_request(row, request) { return Err("request_mismatch"); };
+            let response = count_field(public_outcome(row), "position", position);
+            if position == 1 && pending(server) { return Ok(label(response, "state", "recovering")); };
+            return Ok(response);
+        };
+    };
+    if status || cancel { return Err("unknown_request"); };
+    enqueue(server, person, request, waiting)
+}
+
+pub fn queue_request(server: Server, person: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, rand, env, time } capabilities { fs, rand, env, time } {
+    match consult(server, person, request) {
+        Ok(result) => result,
+        Err(reason) => refusal(reason, if reason == "queue_full" { "retry_later" } else { "inspect_status" }),
+    }
+}
+
+fn execute(server: Server, row: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, time, rand } capabilities { fs, env, proc, time, rand } {
+    if text(row, "epoch") != server.epoch { return Err("stale_epoch"); };
+    if time.now_ms() < number(row, "created_ms") || time.now_ms() >= number(row, "expires_ms") { return Err("queue_timeout"); };
+    let id = text(row, "participant");
+    if !valid_key(id) { return Err("not_authorized"); };
+    let actor = record_at(member_path(server, id));
+    if text(actor, "proof") != text(row, "connection") || text(actor, "state") != "attached" { return Err("retired_connection"); };
+    if !unchanged(server) { return Err("outside_edit"); };
+    if text(row, "kind") == "checkpoint" { return checkpoint(server, row); };
+    if text(row, "kind") == "publish" { return publish(server, row); };
+    Err("unknown_operation")
+}
+
+pub fn advance_queue(server: Server) -> Bool effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if pending(server) { return false; };
+    let Ok(waiting) = read_queue(server) else { return false; };
+    if waiting.len == 0 { return true; };
+    let row = waiting[0];
+    let key = text(row, "request");
+    if !valid_delivery(key) { return false; };
+    if entry_kind(receipt_path(server, key)) == 0 {
+        if text(row, "epoch") == server.epoch && time.monotonic_ms() < number(row, "ready_ms") { return true; };
+        let finished = match execute(server, row) {
+            Ok(saved) => saved,
+            Err(why) => {
+                // Staging precedes any live write. A later interruption
+                // must leave the queue blocked for explicit recovery.
+                if pending(server) {
+                    let current = record_at(journal_path(server));
+                    if text(current, "step") != "staging" || !clear_journal(server) { return false; };
+                    let dir = text(current, "staging");
+                    if path.dirname(dir) == server.store { let _ = discard_private(dir); };
+                };
+                completion(row, "rejected", why)
+            },
+        };
+        if !record_outcome(server, finished) { return false; };
+    };
+    let rest = vec.filter_vec(waiting, |entry: JsonValue| -> Bool { text(entry, "request") != key });
+    write_queue(server, rest)
+}

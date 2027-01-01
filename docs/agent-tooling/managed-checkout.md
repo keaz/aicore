@@ -529,3 +529,48 @@ send `proposal.resume` or `proposal.withdraw` with the original proposal
 ID. Withdrawal leaves the worker's draft intact. Run
 `python3 -B packages/team/tests/test_reconcile.py` for both orders of
 edits in one file and for the conflict, retry and parking cases.
+
+## Review and publish
+
+Ask for `review` with the combined `run`. Inspect `diff`, `inputs`,
+`validation`, `impact`, `suggestions`, `tasks` and `risk`. A reviewer
+calls `approve` with the displayed `review` digest and run ID. With
+uncertain coverage, require an additional named test or have the
+reviewer set `acknowledge` after considering the gaps. A failed test
+always blocks approval. The default decision expires after five minutes.
+Keep the reviewer and responsible workers connected through publication.
+
+An integrator sends `publish` with the separate `approval` ID and a
+stable `request`. Poll `publication` with this request. Queue position
+starts at one. The shared queue defaults to 16 entries and a 45 second
+deadline. An integrator can send `publication.cancel` before installation
+starts. Afterwards, always consult the recorded outcome. A completed
+request retains its identity through coordinator restarts. A second
+request cannot publish a stale revision.
+
+For the one-shot CLI, pipe one JSON object to `liyana-team tool`
+with the absolute ticket path. Use the same names and arguments as
+MCP. For example, to check progress send
+`{"name":"liyana_publication","arguments":{"request":"cart-01"}}`.
+The ticket is borrowed for one call. For mutations include both the
+transport's `delivery` ID and the operation's `request` ID if it has
+one. An MCP adapter supplies heartbeats for long-running workers.
+
+The coordinator rechecks all inputs including the latest test evidence
+and the digest of each plan file. It uses `session apply` for typed
+operations and checks `session handover` before and after. Path changes
+are staged privately and installed under the package writer guard.
+An occupied destination stops installation. The coordinator keeps the
+transaction journal and previous contents until it verifies the entire
+candidate. A pending transaction blocks later writers. No Git commit
+occurs during publication.
+
+Integrators can also queue `checkpoint` with a stable request ID. An
+operator uses `checkpoint.restore` with that ID through `ctl` to verify
+the compiler snapshot in a new private directory. Inspect and remove
+that directory when finished. A compiler checkpoint covers the files
+in its own manifest. Preserve unrelated files and the Git index separately.
+
+Run `python3 -B packages/team/tests/test_publication.py` for the barrier
+race, lost reply, two isolated restores, contention, expiry, changed
+receipt, file moves and fresh review of a competing proposal.

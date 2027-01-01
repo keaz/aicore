@@ -29,6 +29,10 @@ import team.delivery;
 import team.catalog;
 import team.tasks;
 import team.reconcile;
+import team.review;
+import team.queue;
+import team.checkpoints;
+import team.ledger;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
@@ -41,6 +45,8 @@ fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
 fn control(server: Server, command: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let op = text(command, "op");
+    if op == "checkpoint.restore" && server.info.check.isolated { return restore_checkpoint(server, command); };
+    if pending(server) && !vec.contains(["status", "stop"], op) { return refusal("recovery_required", "inspect_status"); };
     if string.starts_with(op, "editor.") { return editor_command(server, command); };
     if op == "proposal.withdraw" || op == "proposal.resume" { return manage_proposal(server, command); };
     if op == "schedule" {
@@ -108,6 +114,9 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
     if op == "leave" && only(command, ["op"]) {
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
+    if server.info.check.isolated && vec.contains(["publish", "checkpoint", "publication", "publication.cancel"], op) {
+        return queue_request(server, attached, command);
+    };
     if op == "result" || op == "cancel" || op == "impact" { return result_for(server, attached, command); };
     if phase(server) == "paused" && role == "worker" && checked_view(server, attached)
         && vec.contains(["view", "read", "search", "refresh"], op) { return access_view(server, attached, command); };
@@ -137,6 +146,7 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
     };
     if role == "worker" && op == "propose" { return propose(server, member, command); };
     if role == "worker" && refreshing { return reconcile(server, member, command); };
+    if (op == "review" || op == "approve") && server.info.check.isolated { return review(server, member, command); };
     if role == "worker" && op == "proposal" && only(command, ["op", "proposal"]) {
         return worker_copy(server, member, text(command, "proposal"));
     };
@@ -165,6 +175,7 @@ fn serve_one(server: Server, listener: TcpListener, operator: Bool) -> Bool
 
 fn supervise(server: Server) -> Int
     effects { env, fs, proc, rand, time, net, io } capabilities { env, fs, proc, rand, time, net, io } {
+    if pending(server) && !transition(server, "recovering", "pending_publication") { return 1; };
     if !retire_previous(server) {
         io.eprint_str("recovery_required");
         return 1;
@@ -180,6 +191,9 @@ fn supervise(server: Server) -> Int
     let mut jobs = tick;
     let mut observe = tick;
     while true {
+        if phase(server) == "ready" && !advance_queue(server) {
+            let _ = transition(server, "recovering", "pending_publication");
+        };
         if time.monotonic_ms() >= observe {
             if phase(server) == "ready" { let _ = unchanged(server); };
             observe = time.monotonic_ms() + 3000;

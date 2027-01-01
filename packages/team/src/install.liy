@@ -1,0 +1,210 @@
+module team.install;
+
+import std.fs;
+import std.crypto;
+import std.path;
+import std.json;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.backend;
+import team.candidates;
+import team.claims;
+import team.drift;
+import team.host;
+import team.layout;
+import team.ledger;
+import team.proposals;
+import team.review;
+import team.storage;
+import team.tree;
+import team.wire;
+
+pub fn direct_paths(report: JsonValue) -> Vec[String] {
+    let mut names: Vec[String] = [];
+    for input in values(field(report, "inputs")) {
+        names = unique_names(names, string_list(field(input, "files")));
+    };
+    names
+}
+
+pub fn side_matches(file: String, side: JsonValue) -> Bool effects { fs } capabilities { fs } {
+    if json.is_null(side) { return entry_kind(file) == 0; };
+    if entry_kind(file) != 2 || mode_bits(file) != number(side, "mode") { return false; };
+    let Ok(info) = fs.metadata(file) else { return false; };
+    if info.size > 1048576 { return false; };
+    let Ok(data) = fs.read_text(file) else { return false; };
+    info.size == string.byte_count(data) && crypto.sha256(data) == text(side, "hash")
+}
+
+fn stage_side(file: String, side: JsonValue) -> Bool effects { fs } capabilities { fs } {
+    if json.is_null(side) { return entry_kind(file) == 0; };
+    if entry_kind(file) != 0 { return side_matches(file, side); };
+    let Ok(handle) = fs.open_with(file, OpenOptions { access: ReadWrite, create: CreateNew, private: true })
+        else { return false; };
+    let written = fs.file_write_str(handle, text(side, "content")).unwrap_or(false)
+        && permissions(file, number(side, "mode")) && fs.file_sync(handle).unwrap_or(false);
+    let closed = fs.file_close(handle).unwrap_or(false);
+    written && closed && side_matches(file, side) && fs.sync_dir(path.dirname(file)).unwrap_or(false)
+}
+
+pub fn staged_file(dir: String, name: String, prefix: String) -> String {
+    path.join(dir, prefix + crypto.sha256(name))
+}
+
+pub fn stage_files(folder: String, dir: String, report: JsonValue) -> Result[Bool, String]
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    if !private_directory(dir) || !same_volume(dir, folder) { return Err("cross_device"); };
+    let paths = direct_paths(report);
+    for item in values(field(report, "diff")) {
+        let name = text(item, "path");
+        let why = path_problem(folder, name);
+        if why != "" { return Err(why); };
+        if !side_matches(path.join(folder, name), field(item, "before")) { return Err("stale_file"); };
+        if vec.contains(paths, name) && !stage_side(staged_file(dir, name, "new-"), field(item, "after")) {
+            return Err("staging_failed");
+        };
+    };
+    Ok(true)
+}
+
+// Both moves refuse an occupied destination. Keep the actual old inode
+// until the entire transaction and its completion record are durable.
+pub fn install_one(folder: String, dir: String, item: JsonValue) -> Result[Bool, String]
+    effects { fs } capabilities { fs } {
+    let name = text(item, "path");
+    let before = field(item, "before");
+    let after = field(item, "after");
+    let file = path.join(folder, name);
+    let staged = staged_file(dir, name, "new-");
+    let old = staged_file(dir, name, "old-");
+    if reserved_path(name) || !safe_leaf(folder, name) { return Err("unsafe_path"); };
+    if side_matches(file, after) && side_matches(old, before) { return Ok(true); };
+    let parent = path.dirname(file);
+    if entry_kind(parent) == 0 && !fs.mkdir_all(parent).unwrap_or(false) { return Err("directory_failed"); };
+    if canonical(parent) != parent || !same_volume(dir, parent) { return Err("unsafe_path"); };
+    if !json.is_null(before) && entry_kind(old) == 0 {
+        if !side_matches(file, before) || !move_new(file, old) { return Err("preimage_changed"); };
+        if !side_matches(old, before) {
+            let _ = move_new(old, file);
+            return Err("preimage_changed");
+        };
+        if !fs.sync_dir(dir).unwrap_or(false) || !fs.sync_dir(parent).unwrap_or(false) { return Err("sync_failed"); };
+    };
+    if entry_kind(file) != 0 || !side_matches(old, before) { return Err("destination_occupied"); };
+    if !json.is_null(after) && (!side_matches(staged, after) || !move_new(staged, file)) { return Err("install_failed"); };
+    if !fs.sync_dir(parent).unwrap_or(false) || !fs.sync_dir(dir).unwrap_or(false) || !side_matches(file, after) {
+        return Err("verify_failed");
+    };
+    Ok(true)
+}
+
+pub fn compiler_request(server: Server, folder: String, report: JsonValue, key: String, method: String)
+    -> Result[JsonValue, String] effects { fs, env, proc } capabilities { fs, env, proc } {
+    let dir = candidate_dir(server, text(report, "candidate"));
+    let request_id = "team-" + crypto.sha256(key);
+    let args = [method, path.join(dir, "plan.json"), "--receipt", path.join(dir, "receipt.json"), "--request-id", request_id];
+    let flags = offline_options(folder)?;
+    let result = session(server.info.compiler, folder, "cli", method, json.object_empty(), vec.append(args, flags));
+    if !flag(result, "ok") {
+        let reason = text(field(result, "error"), "kind");
+        return Err(if reason == "" { "compiler_refused" } else { reason });
+    };
+    Ok(result)
+}
+
+pub fn writer_guard(folder: String) -> Result[Int, String] effects { fs } capabilities { fs } {
+    let registry = registry_dir(folder);
+    let guard = take_writer(path.join(registry, ".writer.lock"));
+    if guard < 0 { return Err("writer_busy"); };
+    if entry_kind(path.join(registry, "pending-apply")) != 0 {
+        let _ = end_reader(guard);
+        return Err("pending_publication");
+    };
+    Ok(guard)
+}
+
+fn install_direct(server: Server, entry: JsonValue, report: JsonValue, initial: Bool) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let folder = text(entry, "package");
+    let dir = text(entry, "staging");
+    if !private_directory(dir) || path.dirname(dir) != server.store { return Err("missing_staging"); };
+    let paths = direct_paths(report);
+    if initial {
+        let applied = capture(folder, "")?;
+        if text(applied, "git") != text(report, "git") || text(applied, "tree") != text(report, "typed_tree") {
+            return Err("typed_result_changed");
+        };
+    };
+    let mut i = 0;
+    for item in values(field(report, "diff")) {
+        if vec.contains(paths, text(item, "path")) {
+            let _ = install_one(folder, dir, item)?;
+            i = i + 1;
+            let _ = journal(server, count_field(entry, "installed", i), "installing")?;
+        };
+    };
+    let after = capture(folder, "")?;
+    if text(after, "tree") != text(report, "tree") || text(after, "git") != text(report, "git") {
+        return Err("result_changed");
+    };
+    Ok(after)
+}
+
+pub fn finish_files(server: Server, entry: JsonValue, report: JsonValue, initial: Bool) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let folder = text(entry, "package");
+    let guard = writer_guard(folder)?;
+    let result = install_direct(server, entry, report, initial);
+    if !end_reader(guard) { return Err("unlock_failed"); };
+    let after = result?;
+    let revision = text(after, "revision");
+    let _ = remember(server, folder, revision)?;
+    let final = label(label(entry, "revision", revision), "tree", text(after, "tree"));
+    let answer = completion(final, "published", "");
+    if !record_outcome(server, answer) || !clear_journal(server) { return Err("reconcile_completion"); };
+    let _ = discard_private(text(entry, "staging"));
+    Ok(answer)
+}
+
+pub fn publish(server: Server, request: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    if pending(server) { return Err("recovery_required"); };
+    let folder = text(request, "package");
+    let key = text(request, "request");
+    let approval = text(request, "approval");
+    let report = validate_approval(server, folder, approval)?;
+    let typed = text(report, "plan_revision") != "";
+    if typed {
+        let check = compiler_request(server, folder, report, key, "handover")?;
+        if text(check, "review_status") != "validated" || text(check, "request_status") != "unrecorded"
+            || text(check, "current_revision") != text(report, "plan_revision") { return Err("stale_plan"); };
+    };
+    let dir = scratch_in(server.store);
+    if dir == "" { return Err("staging_unavailable"); };
+    let info = label(label(request, "staging", dir), "candidate", text(report, "candidate"));
+    let manifest = label(label(info, "base", text(report, "revision")), "review", text(report, "review"));
+    let row = label(label(manifest, "git", text(report, "git")), "report_digest", crypto.sha256(report.raw));
+    if !save_record(path.join(dir, "review.json"), report) {
+        let _ = discard_private(dir);
+        return Err("storage_unavailable");
+    };
+    // Only the dispatcher can enter this section. The compiler takes
+    // its own exclusive guard for apply, then we take that same guard
+    // for file operations. No reader is served in between.
+    let _ = journal(server, row, "staging")?;
+    let _ = stage_files(folder, dir, report)?;
+    let verified = validate_approval(server, folder, approval)?;
+    if text(verified, "review") != text(report, "review") { return Err("stale_review"); };
+    if time.now_ms() >= number(request, "expires_ms") { return Err("queue_timeout"); };
+    let _ = journal(server, row, "prepared")?;
+    if typed {
+        let _ = compiler_request(server, folder, report, key, "apply");
+        // A missing reply is never a reason to send a second apply.
+        let state = compiler_request(server, folder, report, key, "handover")?;
+        if text(state, "request_status") != "published" { return Err("compiler_completion_unknown"); };
+    };
+    let _ = journal(server, row, "typed")?;
+    finish_files(server, row, report, true)
+}

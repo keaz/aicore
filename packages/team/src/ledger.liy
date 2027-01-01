@@ -1,0 +1,78 @@
+module team.ledger;
+
+import std.crypto;
+import std.fs;
+import std.json;
+import std.path;
+import std.string;
+import std.time;
+import std.vec;
+import team.authority;
+import team.host;
+import team.storage;
+import team.wire;
+
+// All package roots in the same checkout use one ordered queue and
+// one recovery pointer. Request identities outlive their activity log.
+pub fn receipt_path(server: Server, key: String) -> String {
+    path.join(path.join(server.store, "outcomes"), crypto.sha256(key))
+}
+
+pub fn outcome(server: Server, key: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !valid_delivery(key) { return json.encode_null(); };
+    record_at(receipt_path(server, key))
+}
+
+pub fn record_outcome(server: Server, entry: JsonValue) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    let key = text(entry, "request");
+    let file = receipt_path(server, key);
+    if !valid_delivery(key) || !ensure_private(path.dirname(file)) { return false; };
+    if entry_kind(file) != 0 { return record_at(file).raw == entry.raw; };
+    save_record(file, entry)
+}
+
+pub fn queue_path(server: Server) -> String { path.join(server.store, "queue.json") }
+
+pub fn read_queue(server: Server) -> Result[Vec[JsonValue], String] effects { fs } capabilities { fs } {
+    let file = queue_path(server);
+    if entry_kind(file) == 0 { return Ok([]); };
+    let Ok(items) = json.array_items(record_at(file)) else { return Err("corrupt_queue"); };
+    Ok(items)
+}
+
+pub fn write_queue(server: Server, items: Vec[JsonValue]) -> Bool effects { fs, rand } capabilities { fs, rand } {
+    save_record(queue_path(server), entries(items))
+}
+
+pub fn journal_path(server: Server) -> String { path.join(server.store, "pending.json") }
+
+pub fn pending(server: Server) -> Bool effects { fs } capabilities { fs } {
+    entry_kind(journal_path(server)) != 0
+}
+
+pub fn journal(server: Server, record: JsonValue, step: String) -> Result[JsonValue, String]
+    effects { fs, rand } capabilities { fs, rand } {
+    let next = label(record, "step", step);
+    if !save_record(journal_path(server), next) { return Err("journal_unavailable"); };
+    Ok(next)
+}
+
+pub fn clear_journal(server: Server) -> Bool effects { fs } capabilities { fs } {
+    fs.delete(journal_path(server)).unwrap_or(false) && fs.sync_dir(server.store).unwrap_or(false)
+}
+
+pub fn completion(entry: JsonValue, state: String, reason: String) -> JsonValue
+    effects { time } capabilities { time } {
+    let ended = count_field(entry, "completed_ms", time.now_ms());
+    label(label(ended, "state", state), "reason", reason)
+}
+
+pub fn public_outcome(row: JsonValue) -> JsonValue {
+    let mut reply = success();
+    for key in ["request", "state", "kind", "position", "participant", "created_ms", "completed_ms", "expires_ms",
+                "reason", "approval", "revision", "candidate", "tree", "checkpoint", "commit", "git_tree", "publication"] {
+        let value = field(row, key);
+        if !json.is_null(value) { reply = put(reply, key, value); };
+    };
+    reply
+}

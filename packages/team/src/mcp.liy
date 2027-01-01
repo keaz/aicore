@@ -278,11 +278,30 @@ pub fn run_adapter(ticket: JsonValue) -> Int effects { fs, env, io, net, time } 
     }
 }
 
+// A one-shot CLI invocation borrows its ticket. It must not detach the
+// enrollment when its stdout closes. Long-running tools use result.
+fn single_call(ticket: JsonValue) -> Int effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
+    let Ok(client) = connect(ticket) else { io.eprint_str("connection_refused"); return 2; };
+    let line = io.read_line().unwrap_or("");
+    if string.byte_count(line) > 1048576 { io.eprint_str("frame_limit"); return 2; };
+    let call = parse_or_null(line);
+    let spec = named_tool(client.tools, text(call, "name"));
+    let op = text(spec, "op");
+    if op == "" || op == "wait" || !only(call, ["name", "arguments"]) { io.eprint_str("invalid_tool"); return 2; };
+    let result = match tool_command(spec, optional_object(call, "arguments")) {
+        Ok(command) => safe_result(op, remote(client, command)),
+        Err(why) => safe_result(op, refusal(why, "check_arguments")),
+    };
+    io.println_str(one_line(result));
+    if flag(result, "ok") { 0 } else { 1 }
+}
+
 pub fn mcp_stdio() -> Int effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
     let file = env.arg_at(2).unwrap_or("");
     if env.arg_count() != 3 || !private_directory(path.dirname(file)) || canonical(file) != file
         || mode_bits(file) != 384 { io.eprint_str("private_ticket_required"); return 2; };
     let Ok(meta) = fs.metadata(file) else { return 2; };
     if meta.size > 8192 { return 2; };
+    if env.arg_at(1).unwrap_or("") == "tool" { return single_call(record_at(file)); };
     run_adapter(record_at(file))
 }

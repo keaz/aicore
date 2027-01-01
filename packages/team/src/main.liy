@@ -12,14 +12,14 @@ import team.mcp;
 fn main() -> Int effects { env, fs, proc, io, rand, net, time } capabilities { env, fs, proc, io, rand, net, time } {
     let command = env.arg_at(1).unwrap_or("");
     if command == "serve" { return start_server(); };
-    if command == "mcp" { return mcp_stdio(); };
+    if command == "mcp" || command == "tool" { return mcp_stdio(); };
     if command == "ctl" { return operator_call(); };
     if command == "run" { return run_isolated(); };
     if command == "canary" { return canary(); };
     if command == "doctor" { return doctor(); };
     let mode = env.arg_at(2).unwrap_or("managed");
     if command != "status" || (mode != "managed" && mode != "cooperative") || env.arg_count() > 3 {
-        io.eprint_str("Usage: liyana-team status|doctor|serve|ctl|run|mcp [arguments]");
+        io.eprint_str("Usage: liyana-team status|doctor|serve|ctl|run|mcp|tool [arguments]");
         return 2;
     };
     let view = status(mode == "managed", false, "ready", "");

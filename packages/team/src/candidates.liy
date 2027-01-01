@@ -29,6 +29,28 @@ pub fn candidate_record(server: Server, id: String) -> JsonValue effects { fs } 
     if text(stored, "candidate") == id { stored } else { json.encode_null() }
 }
 
+// Bind all compiler inputs to the validation, even if the same plan
+// directory is reused on a later request. A receipt alone is insufficient.
+pub fn plan_digest(dir: String, records: Vec[JsonValue]) -> Result[String, String] effects { fs } capabilities { fs } {
+    let mut digests: Vec[String] = [];
+    for row in records {
+        digests = vec.push(digests, crypto.sha256(row.raw));
+        if has_patch(row) {
+            let file = path.join(dir, text(row, "operation_id") + ".json");
+            let Ok(content) = fs.read_text(file) else { return Err("missing_patch"); };
+            digests = vec.push(digests, crypto.sha256(content));
+        };
+    };
+    for name in ["plan.json", "receipt.json"] {
+        let file = path.join(dir, name);
+        if entry_kind(file) == 2 {
+            let Ok(content) = fs.read_text(file) else { return Err("missing_plan"); };
+            digests = vec.push(digests, crypto.sha256(content));
+        };
+    };
+    Ok(crypto.sha256(string.join(digests, "\n")))
+}
+
 pub fn proposal_owner(server: Server, record: JsonValue) -> JsonValue effects { fs } capabilities { fs } {
     let owner = text(record, "participant");
     if !valid_key(owner) { return json.encode_null(); };
@@ -242,6 +264,16 @@ pub fn create_candidate(server: Server, owner: JsonValue, requested: Vec[String]
     let mut record = label(label(success(), "candidate", id), "revision", revision);
     record = put(put(put(record, "proposals", strings(ids)), "owners", strings(people)), "selectors", strings(selectors));
     record = label(label(record, "compiler", server.info.build), "tree", text(after, "tree"));
+    record = label(label(record, "plan_digest", plan_digest(dir, rows)?), "typed_tree", text(applied, "tree"));
+    let mut inputs: Vec[JsonValue] = [];
+    for row in rows {
+        let mut brief = json.object_empty();
+        for key in ["proposal", "participant", "session", "operation_id", "depends_on", "files", "paths", "selectors", "lease"] {
+            brief = put(brief, key, field(row, key));
+        };
+        inputs = vec.push(inputs, brief);
+    };
+    record = put(record, "inputs", entries(inputs));
     record = put(label(record, "plan_revision", text(preview, "revision")), "diff", diff);
     record = put(put(record, "impact", field(preview, "impact")), "suggestions", field(preview, "suggestions"));
     let mut paths = false;

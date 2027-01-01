@@ -52,6 +52,18 @@ pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
         tools = vec.push(tools, definition("validate", args, "run:s scope:s state:s tree:s candidate:s", "Start private check, build and test for a draft tree or combined proposals. Poll result.", true));
     };
     if managed {
+        tools = vec.push(tools, definition("publication", "request:s", "request:s state:s reason:s revision:s position:n", "Inspect a queued or completed operation, including after a missing reply. Use the durable request ID.", false));
+        if role == "integrator" {
+            tools = vec.append(tools, [
+                definition("publish", "request:s approval:s timeout_ms:n?", "request:s state:s position:n", "Queue a reviewed approval for one guarded publication. Does not commit to Git.", true),
+                definition("checkpoint", "request:s timeout_ms:n?", "request:s state:s position:n", "Queue a compiler checkpoint between publications. Restore is an operator action.", true),
+                definition("publication.cancel", "request:s", "request:s state:s", "Cancel your queued request. Returns the durable outcome if it completed.", true),
+            ]);
+        };
+        if role == "reviewer" {
+            tools = vec.push(tools, definition("approve", "run:s review:s acknowledge:b? ttl_ms:n?", "decision:o approval:s", "Authorize only the displayed revision, current reservations and passing checks. Acknowledge uncertainty explicitly.", true));
+        };
+        tools = vec.push(tools, definition("review", "run:s", "review:s validation:o inputs:v diff:v risk:o revision:s", "Review exact before and after contents, owners, dependencies, compiler plan, uncertainty and tests for a combined run.", false));
         tools = vec.append(tools, [
             definition("result", "run:s", "run:s state:s results:v", "Inspect validation evidence and freshness by run ID.", false),
             definition("impact", "run:s", "run:s revision:s tasks:v impact:o suggestions:o risk:o required:a", "Inspect current compiler groups, callers, uncertainty, assignments and required checks for a combined run.", false),
