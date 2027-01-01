@@ -22,8 +22,8 @@ python3 scripts/release/rename_baseline.py compare
 |---|---|
 | `.aic` files | 1,000: `examples` 654, `benchmarks` 137, `tests` 91, `compiler` 83, `std` 33, `tools` 2 |
 | Examples with a `main` function | 552 |
-| Lines of `scripts/ci/example-results.txt` with a result | 636 |
-| Lines of `scripts/ci/example-check-failures.txt` with a program | 133 |
+| Lines of `scripts/ci/example-results.txt` with a result | 635 |
+| Lines of `scripts/ci/example-check-failures.txt` with a program | 130 |
 | `aic.toml`, `aic.workspace.toml`, `aic.lock`, `aic.registry.json` | 68, 2, 1, 1 |
 | Other source templates | 1: `benchmarks/memory/grid/phases.aic.in` |
 | Functions with `#[test]` in Rust | 1,264 in `src/`, 2,935 in `tests/` |
