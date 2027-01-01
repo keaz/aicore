@@ -978,13 +978,14 @@ checks at run time without a proof: 4
     not proved: index < values.len()
   trust_report.liy:46:9: requires (function value): `labs` in verify.trust_report::main
     not proved: value > -9223372036854775808
-  std: 302 places, 205 proved (90 without a check), 97 open
-    overflow  166 places, 117 proved (90 without a check), 49 open
+  std: 308 places, 209 proved, 2 proved with an invariant (93 without a check), 97 open
+    overflow  170 places, 120 proved, 1 proved with an invariant (93 without a check), 49 open
     index     66 places, 26 proved, 40 open
     division  38 places, 37 proved, 1 open
     shift     4 places, 2 proved, 2 open
     requires  25 places, 23 proved, 2 open
     ensures   1 place, 0 proved, 1 open
+    invariant 2 places, 1 proved, 1 proved with an invariant, 0 open
     panic     2 places, 0 proved, 2 open
 packages without `panic = "deny"`: 0
 functions of the runtime that the program reaches: 4
