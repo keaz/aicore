@@ -79,10 +79,14 @@ target/debug/liyana-team verify-offline packages/team/tests/reports/groups.jsonl
 
 The Liyana verifier requires three distinct rounds per assignment, both
 restart tests, the same toolchain and catalog, exact client versions,
-expected source changes, consistent trees and all protection checks.
+expected source changes, consistent trees, rejection of the incomplete
+cart calculation and all protection checks.
 A missing case, unknown field, account call, tool mismatch or incomplete
 outcome fails the check. It checks consistency of the records. Independent
 reproduction still requires running the installed applications.
+To reconstruct the expected files, modes and local Git objects from
+the original shop without using any candidate or receipt, run
+`python3 -B packages/team/tests/test_reports.py`.
 
 ## Offline results
 
@@ -110,6 +114,15 @@ and reviewed tree with the saved files and Git objects. All 36 clients
 made a denied native edit and a denied shell write. Each group published
 once and committed once. No push was available to a participant.
 
+All 15 groups first left out the proposal from the author of `price`
+while retaining the new cart test. Check and build succeeded, then
+`cart_total` failed. An explicit coverage acknowledgment still returned
+`checks_required`. No approval, queue entry or publication event
+appeared. Source, HEAD and the staged work stayed unchanged. Each
+group then included the omitted proposal, reran the checks and
+reviewed the new tree. The reports distinguish `rejected_tree` from
+the validated `tree` and the final `git_tree`.
+
 [The restart test](../../packages/team/tests/installed_restart.py) uses
 four additional launches. Both clients formatted their own draft, failed
 to modify six protected targets and recovered a previous capture over a
@@ -128,16 +141,19 @@ as the groups.
 | Recovered formatted file SHA-256 | `43aad5baf13a1c8e559b8406d93c89c722cdbd78fd59521027dab7669690fc9e` |
 | Remote `src/math.liy` SHA-256 | `6a37a58a83c69eeed9d9cf56afc261b7bb067bfdc9e6b6d043973df487377cbd` |
 
-The shop, launcher and test driver were built from
-[`e8adc189`](https://github.com/keaz/aicore/tree/e8adc189838798d53d912eefb0634c313d84c9cf).
-An [earlier run](https://github.com/keaz/aicore/tree/d629b499faa679849f96290aad4201b0959749bf/packages/team/tests/reports)
-used compiler sources from `318c9cf7`. Only the compiler and catalog
-digests changed across the 15 group and two restart records. The
-table counts the newer run once.
+The table counts one run using the [test driver](../../packages/team/tests/installed_clients.py)
+and [companion](../../packages/team/src) at the revision of these reports.
+Two earlier runs with compiler sources from
+[`318c9cf7`](https://github.com/keaz/aicore/tree/d629b499faa679849f96290aad4201b0959749bf/packages/team/tests/reports)
+and [`d4653e25`](https://github.com/keaz/aicore/tree/2b74c138c55120dacdbae2d288cadde713880736/packages/team/tests/reports)
+produced the same published trees and restart draft. Those records
+predate the extra refusal check. Use the verifier from their own
+revision to read them.
 
 Codex created its new note with mode `0600` and Claude Code used
 `0644` on this host. Independent reconstruction from the fixture and
-the native file modes matched all five recorded managed trees. The
+the native file modes matched the accepted and rejected trees in all
+15 groups. The
 verifier compares that full tree across repeats of each assignment.
 Git records the executable bit for an ordinary file. All pair orders
 therefore yielded the same Git tree, with the same file contents.

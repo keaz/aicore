@@ -50,7 +50,8 @@ fn common(row: JsonValue, catalog: String) -> Bool {
 fn group(row: JsonValue, index: Int) -> Result[String, String] {
     if !only(row, ["account_calls", "build", "library", "catalog", "case", "clients", "concurrent", "conflict",
                    "denied_writes", "expected", "git_tree", "grants", "kind", "providers", "round", "staged",
-                   "tests", "tree", "worktrees", "managed", "declarations", "publications", "commits", "untracked"])
+                   "tests", "tree", "worktrees", "managed", "declarations", "publications", "commits", "untracked",
+                   "incomplete_cart", "rejected_tree"])
         || text(row, "kind") != "installed-clients-offline" { return Err("unexpected_record"); };
     let wanted = assignment(index);
     let providers = string_list(field(row, "providers"));
@@ -71,6 +72,10 @@ fn group(row: JsonValue, index: Int) -> Result[String, String] {
     let expected = if wanted.len == 4 { "f6643eb5c8444f7426fa48e6249b853b26fa9d6c2529a817a82e1021c46c1135" }
         else { "5a51fa643ca33a7900ca0d082890a13a36d853c228dc93c624eaec36ef2a36d1" };
     let tree = text(row, "tree");
+    let rejected = text(row, "rejected_tree");
+    if text(row, "incomplete_cart") != "checks_required" || !digest_id(rejected) || rejected == tree {
+        return Err("failed_candidate_unverified");
+    };
     let git = text(row, "git_tree");
     if text(row, "expected") != expected || !digest_id(tree) || !vec.contains([40, 64], string.len(git))
         || crypto.hex_decode(git).is_err() { return Err("unexpected_tree"); };
@@ -99,6 +104,7 @@ pub fn verify_trials(rows: Vec[JsonValue], restarts: Vec[JsonValue]) -> Result[J
     let mut pair = "";
     let mut four = "";
     let mut trees = json.object_empty();
+    let mut rejected = json.object_empty();
     let mut launches = 0;
     for row in rows {
         if !common(row, catalog) { return Err("inconsistent_input"); };
@@ -114,6 +120,9 @@ pub fn verify_trials(rows: Vec[JsonValue], restarts: Vec[JsonValue]) -> Result[J
         let tree = text(row, "tree");
         if text(trees, name) == "" { trees = label(trees, name, tree); };
         if text(trees, name) != tree { return Err("inconsistent_tree"); };
+        let refused = text(row, "rejected_tree");
+        if text(rejected, name) == "" { rejected = label(rejected, name, refused); };
+        if text(rejected, name) != refused { return Err("inconsistent_refusal"); };
         if index == 4 {
             if four == "" { four = output; };
             if output != four { return Err("inconsistent_tree"); };
@@ -135,7 +144,8 @@ pub fn verify_trials(rows: Vec[JsonValue], restarts: Vec[JsonValue]) -> Result[J
     let counts = count_field(count_field(count_field(report, "groups", rows.len), "group_launches", launches),
                              "restart_launches", restarts.len * 2);
     let summary = label(label(counts, "build", text(reference, "build")), "library", text(reference, "library"));
-    Ok(put(label(label(summary, "catalog", catalog), "restart_draft", digest), "managed_trees", trees))
+    let result = put(label(label(summary, "catalog", catalog), "restart_draft", digest), "managed_trees", trees);
+    Ok(put(result, "rejected_trees", rejected))
 }
 
 fn reports() -> Result[JsonValue, String] effects { fs, env } capabilities { fs, env } {

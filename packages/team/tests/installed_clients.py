@@ -18,6 +18,7 @@ import subprocess
 import threading
 import time
 
+from client import call
 from shop import TEAM, EDITS, git, git_state
 from test_gitcommit import GitProject
 from test_matrix import snapshot
@@ -286,6 +287,26 @@ def audit_clients(case, peers):
     assert len({lock["key"] for lock in locks}) == len(locks)
 
 
+def reject_incomplete_cart(case, proposals, initial):
+    # Keep the new cart test, but omit the price author's work. Even an
+    # explicit coverage acknowledgment cannot grant a failed candidate.
+    partial = proposals[1:]
+    failed = wait_result(case.writer, get(case.writer, "validate", proposals=partial, required=["cart_total"]))
+    assert failed["scope"] == "combined" and failed["required"] == ["cart_total"]
+    assert failed["state"] == "failed" and failed["error_kind"] == "test_failed"
+    assert all(row["exit"] == 0 for row in failed["results"][:2])
+    assert len(failed["results"]) == 3 and failed["results"][2]["exit"] != 0
+    review = get(case.reviewer, "review", run=failed["run"])
+    assert review["validation"] == failed and review["proposals"] == sorted(partial)
+    denial = call(case.reviewer, "approve", run=failed["run"], review=review["review"], acknowledge=True)
+    assert not denial["ok"] and denial["error"]["kind"] == "checks_required" and "approval" not in denial
+    assert snapshot(case.root) == initial and git_state(case.root) == case.initial
+    events = get(case.writer, "activity", limit=128)
+    assert not events["gap"] and not any(e["kind"] in {"approve", "queued", "outcome"} for e in events["events"])
+    assert not (case.store / "pending.json").exists()
+    return failed["tree"], denial["error"]["kind"]
+
+
 def exercise(order):
     case = GitProject()
     with ExitStack() as cleanup:
@@ -325,8 +346,11 @@ def exercise(order):
         for s in peers:
             assert not (case.root / f"refused-{s.index}.md").exists()
         proposals = [s.plan["proposal"] for s in peers]
+        rejected, reason = reject_incomplete_cart(case, proposals, initial)
+        audit_clients(case, peers)
         job = wait_result(case.writer, get(case.writer, "validate", proposals=proposals, required=["cart_total"]))
         assert job["state"] == "passed", job.get("error_kind")
+        assert job["tree"] != rejected
         report = get(case.reviewer, "review", run=job["run"])
         assert {item["path"]: item["after"]["content"] for item in report["diff"]} == expected
         modes = {item["path"]: item["after"]["mode"] for item in report["diff"]}
@@ -390,6 +414,7 @@ def exercise(order):
         return dict(providers=list(order), clients=[s.config["client"] for s in peers], concurrent=len(order),
                     kind="installed-clients-offline", account_calls=0, worktrees=1, staged="preserved",
                     grants=len(report["owners"]), conflict="lock_ownership", tests="cart_total",
+                    incomplete_cart=reason, rejected_tree=rejected,
                     denied_writes=len(order), catalog=peers[0].config["catalog"], build=peers[0].config["compiler"],
                     library=peers[0].config["library"], managed=True, declarations=4,
                     publications=1, commits=1, untracked="preserved",
