@@ -1,1 +1,1 @@
-- The README and VS Code extension now use the [official Liyana icon](../assets/brand/README.md).
+- The README and VS Code extension now use the [official Liyana icon](../assets/brand/README.md), a black pen drawing a green L.
