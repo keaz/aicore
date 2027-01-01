@@ -26,15 +26,14 @@ fn main() -> ExitCode {
     })
 }
 
-/// `aic` can be a link to the file next to `liyana`, so this looks at both places.
+/// `aic` can be a link to the file next to `liyana`. Linux gives the path of that file and
+/// macOS the one of the link, so this follows the link: each system starts the `liyana` of
+/// the same installation.
 fn liyana_next_to(program: &Path) -> Option<PathBuf> {
     let name = format!("liyana{}", env::consts::EXE_SUFFIX);
-    let places = [Some(program.to_path_buf()), program.canonicalize().ok()];
-    let mut files = places
-        .into_iter()
-        .flatten()
-        .map(|it| it.with_file_name(&name));
-    files.find(|file| file.is_file())
+    let program = program.canonicalize();
+    let file = program.ok()?.with_file_name(name);
+    file.is_file().then_some(file)
 }
 
 /// The process stays the same, so a signal and the end of the parent reach `liyana`.

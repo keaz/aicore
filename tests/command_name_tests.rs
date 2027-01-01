@@ -146,10 +146,16 @@ fn a_link_to_the_old_name_finds_the_new_one() {
     let expected = format!("liyana {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(text(&output.stdout), expected, "{}", text(&output.stderr));
 
-    // The program next to the link comes first, and an error of its start is no success.
+    // A `liyana` next to the link is another installation.
     let broken = folder.path().join("liyana");
     fs::write(&broken, "no program").expect("write a file");
     fs::set_permissions(&broken, fs::Permissions::from_mode(0o644)).expect("set permissions");
+    let output = run(&link, &["--version"]);
+    assert_eq!(text(&output.stdout), expected, "{}", text(&output.stderr));
+
+    // An error of its start is no success.
+    fs::remove_file(&link).expect("remove the link");
+    support::copy_compiler(Path::new(support::old_name()), &link);
     let output = run(&link, &["--version"]);
     assert_eq!(output.status.code(), Some(3));
     assert!(
