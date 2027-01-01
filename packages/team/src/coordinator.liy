@@ -27,6 +27,7 @@ import team.wire;
 import team.drift;
 import team.delivery;
 import team.catalog;
+import team.tasks;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
@@ -40,6 +41,10 @@ fn control(server: Server, command: JsonValue) -> JsonValue
     effects { env, fs, proc, rand, time } capabilities { env, fs, proc, rand, time } {
     let op = text(command, "op");
     if string.starts_with(op, "editor.") { return editor_command(server, command); };
+    if op == "schedule" {
+        if phase(server) != "ready" || !unchanged(server) { return refusal("not_ready", "inspect_status"); };
+        return schedule_control(server, command);
+    };
     if op == "enroll" {
         if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
         if !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
@@ -101,16 +106,17 @@ fn action(server: Server, attached: JsonValue, command: JsonValue) -> JsonValue
     if op == "leave" && only(command, ["op"]) {
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
     };
-    if op == "result" || op == "cancel" { return result_for(server, attached, command); };
+    if op == "result" || op == "cancel" || op == "impact" { return result_for(server, attached, command); };
     if phase(server) == "paused" && role == "worker" && checked_view(server, attached)
         && vec.contains(["view", "read", "search", "refresh"], op) { return access_view(server, attached, command); };
     if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
-    if vec.contains(["reserve", "propose", "validate", "publish", "approve", "queue", "commit"], op)
+    if vec.contains(["reserve", "propose", "validate", "publish", "approve", "queue", "commit", "task.start", "task.submit"], op)
         && !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
     let working = vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate"], op);
     let Ok(member) = before_work(server, attached, working) else {
         return refusal("lease_unavailable", "reconcile");
     };
+    if vec.contains(["tasks", "task.start", "task.submit"], op) { return task_call(server, member, command); };
     if role == "worker" && op == "heartbeat" && only(command, ["op"]) {
         return ownership(server, member);
     };

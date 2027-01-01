@@ -479,3 +479,31 @@ protocol and interruption fixtures. With the optional Python MCP SDK
 and jsonschema installed, run `python3 -B packages/team/tests/sdk_smoke.py`
 to check two simultaneous SDK connections and their schemas. Neither
 test needs a model account.
+
+## Assign a group and inspect the combined effect
+
+The operator sends `schedule` with the ID of a `participant` in the
+package, the current `revision` from `tasks`, an array of `tasks` and
+the `required` test names. Each task has a short `task` ID, one worker
+`owner`, canonical `selectors` such as `function shop.math.price` or
+relative `paths`, and optional `depends_on` task IDs. Use one assignment
+per worker in a group of up to 16. Include `previous` with the last
+schedule digest to replace the group. Send an empty array to withdraw
+it. Review the whole reservation set before reassigning a worker.
+A changed assignment releases its set and preserves the private view.
+
+Each worker calls `tasks`, then `task.start` with its `task` and
+`schedule` digest. Only successful reservation starts work. Include
+the task's `inputs` as `depends_on` when proposing. Send `task.submit`
+with the task, schedule and proposal ID. Finished means prepared for
+review. Every assignment in the active group must be finished before
+combined validation. A worker may check its private draft earlier.
+
+Ask for `impact` with the combined `run` ID. Inspect the compiler's
+preparation groups, changed signatures, effects, contracts, inferred
+callers and unknowns. The host checks whether the plan still matches
+the assignments and ownership. These suggestions never assign work
+or approve a change. Required test names from the schedule are added
+to every combined run. Run `python3 -B packages/team/tests/test_tasks.py`
+to see four individually passing drafts fail together, then pass after
+the fourth author corrects the test expectation.

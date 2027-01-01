@@ -1,0 +1,312 @@
+module team.tasks;
+
+import std.crypto;
+import std.fs;
+import std.json;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.claims;
+import team.host;
+import team.leases;
+import team.proposals;
+import team.storage;
+import team.tree;
+import team.wire;
+
+fn task_file(server: Server, folder: String) -> String {
+    path.join(server.store, "tasks-" + crypto.sha256(folder))
+}
+
+fn assigned(server: Server, folder: String) -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let file = task_file(server, folder);
+    if entry_kind(file) == 0 { return Ok(json.object_empty()); };
+    let record = record_at(file);
+    if !digest_id(text(record, "schedule")) { return Err("invalid_schedule"); };
+    Ok(record)
+}
+
+fn worker_at(server: Server, id: String) -> JsonValue effects { fs } capabilities { fs } {
+    if !valid_key(id) { return json.encode_null(); };
+    record_at(member_path(server, id))
+}
+
+fn available(server: Server, person: JsonValue, folder: String) -> Bool {
+    text(person, "role") == "worker" && text(person, "package") == folder
+        && text(person, "state") == "attached" && text(person, "epoch") == server.epoch
+}
+
+fn sorted_names(names: Vec[String]) -> Vec[String] {
+    vec.sort(names, |a: String, b: String| -> Bool { string.compare(a, b) < 0 })
+}
+
+fn list_field(item: JsonValue, key: String) -> Result[Vec[String], String] {
+    let input = field(item, key);
+    if !json.is_null(input) && json.array_items(input).is_err() { return Err("invalid_list"); };
+    let names = string_list(input);
+    if names.len > 32 || unique_names([], names).len != names.len { return Err("invalid_list"); };
+    for name in names {
+        if name == "" || string.byte_count(name) > 192 { return Err("invalid_list"); };
+    };
+    Ok(sorted_names(names))
+}
+
+// Only a trusted operator can replace the graph. Its revision and digest
+// are preconditions for every subsequent dispatch or review.
+fn order_tasks(server: Server, folder: String, items: JsonValue) -> Result[JsonValue, String]
+    effects { fs } capabilities { fs } {
+    let Ok(queue) = json.array_items(items) else { return Err("invalid_tasks"); };
+    if queue.len > 16 { return Err("task_limit"); };
+    let mut names: Vec[String] = [];
+    let mut people: Vec[String] = [];
+    let mut rows = json.object_empty();
+    for task in queue {
+        let name = text(task, "task");
+        let owner = text(task, "owner");
+        if !valid_delivery(name) || vec.contains(names, name) || !only(task, ["task", "owner", "selectors", "paths", "depends_on"]) {
+            return Err("invalid_task");
+        };
+        if vec.contains(people, owner) || !available(server, worker_at(server, owner), folder) {
+            return Err("owner_unavailable");
+        };
+        let keys = list_field(task, "selectors")?;
+        let paths = list_field(task, "paths")?;
+        if keys.len + paths.len < 1 { return Err("empty_assignment"); };
+        for target in paths {
+            if reserved_path(target) { return Err("unsafe_path"); };
+        };
+        let base = label(label(json.object_empty(), "task", name), "owner", owner);
+        let selected = put(put(base, "selectors", strings(keys)), "paths", strings(paths));
+        rows = put(rows, name, put(selected, "depends_on", strings(list_field(task, "depends_on")?)));
+        names = vec.push(names, name);
+        people = vec.push(people, owner);
+    };
+    let sorted = sorted_names(names);
+    let mut done: Vec[String] = [];
+    let mut order: Vec[JsonValue] = [];
+    while done.len < names.len {
+        let count = done.len;
+        for name in sorted {
+            if !vec.contains(done, name) {
+                let task = field(rows, name);
+                let mut ready = true;
+                for parent in string_list(field(task, "depends_on")) {
+                    if !vec.contains(sorted, parent) { return Err("missing_dependency"); };
+                    if !vec.contains(done, parent) { ready = false; };
+                };
+                if ready {
+                    order = vec.push(order, task);
+                    done = vec.push(done, name);
+                };
+            };
+        };
+        if count == done.len { return Err("dependency_cycle"); };
+    };
+    Ok(entries(order))
+}
+
+fn locate_task(queue: JsonValue, name: String) -> JsonValue {
+    for row in values(queue) {
+        if text(row, "task") == name { return row; };
+    };
+    json.encode_null()
+}
+
+fn replace_schedule(server: Server, folder: String, prior: JsonValue, request: JsonValue, revision: String)
+    -> Result[JsonValue, String] effects { fs, env, proc, time, rand } capabilities { fs, env, proc, time, rand } {
+    if !only(request, ["op", "participant", "previous", "revision", "tasks", "required"])
+        || text(request, "revision") != revision { return Err("stale_revision"); };
+    let queue = order_tasks(server, folder, field(request, "tasks"))?;
+    let tests = list_field(request, "required")?;
+    let identity = label(label(json.object_empty(), "revision", revision), "epoch", server.epoch);
+    let base = put(put(identity, "tasks", queue), "required", strings(tests));
+    let version = crypto.sha256(base.raw);
+    if text(prior, "schedule") == version { return Ok(prior); };
+    if text(request, "previous") != text(prior, "schedule") { return Err("stale_schedule"); };
+    let mut retained = json.object_empty();
+    for old in values(field(prior, "tasks")) {
+        let name = text(old, "task");
+        let claim = field(field(prior, "taken"), name);
+        if revision == text(prior, "revision") && text(prior, "epoch") == server.epoch && locate_task(queue, name).raw == old.raw {
+            retained = put(retained, name, claim);
+        } else if text(claim, "lease") != "" {
+            let person = worker_at(server, text(old, "owner"));
+            if text(claim, "lease") == proof_of(person) && text(person, "lease_state") == "active" {
+                let _ = stop_renewal(server, person, "reassigned")?;
+            };
+        };
+    };
+    let board = put(label(base, "schedule", version), "taken", retained);
+    if !save_record(task_file(server, folder), board) { return Err("storage_unavailable"); };
+    Ok(board)
+}
+
+fn subset(names: Vec[String], allowed: Vec[String]) -> Bool {
+    for name in names {
+        if !vec.contains(allowed, name) { return false; };
+    };
+    true
+}
+
+fn can_submit(server: Server, task: JsonValue, item: JsonValue, revision: String, lease: String) -> Bool
+    effects { fs } capabilities { fs } {
+    let id = text(item, "proposal");
+    digest_id(id) && text(item, "revision") == revision && text(item, "lease") == lease
+        && text(item, "participant") == text(task, "owner")
+        && entry_kind(path.join(path.join(server.store, "withdrawn"), id)) == 0
+        && subset(string_list(field(item, "selectors")), string_list(field(task, "selectors")))
+        && subset(string_list(field(item, "paths")), string_list(field(task, "paths")))
+        && subset(string_list(field(task, "inputs")), string_list(field(item, "depends_on")))
+}
+
+fn overlap(task: JsonValue, owners: Vec[JsonValue]) -> String {
+    for other in owners {
+        for target in string_list(field(task, "selectors")) {
+            if vec.contains(string_list(field(other, "selectors")), target) { return target; };
+        };
+        for file in string_list(field(task, "paths")) {
+            if path_matches(string_list(field(other, "paths")), file) { return file; };
+        };
+    };
+    ""
+}
+
+fn report(server: Server, folder: String, board: JsonValue, revision: String) -> JsonValue
+    effects { fs } capabilities { fs } {
+    let mut rows: Vec[JsonValue] = [];
+    let mut owners: Vec[JsonValue] = [];
+    let mut finished = json.object_empty();
+    let mut ids: Vec[String] = [];
+    for task in values(field(board, "tasks")) {
+        let name = text(task, "task");
+        let person = worker_at(server, text(task, "owner"));
+        let claim = field(field(board, "taken"), name);
+        let mut inputs: Vec[String] = [];
+        let mut reason = "ready_to_reserve";
+        let mut state = "ready";
+        let collision = overlap(task, owners);
+        for parent in string_list(field(task, "depends_on")) {
+            let input = text(finished, parent);
+            if input == "" { state = "waiting"; reason = "needs_" + parent; }
+            else { inputs = vec.push(inputs, input); };
+        };
+        let mut row = put(task, "inputs", strings(inputs));
+        if text(board, "revision") != revision || text(board, "epoch") != server.epoch {
+            state = "blocked"; reason = "stale_schedule";
+        } else if !available(server, person, folder) {
+            state = "blocked"; reason = "owner_unavailable";
+        } else if state == "ready" {
+            if text(claim, "lease") != "" && text(claim, "lease") == proof_of(person)
+                && text(person, "lease_state") == "active" {
+                owners = vec.push(owners, row);
+                state = "working"; reason = "reserved";
+                let item = saved_proposal(server, text(claim, "proposal"));
+                if can_submit(server, row, item, revision, text(claim, "lease")) {
+                    state = "finished"; reason = "prepared_for_review";
+                    row = label(row, "proposal", text(item, "proposal"));
+                    finished = label(finished, name, text(item, "proposal"));
+                    ids = vec.push(ids, text(item, "proposal"));
+                };
+            } else if collision != "" {
+                state = "blocked"; reason = "overlapping_target";
+                row = label(row, "conflict", collision);
+            } else if text(claim, "lease") != "" { reason = "reserve_again"; };
+        };
+        rows = vec.push(rows, label(label(row, "state", state), "reason", reason));
+    };
+    let base = label(label(success(), "revision", revision), "schedule", text(board, "schedule"));
+    let result = put(put(base, "proposals", strings(ids)), "tasks", entries(rows));
+    put(result, "required", strings(string_list(field(board, "required"))))
+}
+
+pub fn schedule_control(server: Server, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, time, rand } capabilities { fs, env, proc, time, rand } {
+    let person = worker_at(server, text(request, "participant"));
+    let folder = text(person, "package");
+    if folder == "" { return refusal("unknown_member", "inspect_members"); };
+    let Ok(prior) = assigned(server, folder) else { return refusal("invalid_schedule", "reconcile"); };
+    let Ok(live) = live_tree(folder, "") else { return refusal("retry_read", "retry"); };
+    let revision = text(live, "revision");
+    match replace_schedule(server, folder, prior, request, revision) {
+        Ok(board) => report(server, folder, board, revision),
+        Err(why) => refusal(why, "inspect_tasks"),
+    }
+}
+
+pub fn task_call(server: Server, member: JsonValue, request: JsonValue) -> JsonValue
+    effects { fs, env, proc, time, rand } capabilities { fs, env, proc, time, rand } {
+    let folder = text(member, "package");
+    let Ok(board) = assigned(server, folder) else { return refusal("invalid_schedule", "reconcile"); };
+    let Ok(live) = live_tree(folder, "") else { return refusal("retry_read", "retry"); };
+    let revision = text(live, "revision");
+    let current = report(server, folder, board, revision);
+    let op = text(request, "op");
+    if op == "tasks" && only(request, ["op"]) { return current; };
+    if text(member, "role") != "worker" || !only(request, ["op", "schedule", "task", "proposal"]) {
+        return refusal("not_authorized", "check_role");
+    };
+    if text(request, "schedule") != text(board, "schedule") || text(board, "revision") != revision
+        || text(board, "epoch") != server.epoch { return refusal("stale_schedule", "inspect_tasks"); };
+    let name = text(request, "task");
+    let row = locate_task(field(current, "tasks"), name);
+    if text(row, "owner") != text(member, "id") { return refusal("different_assignment", "inspect_tasks"); };
+    let taken = field(board, "taken");
+    let mut claim = field(taken, name);
+    let state = text(row, "state");
+    if state == "blocked" || state == "waiting" { return put(refusal(text(row, "reason"), "wait"), "task", row); };
+    if op == "task.start" {
+        if state != "ready" { return current; };
+        let held = coordinated(server, member, field(row, "selectors"), string_list(field(row, "paths")), json.encode_null());
+        if !flag(held, "ok") { return held; };
+        claim = label(json.object_empty(), "lease", text(held, "lease"));
+    } else if op == "task.submit" {
+        if state == "ready" { return refusal("not_reserved", "task.start"); };
+        let item = saved_proposal(server, text(request, "proposal"));
+        if !can_submit(server, row, item, revision, proof_of(member)) { return refusal("assignment_mismatch", "inspect_tasks"); };
+        claim = label(claim, "proposal", text(item, "proposal"));
+    } else { return refusal("invalid_request", "inspect_tasks"); };
+    let changed = put(board, "taken", put(taken, name, claim));
+    if !save_record(task_file(server, folder), changed) { return refusal("storage_unavailable", "reconcile"); };
+    report(server, folder, changed, revision)
+}
+
+// The review must continue to match the operator's latest schedule.
+// A draft can be checked in isolation even while its inputs are pending.
+pub fn task_requirements(server: Server, folder: String, revision: String, ids: Vec[String])
+    -> Result[JsonValue, String] effects { fs } capabilities { fs } {
+    let board = assigned(server, folder)?;
+    let status = report(server, folder, board, revision);
+    let tasks = values(field(status, "tasks"));
+    if tasks.len > 0 {
+        let all = string_list(field(status, "proposals"));
+        if all.len != tasks.len || ids.len != all.len || !subset(ids, all) { return Err("incomplete_schedule"); };
+    };
+    Ok(status)
+}
+
+pub fn risk_notes(preview: JsonValue, paths: Bool) -> JsonValue {
+    let impact = field(preview, "impact");
+    let groups = field(preview, "suggestions");
+    let mut reasons: Vec[String] = [];
+    let mut warnings: Vec[String] = [];
+    if paths { warnings = vec.push(warnings, "file_coverage"); };
+    if !json.is_null(preview) {
+        if !flag(impact, "complete") || !flag(groups, "complete") { warnings = vec.push(warnings, "incomplete_impact"); };
+        if flag(impact, "truncated") { warnings = vec.push(warnings, "truncated"); };
+        if values(field(impact, "unknowns")).len + values(field(groups, "unknowns")).len > 0 {
+            warnings = vec.push(warnings, "unknown_or_skipped_files");
+        };
+        for finding in values(field(impact, "findings")) {
+            let selector = text(finding, "selector");
+            for key in ["signature_changed", "contract_changed", "effects_changed", "public_interface"] {
+                if flag(finding, key) { reasons = unique_names(reasons, [f"{selector} {key}"]); };
+            };
+            if values(field(finding, "tests")).len == 0 { warnings = unique_names(warnings, ["missing_tests"]); };
+            for caller in values(field(finding, "callers")) {
+                if text(caller, "evidence") == "inferred" { warnings = unique_names(warnings, ["inferred_callers"]); };
+            };
+        };
+    };
+    put(put(json.object_empty(), "reasons", strings(reasons)), "uncertainty", strings(warnings))
+}

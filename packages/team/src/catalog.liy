@@ -16,11 +16,14 @@ fn definition(op: String, fields: String, output: String, description: String, c
 
 pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
     let mut tools = [
+        definition("tasks", "", "schedule:s revision:s tasks:v required:a proposals:a", "List the operator's assignments, reasons, required tests and current prerequisites.", false),
         definition("status", "", "participant:s role:s mode:s ready:b state:s catalog:s", "Inspect the current participant, package, coordinator and protection mode.", false),
         definition("request_status", "delivery:s", "state:s result:o", "Reconcile a prior delivery after a missing response. Inspect the result before retrying.", false),
     ];
     if role == "worker" {
         tools = vec.append(tools, [
+            definition("task.start", "task:s schedule:s", "schedule:s tasks:v", "Reserve the assigned targets before preparing this task. Wait for prerequisites.", true),
+            definition("task.submit", "task:s schedule:s proposal:s", "schedule:s tasks:v", "Link your reviewed scope and prerequisite proposals to the assignment.", true),
             definition("view", "", "revision:s draft:o id:s changed:a", "Open or resume your private draft. Use draft.tree to guard each save.", false),
             definition("read", "paths:a tree:s?", "contents:o tree:s revision:s", "Read up to 64 relative text paths from a single draft revision.", false),
             definition("search", "query:s tree:s?", "matches:a tree:s revision:s", "List private draft files containing a literal string.", false),
@@ -49,6 +52,7 @@ pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
     if managed {
         tools = vec.append(tools, [
             definition("result", "run:s", "run:s state:s results:v", "Inspect validation evidence and freshness by run ID.", false),
+            definition("impact", "run:s", "run:s revision:s tasks:v impact:o suggestions:o risk:o required:a", "Inspect current compiler groups, callers, uncertainty, assignments and required checks for a combined run.", false),
             definition("wait", "run:s timeout_ms:n?", "run:s state:s results:v", "Wait for a run. Cancelling this request asks the coordinator to stop your run.", false),
         ]);
         if role == "worker" || role == "integrator" {

@@ -14,6 +14,7 @@ import team.leases;
 import team.proposals;
 import team.storage;
 import team.symbols;
+import team.tasks;
 import team.tree;
 import team.views;
 import team.wire;
@@ -224,7 +225,8 @@ pub fn create_candidate(server: Server, owner: JsonValue, requested: Vec[String]
         selectors = unique_names(selectors, string_list(field(item, "selectors")));
     };
     if text(owner, "role") == "worker" && !vec.contains(people, text(owner, "id")) { return Err("not_authorized"); };
-    let id = crypto.sha256(string.join(ids, "\n"));
+    let schedule = task_requirements(server, folder, revision, ids)?;
+    let id = crypto.sha256(string.join(ids, "\n") + text(schedule, "schedule"));
     let dir = candidate_dir(server, id);
     if !ensure_private(path.dirname(dir)) || !ensure_private(dir) { return Err("storage_unavailable"); };
     let plan = write_plan(dir, rows)?;
@@ -242,6 +244,12 @@ pub fn create_candidate(server: Server, owner: JsonValue, requested: Vec[String]
     record = label(label(record, "compiler", server.info.build), "tree", text(after, "tree"));
     record = put(label(record, "plan_revision", text(preview, "revision")), "diff", diff);
     record = put(put(record, "impact", field(preview, "impact")), "suggestions", field(preview, "suggestions"));
+    let mut paths = false;
+    for item in rows {
+        if values(field(item, "files")).len > 0 { paths = true; };
+    };
+    record = put(record, "risk", risk_notes(preview, paths));
+    record = put(label(record, "schedule", text(schedule, "schedule")), "required", field(schedule, "required"));
     if string.byte_count(record.raw) > 786432 { return Err("response_limit"); };
     let prior = candidate_record(server, id);
     if !json.is_null(prior) && (text(prior, "tree") != text(record, "tree")

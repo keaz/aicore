@@ -10,6 +10,7 @@ import std.time;
 import std.vec;
 import team.authority;
 import team.candidates;
+import team.tasks;
 import team.claims;
 import team.host;
 import team.layout;
@@ -111,7 +112,7 @@ fn start_run(server: Server, member: JsonValue, request: JsonValue, dir: String)
     let format = text(request, "op") == "format";
     let path_arg = text(request, "path");
     let ids = string_list(field(request, "proposals"));
-    let required = string_list(field(request, "required"));
+    let mut required = string_list(field(request, "required"));
     if required.len > 32 { return Err("check_limit"); };
     for test in required {
         if test == "" || string.len(test) > 128 || string.contains(test, "/") { return Err("invalid_test"); };
@@ -127,6 +128,8 @@ fn start_run(server: Server, member: JsonValue, request: JsonValue, dir: String)
     if fingerprint(server.info.compiler) != server.info.build { return Err("compiler_changed"); };
     let input = if ids.len == 0 { draft_input(server, member, request, before, work)? } else {
         let combined = create_candidate(server, member, ids, before, work)?;
+        required = unique_names(required, string_list(field(combined, "required")));
+        if required.len > 32 { return Err("check_limit"); };
         label(combined, "scope", "combined")
     };
     if format && (!source_file(path_arg) || !supported(path_arg) || string.starts_with(path_arg, "-")
@@ -266,6 +269,25 @@ pub fn result_for(server: Server, member: JsonValue, request: JsonValue) -> Json
     let own = text(member, "id") == text(job, "participant");
     if text(member, "package") != text(job, "package") || (!own && (text(member, "role") == "worker"
         || text(job, "scope") == "draft")) { return refusal("unknown_run", "inspect_runs"); };
+    if text(request, "op") == "impact" {
+        let candidate = candidate_record(server, text(job, "candidate"));
+        let folder = text(member, "package");
+        let ids = string_list(field(candidate, "proposals"));
+        let revision = text(job, "revision");
+        if text(job, "scope") != "combined" || ids.len == 0 { return refusal("no_plan", "validate"); };
+        let Ok(live) = live_tree(folder, "") else { return refusal("retry_read", "retry"); };
+        if text(live, "revision") != revision { return refusal("stale_revision", "refresh"); };
+        let Ok(tasks) = task_requirements(server, folder, revision, ids) else { return refusal("incomplete_schedule", "tasks"); };
+        if text(tasks, "schedule") != text(candidate, "schedule") || records_for(server, folder, revision, ids, 0).is_err() {
+            return refusal("stale_plan", "validate");
+        };
+        let mut report = label(success(), "run", id);
+        for key in ["candidate", "revision", "risk", "impact", "suggestions", "owners", "proposals", "selectors"] {
+            let value = field(candidate, key);
+            if !json.is_null(value) { report = put(report, key, value); };
+        };
+        return put(put(report, "tasks", field(tasks, "tasks")), "required", field(job, "required"));
+    };
     if text(request, "op") == "cancel" {
         if !own { return refusal("not_authorized", "check_role"); };
         if text(job, "state") == "running" && !advance(server, job, "requested") { return refusal("cleanup_required", "reconcile"); };
