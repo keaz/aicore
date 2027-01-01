@@ -200,6 +200,7 @@ aic diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
 
 Behavior:
 
+- `explain` illustrates a code with a catalog example. A diagnostic's `reasoning.next_actions` recommends previewing a repair only for a certain, applicable edit on that input. A hypothetical `validate-call` has no call site to rewrite. Check `applied_count` and conflicts in a dry run before writing.
 - only diagnostic codes on the safe list are auto-applied (`SAFE_FIX_CODES` in `src/diag_fixes.rs`, for example `E1024`, `E1033`, `E1034`, `E1041`, `E1062`)
 - edits are ordered deterministically by file/start/end/message
 - overlapping edits become `conflicts[]` and are never applied in write mode

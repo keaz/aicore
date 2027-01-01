@@ -192,6 +192,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - coverage includes functions, structs, enums, traits, and enum variants
 - Diagnostics parity:
   - LSP diagnostics are built from frontend diagnostics and filtered by file.
+  - Keep catalog examples separate from live repair advice. `diagnostic_reasoning` consults the same safe edit planner as the dry run. A hypothetical call has no editable occurrence, so `validate_call` clears probe edits before reporting them. Exercise the reasoning and `agent_protocol_tests` tests when this logic changes.
   - JSON diagnostic transports may include optional `reasoning` metadata for supported high-frequency codes; absence is the stable fallback for unsupported families.
 - Autofix integration:
   - code actions are emitted from diagnostic `suggested_fixes` with deterministic quick-fix edits

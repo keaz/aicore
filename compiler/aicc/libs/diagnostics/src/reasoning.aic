@@ -58,19 +58,15 @@ fn missing_semicolon(
         );
     };
     let mut actions = [
-        "Apply the suggested semicolon fix.",
+        "Terminate the let binding with `;`.",
         "Re-run `aic check --json` after the syntax repair to discard recovery noise.",
     ];
     actions = vec.append(actions, help);
-    // What the catalog of the errors says about this code.
-    actions = vec.append(
-        actions,
-        [
-            "Change the wrong example into the right one: insert `;`.",
-            "Run `aic diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic.",
-            "Re-run `aic check` to confirm the code is gone.",
-        ],
-    );
+    if !replacements.is_empty() {
+        actions = actions.push(
+            "Review the attached edit with `aic diag apply-fixes <file> --dry-run --json` before applying it.",
+        );
+    };
     DiagnosticReasoning {
         schema_version: REASONING_VERSION,
         strategy: "parser-missing-semicolon",

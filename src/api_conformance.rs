@@ -440,6 +440,14 @@ pub fn validate_call(
         Vec::new()
     };
     let mut all_diagnostics = preflight.diagnostics;
+    // A hypothetical call is not present at the declaration's file offsets.
+    // Keep the type guidance, but never return a source edit for this probe.
+    for diagnostic in &mut all_diagnostics {
+        if !diagnostic.suggested_fixes.is_empty() {
+            diagnostic.suggested_fixes.clear();
+            diagnostic.refresh_reasoning();
+        }
+    }
     all_diagnostics.extend(diagnostics);
     sort_diagnostics(&mut all_diagnostics);
 

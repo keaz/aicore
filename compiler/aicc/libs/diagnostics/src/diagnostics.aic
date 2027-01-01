@@ -174,7 +174,11 @@ impl Diagnostic {
             diagnostic.code,
             diagnostic.message,
             diagnostic.help,
-            diagnostic.suggested_fixes.map_vec(|fix: SuggestedFix| fix.replacement),
+            diagnostic.suggested_fixes.filter_vec(|fix: SuggestedFix| -> Bool {
+                let Some(start) = fix.start else { return false; };
+                let Some(end) = fix.end else { return false; };
+                fix.confidence == Certain && fix.replacement.is_some() && end >= start
+            }).map_vec(|fix: SuggestedFix| fix.replacement),
         );
         diagnostic
     }

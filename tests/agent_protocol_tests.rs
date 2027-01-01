@@ -1684,3 +1684,84 @@ fn protocol_doc_references_full_agent_tooling_surface() {
         );
     }
 }
+
+#[test]
+fn repair_recommendations_match_the_actual_edit_and_request() {
+    let dir = tempdir().expect("temporary project");
+    let root = dir.path();
+    let source = root.join("src/main.aic");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    for path in ["aic.toml", "src/main.aic"] {
+        fs::copy(
+            repo_root().join("examples/e7/session_protocol").join(path),
+            root.join(path),
+        )
+        .unwrap();
+    }
+    let invoke = |args: &[&str], exit| {
+        let out = run_aic(args);
+        assert_eq!(
+            out.status.code(),
+            Some(exit),
+            "{args:?}: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let offers = |diag: &Value| {
+        diag["reasoning"]["next_actions"]
+            .to_string()
+            .contains("apply-fixes")
+    };
+    for (ty, code) in [("Bool", 1), ("Int", 0)] {
+        let checked = invoke(
+            &[
+                "validate-call",
+                "helper_status",
+                "--arg",
+                ty,
+                "--project",
+                root.to_str().unwrap(),
+            ],
+            code,
+        );
+        assert_valid_against_schema(
+            "docs/agent-tooling/schemas/validate-call-response.schema.json",
+            &checked,
+            ty,
+        );
+        assert_eq!(checked["ok"], code == 0);
+        if code == 1 {
+            let diag = &checked["diagnostics"][0];
+            assert_eq!(diag["code"], "E1214");
+            assert_eq!(diag["suggested_fixes"], json!([]));
+            assert!(!offers(diag));
+            assert!(diag["reasoning"].to_string().contains("Int"));
+            assert!(!diag["reasoning"]["next_actions"]
+                .to_string()
+                .contains("wrong example"));
+        }
+    }
+    let file = source.to_str().unwrap();
+    for (program, fixable) in [
+        ("fn main() -> Int {\n    let x = 1\n    x\n}\n", true),
+        ("fn main() -> Int { 1 }\nfn main() -> Int { 2 }\n", false),
+    ] {
+        fs::write(&source, program).unwrap();
+        let diag = invoke(&["diag", file, "--json"], 1);
+        assert!(diag[0]["reasoning"]["next_actions"].is_array(), "{diag}");
+        assert_eq!(offers(&diag[0]), fixable, "{diag}");
+        let dry = invoke(
+            &["diag", "apply-fixes", file, "--dry-run", "--json"],
+            if fixable { 0 } else { 1 },
+        );
+        assert_valid_against_schema(
+            "docs/agent-tooling/schemas/fix-response.schema.json",
+            &dry,
+            "dry run",
+        );
+        assert_eq!(dry["applied_count"].as_u64().unwrap() > 0, fixable);
+        assert_eq!(fs::read_to_string(&source).unwrap(), program);
+    }
+}
