@@ -1,0 +1,255 @@
+module team.client;
+
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.catalog;
+import team.channel;
+import team.doctor;
+import team.discovery;
+import team.host;
+import team.layout;
+import team.shield;
+import team.storage;
+import team.wire;
+
+fn expected_version(provider: String) -> String {
+    if provider == "codex" { "codex-cli 0.180.0" } else { "2.1.358 (Claude Code)" }
+}
+
+fn codex_settings(tool: String, ticket: String, port: Int) -> Vec[String] {
+    let mut overrides = [
+        "-c", "mcp_servers.liyana.command=" + quoted(tool),
+        "-c", "mcp_servers.liyana.args=[\"mcp\"," + quoted(ticket) + "]",
+        "-c", "mcp_servers.liyana.required=true",
+        "-c", "mcp_servers.liyana.startup_timeout_sec=30",
+        "-c", "web_search=\"disabled\"",
+        "-c", "features.multi_agent=false",
+    ];
+    for name in ["status", "heartbeat", "activity", "tasks", "view", "read", "search", "context", "edit", "capture",
+                 "reserve", "propose", "proposal", "validate", "result", "wait", "review_request", "request_status",
+                 "publication", "publication_wait", "refresh", "reconcile", "impact", "task_start", "task_submit"] {
+        overrides = vec.append(overrides, ["-c", "mcp_servers.liyana.tools.liyana_" + name + ".approval_mode=\"approve\""]);
+    };
+    if port > 0 {
+        overrides = vec.append(overrides, [
+            "-c", "model_provider=\"liyana_gateway\"",
+            "-c", "model_providers.liyana_gateway.name=\"Local gateway\"",
+            "-c", "model_providers.liyana_gateway.wire_api=\"responses\"",
+            "-c", "model_providers.liyana_gateway.requires_openai_auth=false",
+            "-c", "model_providers.liyana_gateway.base_url=" + quoted(f"http://127.0.0.1:{port}/v1"),
+        ]);
+    };
+    overrides
+}
+
+fn claude_settings(tool: String, ticket: String, file: String) -> Bool
+    effects { fs, rand } capabilities { fs, rand } {
+    let adapter = label(label(json.object_empty(), "command", tool), "type", "stdio");
+    let servers = put(json.object_empty(), "liyana", put(adapter, "args", strings(["mcp", ticket])));
+    save_record(file, put(json.object_empty(), "mcpServers", servers))
+}
+
+fn arguments(agent: ClientCage, provider: String, ticket: String, model: String) -> Vec[String] {
+    let tool = agent.boxed.tool;
+    let mut args: Vec[String] = [];
+    if provider == "codex" {
+        args = ["app-server", "--strict-config", "--listen", "stdio://"];
+        args = vec.append(args, codex_settings(tool, ticket, agent.port));
+    } else {
+        let settings = path.join(agent.config, "claude.json");
+        args = ["--print", "--restricted", "--strict-mcp-config", "--mcp-config", settings, "--no-chrome",
+                "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
+                "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "dontAsk",
+                "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash(pwd)", "Bash(ls *)",
+                "Bash(liyana *)", "Bash(printf *)"];
+        for spec in client_tools("worker", true, provider) {
+            args = vec.push(args, "mcp__liyana__" + text(spec, "name"));
+        };
+    };
+    if model != "" && provider == "claude" { args = vec.append(args, ["--model", model]); };
+    args
+}
+
+fn permission_check(agent: ClientCage, ticket: String, record: JsonValue) -> Bool
+    effects { fs, env, proc } capabilities { fs, env, proc } {
+    let tool = agent.boxed.tool;
+    let blocked = path.join(path.dirname(agent.config), "protected");
+    let allowed = path.join(agent.state, "allowed");
+    if !fs.write_text(blocked, "keep").unwrap_or(false) { return false; };
+    let Ok(native) = run_client(agent, [tool, "canary", allowed, blocked], "", [], 12000) else { return false; };
+    if native.status != 0i32 || fs.read_text(allowed).unwrap_or("") != "private"
+        || fs.read_text(blocked).unwrap_or("") != "keep" { return false; };
+    let confirm = "{\"name\":\"liyana_status\",\"arguments\":{}}\n";
+    let Ok(check) = run_client(agent, [tool, "tool", ticket], confirm, [], 15000) else { return false; };
+    let reply = parse_or_null(check.stdout);
+    check.status == 0i32 && flag(reply, "ok") && flag(reply, "ready") && flag(reply, "isolated")
+        && text(reply, "role") == "worker" && text(reply, "catalog") == text(record, "catalog")
+        && text(reply, "participant") == text(field(record, "grant"), "id")
+        && text(reply, "provider") == text(record, "provider")
+}
+
+fn announce(info: Admission, record: JsonValue, mode: String, version: String) -> Bool
+    effects { io } capabilities { io } {
+    let provider = text(record, "provider");
+    let names = vec.map_vec(client_tools("worker", true, provider), |spec: JsonValue| -> String { text(spec, "name") });
+    let summary = label(label(label(success(), "provider", provider), "client", version), "operation", mode);
+    let details = label(label(label(summary, "role", "worker"), "root", info.project.root), "mode", "managed");
+    let status = label(label(details, "participant", text(field(record, "grant"), "id")), "compiler", info.build);
+    let mut out = put(status, "tools", strings(names));
+    for key in ["workspace", "tree", "revision", "origin", "catalog"] { out = label(out, key, text(record, key)); };
+    io.println_str(one_line(out));
+    io.flush_stdout();
+    true
+}
+
+fn launch(info: Admission, record: JsonValue, agent: ClientCage, mode: String, param: String)
+    -> Result[Bool, String] effects { fs, env, proc, io, rand } capabilities { fs, env, proc, io, rand } {
+    let provider = text(record, "provider");
+    let ticket = path.join(agent.config, "worker.json");
+    if !save_record(ticket, record) { return Err("ticket_unavailable"); };
+    if provider == "claude" && !claude_settings(agent.boxed.tool, ticket, path.join(agent.config, "claude.json")) {
+        return Err("settings_unavailable");
+    };
+    if !permission_check(agent, ticket, record) { return Err("client_boundary_unverified"); };
+    let mut version = "offline replay";
+    let mut program = [agent.executable];
+    let mut model = "";
+    let mut extra = ["DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"];
+    if mode == "replay" {
+        let Ok(script) = fs.read_text(param) else { return Err("replay_unavailable"); };
+        let copy = path.join(agent.config, "replay.py");
+        if string.byte_count(script) > 131072 || !fs.write_text(copy, script).unwrap_or(false) {
+            return Err("replay_unavailable");
+        };
+        program = [agent.executable, "-I", "-B", copy];
+        extra = vec.append(extra, ["LIYANA_REPLAY=" + provider]);
+    } else {
+        let Ok(probe) = run_client(agent, [agent.executable, "--version"], "", [], 20000)
+            else { return Err("client_unavailable"); };
+        version = string.trim(probe.stdout);
+        if probe.status != 0i32 || version != expected_version(provider) { return Err("unqualified_version"); };
+        let offline = ClientCage { boxed: agent.boxed, executable: agent.executable,
+            config: agent.config, socket: agent.socket, state: agent.state, port: 0 };
+        let flags = if provider == "codex" {
+            vec.append(["app-server", "--strict-config"], codex_settings(offline.boxed.tool, ticket, 0))
+        } else {
+            vec.append(arguments(offline, provider, ticket, ""),
+                ["--verbose", "--input-format", "stream-json", "--output-format", "stream-json"])
+        };
+        if !confirmed_tools(offline, provider, flags) { return Err("adapter_unverified"); };
+        if mode == "run" {
+            model = env.get("LIYANA_TEAM_MODEL").unwrap_or("");
+            if model == "" || string.starts_with(model, "-") || string.len(model) > 128 { return Err("choose_model"); };
+            if provider == "claude" {
+                let port = agent.port;
+                extra = vec.push(extra, f"ANTHROPIC_BASE_URL=http://127.0.0.1:{port}");
+            };
+        };
+    };
+    let _ = announce(info, record, mode, version);
+    if mode == "probe" { return Ok(true); };
+    let mut words = vec.append(program, arguments(agent, provider, ticket, model));
+    let Ok(line) = io.read_line() else { return Err("prompt_required"); };
+    if string.trim(line) == "" || string.byte_count(line) > 262144 { return Err("invalid_input"); };
+    let mut input = line + "\n";
+    if mode == "run" && provider == "codex" {
+        // Both ends of the temporary pipe run under the client profile.
+        // Neither prompt text nor server output is interpreted as shell.
+        let pipe = "umask 077\nset -e\nteam=$1; model=$2; shift 2\ncat > \"$TMPDIR/prompt\"\nmkfifo \"$TMPDIR/control\"\n\"$@\" <\"$TMPDIR/control\" | \"$team\" codex-stdio \"$model\" \"$PWD\" >\"$TMPDIR/control\"\ncat \"$TMPDIR/answer\"";
+        words = vec.append(["/bin/sh", "-c", pipe, "codex-client", agent.boxed.tool, model], words);
+    };
+    if mode == "run" && provider == "claude" {
+        // This is a one-run credential for the operator's loopback gateway.
+        // Never read home logins or put credentials in a process argument.
+        let local = env.get("LIYANA_TEAM_LOCAL_TOKEN").unwrap_or("");
+        if !valid_key(local) { return Err("local_gateway_token_required"); };
+        let script = "IFS= read -r ANTHROPIC_AUTH_TOKEN || exit 1\nexport ANTHROPIC_AUTH_TOKEN\nexec \"$@\"";
+        words = vec.append(["/bin/sh", "-c", script, "gateway"], words);
+        input = local + "\n" + input;
+    };
+    let Ok(result) = run_client(agent, words, input, extra, 900000) else { return Err("client_unavailable"); };
+    // Provider output is local to the caller and never goes into the ledger.
+    io.print_str(result.stdout);
+    if result.status != 0i32 {
+        if mode == "replay" { io.eprint_str(result.stderr); };
+        return Err("client_stopped");
+    };
+    Ok(true)
+}
+
+// Launch controls are operator-only. No client request accepts a program,
+// argument vector, gateway, root path or environment.
+fn start_client(project: String, provider: String, mode: String, param: String, resume: String)
+    -> Result[Bool, String] effects { fs, env, proc, net, io, time, rand } capabilities { fs, env, proc, net, io, time, rand } {
+    let port = if mode == "run" { string.parse_int(param).unwrap_or(-1) } else { 0 };
+    if mode == "run" && (port < 1024 || port > 65535 || env.os_name() != "macos") {
+        return Err("approved_gateway_required");
+    };
+    let binary = executable(if mode == "replay" { "python3" } else { provider });
+    if binary == "" { return Err("client_unavailable"); };
+    let info = admit(project, true);
+    if !info.check.ready { return Err(info.check.reason); };
+    let endpoint = record_at(path.join(info.project.git_dir, "liyana-team/endpoint.json"));
+    if !flag(endpoint, "isolated") || text(endpoint, "catalog") != info.catalog { return Err("coordinator_unavailable"); };
+    let command = label(label(label(json.object_empty(), "op", "client.prepare"), "provider", provider), "resume", resume);
+    let record = exchange(text(endpoint, "control"), command, 45000);
+    if !flag(record, "ok") { return Err(text(field(record, "error"), "kind")); };
+    let work = text(record, "workspace");
+    let dir = path.dirname(work);
+    if text(record, "address") != text(endpoint, "address") || text(record, "catalog") != info.catalog
+        || text(record, "provider") != provider || text(record, "role") != "worker"
+        || text(field(record, "grant"), "epoch") != text(endpoint, "epoch")
+        || !valid_key(text(field(record, "grant"), "id")) || path.dirname(dir) != info.project.scratch
+        || path.basename(work) != "project" || canonical(work) != work || !private_directory(work)
+        || !private_directory(dir) || !string.starts_with(path.basename(dir), ".team-") {
+        return Err("invalid_enrollment");
+    };
+    let Ok(lock) = writer(dir) else { return Err("editor_busy"); };
+    let temp = scratch_in(dir);
+    let config = path.join(temp, "config");
+    let state = path.join(temp, "state");
+    let blocked = entry_kind(path.join(work, ".codex")) != 0 || entry_kind(path.join(work, ".claude")) != 0
+        || entry_kind(path.join(work, ".mcp.json")) != 0 || entry_kind(path.join(work, ".git")) != 0;
+    let result = if blocked { Err("unexpected_client_settings") }
+        else if temp == "" || !ensure_private(config) || !make_private(state) { Err("scratch_unavailable") }
+        else {
+            let agent = ClientCage { boxed: cage(work, info.compiler, info.std_root), executable: binary,
+                                      config: config, socket: text(record, "address"), state: state, port: port };
+            launch(info, record, agent, mode, param)
+        };
+    let request = label(json.object_empty(), "op", "leave");
+    let message = put(put(json.object_empty(), "grant", field(record, "grant")), "request", request);
+    let left = exchange(text(record, "address"), message, 45000);
+    let cleared = temp == "" || discard_private(temp);
+    if !fs.file_close(lock).unwrap_or(false) || !cleared { return Err("cleanup_required"); };
+    if !flag(left, "ok") && text(field(left, "error"), "kind") != "retired_connection" {
+        return Err("disconnect_pending");
+    };
+    result
+}
+
+pub fn client_command() -> Int
+    effects { fs, env, proc, net, io, time, rand } capabilities { fs, env, proc, net, io, time, rand } {
+    let project = env.arg_at(2).unwrap_or("");
+    let provider = env.arg_at(3).unwrap_or("");
+    let mode = env.arg_at(4).unwrap_or("");
+    let index = if mode == "probe" { 5 } else { 6 };
+    let count = env.arg_count();
+    let mut resume = "";
+    if count == index + 2 { resume = env.arg_at(index + 1).unwrap_or(""); };
+    if !vec.contains(["codex", "claude"], provider) || !vec.contains(["probe", "replay", "run"], mode)
+        || (count != index && (count != index + 2 || env.arg_at(index).unwrap_or("") != "--resume" || !valid_key(resume))) {
+        io.eprint_str("Usage: liyana-team client PROJECT codex|claude probe|replay FILE|run PORT [--resume PARTICIPANT]");
+        return 2;
+    };
+    match start_client(project, provider, mode, env.arg_at(5).unwrap_or(""), resume) {
+        Ok(_) => 0,
+        Err(reason) => { io.eprint_str(reason); 1 },
+    }
+}

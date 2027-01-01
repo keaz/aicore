@@ -14,6 +14,7 @@ import team.channel;
 import team.host;
 import team.storage;
 import team.wire;
+import team.workspace;
 
 struct Link {
     address: String,
@@ -21,6 +22,7 @@ struct Link {
     role: String,
     tools: Vec[JsonValue],
     relay: Bool,
+    work: String,
 }
 
 fn send_to(ticket: JsonValue, command: JsonValue, timeout: Int) -> JsonValue
@@ -49,8 +51,13 @@ fn connect(ticket: JsonValue) -> Result[Link, String] effects { fs, env, net, ti
     if relay != flag(ticket, "relay") || (relay && (role != "worker" || !flag(status, "isolated"))) {
         return Err("wrong_transport");
     };
-    let tools = definitions(role, flag(status, "isolated"));
-    Ok(Link { address: text(ticket, "address"), grant: field(ticket, "grant"), role: role, tools: tools, relay: relay })
+    let provider = text(status, "provider");
+    let work = text(ticket, "workspace");
+    if provider != text(ticket, "provider") || (provider != "" && (work == "" || canonical(work) != work || !private_directory(work))) {
+        return Err("invalid_client");
+    };
+    let tools = client_tools(role, flag(status, "isolated"), provider);
+    Ok(Link { address: text(ticket, "address"), grant: field(ticket, "grant"), role: role, tools: tools, relay: relay, work: work })
 }
 
 fn response(id: JsonValue, result: JsonValue) -> JsonValue {
@@ -140,6 +147,17 @@ fn optional_object(body: JsonValue, key: String) -> JsonValue {
     field(body, key)
 }
 
+fn dispatch_tool(client: Link, op: String, command: JsonValue) -> JsonValue
+    effects { fs, env, net, time } capabilities { fs, env, net, time } {
+    if op != "capture" { return remote(client, command); };
+    let view = remote(client, simple("view"));
+    if !flag(view, "ok") { return view; };
+    match editor_message(client.work, view, command) {
+        Ok(message) => remote(client, message),
+        Err(reason) => refusal(reason, "inspect_view"),
+    }
+}
+
 fn tool_call(client: Link, state: JsonValue, id: JsonValue, params: JsonValue) -> JsonValue
     effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
     let tool = named_tool(client.tools, text(params, "name"));
@@ -156,16 +174,17 @@ fn tool_call(client: Link, state: JsonValue, id: JsonValue, params: JsonValue) -
             return state;
         },
     };
-    if op == "wait" {
+    if op == "wait" || op == "publication.wait" {
         let timeout = if json.is_null(field(command, "timeout_ms")) { 30000 } else { number(command, "timeout_ms") };
         if timeout < 100 || timeout > 120000 || !json.is_null(field(state, "pending")) {
             let _ = emit(tool_reply(id, op, refusal("wait_unavailable", "result")));
             return state;
         };
-        let pending = put(label(json.object_empty(), "run", text(command, "run")), "id", id);
+        let key = if op == "wait" { "run" } else { "request" };
+        let pending = put(label(label(json.object_empty(), key, text(command, key)), "op", op), "id", id);
         return put(state, "pending", count_field(pending, "deadline", time.monotonic_ms() + timeout));
     };
-    let reply = remote(client, command);
+    let reply = dispatch_tool(client, op, command);
     if !emit(tool_reply(id, op, reply)) { return json.encode_null(); };
     state
 }
@@ -194,7 +213,9 @@ fn frame(client: Link, state: JsonValue, line: String) -> JsonValue
         let pending = field(state, "pending");
         if method == "notifications/cancelled" && !json.is_null(pending)
             && field(params, "requestId").raw == field(pending, "id").raw {
-            let _ = remote(client, label(simple("cancel"), "run", text(pending, "run")));
+            if text(pending, "op") == "wait" {
+                let _ = remote(client, label(simple("cancel"), "run", text(pending, "run")));
+            };
             return put(state, "pending", json.encode_null());
         };
         return state;
@@ -237,6 +258,20 @@ fn check_wait(client: Link, state: JsonValue) -> JsonValue
     let pending = field(state, "pending");
     if json.is_null(pending) { return state; };
     let id = field(pending, "id");
+    if text(pending, "op") == "publication.wait" {
+        let now = time.monotonic_ms();
+        let deadline = number(pending, "deadline");
+        if now < deadline && now < number(pending, "next") { return state; };
+        let key = text(pending, "request");
+        let result = remote(client, label(simple("publication"), "request", key));
+        let missing = text(field(result, "error"), "kind") == "unknown_request";
+        if (missing || text(result, "state") == "queued") && now < deadline {
+            return put(state, "pending", count_field(pending, "next", now + 400));
+        };
+        let value = if missing { label(label(success(), "request", key), "state", "not_submitted") } else { result };
+        let _ = emit(tool_reply(id, "publication.wait", value));
+        return put(state, "pending", json.encode_null());
+    };
     let report = remote(client, label(simple("result"), "run", text(pending, "run")));
     if text(report, "state") == "running" && time.monotonic_ms() < number(pending, "deadline") { return state; };
     let _ = emit(tool_reply(id, "wait", report));
@@ -278,7 +313,9 @@ fn serve(client: Link) -> Int effects { fs, env, io, net, time } capabilities { 
             next = time.monotonic_ms() + 2000;
         };
     };
-    if !client.relay { let _ = remote(client, simple("leave")); };
+    // An editor launcher owns one enrollment across offline discovery
+    // and the CLI's actual stdio process. Its finalizer performs leave.
+    if !client.relay && client.work == "" { let _ = remote(client, simple("leave")); };
     0
 }
 
@@ -298,9 +335,12 @@ fn single_call(ticket: JsonValue) -> Int effects { fs, env, io, net, time } capa
     let call = parse_or_null(line);
     let spec = named_tool(client.tools, text(call, "name"));
     let op = text(spec, "op");
-    if op == "" || op == "wait" || !only(call, ["name", "arguments"]) { io.eprint_str("invalid_tool"); return 2; };
+    if op == "" || op == "wait" || op == "publication.wait" || !only(call, ["name", "arguments"]) {
+        io.eprint_str("invalid_tool");
+        return 2;
+    };
     let result = match tool_command(spec, optional_object(call, "arguments")) {
-        Ok(command) => safe_result(op, remote(client, command)),
+        Ok(command) => safe_result(op, dispatch_tool(client, op, command)),
         Err(why) => safe_result(op, refusal(why, "check_arguments")),
     };
     io.println_str(one_line(result));

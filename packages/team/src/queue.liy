@@ -137,6 +137,27 @@ fn execute(server: Server, row: JsonValue) -> Result[JsonValue, String]
     Err("unknown_operation")
 }
 
+// Pausing revokes leases. Return a durable refusal for all unstarted
+// requests before allowing resume. An interrupted installation is
+// different and must be reconciled against its journal first.
+pub fn reject_waiting(server: Server, why: String) -> Bool
+    effects { fs, env, rand, time } capabilities { fs, env, rand, time } {
+    if pending(server) { return false; };
+    let Ok(waiting) = read_queue(server) else { return false; };
+    if waiting.len == 0 { return true; };
+    for row in waiting {
+        let key = text(row, "request");
+        if !valid_delivery(key) { return false; };
+        let existing = outcome(server, key);
+        let finished = if entry_kind(receipt_path(server, key)) == 0 {
+            completion(row, "rejected", why)
+        } else { existing };
+        if text(finished, "request") != key || text(finished, "package") != text(row, "package")
+            || !record_outcome(server, finished) { return false; };
+    };
+    write_queue(server, [])
+}
+
 pub fn advance_queue(server: Server) -> Bool effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
     if pending(server) { return false; };
     let Ok(waiting) = read_queue(server) else { return false; };
@@ -146,7 +167,8 @@ pub fn advance_queue(server: Server) -> Bool effects { fs, env, proc, rand, time
     if !valid_delivery(key) { return false; };
     if entry_kind(receipt_path(server, key)) == 0 {
         if text(row, "epoch") == server.epoch && time.monotonic_ms() < number(row, "ready_ms") { return true; };
-        let finished = match execute(server, row) {
+        let running = count_field(row, "started_ms", time.now_ms());
+        let finished = match execute(server, running) {
             Ok(saved) => saved,
             Err(why) => {
                 // Staging precedes any live write. A later interruption
@@ -157,10 +179,14 @@ pub fn advance_queue(server: Server) -> Bool effects { fs, env, proc, rand, time
                     let dir = text(current, "staging");
                     if path.dirname(dir) == server.store { let _ = discard_private(dir); };
                 };
-                completion(row, "rejected", why)
+                completion(running, "rejected", why)
             },
         };
         if !record_outcome(server, finished) { return false; };
+    } else {
+        let prior = outcome(server, key);
+        if text(prior, "request") != key || text(prior, "package") != text(row, "package")
+            || !record_outcome(server, prior) { return false; };
     };
     let rest = vec.filter_vec(waiting, |entry: JsonValue| -> Bool { text(entry, "request") != key });
     write_queue(server, rest)

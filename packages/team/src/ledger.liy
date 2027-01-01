@@ -72,7 +72,7 @@ pub fn completion(entry: JsonValue, state: String, reason: String) -> JsonValue
 
 pub fn public_outcome(row: JsonValue) -> JsonValue {
     let mut reply = success();
-    for key in ["request", "state", "kind", "position", "participant", "created_ms", "completed_ms", "expires_ms",
+    for key in ["request", "state", "kind", "position", "participant", "created_ms", "started_ms", "completed_ms", "expires_ms",
                 "reason", "approval", "revision", "candidate", "tree", "checkpoint", "commit", "git_tree", "publication"] {
         let value = field(row, key);
         if !json.is_null(value) { reply = put(reply, key, value); };

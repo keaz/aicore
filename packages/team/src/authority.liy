@@ -89,7 +89,8 @@ pub fn enroll(server: Server, command: JsonValue) -> JsonValue
         if !valid_key(resumed) { return refusal("unknown_member", "inspect_members"); };
         member = record_at(member_path(server, resumed));
         if text(member, "id") != resumed || text(member, "role") != role || text(member, "package") != folder
-            || (relay && !flag(member, "relay")) {
+            || (relay && !flag(member, "relay"))
+            || (!json.is_null(field(member, "editor")) && text(command, "op") != "client.prepare") {
             return refusal("different_assignment", "inspect_members");
         };
         if !detach(server, member) { return refusal("disconnect_pending", "reconcile"); };

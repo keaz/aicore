@@ -58,7 +58,7 @@ pub fn record_action(server: Server, person: JsonValue, request: JsonValue, resu
     effects { fs, env, rand, time } capabilities { fs, env, rand, time } {
     if !flag(result, "ok") { return true; };
     let op = text(request, "op");
-    if !vec.contains(["reserve", "release", "leave", "edit", "move", "remove", "refresh.accept", "discard",
+    if !vec.contains(["reserve", "release", "leave", "edit", "move", "remove", "capture", "refresh.accept", "discard",
                       "propose", "reconcile.accept", "validate", "format", "approve", "git.approve", "task.start",
                       "task.submit", "review.request"], op) { return true; };
     let data = if !json.is_null(field(result, "draft")) { label(result, "tree", text(field(result, "draft"), "tree")) } else { result };

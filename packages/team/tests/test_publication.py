@@ -223,17 +223,30 @@ class BoundedQueue(Project):
 
 
 class LeaseLoss(Project):
-    options = dict(LIYANA_TEAM_LEASE_MS="10000", LIYANA_TEAM_QUEUE_MS="6000")
+    # A debug compiler can spend more than ten seconds validating the
+    # candidate. Keep review well clear of the first automatic renewal.
+    options = dict(LIYANA_TEAM_LEASE_MS="60000", LIYANA_TEAM_QUEUE_MS="10000")
 
     def test_no_heartbeat_while_waiting(self):
         pipe = Pipe(self.parent, self.a)
         self.addCleanup(pipe.stop)
         approval = self.approve(self.prepare())
-        get(self.writer, "publish", request="late", approval=approval)
         pipe.proc.kill()
-        pipe.proc.wait()
+        pipe.proc.wait(timeout=10)
+        # Start from a known final pulse and submit six seconds before
+        # the half-term contact deadline. The queue spans that deadline.
+        self.assertEqual(get(self.a, "heartbeat")["lease_state"], "active")
+        time.sleep(24)
+        queued = get(self.writer, "publish", request="late", approval=approval)
+        self.assertEqual(queued["state"], "queued")
+        person = self.a["grant"]["id"]
+        def lease_state():
+            return next(row["lease_state"] for row in get(self.writer, "handover")["workers"]
+                        if row["participant"] == person)
+        self.assertEqual(lease_state(), "active")
         result = settled(self.writer, "late")
         self.assertEqual(result["reason"], "stale_generation", result)
+        self.assertEqual(lease_state(), "unreachable")
         self.assertEqual((self.root / MATH).read_text(), self.original)
 
 

@@ -716,3 +716,127 @@ protocol behavior. Production SSH account restrictions need separate
 administrative verification. Compare both revision IDs, one worktree,
 unchanged index and the source digest. Run `tests/test_relay.py` through
 the package test target for the local two-endpoint fault cases.
+
+## Codex and Claude Code in one project
+
+These are opt-in command-line adapters. The supported test surface is a
+launcher-owned process in a fresh private directory. An existing terminal,
+the Codex desktop app, a Claude extension or an IDE with another writable
+project root is outside that boundary. Use a separate checkout for those
+writers. No global MCP entry, hook, browser, login or trust setting is
+needed. Keep the original checkout out of other agents' writable roots.
+
+Start the managed coordinator as described above. From an operator shell
+with trusted binaries on `PATH` and `LIYANA` set, run the following offline
+checks. Supply the same project directory in both commands.
+
+```sh
+target/debug/liyana-team client "$project" codex probe
+target/debug/liyana-team client "$project" claude probe
+```
+
+`probe` runs the installed version command and the client's own MCP
+discovery protocol in the restricted environment. It sends no prompt.
+The current pins are `codex-cli 0.180.0` and `2.1.358 (Claude Code)`.
+Any other version requires a fresh qualification. A successful first line
+is a local JSON status report. Check `mode`, `root`, `participant`, `role`,
+`workspace`, `revision`, `tree`, `origin`, `tools` and the compiler and
+catalog fingerprints. A probe detaches on exit. Keep those paths private.
+
+| Check | Codex CLI | Claude Code CLI |
+|---|---|---|
+| Configuration | Strict, ephemeral [app server](https://developers.openai.com/codex/app-server) with required stdio MCP, web search and subagents disabled | [Restricted print mode](https://code.claude.com/docs/en/cli-reference), explicit stdio MCP only, empty setting sources, Chrome, slash commands and session persistence disabled |
+| Discovery | `mcpServerStatus/list` | `mcp_status` |
+| Decisions | Named [worker tool approvals](https://developers.openai.com/codex/config-reference/). The driver declines command or file elevation requests | [Noninteractive permissions](https://code.claude.com/docs/en/permissions) allow the named worker tools, Read, Edit, Write, Glob, Grep and a limited set of Bash commands. Other prompts fail |
+| Isolation | The outer verified OS profile covers the app server, its external sandbox turn and children | The outer profile covers the CLI, native file tools, Bash and children even without a hook |
+
+Both launchers start with private home and temporary directories, a
+read-only worker ticket, and access to the worker socket. A write probe
+must succeed inside private state and fail outside. Discovery must find
+only the expected server and complete worker tool list. An integrator,
+reviewer or Git ticket must never be given to a client. A refused launch
+has no fallback to normal CLI permissions.
+
+### Ordinary edits and review
+
+Choose a short, unique publication request ID with the integrator before
+starting. For example, a worker assigned `shop.math.price` can use this
+sequence inside its managed project.
+
+1. Call `liyana_status` and `liyana_view`. Check any assignments in
+   `liyana_tasks`. Save `draft.tree`. Use `liyana_task_start` for assigned
+   work or reserve the declaration. Wait on `lock_ownership`. Work on a
+   disjoint task or ask the operator to reassign it.
+2. Apply a patch or use Edit and Write in the current private directory.
+   Call `liyana_capture` with that tree and a new `delivery`. Check
+   `changed` and the returned tree. Capture covers the
+   [bounded text projection](#modes-and-status), including deletions and
+   executable bits. Hidden files, binary assets and build directories are
+   outside the projection. Unsupported changes stay in the private
+   directory. A capture is limited to 64 changed paths and 900,000
+   encoded bytes. Split larger changes. Never assume a background save
+   has reached the coordinator.
+3. Call `liyana_propose` on the returned tree. Check the complete diff,
+   ownership and prerequisite IDs. For assigned work submit the proposal
+   to its task. The integrator validates the full list with the required
+   tests. Use `liyana_review` to inspect the candidate and
+   `liyana_review_request` to ask for a decision. A separate reviewer
+   approves the exact run.
+4. Stay connected during review. `liyana_publication_wait` takes the
+   agreed `request` and an optional `timeout_ms`. It waits up to 30 seconds
+   by default. `not_submitted` and `queued` are incomplete. Stop waiting
+   or check again. Cancellation only stops the wait. It cannot cancel a
+   publication. Inspect the final tree and result. Commit approval is a
+   separate decision. Leaving closes the connection and releases claims.
+
+Use `liyana_request_status` with the original delivery after a lost reply.
+Read the stored result before attempting another change. If the lease
+generation changed, reserve again and obtain fresh validation and review.
+On `stale_draft` compare both versions. A direct MCP edit or a reconcile
+can make the native directory older than the coordinator draft. Capture
+refuses to replace the newer draft. Retain both, inspect `liyana_read` and
+continue on the coordinator draft via MCP or explicitly reconcile.
+
+Append `--resume PARTICIPANT` to the same provider's launch to reuse its
+saved directory after a disconnect. A new connection rotates the ticket.
+`editor_busy` means another instance still owns that directory. For
+`unexpected_client_settings` inspect and move aside any local `.codex`,
+`.claude`, `.git` or `.mcp.json` in the private project before retrying.
+For `coordinator_unavailable`, `adapter_unverified`, `unqualified_version`
+or `client_boundary_unverified` stop, compare tool versions, run `doctor`
+and repair the managed host. A fresh enrollment never authorizes a stale
+review.
+
+### Optional gateway and offline checks
+
+`client PROJECT codex|claude run PORT` is experimental on macOS. It takes
+one line of prompt text on stdin and requires `LIYANA_TEAM_MODEL`. Run it
+only with explicit permission for model use and for the project content
+that the provider will receive. An operator must first supply a dedicated
+loopback gateway, restrict it to the intended provider, model and
+request budget, and shut it down after the run. There is no general
+network access or inherited login. Anyone able to run code within that
+client can contact its gateway. Never expose an unrestricted proxy.
+
+The gateway listens on `127.0.0.1` at the given port between 1024 and
+65535 and accepts Responses at `/v1/responses` for Codex or Messages at
+`/v1/messages` for Claude Code. Claude also needs a single-use, 48-digit
+lowercase hexadecimal `LIYANA_TEAM_LOCAL_TOKEN` matching its gateway.
+This value is local to the run. Keep provider credentials outside the
+client environment. The launcher removes transient settings and the
+ticket when the process exits. It preserves the private project for
+recovery. No user account configuration is rewritten.
+
+For reproducible testing with no paid calls use
+
+```sh
+python3 -B packages/team/tests/test_clients.py
+python3 -B packages/team/tests/installed_clients.py --rounds 3
+```
+
+The first test uses a supervised Python replay in place of each client.
+The second requires the pinned installed macOS CLIs. It binds temporary
+loopback ports and returns scripted responses from a disposable shop
+fixture, without any upstream request. Neither test establishes live
+model support. See [#834](https://github.com/keaz/aicore/issues/834)
+for the separate live evidence requirement.

@@ -37,6 +37,7 @@ import team.gitplan;
 import team.history;
 import team.handover;
 import team.recovery;
+import team.workspace;
 
 fn describe(server: Server) -> JsonValue effects { fs } capabilities { fs } {
     let state = phase(server);
@@ -59,9 +60,10 @@ fn control(server: Server, command: JsonValue) -> JsonValue
         if phase(server) != "ready" || !unchanged(server) { return refusal("not_ready", "inspect_status"); };
         return schedule_control(server, command);
     };
-    if op == "enroll" || op == "remote.enroll" {
+    if op == "enroll" || op == "remote.enroll" || op == "client.prepare" {
         if phase(server) != "ready" { return refusal("not_ready", "inspect_status"); };
         if !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
+        if op == "client.prepare" { return open_editor(server, command); };
         return observe_member(server, enroll(server, command));
     };
     if !only(command, ["op"]) { return refusal("invalid_control", "check_arguments"); };
@@ -94,7 +96,7 @@ fn request(server: Server, envelope: JsonValue) -> JsonValue
     if !only(message, ["op", "delivery", "command"]) { return refusal("invalid_request", "check_arguments"); };
     let command = field(message, "command");
     let key = text(message, "delivery");
-    let tools = definitions(text(attached, "role"), server.info.check.isolated);
+    let tools = client_tools(text(attached, "role"), server.info.check.isolated, text(field(attached, "editor"), "provider"));
     let op_name = text(command, "op");
     let spec = named_tool(tools, "liyana_" + string.replace(op_name, ".", "_"));
     if !flag(spec, "mutation") || text(spec, "op") != op_name {
@@ -126,7 +128,9 @@ fn perform_action(server: Server, attached: JsonValue, command: JsonValue) -> Js
         let name = if folder == root { "." } else { string.substring(folder, string.char_count(root) + 1, string.char_count(folder)) };
         let bound = label(label(state, "package", name), "compiler", server.info.build);
         let info = put(bound, "relay", json.encode_bool(flag(attached, "relay")));
-        return label(info, "revision", text(view_base(attached), "revision"));
+        let editor = field(attached, "editor");
+        let detail = label(label(info, "provider", text(editor, "provider")), "origin", text(editor, "tree"));
+        return label(detail, "revision", text(view_base(attached), "revision"));
     };
     if op == "leave" && only(command, ["op"]) {
         return if detach(server, attached) { success() } else { refusal("disconnect_pending", "reconcile") };
@@ -143,7 +147,7 @@ fn perform_action(server: Server, attached: JsonValue, command: JsonValue) -> Js
         && !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
     let refreshing = op == "reconcile" || op == "reconcile.accept";
     if refreshing && !unchanged(server) { return refusal("outside_edit", "editor.preview"); };
-    let working = refreshing || vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate"], op);
+    let working = refreshing || vec.contains(view_ops(), op) || vec.contains(["propose", "format", "validate", "capture"], op);
     let Ok(member) = before_work(server, attached, working) else {
         return refusal("lease_unavailable", "reconcile");
     };
@@ -159,6 +163,7 @@ fn perform_action(server: Server, attached: JsonValue, command: JsonValue) -> Js
         return lease_report(cleared);
     };
     if role == "worker" && vec.contains(view_ops(), op) { return access_view(server, member, command); };
+    if role == "worker" && op == "capture" { return import_editor(server, member, command); };
     if (role == "worker" || role == "integrator") && (op == "validate" || op == "format") {
         return validate(server, member, command);
     };
@@ -195,8 +200,9 @@ fn serve_one(server: Server, listener: TcpListener, operator: Bool) -> Bool
 fn supervise(server: Server) -> Int
     effects { env, fs, proc, rand, time, net, io } capabilities { env, fs, proc, rand, time, net, io } {
     if pending(server) && !transition(server, "recovering", "pending_publication") { return 1; };
-    if !retire_sockets(server) || (!pending(server) && !retire_previous(server)) {
-        io.eprint_str("recovery_required");
+    if !retire_sockets(server) { io.eprint_str("socket_recovery_required"); return 1; };
+    if !pending(server) && !retire_previous(server) {
+        io.eprint_str("session_recovery_required");
         return 1;
     };
     let Ok(admin) = net.unix_listen(server.control, OnlyUser()) else { io.eprint_str("listener_unavailable"); return 1; };
@@ -210,8 +216,13 @@ fn supervise(server: Server) -> Int
     let mut jobs = tick;
     let mut observe = tick;
     while true {
-        if phase(server) == "ready" && !advance_queue(server) {
+        let mode = phase(server);
+        if mode == "ready" && !advance_queue(server) {
             let _ = transition(server, "recovering", "pending_publication");
+        } else if mode == "paused" || mode == "draining" {
+            let reason = text(mode_record(server), "reason");
+            let why = if reason == "" { mode } else { reason };
+            if !reject_waiting(server, why) { let _ = transition(server, "recovering", "queue_unavailable"); };
         };
         if time.monotonic_ms() >= observe {
             if phase(server) == "ready" { let _ = unchanged(server); };

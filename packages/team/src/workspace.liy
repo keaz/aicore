@@ -1,0 +1,173 @@
+module team.workspace;
+
+import std.crypto;
+import std.fs;
+import std.json;
+import std.path;
+import std.string;
+import std.vec;
+import team.authority;
+import team.claims;
+import team.drift;
+import team.host;
+import team.layout;
+import team.storage;
+import team.tree;
+import team.views;
+import team.wire;
+
+// The editor can write its exported project. It cannot write the view
+// that the coordinator uses to prepare, test and review proposals.
+fn export_editor(server: Server, ticket: JsonValue, provider: String) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let member = identify(server, ticket_envelope(ticket));
+    let view = access_view(server, member, label(json.object_empty(), "op", "view"));
+    if !flag(view, "ok") { return Err("view_unavailable"); };
+    let person = record_at(member_path(server, text(member, "id")));
+    let draft = field(view, "draft");
+    let mut editor = field(person, "editor");
+    if json.is_null(editor) {
+        let dir = scratch_in(server.info.project.scratch);
+        if dir == "" { return Err("scratch_unavailable"); };
+        let work = path.join(dir, "project");
+        if !ensure_private(work) || copy_version(draft_dir(person), draft, work).is_err() {
+            let _ = discard_private(dir);
+            return Err("copy_failed");
+        };
+        editor = label(label(json.object_empty(), "provider", provider), "directory", dir);
+        editor = label(label(editor, "tree", text(draft, "tree")), "id", text(view, "id"));
+        if !save_member(server, put(person, "editor", editor)) {
+            let _ = discard_private(dir);
+            return Err("registration_failed");
+        };
+    };
+    let directory = text(editor, "directory");
+    let work = path.join(directory, "project");
+    if path.dirname(directory) != server.info.project.scratch || !private_directory(directory)
+        || !string.starts_with(path.basename(directory), ".team-") || !private_directory(work)
+        || canonical(work) != work || text(editor, "provider") != provider {
+        return Err("editor_unavailable");
+    };
+    let launch = label(label(ticket, "provider", provider), "workspace", work);
+    let status = label(label(launch, "revision", text(view, "revision")), "tree", text(draft, "tree"));
+    Ok(label(status, "origin", text(editor, "tree")))
+}
+
+fn ticket_envelope(ticket: JsonValue) -> JsonValue {
+    put(json.object_empty(), "grant", field(ticket, "grant"))
+}
+
+pub fn open_editor(server: Server, command: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand, time } capabilities { fs, env, proc, rand, time } {
+    let provider = text(command, "provider");
+    let earlier = text(command, "resume");
+    if !only(command, ["op", "provider", "resume"]) || !server.info.check.isolated
+        || !vec.contains(["codex", "claude"], provider) { return refusal("invalid_client", "check_arguments"); };
+    if earlier != "" {
+        if !valid_key(earlier) { return refusal("unknown_member", "inspect_members"); };
+        let old = field(record_at(member_path(server, earlier)), "editor");
+        if text(old, "provider") != provider { return refusal("different_assignment", "inspect_members"); };
+        let lock = path.join(text(old, "directory"), "owner.lock");
+        if entry_kind(lock) != 0 {
+            let guard = take_writer(lock);
+            if guard < 0 || !end_reader(guard) { return refusal("editor_busy", "close_previous_client"); };
+        };
+    };
+    let args = label(label(label(json.object_empty(), "op", "client.prepare"), "role", "worker"), "label", provider);
+    let ticket = observe_member(server, enroll(server, label(args, "resume", earlier)));
+    if !flag(ticket, "ok") { return ticket; };
+    match export_editor(server, ticket, provider) {
+        Ok(ready) => ready,
+        Err(kind) => {
+            let _ = detach(server, identify(server, ticket_envelope(ticket)));
+            refusal(kind, "inspect_view")
+        },
+    }
+}
+
+// This function runs inside the worker profile. Untrusted file paths are
+// never opened by the privileged writer. The host receives only checked
+// relative names, full bytes, modes and a digest of the complete file set.
+pub fn editor_message(work: String, view: JsonValue, message: JsonValue) -> Result[JsonValue, String]
+    effects { fs } capabilities { fs } {
+    let command = field(message, "command");
+    let base = field(view, "draft");
+    if work == "" || !flag(view, "ok") || text(command, "tree") != text(base, "tree") {
+        return Err("stale_draft");
+    };
+    let next = private_tree(work)?;
+    let mut files = json.object_empty();
+    for name in changes(base, next) {
+        let mut side = json.encode_null();
+        if hash_at(next, name) != "" {
+            let content = load_text(work, name)?;
+            if crypto.sha256(content) != hash_at(next, name) { return Err("retry_read"); };
+            side = count_field(label(json.object_empty(), "content", content), "mode", mode_at(next, name));
+        };
+        files = put(files, name, side);
+        if string.byte_count(files.raw) > 900000 { return Err("capture_limit"); };
+    };
+    if text(private_tree(work)?, "tree") != text(next, "tree") { return Err("retry_read"); };
+    let data = label(put(command, "files", files), "after", text(next, "tree"));
+    Ok(put(message, "command", data))
+}
+
+fn apply_editor(server: Server, person: JsonValue, current: JsonValue, command: JsonValue, dir: String)
+    -> Result[JsonValue, String] effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let view = label(field(person, "view"), "directory", dir);
+    let next = put(person, "view", view);
+    let folder = draft_dir(next);
+    if !ensure_private(original_dir(next)) || !ensure_private(folder) { return Err("scratch_unavailable"); };
+    let _ = copy_version(original_dir(person), view_base(person), original_dir(next))?;
+    let _ = copy_version(draft_dir(person), current, folder)?;
+    let files = field(command, "files");
+    let Ok(paths) = json.object_keys(files) else { return Err("invalid_request"); };
+    if paths.len > 64 { return Err("capture_limit"); };
+    for name in paths {
+        let problem = path_problem(text(person, "package"), name);
+        if problem != "" { return Err(problem); };
+        if !safe_leaf(folder, name) { return Err("unsafe_path"); };
+        let file = field(files, name);
+        if json.is_null(file) {
+            if hash_at(current, name) == "" || !fs.delete(path.join(folder, name)).unwrap_or(false) {
+                return Err("delete_failed");
+            };
+        } else {
+            let Ok(body) = json.decode_string(field(file, "content")) else { return Err("invalid_content"); };
+            let mode = number(file, "mode");
+            if !only(file, ["mode", "content"]) || string.contains(body, "\u{0}") || string.byte_count(body) > 1048576
+                || mode < 0 || mode > 511 || !write_copy(folder, name, body, mode) { return Err("invalid_content"); };
+        };
+    };
+    let saved = private_tree(folder)?;
+    if text(saved, "tree") != text(command, "after") { return Err("incomplete_capture"); };
+    let editor = label(field(next, "editor"), "tree", text(saved, "tree"));
+    if !save_member(server, put(next, "editor", editor)) { return Err("registration_failed"); };
+    let cleaned = discard_private(view_dir(person));
+    Ok(put(describe_view(next, saved), "cleaned", json.encode_bool(cleaned)))
+}
+
+fn accept_editor(server: Server, person: JsonValue, command: JsonValue) -> Result[JsonValue, String]
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    let editor = field(person, "editor");
+    if !server.info.check.isolated || text(person, "role") != "worker" || json.is_null(editor)
+        || !only(command, ["op", "tree", "after", "files"]) || !checked_view(server, person) {
+        return Err("editor_unavailable");
+    };
+    let current = private_tree(draft_dir(person))?;
+    if text(field(person, "view"), "id") != text(editor, "id") || text(editor, "tree") != text(current, "tree")
+        || text(command, "tree") != text(current, "tree") { return Err("stale_draft"); };
+    let dir = scratch_in(server.info.project.scratch);
+    if dir == "" { return Err("scratch_unavailable"); };
+    let result = apply_editor(server, person, current, command, dir);
+    if result.is_err() { let _ = discard_private(dir); };
+    result
+}
+
+pub fn import_editor(server: Server, person: JsonValue, command: JsonValue) -> JsonValue
+    effects { fs, env, proc, rand } capabilities { fs, env, proc, rand } {
+    match accept_editor(server, person, command) {
+        Ok(view) => view,
+        Err(reason) => refusal(reason, "inspect_view"),
+    }
+}

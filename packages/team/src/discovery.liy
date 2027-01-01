@@ -1,0 +1,68 @@
+module team.discovery;
+
+import std.json;
+import std.string;
+import std.vec;
+import team.catalog;
+import team.shield;
+import team.wire;
+
+// Exercise the real client's control protocol. There are deliberately no
+// messages to a model, approval replies, user turns or account operations.
+fn frames(provider: String) -> Vec[String] {
+    if provider == "codex" {
+        return [
+            "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"liyana-team\",\"title\":\"Liyana\",\"version\":\"1\"},\"capabilities\":{}}}",
+            "{\"method\":\"initialized\",\"params\":{}}",
+            "{\"id\":2,\"method\":\"mcpServerStatus/list\",\"params\":{\"detail\":\"toolsAndAuthOnly\"}}",
+        ];
+    };
+    [
+        "{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}",
+        "{\"type\":\"control_request\",\"request_id\":\"2\",\"request\":{\"subtype\":\"mcp_status\"}}",
+        "{\"type\":\"control_request\",\"request_id\":\"3\",\"request\":{\"subtype\":\"mcp_status\"}}",
+    ]
+}
+
+fn complete_catalog(provider: String, list: JsonValue) -> Bool {
+    let rows = values(list);
+    if rows.len != 1 || text(rows[0], "name") != "liyana" { return false; };
+    let tools = field(rows[0], "tools");
+    let mut names: Vec[String] = [];
+    if provider == "codex" {
+        if text(field(rows[0], "serverInfo"), "name") != "liyana-team" { return false; };
+        names = json.object_keys(tools).unwrap_or([]);
+    } else {
+        if text(rows[0], "status") != "connected" { return false; };
+        for tool in values(tools) { names = vec.push(names, text(tool, "name")); };
+    };
+    let required = client_tools("worker", true, provider);
+    if names.len != required.len { return false; };
+    for spec in required {
+        if !vec.contains(names, text(spec, "name")) { return false; };
+    };
+    true
+}
+
+pub fn confirmed_tools(agent: ClientCage, provider: String, args: Vec[String]) -> Bool
+    effects { fs, proc, env } capabilities { fs, proc, env } {
+    // Give the clients time to register asynchronous stdio transports.
+    // This fixed pipeline passes each frame and argument separately.
+    let script = "(printf '%s\\n' \"$1\"; sleep 1; printf '%s\\n' \"$2\"; sleep 2; printf '%s\\n' \"$3\"; sleep 2) | (shift 3; exec \"$@\")";
+    let prefix = vec.append(["/bin/sh", "-c", script, "client-discovery"], frames(provider));
+    let command = vec.append(vec.push(prefix, agent.executable), args);
+    let Ok(run) = run_client(agent, command, "", ["DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"], 20000)
+        else { return false; };
+    if run.status != 0i32 { return false; };
+    for line in string.split(run.stdout, "\n") {
+        let message = parse_or_null(line);
+        if provider == "codex" && number(message, "id") == 2 {
+            return complete_catalog(provider, field(field(message, "result"), "data"));
+        };
+        let reply = field(message, "response");
+        if provider == "claude" && text(reply, "request_id") == "3" && text(reply, "subtype") == "success" {
+            return complete_catalog(provider, field(field(reply, "response"), "mcpServers"));
+        };
+    };
+    false
+}

@@ -1,0 +1,93 @@
+module team.codex;
+
+import std.env;
+import std.io;
+import std.json;
+import std.path;
+import std.fs;
+import std.string;
+import std.vec;
+import team.wire;
+
+// The app server is already a child of the checked OS profile. A second
+// sandbox-exec invocation cannot be nested on macOS. Use Codex's external
+// sandbox contract for this turn only. Decline all runtime elevation requests.
+fn send_control(frame: JsonValue) -> Bool effects { io } capabilities { io } {
+    let line = one_line(frame);
+    if string.byte_count(line) > 524288 { return false; };
+    let sent = io.write_stdout_stream(f"{line}\n").unwrap_or(-1);
+    io.flush_stdout();
+    sent == string.byte_count(line) + 1
+}
+
+fn control_frame(method: String, id: Int, params: JsonValue) -> Bool effects { io } capabilities { io } {
+    let message = put(label(json.object_empty(), "method", method), "params", params);
+    if id == 0 { return send_control(message); };
+    send_control(count_field(message, "id", id))
+}
+
+fn decline(message: JsonValue) -> Bool effects { io } capabilities { io } {
+    let reply = put(json.object_empty(), "id", field(message, "id"));
+    let method = text(message, "method");
+    if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
+        return send_control(put(reply, "result", label(json.object_empty(), "decision", "decline")));
+    };
+    let error = label(count_field(json.object_empty(), "code", -32601), "message", "No interactive grant");
+    send_control(put(reply, "error", error))
+}
+
+fn question(id: String, body: String) -> JsonValue {
+    let item = label(label(json.object_empty(), "type", "text"), "text", body);
+    let input = put(label(json.object_empty(), "threadId", id), "input", entries([item]));
+    let policy = label(label(json.object_empty(), "type", "externalSandbox"), "networkAccess", "restricted");
+    put(input, "sandboxPolicy", policy)
+}
+
+pub fn codex_stdio() -> Int effects { fs, env, io } capabilities { fs, env, io } {
+    let home = env.get("TMPDIR").unwrap_or("");
+    let model = env.arg_at(2).unwrap_or("");
+    let dir = env.arg_at(3).unwrap_or("");
+    if home == "" || dir == "" || model == "" || env.arg_count() != 4 { return 2; };
+    let prompt = fs.read_text(path.join(home, "prompt")).unwrap_or("");
+    if prompt == "" || string.byte_count(prompt) > 262144 { return 2; };
+    let info = label(label(json.object_empty(), "name", "liyana-team"), "version", "1.0");
+    let initial = put(put(json.object_empty(), "clientInfo", info), "capabilities", json.object_empty());
+    if !control_frame("initialize", 1, initial) { return 1; };
+    let mut phase = 1;
+    let mut answer = "";
+    let mut thread = "";
+    while true {
+        let Ok(line) = io.read_line() else { return 1; };
+        if line == "" || string.byte_count(line) > 4194304 { return 1; };
+        let message = parse_or_null(line);
+        let request = text(message, "method");
+        let params = field(message, "params");
+        let result = field(message, "result");
+        if request != "" && !json.is_null(field(message, "id")) {
+            if !decline(message) { return 1; };
+        } else if request == "" {
+            if !json.is_null(field(message, "error")) || number(message, "id") != phase { return 1; };
+            if phase == 1 {
+                let settings = label(label(json.object_empty(), "cwd", dir), "model", model);
+                let options = put(label(settings, "approvalPolicy", "on-request"), "ephemeral", json.encode_bool(true));
+                if !control_frame("initialized", 0, json.object_empty()) || !control_frame("thread/start", 2, options) {
+                    return 1;
+                };
+            } else if phase == 2 {
+                thread = text(field(result, "thread"), "id");
+                if thread == "" || !control_frame("turn/start", 3, question(thread, prompt)) { return 1; };
+            } else if phase != 3 { return 1; };
+            phase = phase + 1;
+        } else if thread != "" && text(params, "threadId") == thread {
+            if request == "item/completed" && text(field(params, "item"), "type") == "agentMessage" {
+                answer = text(field(params, "item"), "text");
+            };
+            if request == "turn/completed" {
+                if phase != 4 || text(field(params, "turn"), "status") != "completed"
+                    || !fs.write_text(path.join(home, "answer"), answer + "\n").unwrap_or(false) { return 1; };
+                return 0;
+            };
+        };
+    };
+    1
+}

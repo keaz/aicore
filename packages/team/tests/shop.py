@@ -12,6 +12,14 @@ import workflow
 os.environ.setdefault("LIYANA", str(REPO / "target/debug/liyana"))
 TEAM = os.environ.get("TEAM", str(REPO / "target/debug/liyana-team"))
 
+# The same four changes exercise replay and the installed clients.
+EDITS = (
+    ("src/math.liy", "2 * units", "3 * units - 2"),
+    ("src/math.liy", "    units\n", "    2 * units - 2\n"),
+    ("src/main.liy", "+ tax(units)", "+ tax(units) + units - 2"),
+    ("tests/cart_test.liy", "total(2), 6", "total(2) + total(3), 18"),
+)
+
 
 def git(root, *args):
     return subprocess.check_output(

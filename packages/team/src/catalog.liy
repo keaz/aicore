@@ -89,10 +89,28 @@ pub fn definitions(role: String, managed: Bool) -> Vec[JsonValue] {
     tools
 }
 
+fn capture_tool() -> JsonValue {
+    definition("capture", "tree:s", "revision:s draft:o changed:a",
+        "Collect ordinary edits from this private project, including moves and removals. Use the prior draft.tree. Review the resulting diff with propose.", true)
+}
+
+fn publication_wait() -> JsonValue {
+    definition("publication.wait", "request:s timeout_ms:n?", "request:s state:s reason:s revision:s",
+        "Stay connected while the operator reviews a proposal. Wait for the agreed publication ID. Timeout and cancellation only stop waiting.", false)
+}
+
+pub fn client_tools(role: String, managed: Bool, provider: String) -> Vec[JsonValue] {
+    let tools = definitions(role, managed);
+    if managed && role == "worker" && vec.contains(["codex", "claude"], provider) {
+        return vec.append(tools, [capture_tool(), publication_wait()]);
+    };
+    tools
+}
+
 pub fn catalog_version() -> String { "liyana-team/1.0" }
 
 pub fn catalog_digest(compiler: String) -> String {
-    let mut parts = [catalog_version(), compiler];
+    let mut parts = [catalog_version(), compiler, capture_tool().raw, publication_wait().raw];
     for role in ["worker", "reviewer", "integrator", "git"] {
         parts = vec.push(parts, entries(definitions(role, true)).raw);
     };

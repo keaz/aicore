@@ -154,3 +154,68 @@ pub fn start_confined(boxed: Cage, command: Vec[String], report: String) -> Int
     };
     start_group(boxed.work, string.join(words, "\u{0}"), report)
 }
+
+pub struct ClientCage {
+    pub boxed: Cage,
+    pub executable: String,
+    pub config: String,
+    pub socket: String,
+    pub state: String,
+    pub port: Int,
+}
+
+// The temporary home is separate from the editable source. The worker
+// sees its own read-only ticket and only the participant Unix socket.
+// No file in this directory grants operator, reviewer or Git rights.
+fn client_policy(client: ClientCage) -> Vec[String] effects { fs, env } capabilities { fs, env } {
+    let boxed = client.boxed;
+    let config = client.config;
+    let worker = client.socket;
+    let program = client.executable;
+    let state = client.state;
+    let port = client.port;
+    let base = profile_args(boxed);
+    if base.len < 2 || !private_directory(state) || !private_directory(config) || canonical(config) != config
+        || canonical(state) != state || canonical(program) != program || entry_kind(program) != 2
+        || canonical(worker) != worker || entry_kind(worker) != 3 || path.basename(worker) != "worker" { return []; };
+    if env.os_name() == "linux" {
+        if port != 0 { return []; };
+        // Insert additional mounts before sealing the tmpfs parents.
+        let mut args = vec.slice(base, 0, base.len - 7);
+        if !below("/usr", program) && !below("/bin", program) {
+            args = vec.append(args, ["--ro-bind", program, program]);
+        };
+        args = vec.append(args, ["--ro-bind", config, config, "--ro-bind", worker, worker,
+                                 "--bind", state, state]);
+        return vec.append(args, vec.slice(base, base.len - 7, base.len));
+    };
+    if env.os_name() != "macos" { return []; };
+    let mut rules = string.join([profile(),
+        "(allow file-read* file-map-executable (literal (param \"CLIENT\")) (subpath (param \"CONFIG\")))",
+        "(allow file-read* file-write* file-map-executable (subpath (param \"STATE\")))",
+        "(allow file-read* (literal (param \"SOCKET\")))",
+        "(allow network-outbound (literal (param \"SOCKET\")))",
+    ], "\n");
+    if port != 0 {
+        if port < 1024 || port > 65535 { return []; };
+        rules = rules + f"\n(allow network-outbound (remote tcp \"localhost:{port}\"))";
+    };
+    vec.append(vec.slice(base, 0, base.len - 2),
+        ["-D", f"CLIENT={program}", "-D", f"CONFIG={config}", "-D", f"SOCKET={worker}", "-D", f"STATE={state}", "-p", rules])
+}
+
+pub fn run_client(client: ClientCage, command: Vec[String], input: String, extra: Vec[String], timeout: Int)
+    -> Result[ProcResult, ProcError] effects { env, proc, fs } capabilities { env, proc, fs } {
+    let boxed = client.boxed;
+    let policy = client_policy(client);
+    if policy.len == 0 || command.len == 0 || canonical(boxed.work) != boxed.work
+        || !private_directory(boxed.work) || !seal_descriptors() { return Err(ProcError::PermissionDenied); };
+    let state = client.state;
+    let mut vars = vec.append(["-i"], clean_environment(boxed));
+    vars = vec.append(vars, [f"HOME={state}/.home", f"TMPDIR={state}/.tmp", f"TMPPREFIX={state}/.tmp/zsh",
+                             f"LIYANA_HOME={state}/.home/.liyana",
+                             f"CODEX_HOME={state}/.home", f"CLAUDE_CONFIG_DIR={state}/.home",
+                             f"CLAUDE_CODE_TMPDIR={state}/.tmp"]);
+    vars = vec.append(vars, extra);
+    invoke("/usr/bin/env", vec.append(vec.append(vars, policy), command), boxed.work, input, [], timeout)
+}
