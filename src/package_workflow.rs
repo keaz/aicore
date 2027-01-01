@@ -21,7 +21,7 @@ use crate::span::Span;
 pub(crate) mod manifest;
 mod walk;
 
-use walk::{Commits, Purpose, Walk};
+use walk::{relative_path, without_dots, Commits, Purpose, Walk};
 
 const LOCKFILE_SCHEMA_VERSION: u32 = 2;
 /// Only a lockfile with a package from git has this version, so that an earlier `liyana` can read
@@ -120,6 +120,40 @@ pub struct Lockfile {
     pub dependencies: Vec<LockedDependency>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<WorkspaceLockMetadata>,
+}
+
+impl Lockfile {
+    /// Versions before #808 wrote the full path of a package outside of `folder`, which has the
+    /// lockfile. The order of the packages depends on the paths.
+    fn with_paths_from(mut self, folder: &Path) -> Self {
+        let shorten = |path: &mut String| {
+            if Path::new(path).is_absolute() {
+                // The path can be one of Windows such as `//?/C:/lib`, which needs its `\`.
+                let full = if cfg!(windows) {
+                    path.replace('/', "\\")
+                } else {
+                    path.clone()
+                };
+                *path = display_lock_path(folder, Path::new(&full));
+            }
+        };
+        for dependency in &mut self.dependencies {
+            if let LockedPlace::Path(path) = &mut dependency.place {
+                shorten(path);
+            }
+        }
+        if let Some(workspace) = &mut self.workspace {
+            self.dependencies.sort_by_cached_key(|it| it.place.id());
+            for member in &mut workspace.members {
+                shorten(&mut member.path);
+                member.dependency_paths.iter_mut().for_each(shorten);
+                member.dependency_paths.sort();
+            }
+        } else {
+            self.dependencies.sort();
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -1116,7 +1150,7 @@ fn read_lockfile(
             })?;
         }
     }
-    Ok(Some(lock))
+    Ok(Some(lock.with_paths_from(folder)))
 }
 
 fn generate_workspace_lockfile_from_plan(
@@ -1393,21 +1427,19 @@ fn collect_checksum_files(
     Ok(reusable)
 }
 
-fn resolve_locked_path(project_root: &Path, value: &str) -> PathBuf {
-    let path = PathBuf::from(value);
-    if path.is_absolute() {
-        path
-    } else {
-        project_root.join(path)
-    }
+/// The folder of a path in the lockfile of `lock_root`. It has no `..`, because others compare it
+/// with the real path of a folder.
+fn resolve_locked_path(lock_root: &Path, value: &str) -> PathBuf {
+    without_dots(&lock_root.join(value))
 }
 
-fn display_lock_path(project_root: &Path, dep_root: &Path) -> String {
-    let normalized = dep_root.to_string_lossy().replace('\\', "/");
-    if let Ok(rel) = dep_root.strip_prefix(project_root) {
-        rel.to_string_lossy().replace('\\', "/")
+/// The path of `package` in the lockfile of `lock_root`. Both are real folders. The lockfile
+/// belongs to the project, so the path starts there, also for a package outside of it.
+fn display_lock_path(lock_root: &Path, package: &Path) -> String {
+    if package == lock_root {
+        String::new()
     } else {
-        normalized
+        relative_path(lock_root, package)
     }
 }
 
@@ -2003,6 +2035,25 @@ max_cyclomatic = 11
         assert_eq!(lock.dependencies.len(), 1);
         assert_eq!(lock.dependencies[0].resolved_version, None);
         assert_eq!(lock.dependencies[0].source_provenance, None);
+    }
+
+    /// The loader and the daemon compare these folders with the real path of a file.
+    #[test]
+    fn a_locked_package_outside_the_project_has_its_real_folder() {
+        let dir = tempdir().expect("tempdir");
+        let [app, lib] = ["app", "lib"].map(|name| dir.path().join(name));
+        let dependency = "\n[dependencies]\nlib = { path = \"../lib\" }\n";
+        for (folder, name, rest) in [(&app, "app", dependency), (&lib, "lib", "")] {
+            fs::create_dir(folder).expect("make a folder");
+            let manifest = format!("[package]\nname = \"{name}\"\n{rest}");
+            fs::write(folder.join("liyana.toml"), manifest).expect("write a manifest");
+        }
+        let lib = vec![fs::canonicalize(lib).expect("find the package")];
+        generate_and_write_lockfile(&app).expect("write the lockfile");
+        let context =
+            resolve_dependency_context(&app, PackageOptions::default()).expect("find the packages");
+        assert!(context.lockfile_used && context.diagnostics.is_empty());
+        assert_eq!((&context.roots, &context.source_roots), (&lib, &lib));
     }
 
     #[test]

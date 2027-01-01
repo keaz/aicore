@@ -134,10 +134,14 @@ liyana lock <project-dir>
 
 - schema version (`2`, or `3` when a package comes from git)
 - name
-- resolved path, or `git` with the address, the tag, the commit, and the folder in the repository if it is not the root
+- path from the folder of the lockfile, such as `../lib`, or `git` with the address, the tag, the commit, and the folder in the repository if it is not the root
 - package checksum (`sha256:...`)
 - resolved version (when available from install resolution metadata)
 - source provenance (when available: the name of the registry)
+
+Put `liyana.lock` into git, also when a dependency is outside the folder of the project. Each path in it is relative and has `/` on each system, so the file is right in each place where the folders are in the same position to each other. Only a folder on another drive of Windows has a full path, because there is no way from one drive to another.
+
+Versions before wrote the full path of a folder outside the project. Such a file still works in its place, and `liyana lock` writes it with relative paths. In another place it is `E2106`: run `liyana lock` there. A version before that reads a path such as `../lib` says `E2106` too, so everybody who works on such a project needs a new version.
 
 ## Registry CLI (PKG-T1)
 
