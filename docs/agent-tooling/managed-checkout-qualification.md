@@ -1,10 +1,11 @@
 # Managed checkout qualification
 
 **Experimental.** [Epic #812](https://github.com/keaz/aicore/issues/812)
-tracks one-checkout collaboration. The host, MCP protocol and installed
-command-line tools can be exercised offline. The separately authorized
-live model matrix in [#834](https://github.com/keaz/aicore/issues/834)
-remains a release requirement.
+tracks one-checkout collaboration. You can exercise MCP and the installed
+Codex app server without a provider account. See the [local agent and
+Claude Code trials](#local-agent-and-claude-code-trials) for the distinction
+between independent agents and multiple processes. [Issue #834](https://github.com/keaz/aicore/issues/834)
+tracks the release evidence and open combinations.
 
 Start with the [operator tutorial](managed-checkout-setup.md) for setup,
 versions, recovery and removal. Read the [permissions and protocols](managed-checkout.md)
@@ -22,7 +23,8 @@ cover latency, throughput, memory, scratch storage and recovery checks.
 | Local Codex app server | Codex CLI 0.180.0 on macOS | An operator can direct native file, command and MCP calls through local pipes. This path starts no model turn and requires no API key. |
 | Independent MCP client | Python MCP SDK 1.30.0 with stdio, MCP 2025-11-25 | Two workers on CLI and daemon transports, an integrator, a reviewer and a Git operator. Each catalog has role-specific tools. |
 | Remote | One Mac client, one worker and the only checkout inside the Debian VM | Two SSH connections through the VM transport. The client held no project files. Provisioning a restricted production SSH account is a separate installation step. |
-| Live model sessions | Codex, Claude Code and both together | Unqualified. The installed-client records below cannot satisfy the separate live trial requirement. |
+| Live Claude Code | Claude Code 2.1.358 with Haiku 4.5 on the Mac | Two Claude Code agents together and both assignments with one local Codex agent passed. Each worker used a separate draft and grant. |
+| Two Codex processes | Two Codex CLI 0.180.0 processes, alone or with two live Claude Code clients | A single Codex agent directed both app servers in the trials below. Treat independent Codex pairs and hosted Codex turns as separate qualifications. |
 | Other configurations | IDEs, desktop sessions, extensions, other CLI versions, network mounts, Windows and XFS | No release claim. A passing local storage check by itself cannot qualify a client. |
 
 The operator retains all authority for enrollment, publication, recovery
@@ -179,6 +181,57 @@ requires a failing integration to stop. The
 [crash tests](../../packages/team/tests/test_recovery.py) interrupt
 durable steps and check recovery, rollback and preservation of later edits.
 
+## Local agent and Claude Code trials
+
+These trials used the [companion and shop at `3e4aa756`](https://github.com/keaz/aicore/tree/3e4aa756f3039012e9cb366a932d03f941a87a8c)
+on macOS 27.3.1 ARM64 with local APFS. The compiler, library and tool
+catalog matched the table above. Each trial started from a fresh shop
+with one branch, one worktree and an unrelated partially staged file.
+The coordinator issued a separate grant to each worker.
+
+One Codex agent used [local pipes](managed-checkout.md#direct-access-from-a-local-codex-agent)
+to call each installed app server's file, command and MCP tools directly.
+Each app server had its own ephemeral thread. This path made no model
+request. Each Claude Code process ran in [restricted print mode](managed-checkout.md#codex-and-claude-code-in-one-project)
+with real `claude-haiku-4-5-20251001` responses through a separately
+authorized gateway. None of the trials used scripted model replies.
+
+| Clients in assignment order | Successful runs | Rejected runs | Seconds with all clients active in each successful run |
+| --- | ---: | ---: | --- |
+| Two Codex processes, one agent | 3 | 0 | 27.3, 13.3, 11.5 |
+| Two Claude Code agents | 3 | 0 | 16.8, 17.0, 16.4 |
+| Codex then Claude Code | 3 | 0 | 15.8, 15.4, 18.1 |
+| Claude Code then Codex | 3 | 0 | 16.0, 14.7, 13.3 |
+| Codex, Claude Code, Codex, Claude Code | 3 | 1 | 16.1, 15.3, 15.0 |
+
+All five assignments ran. The overlap starts when the last client receives
+its assignment and ends once all proposals are ready. At that point the
+verifier checks the active processes, reservations and worktree. A
+competing `price` claim and each native live write failed. The incomplete
+cart failed its test. Successful groups then matched the full reviewed
+bytes and modes, published once, and made one separately approved commit
+with the Git trees listed above. Staged, unstaged and untracked work survived.
+
+In one four-client attempt the cart test passed but the reviewed files
+differed from the expected bytes. The verifier stopped before approval.
+It did not identify the file. A repeat with the exact length of each note
+specified passed the same checks. Review the files even when tests pass.
+The table counts groups that started their assignments on this revision.
+[Issue #834](https://github.com/keaz/aicore/issues/834) records setup
+failures and earlier attempts separately.
+
+Three outside saves that preserved size and timestamp and three expired
+leases stopped publication. Both drafts survived in every case. Each
+client type also recovered three lost capture replies after coordinator
+restart, with no publication or commit. Use `liyana_request_status` on
+the new connection before trying the operation again.
+
+These results establish what one local agent can do with multiple
+installed processes. Count a pair of independent Codex agents only
+when separate agents each direct one app server. The same rule applies
+to the four-agent trial. A hosted Codex request failed authentication
+before a model turn. The local connection requires no OpenAI API key.
+
 ## Qualify a live deployment
 
 1. Obtain separate permission for each account, provider, fixture,
@@ -186,10 +239,12 @@ durable steps and check recovery, rollback and preservation of later edits.
    at least 36 client launches for the five assignments above, plus
    recovery cases. Costs depend on model choice, tokens, retries and
    gateway pricing. Stop at the agreed budget or usage reserve.
-2. Use fresh shop projects, no personal files, and an operator-controlled
+2. Use fresh shop projects and no personal files. Give each local Codex
+   agent its own [app server pipes](managed-checkout.md#direct-access-from-a-local-codex-agent).
+   For provider calls use an operator-controlled
    [local gateway](managed-checkout.md#optional-gateway-and-offline-checks).
-   Do not pass home credentials into private shells. Never route live
-   models through the scripted fixture or label those records live.
+   Keep home credentials out of private shells. Never route live models
+   through the scripted fixture or label those records live.
 3. Save the tool, project and adapter revisions, effective permissions,
    native version reports and process overlap. Have the clients prepare
    the four edits, validate the combined result and hold their grants
