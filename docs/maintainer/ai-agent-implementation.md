@@ -65,6 +65,13 @@ refusals in `tests/test_clients.py`. On macOS also run
 `make -C packages/team codex-local-check` for the installed app server,
 interruption and reconnect.
 
+The macOS client environment uses `C.UTF-8`. Under `C`, Codex CLI
+0.180.0 restored non-ASCII bytes in `LIYANA` and `LIYANA_STD_ROOT` as
+replacement characters. A working launcher could then fail to format a
+draft. The installed restart test copies the compiler and library to a
+path with Japanese characters and verifies the formatter in both
+processes. Keep ordinary validation and the Linux environment on `C`.
+
 Each part of the compiler has its own page. Write about a change on the page of the part that it changes, below the section that it belongs to and not at the end: then two changes seldom meet.
 
 | Page | Content |

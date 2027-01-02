@@ -5,7 +5,7 @@ tracks one-checkout collaboration. You can exercise MCP and the installed
 Codex app server without a provider account. See the [local agent and
 Claude Code trials](#local-agent-and-claude-code-trials) for the distinction
 between independent agents and multiple processes. [Issue #834](https://github.com/keaz/aicore/issues/834)
-tracks the release evidence and open combinations.
+records the release evidence, including the revisions of each shop.
 
 Start with the [operator tutorial](managed-checkout-setup.md) for setup,
 versions, recovery and removal. Read the [permissions and protocols](managed-checkout.md)
@@ -24,7 +24,7 @@ cover latency, throughput, memory, scratch storage and recovery checks.
 | Independent MCP client | Python MCP SDK 1.30.0 with stdio, MCP 2025-11-25 | Two workers on CLI and daemon transports, an integrator, a reviewer and a Git operator. Each catalog has role-specific tools. |
 | Remote | One Mac client, one worker and the only checkout inside the Debian VM | Two SSH connections through the VM transport. The client held no project files. Provisioning a restricted production SSH account is a separate installation step. |
 | Live Claude Code | Claude Code 2.1.358 with Haiku 4.5 on the Mac | Two Claude Code agents together and both assignments with one local Codex agent passed. Each worker used a separate draft and grant. |
-| Two Codex processes | Two Codex CLI 0.180.0 processes, alone or with two live Claude Code clients | A single Codex agent directed both app servers in the trials below. Treat independent Codex pairs and hosted Codex turns as separate qualifications. |
+| Independent Codex agents | Two local agents, each with its own Codex CLI 0.180.0 app server on the Mac | Three pairs and three groups with two additional live Claude Code agents passed. Hosted Codex turns remain unqualified. |
 | Other configurations | IDEs, desktop sessions, extensions, other CLI versions, network mounts, Windows and XFS | No release claim. A passing local storage check by itself cannot qualify a client. |
 
 The operator retains all authority for enrollment, publication, recovery
@@ -136,7 +136,10 @@ reviewed the new tree. The reports distinguish `rejected_tree` from
 the validated `tree` and the final `git_tree`.
 
 [The restart test](../../packages/team/tests/installed_restart.py) uses
-four additional launches. Both clients formatted their own draft, failed
+four additional launches. It puts the compiler and standard library in a
+temporary directory with spaces and Japanese characters. This also checks
+that the client shell can still find the formatter after reconnect.
+Both clients formatted their own draft, failed
 to modify six protected targets and recovered a previous capture over a
 fresh grant after restarting the coordinator. The live file, staged work
 and sibling draft were preserved. The installed-client gateway checks each
@@ -189,22 +192,26 @@ catalog matched the table above. Each trial started from a fresh shop
 with one branch, one worktree and an unrelated partially staged file.
 The coordinator issued a separate grant to each worker.
 
-One Codex agent used [local pipes](managed-checkout.md#direct-access-from-a-local-codex-agent)
-to call each installed app server's file, command and MCP tools directly.
-Each app server had its own ephemeral thread. This path made no model
-request. Each Claude Code process ran in [restricted print mode](managed-checkout.md#codex-and-claude-code-in-one-project)
+Each Codex agent used [local pipes](managed-checkout.md#direct-access-from-a-local-codex-agent)
+to call its own installed app server's file, command and MCP tools.
+Each server had a separate ephemeral thread and made no provider request.
+Each Claude Code process ran in [restricted print mode](managed-checkout.md#codex-and-claude-code-in-one-project)
 with real `claude-haiku-4-5-20251001` responses through a separately
 authorized gateway. None of the trials used scripted model replies.
 
-| Clients in assignment order | Successful runs | Rejected runs | Seconds with all clients active in each successful run |
-| --- | ---: | ---: | --- |
-| Two Codex processes, one agent | 3 | 0 | 27.3, 13.3, 11.5 |
-| Two Claude Code agents | 3 | 0 | 16.8, 17.0, 16.4 |
-| Codex then Claude Code | 3 | 0 | 15.8, 15.4, 18.1 |
-| Claude Code then Codex | 3 | 0 | 16.0, 14.7, 13.3 |
-| Codex, Claude Code, Codex, Claude Code | 3 | 1 | 16.1, 15.3, 15.0 |
+| Independent agents in assignment order | Passed | Failed | Skipped | Seconds with all clients active |
+| --- | ---: | ---: | ---: | --- |
+| Codex, Codex | 3 | 0 | 0 | 38.8, 22.1, 18.8 |
+| Claude Code, Claude Code | 3 | 0 | 0 | 16.8, 17.0, 16.4 |
+| Codex, Claude Code | 3 | 0 | 0 | 15.8, 15.4, 18.1 |
+| Claude Code, Codex | 3 | 0 | 0 | 16.0, 14.7, 13.3 |
+| Codex, Claude Code, Codex, Claude Code | 3 | 0 | 0 | 22.7, 18.1, 15.1 |
 
-All five assignments ran. The overlap starts when the last client receives
+These 15 groups involved 36 worker launches. In each four-agent group the
+Codex agents changed `price` and `total`. The Claude Code agents changed
+`tax` in the same file as `price` and updated `cart_total`. A separate
+operator compared the proposals with the expected files before approval.
+The overlap starts when the last client receives
 its assignment and ends once all proposals are ready. At that point the
 verifier checks the active processes, reservations and worktree. A
 competing `price` claim and each native live write failed. The incomplete
@@ -212,11 +219,13 @@ cart failed its test. Successful groups then matched the full reviewed
 bytes and modes, published once, and made one separately approved commit
 with the Git trees listed above. Staged, unstaged and untracked work survived.
 
-In one four-client attempt the cart test passed but the reviewed files
-differed from the expected bytes. The verifier stopped before approval.
-It did not identify the file. A repeat with the exact length of each note
-specified passed the same checks. Review the files even when tests pass.
-The table counts groups that started their assignments on this revision.
+In earlier trials one Codex agent directed both app servers. Three pairs
+and three groups with two Claude Code clients passed. Another four-client
+attempt passed the cart test but the reviewed files differed from the
+expected bytes. The verifier stopped before approval. It did not identify
+the file. A repeat specifying the length of each note passed the same
+checks. Review the files even when tests pass. These earlier runs are
+excluded from the independent-agent table.
 [Issue #834](https://github.com/keaz/aicore/issues/834) records setup
 failures and earlier attempts separately.
 
@@ -226,11 +235,12 @@ client type also recovered three lost capture replies after coordinator
 restart, with no publication or commit. Use `liyana_request_status` on
 the new connection before trying the operation again.
 
-These results establish what one local agent can do with multiple
-installed processes. Count a pair of independent Codex agents only
-when separate agents each direct one app server. The same rule applies
-to the four-agent trial. A hosted Codex request failed authentication
-before a model turn. The local connection requires no OpenAI API key.
+A hosted Codex request failed authentication before a model turn. The
+local connection requires no OpenAI API key. Across all attempts,
+including earlier revisions and retries, the gateway recorded 408
+successful Anthropic responses and the rejected OpenAI request. The
+upper estimate of US$1.48 covers provider API use only. Local agent
+subscriptions are separate.
 
 ## Qualify a live deployment
 

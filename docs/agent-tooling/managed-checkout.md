@@ -817,7 +817,9 @@ has no fallback to normal CLI permissions.
 In a client shell, `liyana` runs the compiler from the admission check.
 The launcher places a private, read-only command ahead of the system
 tools. It never adds the operator's shell settings or other executables
-from the build directory. Choose scratch paths without a colon, which
+from the build directory. On macOS the client uses `C.UTF-8` so that
+the shell preserves non-ASCII compiler and library paths on startup
+and reconnect. Choose scratch paths without a colon, which
 the shell treats as a search path separator.
 
 ### Direct access from a local Codex agent
@@ -954,8 +956,8 @@ fixture, without any upstream request. The restart test exercises shell
 and formatter permissions before and after a new coordinator takes over.
 It checks the saved capture by delivery ID and retains the original
 private files. These tests cannot establish live model support.
-See [#834](https://github.com/keaz/aicore/issues/834)
-for the separate live evidence requirement.
+See the [independent-agent results](managed-checkout-qualification.md#local-agent-and-claude-code-trials)
+and [#834](https://github.com/keaz/aicore/issues/834) for the live evidence.
 
 ## Repeatable contention and load checks
 

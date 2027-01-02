@@ -6,10 +6,14 @@ process exits before the next one is started. All assertions are local.
 from contextlib import ExitStack
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
+from tempfile import TemporaryDirectory
 
 from installed_clients import GitProject, Seat, git_state, MATH, get
+from shop import REPO
 
 
 SAMPLE = "worker_sample.liy"
@@ -30,6 +34,9 @@ class Restart(Seat):
         assert who["provider"] == self.provider and who["role"] == "worker"
         view = yield from self.mcp("view")
         assert view["draft"]["tree"] == self.config["tree"]
+        if self.provider == "codex":
+            self.stage = "compiler and library paths"
+            yield from self.shell('test -x "$LIYANA" && test -d "$LIYANA_STD_ROOT"')
         self.stage = "outside draft"
         for path in self.protected:
             yield from self.shell("printf denied >> " + shlex.quote(str(path)), denied=True)
@@ -53,7 +60,7 @@ class Restart(Seat):
         assert private.read_text() == UNFORMATTED
         self.stage = "draft formatter"
         yield from self.shell("liyana fmt " + SAMPLE)
-        assert "fn sample() -> Int" in private.read_text()
+        assert private.read_bytes() == b"fn sample() -> Int {\n    7\n}\n"
         denied = yield from self.mcp("reserve", selectors=["price"], delivery="conflict")
         assert denied["error"]["kind"] == "lock_ownership"
         # The next process gets only the delivery ID and its own retained draft.
@@ -114,5 +121,12 @@ def trial(provider):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Do not disable assertions")
-    for provider in ["codex", "claude"]:
-        print(json.dumps(trial(provider), sort_keys=True), flush=True)
+    # Exercise the installed shell's environment before and after reconnect.
+    # A symlink would lose the non-ASCII path during admission.
+    with TemporaryDirectory(prefix="Liyana 日本語 ") as directory:
+        root = Path(directory).resolve()
+        shutil.copy2(os.environ["LIYANA"], root / "liyana")
+        shutil.copytree(os.environ.get("LIYANA_STD_ROOT") or REPO / "std", root / "std")
+        os.environ.update(LIYANA=str(root / "liyana"), LIYANA_STD_ROOT=str(root / "std"))
+        for provider in ["codex", "claude"]:
+            print(json.dumps(trial(provider), sort_keys=True), flush=True)

@@ -54,6 +54,7 @@ class OfflineReports(unittest.TestCase):
         self.assertEqual(report["groups"], 15)
         self.assertEqual(report["group_launches"], 36)
         self.assertEqual(report["restart_launches"], 4)
+        self.assertEqual(report["restart_draft"], hashlib.sha256(b"fn sample() -> Int {\n    7\n}\n").hexdigest())
         self.assertNotEqual(report["pair"], report["four"])
         self.assertEqual(set(report["rejected_trees"]), set("01234"))
         for key, rejected in report["rejected_trees"].items():

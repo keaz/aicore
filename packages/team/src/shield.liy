@@ -68,11 +68,11 @@ fn profile() -> String {
     ], "\n")
 }
 
-fn clean_environment(boxed: Cage) -> Vec[String] effects { env } capabilities { env } {
+fn clean_environment(boxed: Cage, locale: String) -> Vec[String] effects { env } capabilities { env } {
     let dir = boxed.work;
     let compiler = boxed.compiler;
     let lib = boxed.lib;
-    let mut vars = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
+    let mut vars = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", f"LANG={locale}", f"LC_ALL={locale}", "GIT_CONFIG_NOSYSTEM=1",
      "GIT_CONFIG_GLOBAL=/dev/null", f"GIT_CEILING_DIRECTORIES={dir}",
      f"HOME={dir}/.home", f"TMPDIR={dir}/.tmp", f"LIYANA_HOME={dir}/.home/.liyana",
      f"LIYANA={compiler}", f"LIYANA_STD_ROOT={lib}"];
@@ -121,7 +121,7 @@ pub fn confined(boxed: Cage, command: Vec[String], timeout: Int) -> Result[ProcR
     let policy = profile_args(boxed);
     if policy.len == 0 || command.len == 0 || timeout < 1 || canonical(boxed.work) != boxed.work
         || entry_kind(boxed.work) != 1 || !seal_descriptors() { return Err(ProcError::PermissionDenied); };
-    let mut args = vec.append(["-i"], clean_environment(boxed));
+    let mut args = vec.append(["-i"], clean_environment(boxed, "C"));
     args = vec.append(args, policy);
     invoke("/usr/bin/env", vec.append(args, command), boxed.work, "", [], timeout)
 }
@@ -180,7 +180,7 @@ pub fn start_confined(boxed: Cage, command: Vec[String], report: String) -> Resu
     if profile.len == 0 || command.len == 0 || canonical(boxed.work) != boxed.work || !private_directory(boxed.work) {
         return Err("isolation_unavailable");
     };
-    let words = vec.append(vec.append(clean_environment(boxed), profile), command);
+    let words = vec.append(vec.append(clean_environment(boxed, "C"), profile), command);
     for item in words {
         if string.contains(item, "\u{0}") { return Err("invalid_argument"); };
     };
@@ -243,7 +243,10 @@ fn client_words(client: ClientCage, command: Vec[String], extra: Vec[String])
     if policy.len == 0 || command.len == 0 || canonical(boxed.work) != boxed.work
         || !private_directory(boxed.work) || !seal_descriptors() { return Err(ProcError::PermissionDenied); };
     let state = client.state;
-    let mut vars = clean_environment(boxed);
+    // Under the C locale the macOS Codex shell replaces non-ASCII bytes
+    // in the compiler and library paths when it restores its environment.
+    let locale = if env.os_name() == "macos" { "C.UTF-8" } else { "C" };
+    let mut vars = clean_environment(boxed, locale);
     let bin = path.join(client.config, "bin");
     vars = vec.push(vars, f"PATH={bin}:/usr/bin:/bin:/usr/sbin:/sbin");
     vars = vec.append(vars, [f"HOME={state}/.home", f"TMPDIR={state}/.tmp", f"TMPPREFIX={state}/.tmp/zsh",

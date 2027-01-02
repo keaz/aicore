@@ -20,6 +20,7 @@ if provider == "claude":
     assert not sys.stdin.seekable() and sys.stdin.read() == ""
 test = json.loads(line)
 assert not os.environ.get("TEAM_EXTERNAL")
+assert os.environ["LANG"] == os.environ["LC_ALL"] == ("C.UTF-8" if sys.platform == "darwin" else "C")
 assert os.environ["HOME"] == os.environ["CODEX_HOME"] == os.environ["CLAUDE_CONFIG_DIR"]
 assert os.environ["CLAUDE_CODE_TMPDIR"] == os.environ["TMPDIR"]
 if provider == "codex":
