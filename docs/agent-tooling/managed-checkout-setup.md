@@ -31,6 +31,12 @@ Keep the JSON lines for a comparison of files, modes, participants, tests,
 tree IDs and rollback. To exercise failure and upgrade cases too, omit
 `--tutorial`.
 
+The package Makefile accepts checkout, compiler and output paths with
+spaces. Quote the entire assignment when passing a custom path, for
+example `make -C packages/team LIYANA="$LIYANA" BIN="$TEAM" all`.
+Use the same paths for later checks. The recovery tests build a separate
+executable with spaces in both paths so they also check this setup.
+
 1. Preview setup, install twice and verify the checkout and index stayed
    intact. Contend for `price`. Watch the first lease renew and the old
    generation fail. Inspect a person's new `owner.md` and incorporate it.

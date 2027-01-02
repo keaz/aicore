@@ -22,7 +22,9 @@ def setUpModule():
     tmp = TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     source = REPO / "packages/team"
-    project = Path(tmp.name).resolve() / "team"
+    # Exercise both sides of Make's dependency rule with spaces in the
+    # checkout, compiler name and output path, even on a short CI path.
+    project = Path(tmp.name).resolve() / "team recovery"
     project.mkdir()
     for name in ("Makefile", "liyana.toml"):
         shutil.copy(source / name, project)
@@ -57,9 +59,13 @@ int64_t stop_test_process(PATH_ARG) {
                                        f'    if done && {condition} {{ let _ = unsafe {{ stop_test_process("{point}") }}; }};\n'
                                        '    done')
     ledger.write_text(text + '\nextern "C" fn stop_test_process(step: String) -> Int effects { fs };\n')
-    team = project / "test-team"
-    subprocess.run(["make", "-C", project, "LIYANA=" + os.environ["LIYANA"], "BIN=" + str(team)],
+    compiler = project / "test compiler"
+    compiler.symlink_to(Path(os.environ["LIYANA"]).resolve(strict=True))
+    team = project / "test team"
+    subprocess.run(["make", "-C", project, "LIYANA=" + str(compiler), "BIN=" + str(team)],
                    stdout=subprocess.DEVNULL, timeout=240, check=True)
+    if not team.is_file():
+        raise AssertionError("Make did not create the requested recovery executable")
     unittest.addModuleCleanup(setattr, client, "TEAM", client.TEAM)
     client.TEAM = str(team)
 
