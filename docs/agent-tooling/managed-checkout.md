@@ -595,6 +595,12 @@ starts. Afterwards, always consult the recorded outcome. A completed
 request retains its identity through coordinator restarts. A second
 request cannot publish a stale revision.
 
+If the decision has already expired, `publish` returns `approval_expired`
+without adding a queue entry. If it expires while waiting, `publication`
+reports `rejected` with the same reason. Look up the original request
+before deciding what to do next. Review the current inputs again and
+use a fresh decision and request ID for a new attempt.
+
 For the one-shot CLI, pipe one JSON object to `liyana-team tool`
 with the absolute ticket path. Use the same names and arguments as
 MCP. For example, to check progress send
@@ -646,7 +652,9 @@ hook failure is reported with the committed outcome.
 If hunks overlap, an input changes, HEAD is detached, a lock is busy,
 or a merge or rebase is active, leave the state in place and hand off
 to a human. Detaching HEAD after approval invalidates that decision
-even when it still points at the same commit.
+even when it still points at the same commit. Use `editor.preview` to
+check for `detached_head` if a periodic check paused the checkout
+before Git review. Confirm the intended branch with the operator.
 Sparse, split and linked-worktree indexes are outside this integration
 path. For a manual commit, pause the checkout, inspect both staged and
 unstaged changes, and reconcile the new HEAD before resuming. On an

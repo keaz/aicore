@@ -148,6 +148,10 @@ class GitCommit(GitProject):
             self.assertIn(result["reason"], {"outside_edit", "detached_head", "not_ready"})
         else:
             self.assertIn(reply["error"]["kind"], {"outside_edit", "not_ready", "detached_head"})
+        # Whether the queue or the periodic scan ran first, the operator
+        # must be able to tell a detached HEAD from a missing Git binary.
+        preview = self.host.control("editor.preview")
+        self.assertEqual(preview["error"]["kind"], "detached_head", preview)
         self.assertEqual(git(self.root, "rev-parse", "HEAD").decode().strip(), plan["head"])
         self.assertEqual(git(self.root, "rev-parse", plan["branch"]).decode().strip(), plan["head"])
         self.assertEqual(index.read_bytes(), before)

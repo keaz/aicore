@@ -25,6 +25,14 @@ report and enrollment off the participant socket. Test new tool descriptors
 with `make team-managed-check` and the [contention schedules](../agent-tooling/managed-checkout-load.md).
 Update the profile upgrade test when the catalog changes.
 
+The drift scan and the Git plan both use `branch_ref` in `tree.liy`.
+The revision digest includes the original Git output with its newline.
+Trim it only when a command needs a ref name. The Git and publication
+tests check a detached HEAD at the same commit and an approval that
+expires between admission to the queue and execution. Keep the queue
+timestamps in those checks so a refusal at admission cannot pass as
+an expiry during the wait.
+
 For validation, `host.liy` starts a Liyana watcher as the process
 group leader before launching the confined compiler in that group.
 `native/host.c` supplies the POSIX group operations. Keep the leader

@@ -33,9 +33,7 @@ pub fn current_head(server: Server) -> Result[String, String] effects { env, pro
 }
 
 pub fn current_branch(server: Server) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
-    let branch = string.trim_end(git_command(server.info.project.root, ["symbolic-ref", "-q", "HEAD"], "", [], "detached_head")?);
-    if !string.starts_with(branch, "refs/heads/") { return Err("detached_head"); };
-    Ok(branch)
+    Ok(string.trim_end(branch_ref(server.info.project.root)?))
 }
 
 pub fn index_hash(file: String) -> Result[String, String] effects { fs } capabilities { fs } {

@@ -276,7 +276,9 @@ class Publications(Project):
 
 
 class BoundedQueue(Project):
-    options = dict(LIYANA_TEAM_QUEUE_LIMIT="1", LIYANA_TEAM_QUEUE_MS="1600")
+    # Allow time for an observation pass between approval and enqueue on
+    # busy runners. Use the coordinator's timestamps to prove the order.
+    options = dict(LIYANA_TEAM_QUEUE_LIMIT="1", LIYANA_TEAM_QUEUE_MS="7500")
 
     def test_saturation_cancellation_deadline_and_expired_review(self):
         get(self.writer, "checkpoint", request="first")
@@ -284,9 +286,23 @@ class BoundedQueue(Project):
         self.assertEqual(get(self.writer, "publication.cancel", request="first")["state"], "cancelled")
         get(self.writer, "checkpoint", request="slow", timeout_ms=200)
         self.assertEqual(settled(self.writer, "slow")["reason"], "queue_timeout")
-        result = self.publish(self.approve(self.prepare(), ttl_ms=500))
+        report = self.prepare()
+        decision = get(self.reviewer, "approve", run=report["run"], review=report["review"], ttl_ms=5000)
+        expires = decision["decision"]["expires_ms"]
+        approval = decision["approval"]
+        queued = get(self.writer, "publish", request="waiting", approval=approval)
+        self.assertEqual(queued["state"], "queued")
+        self.assertLess(queued["created_ms"], expires)
+        result = settled(self.writer, "waiting")
+        self.assertGreaterEqual(result["started_ms"], expires)
+        self.assertEqual(result["state"], "rejected")
         self.assertEqual(result["reason"], "approval_expired")
+        self.assertEqual(get(self.writer, "publish", request="waiting", approval=approval), result)
+        refused = call(self.writer, "publish", request="expired", approval=approval)
+        self.assertEqual(refused["error"]["kind"], "approval_expired")
+        self.assertEqual(call(self.writer, "publication", request="expired")["error"]["kind"], "unknown_request")
         self.assertEqual((self.root / MATH).read_text(), self.original)
+        self.assertEqual(git_state(self.root), self.initial)
 
 
 class LeaseLoss(Project):

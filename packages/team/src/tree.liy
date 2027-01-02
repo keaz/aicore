@@ -53,19 +53,34 @@ pub fn safe_leaf(folder: String, name: String) -> Bool effects { fs } capabiliti
     false
 }
 
-pub fn git_output(folder: String, args: Vec[String]) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+fn read_git(folder: String, args: Vec[String]) -> Result[ProcResult, String] effects { env, proc } capabilities { env, proc } {
     let flags = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
                  "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null"];
     let Ok(reply) = invoke("git", vec.append(flags, args), folder, "", [], 10000) else {
         return Err("git_unavailable");
     };
+    Ok(reply)
+}
+
+pub fn git_output(folder: String, args: Vec[String]) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    let reply = read_git(folder, args)?;
     if reply.status != 0i32 { return Err("git_unavailable"); };
+    Ok(reply.stdout)
+}
+
+// Use the same distinction during drift detection and Git review. A quiet
+// symbolic-ref exits 1 for a detached HEAD. Keep the newline in the digest.
+pub fn branch_ref(folder: String) -> Result[String, String] effects { env, proc } capabilities { env, proc } {
+    let reply = read_git(folder, ["symbolic-ref", "-q", "HEAD"])?;
+    if reply.status == 1i32 { return Err("detached_head"); };
+    if reply.status != 0i32 { return Err("git_unavailable"); };
+    if !string.starts_with(reply.stdout, "refs/heads/") { return Err("detached_head"); };
     Ok(reply.stdout)
 }
 
 pub fn git_revision(folder: String) -> Result[String, String] effects { env, proc, fs } capabilities { env, proc, fs } {
     let head = git_output(folder, ["rev-parse", "--verify", "HEAD"])?;
-    let branch = git_output(folder, ["symbolic-ref", "HEAD"])?;
+    let branch = branch_ref(folder)?;
     let all = git_output(folder, ["rev-parse", "--show-toplevel"])?;
     let actual = git_output(string.trim_end(all), ["ls-files", "-v", "--stage", "--full-name"])?;
     let metadata = string.trim_end(git_output(folder, ["rev-parse", "--absolute-git-dir"])?);
