@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana Best Practices"
+  short_description: "Review Liyana APIs, diagnostics and regression tests"
+  default_prompt: "Use $liyana-best-practices to review this Liyana change for behavioral regressions and missing tests."

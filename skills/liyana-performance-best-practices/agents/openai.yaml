@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana Performance Practices"
+  short_description: "Measure Liyana runtime, ownership and memory costs"
+  default_prompt: "Use $liyana-performance-best-practices to measure this Liyana hot path before and after a targeted optimization."

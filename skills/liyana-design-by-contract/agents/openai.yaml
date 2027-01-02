@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana Design by Contract"
+  short_description: "Specify Liyana preconditions, postconditions and invariants"
+  default_prompt: "Use $liyana-design-by-contract to specify and test the contract boundaries of this Liyana function."

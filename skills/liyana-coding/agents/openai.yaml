@@ -1,0 +1,4 @@
+interface:
+  display_name: "Write Liyana Code"
+  short_description: "Build and test Liyana projects and .liy modules"
+  default_prompt: "Use $liyana-coding to implement a Liyana module with tests for success and failure."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana Multi-Agent Coding"
+  short_description: "Coordinate private Liyana drafts and reviews over MCP"
+  default_prompt: "Use $liyana-multi-agent to coordinate two agents editing different functions in one Liyana file through managed MCP."

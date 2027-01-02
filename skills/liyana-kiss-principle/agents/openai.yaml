@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana KISS Principle"
+  short_description: "Simplify Liyana control flow and preserve behavior"
+  default_prompt: "Use $liyana-kiss-principle to simplify this Liyana function while preserving its public behavior."

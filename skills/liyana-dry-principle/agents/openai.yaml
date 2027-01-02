@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana DRY Principle"
+  short_description: "Share Liyana rules while preserving distinct behavior"
+  default_prompt: "Use $liyana-dry-principle to extract the repeated validation rule in this Liyana package."

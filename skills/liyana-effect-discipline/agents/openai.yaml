@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liyana Effect Discipline"
+  short_description: "Trace Liyana effects and keep capabilities narrow"
+  default_prompt: "Use $liyana-effect-discipline to trace this Liyana effect diagnostic and keep resource access narrow."

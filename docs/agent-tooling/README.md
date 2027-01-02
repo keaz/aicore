@@ -44,6 +44,7 @@ Diagnostic transport note:
 
 ## Tooling workflows
 
+- [Choose and install Liyana skills for Codex and Claude Code](../../skills/README.md)
 - [Install, inspect, upgrade and remove a managed checkout](managed-checkout-setup.md)
 - [Use the Liyana MCP server and review changes from private drafts](managed-checkout.md)
 - [Reproduce contention and measure publication latency](managed-checkout-load.md)
