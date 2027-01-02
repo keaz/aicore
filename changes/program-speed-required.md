@@ -1,0 +1,1 @@
+- Nightly Speed now compares all 17 programs against a [reviewed Linux x86-64 baseline](../docs/verification-quality/program-speed.md#baselines). Missing counts or a missing baseline fail the Linux job.
