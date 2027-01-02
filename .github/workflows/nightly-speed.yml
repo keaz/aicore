@@ -39,9 +39,11 @@ jobs:
       - name: Build
         run: make build
 
-      # Without a baseline for the machine this shows the numbers and passes.
-      # Three reports make the baseline of Linux: `program-speed.py --accept`.
+      # Require a measured comparison on Linux. Hosted macOS runners may lack counters.
+      # Review and import three independent reports separately with program-speed.py --accept.
       - name: Speed of whole programs
+        env:
+          LIYANA_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: make program-speed
 
       - name: Cost summary

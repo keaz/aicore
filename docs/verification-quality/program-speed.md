@@ -45,26 +45,32 @@ Two runs of one compiler differed by less than 0.5% in instructions and by less 
 
 `python3 scripts/ci/program-speed.py --record` writes the baseline of your processor (macOS). Do that when programs get faster, so that the next loss counts from there. When a loss is intended, say why in the commit.
 
-Linux takes its baseline only from three reports of GitHub, as [the speed gate does](memory-gates.md#speed-gate). There is none yet, so on GitHub the test shows the numbers and ends with `SKIPPED`. To make one, or a new one:
+The Linux x86-64 job sets `LIYANA_REQUIRE_SPEED_VERDICT=1`. A missing baseline, a missing Valgrind installation or a missing instruction count fails the job. Hosted macOS runners may lack hardware counters, so an unavailable measurement there remains advisory. Both jobs upload the report even when a measured regression fails the comparison.
 
-1. Start the workflow three times for one commit, for example on a branch that nobody changes. Wait for the end of each run, because a new run stops an older one on the same branch.
+The first Linux baseline uses three independent runs of `08b1fae0` ([run 1](https://github.com/keaz/aicore/actions/runs/53241805137), [run 2](https://github.com/keaz/aicore/actions/runs/53244636871), [run 3](https://github.com/keaz/aicore/actions/runs/53245153570)). All 17 Liyana programs and their Rust counterparts produced the expected answers. The largest spread in Liyana instruction counts was 0.123% for `groups`. The baseline stores the median for each Liyana program. The Rust counts provide context for readers.
+
+Refresh the baseline separately from the nightly comparison.
+
+1. Start three independent runs on a branch pinned to the revision under review. Wait for each run to finish before starting another on that branch. Retrying a job in the same run does not give another independent measurement.
 
    ```bash
    gh workflow run nightly-speed.yml --repo keaz/aicore --ref BRANCH
    ```
 
-2. Get the three reports, and write the baseline from them:
+2. Download the Linux reports into separate folders. Replace the example run IDs below with the three new IDs. Check the revision, clean checkout, tool versions and counts for all pairs before importing.
 
    ```bash
-   gh run download RUN_ID --repo keaz/aicore --name program-speed-ubuntu-latest --dir speed/1
-   python3 scripts/ci/program-speed.py --accept speed/*/program-speed.json
+   reports=$(mktemp -d)
+   for run in 53241805137 53244636871 53245153570
+   do
+       gh run download "$run" --repo keaz/aicore --name program-speed-ubuntu-latest --dir "$reports/$run"
+   done
+   python3 scripts/ci/program-speed.py --accept "$reports"/*/program-speed.json
    ```
 
-3. Review the spread that the script prints, the versions of the tools and the difference of `benchmarks/speed.json`. Say in the commit why the numbers change.
+3. Review the spread and the diff of `benchmarks/speed.json`. Explain the change in the commit. Run Nightly Speed on the proposed revision and verify that the Linux report says `"required": true` and `"status": "passed"`. A green job alone is insufficient evidence for a baseline refresh.
 
 The script measures nothing and only writes the file. It refuses reports with different versions of clang or `rustc`, with changed files, without all counts, or with counts that are more than 2% apart. Reports of two commits count together only when both have the same `src/`, `std/`, `Cargo.lock`, `Cargo.toml`, `speed_gate.py` and programs.
-
-After that, give the step in `nightly-speed.yml` the variable `LIYANA_REQUIRE_SPEED_VERDICT`, as the step for `make memory-speed` in `nightly-fuzz.yml` has it.
 
 ## A new program
 

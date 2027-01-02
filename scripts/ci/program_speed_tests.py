@@ -226,6 +226,16 @@ class Files(unittest.TestCase):
         self.assertEqual(len(rust), 17)
         gate.read_baselines()
 
+    def test_linux_on_github_needs_a_result(self):
+        workflow = (examples.ROOT / ".github/workflows/nightly-speed.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Speed of whole programs\n")[1].split("- name:")[0]
+        required = "LIYANA_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}\n"
+        self.assertIn(required, step)
+        baseline = module.GATE.read_baselines()["baselines"]["Linux x86_64"]
+        # Retrying a job in the same workflow run gives it another attempt number.
+        runs = {run.split("/attempts/")[0] for run in baseline["runs"]}
+        self.assertGreaterEqual(len(runs), 3)
+
     def test_the_nightly_run_uploads_its_report_also_after_a_failure(self):
         workflow = (examples.ROOT / ".github/workflows/nightly-speed.yml").read_text(encoding="utf-8")
         step = workflow.split("- name: Upload program speed\n")[1]
