@@ -500,6 +500,13 @@ Use `cli` for the alternate Session transport. The adapter negotiates
 MCP `2025-11-25` or `2025-06-18`, advertises tools only and keeps stderr
 separate. Input lines are limited to 1 MiB and replies to 3 MiB.
 
+The initial status check can queue behind a publication or checkpoint.
+After the local socket connects, the adapter allows up to 45 seconds
+for that reply, the same as for a tool request. A failed handshake
+submits no change. The one-shot CLI prints `connection_refused` and a
+reason such as `stale_catalog` on stderr. The adapter never resends a
+mutation automatically.
+
 Start with `liyana_status`, then `liyana_view`. Inspect the schemas in
 `tools/list` for this role and mode. Use a fresh stable `delivery` for
 each mutation. After a lost reply, ask `liyana_request_status` with

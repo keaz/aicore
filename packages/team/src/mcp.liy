@@ -25,23 +25,25 @@ struct Link {
     work: String,
 }
 
-fn send_to(ticket: JsonValue, command: JsonValue, timeout: Int) -> JsonValue
+// Admission and ordinary requests share one dispatcher. A status request
+// can wait behind a publish or checkpoint just like any other operation.
+// Keep the bounded reply wait identical and send each request only once.
+fn send_to(address: String, grant: JsonValue, command: JsonValue) -> JsonValue
     effects { fs, env, net, time } capabilities { fs, env, net, time } {
-    let message = put(put(json.object_empty(), "grant", field(ticket, "grant")), "request", command);
-    exchange(text(ticket, "address"), message, timeout)
+    let message = put(put(json.object_empty(), "grant", grant), "request", command);
+    exchange(address, message, 45000)
 }
 
 fn remote(client: Link, command: JsonValue) -> JsonValue
     effects { fs, env, net, time } capabilities { fs, env, net, time } {
-    let message = put(put(json.object_empty(), "grant", client.grant), "request", command);
-    exchange(client.address, message, 45000)
+    send_to(client.address, client.grant, command)
 }
 
 fn simple(op: String) -> JsonValue { label(json.object_empty(), "op", op) }
 
 fn connect(ticket: JsonValue) -> Result[Link, String] effects { fs, env, net, time } capabilities { fs, env, net, time } {
     if !flag(ticket, "ok") || text(ticket, "address") == "" { return Err("invalid_enrollment"); };
-    let status = send_to(ticket, simple("status"), 5000);
+    let status = send_to(text(ticket, "address"), field(ticket, "grant"), simple("status"));
     if !flag(status, "ok") { return Err("coordinator_unavailable"); };
     let role = text(status, "role");
     let catalog = catalog_digest(text(status, "compiler"), text(status, "library"));
@@ -329,7 +331,10 @@ pub fn run_adapter(ticket: JsonValue) -> Int effects { fs, env, io, net, time } 
 // A one-shot CLI invocation borrows its ticket. It must not detach the
 // enrollment when its stdout closes. Long-running tools use result.
 fn single_call(ticket: JsonValue) -> Int effects { fs, env, io, net, time } capabilities { fs, env, io, net, time } {
-    let Ok(client) = connect(ticket) else { io.eprint_str("connection_refused"); return 2; };
+    let client = match connect(ticket) {
+        Ok(link) => link,
+        Err(reason) => { io.eprint_str(f"connection_refused {reason}"); return 2; },
+    };
     let line = io.read_line().unwrap_or("");
     if string.byte_count(line) > 1048576 { io.eprint_str("frame_limit"); return 2; };
     let call = parse_or_null(line);

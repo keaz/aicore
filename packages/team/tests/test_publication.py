@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 import threading
@@ -88,6 +89,12 @@ class Project(unittest.TestCase):
 
 class Publications(Project):
     def test_eight_deliveries_two_checkpoints_one_publication(self):
+        self.delivery_race(busy=False)
+
+    def test_admission_waits_behind_a_busy_writer_without_resubmitting(self):
+        self.delivery_race(busy=True)
+
+    def delivery_race(self, *, busy):
         report = self.prepare(extra={"README.md": "reviewed docs\n"})
         approval = self.approve(report)
         self.assertFalse(call(self.a, "publish", request="bad", approval=approval)["ok"])
@@ -97,7 +104,20 @@ class Publications(Project):
         for pipe in pipes:
             self.addCleanup(pipe.stop)
         tickets = [ticket_file(self.parent, self.host.join(role="integrator")) for _ in range(4)]
-        barrier = threading.Barrier(10)
+        def hold_writer():
+            # All ten callers are ready. Hold only this fixture's dispatcher
+            # past the old five-second status timeout, then release the queue.
+            owner = self.host.proc
+            wake = threading.Timer(6.5, owner.send_signal, args=(signal.SIGCONT,))
+            owner.send_signal(signal.SIGSTOP)
+            try:
+                wake.start()
+            except BaseException:
+                owner.send_signal(signal.SIGCONT)
+                raise
+            self.addCleanup(wake.join)
+
+        barrier = threading.Barrier(10, action=hold_writer if busy else None)
         def race(i):
             args = dict(request="once", delivery="enqueue", approval=approval)
             barrier.wait(15)

@@ -133,6 +133,12 @@ class MCP(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
             self.assertEqual(p.stdout, "")
             self.assertNotIn(member["grant"]["key"], p.stderr)
+            if key != "permissions":
+                result = subprocess.run([TEAM, "tool", invalid], input="", capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "connection_refused stale_catalog")
         pipe = self.pipe(member)
         state = pipe.call("view")
         program = slowed(pipe.call("read", paths=[CART])["contents"][CART], 20000)
