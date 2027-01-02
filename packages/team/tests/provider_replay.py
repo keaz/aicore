@@ -12,7 +12,13 @@ import time
 provider = os.environ["LIYANA_REPLAY"]
 args = sys.argv[1:]
 root = Path.cwd()
-test = json.loads(sys.stdin.readline())
+line = sys.stdin.readline()
+if provider == "claude":
+    # A client that reopens a seekable input can reread its first line.
+    token = os.environ["ANTHROPIC_AUTH_TOKEN"]
+    assert len(token) == 48 and token not in line
+    assert not sys.stdin.seekable() and sys.stdin.read() == ""
+test = json.loads(line)
 assert not os.environ.get("TEAM_EXTERNAL")
 assert os.environ["HOME"] == os.environ["CODEX_HOME"] == os.environ["CLAUDE_CONFIG_DIR"]
 assert os.environ["CLAUDE_CODE_TMPDIR"] == os.environ["TMPDIR"]

@@ -121,6 +121,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             if not 0 < size <= 4 * 1024 * 1024:
                 raise ValueError("request size")
             body = json.loads(self.rfile.read(size))
+            if seat.token in json.dumps(body, ensure_ascii=False):
+                seat.stage = "gateway token in request body"
+                raise ValueError("unexpected local credential")
             with seat.lock:
                 seat.count += 1
                 if seat.count > 25:

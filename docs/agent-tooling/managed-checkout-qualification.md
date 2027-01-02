@@ -127,7 +127,10 @@ the validated `tree` and the final `git_tree`.
 four additional launches. Both clients formatted their own draft, failed
 to modify six protected targets and recovered a previous capture over a
 fresh grant after restarting the coordinator. The live file, staged work
-and sibling draft were preserved. The restart tests used the same
+and sibling draft were preserved. The installed-client gateway checks each
+Claude Code authorization header and rejects a local access token anywhere
+in a model request body. The offline adapter also exercises prompt delivery
+through a non-seekable pipe. The restart tests used the same
 [permission settings](managed-checkout.md#codex-and-claude-code-in-one-project)
 as the groups.
 

@@ -86,6 +86,15 @@ class Clients(Project):
         self.addCleanup(instance.stop)
         return instance.ready()
 
+    def test_claude_receives_only_the_literal_prompt(self):
+        editor = self.editor("claude")
+        text = "  Keep $HOME, 'quotes', $(echo word), \\\\ and 日本語 as written.  \n"
+        editor.write(file="literal.md", content=text, leave_unsent=True)
+        self.assertEqual(editor.finish()["id"], editor.who)
+        self.assertEqual((editor.work / "literal.md").read_text(), text)
+        self.assertFalse((self.root / "literal.md").exists())
+        self.assertEqual(git_state(self.root), self.initial)
+
     def test_two_of_each_same_checkout_and_independent_authority(self):
         with ThreadPoolExecutor(max_workers=4) as executor:
             participants = list(executor.map(self.editor, ["codex", "claude", "codex", "claude"]))

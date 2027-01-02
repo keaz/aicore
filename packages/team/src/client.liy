@@ -178,12 +178,14 @@ fn launch(info: Admission, record: JsonValue, agent: ClientCage, mode: String, p
         let pipe = "umask 077\nset -e\nteam=$1; model=$2; shift 2\ncat > \"$TMPDIR/prompt\"\nmkfifo \"$TMPDIR/control\"\n\"$@\" <\"$TMPDIR/control\" | \"$team\" codex-stdio \"$model\" \"$PWD\" >\"$TMPDIR/control\"\ncat \"$TMPDIR/answer\"";
         words = vec.append(["/bin/sh", "-c", pipe, "codex-client", agent.boxed.tool, model], words);
     };
-    if mode == "run" && provider == "claude" {
-        // This is a one-run credential for the operator's loopback gateway.
-        // Never read home logins or put credentials in a process argument.
-        let local = env.get("LIYANA_TEAM_LOCAL_TOKEN").unwrap_or("");
+    if provider == "claude" {
+        // Replay exercises the same input path with a throwaway value and no gateway.
+        let local = if mode == "replay" { random_id() } else { env.get("LIYANA_TEAM_LOCAL_TOKEN").unwrap_or("") };
         if !valid_key(local) { return Err("local_gateway_token_required"); };
-        let script = "IFS= read -r ANTHROPIC_AUTH_TOKEN || exit 1\nexport ANTHROPIC_AUTH_TOKEN\nexec \"$@\"";
+        // The original input can be seekable. A client reading from the start
+        // must see only the prompt, even if the shell already consumed a line.
+        // Pass the gateway value in the child environment, never in argv.
+        let script = "IFS= read -r token || exit 1\nIFS= read -r prompt || exit 1\nprintf '%s\\n' \"$prompt\" | ANTHROPIC_AUTH_TOKEN=\"$token\" \"$@\"";
         words = vec.append(["/bin/sh", "-c", script, "gateway"], words);
         input = local + "\n" + input;
     };

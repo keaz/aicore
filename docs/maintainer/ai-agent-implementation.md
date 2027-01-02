@@ -41,6 +41,12 @@ When changing the fixture, client pins or public tool contract, rerun
 two sanitized JSONL files and their new digests together. Keep raw client
 transcripts and account-backed checks out of the repository and CI.
 
+In the client launcher, keep Claude Code's prompt on a fresh pipe. A
+client can read a seekable input from the beginning even after a launcher
+has read the gateway token. Exercise the same pipe in replay with a
+disposable value. Check the request body as well as the authorization
+header in the installed-client tests.
+
 Each part of the compiler has its own page. Write about a change on the page of the part that it changes, below the section that it belongs to and not at the end: then two changes seldom meet.
 
 | Page | Content |

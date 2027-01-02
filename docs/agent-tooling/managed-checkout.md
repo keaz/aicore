@@ -877,7 +877,10 @@ The gateway listens on `127.0.0.1` at the given port between 1024 and
 65535 and accepts Responses at `/v1/responses` for Codex or Messages at
 `/v1/messages` for Claude Code. Claude also needs a single-use, 48-digit
 lowercase hexadecimal `LIYANA_TEAM_LOCAL_TOKEN` matching its gateway.
-This value is local to the run. Keep provider credentials outside the
+This value is local to the run. The launcher passes it to the client in
+the environment and sends only the prompt through a fresh pipe. The
+gateway must check the authorization header and refuse a request that
+includes this value in the body. Keep provider credentials outside the
 client environment. The launcher removes transient settings and the
 ticket when the process exits. It preserves the private project for
 recovery. No user account configuration is rewritten.
