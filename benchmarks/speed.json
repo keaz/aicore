@@ -93,6 +93,69 @@
           "cycles": 206549735
         }
       }
+    },
+    "Linux x86_64": {
+      "targets": {},
+      "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+      "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+      "runs": [
+        "https://github.com/keaz/aicore/actions/runs/53241805137/attempts/1 (08b1fae0)",
+        "https://github.com/keaz/aicore/actions/runs/53244636871/attempts/1 (08b1fae0)",
+        "https://github.com/keaz/aicore/actions/runs/53245153570/attempts/1 (08b1fae0)"
+      ],
+      "programs": {
+        "bodies": {
+          "instructions": 607239122
+        },
+        "calc": {
+          "instructions": 1248952733
+        },
+        "closures": {
+          "instructions": 229857864
+        },
+        "collatz": {
+          "instructions": 3602136102
+        },
+        "enums": {
+          "instructions": 775952198
+        },
+        "files": {
+          "instructions": 637860577
+        },
+        "groups": {
+          "instructions": 750263690
+        },
+        "json": {
+          "instructions": 504481981
+        },
+        "mandelbrot": {
+          "instructions": 1309934919
+        },
+        "maps": {
+          "instructions": 453079733
+        },
+        "orders": {
+          "instructions": 696573873
+        },
+        "sieve": {
+          "instructions": 169163686
+        },
+        "sort": {
+          "instructions": 194306841
+        },
+        "strings": {
+          "instructions": 718343900
+        },
+        "trees": {
+          "instructions": 2625533520
+        },
+        "updates": {
+          "instructions": 340362231
+        },
+        "words": {
+          "instructions": 965813167
+        }
+      }
     }
   }
 }
