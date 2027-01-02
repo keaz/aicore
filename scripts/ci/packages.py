@@ -11,6 +11,9 @@ So this script gets the newest version of each package and runs what its author
 runs: `liyana check` and `liyana test`, and `liyana build` for its examples. It goes on
 after a broken package, and its last line names all of them.
 
+For a tag with a documented migration, test the compiler's suggested fix and the
+pinned upstream revision. Their sources must agree. No newer tag gets this treatment.
+
 It also builds the tests and the examples with the checks that the compiler proves, which
 finds a wrong proof. And it compares the proved places of the package with
 `benchmarks/checks/packages.json`: a package that loses a proof is broken.
@@ -26,6 +29,7 @@ it. `.github/workflows/packages.yml` does.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -42,15 +46,24 @@ from proved_places import Functions, compared, read_programs, report_of, written
 
 LIST = Path(__file__).with_name("packages.txt")
 SETTING = re.compile(r"((?:LIYANA|AIC)_[A-Z0-9_]+)=(\S*)")
+MIGRATION = re.compile(r"migrate=(v?\d+\.\d+\.\d+):([0-9a-f]{40}):(E\d{4}):([0-9a-f]{40})")
 VERSION = re.compile(r"refs/tags/(v?(\d+)\.(\d+)\.(\d+))$")
 PROVED = examples.ROOT / "benchmarks/checks/packages.json"
 TIME_LIMIT = 600  # seconds for one command
+
+
+class Migration(NamedTuple):
+    tag: str
+    commit: str
+    error: str
+    upstream: str
 
 
 class Package(NamedTuple):
     name: str
     address: str
     settings: dict[str, str]
+    migration: Migration | None
 
 
 class Broken(Exception):
@@ -63,11 +76,18 @@ def read_list(file: Path) -> list[Package]:
         words = line.split("#")[0].split()
         if not words:
             continue
+        migration = None
+        if match := MIGRATION.fullmatch(words[-1]):
+            migration = Migration(*match.groups())
+            words.pop()
         settings = [SETTING.fullmatch(word) for word in words[2:]]
         if len(words) < 2 or None in settings or any(word.startswith("-") for word in words):
-            raise SystemExit(f"{file}: `{line}` is not `name address LIYANA_NAME=value ..`")
+            raise SystemExit(
+                f"{file}: `{line}` is not `name address LIYANA_NAME=value ..`"
+                " with an optional migrate=tag:commit:error:upstream"
+            )
         settings = dict(setting.groups() for setting in settings)
-        packages.append(Package(words[0], words[1], settings))
+        packages.append(Package(words[0], words[1], settings, migration))
     return packages
 
 
@@ -123,10 +143,7 @@ def examples_of(package: Path) -> list[Path]:
     return projects + programs
 
 
-def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str]) -> None:
-    package = folder / "package"
-    clone = ["git", "clone", "--quiet", "--depth=1", "--branch", version]
-    run("git clone", [*clone, "--", address, str(package)], env)
+def check_tree(aic: str, package: Path, env: dict[str, str]) -> None:
     for project in [package, *examples_of(package)]:
         shown = project.relative_to(package)
         manifest = liyana_names.file_of(project, liyana_names.MANIFEST)
@@ -139,8 +156,58 @@ def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str
             run("liyana test with LIYANA_CHECK_PROOFS=1", [aic, "test", str(project)], checked)
         else:
             program = liyana_names.main_of(project) if project.is_dir() else project
-            build = [aic, "build", str(program), "-o", str(folder / "example")]
+            build = [aic, "build", str(program), "-o", str(package.parent / "example")]
             run(f"liyana build {shown}", build, env)
+
+
+def migrate(aic: str, package: Path, pin: Migration, env: dict[str, str]) -> Path:
+    """Apply a single known fix in the scratch checkout and verify it against upstream."""
+    git = ["git", "-C", str(package)]
+    if run("git rev-parse", [*git, "rev-parse", "HEAD"], env).strip() != pin.commit:
+        raise Broken(f"tag moved: {pin.tag} must still be {pin.commit}")
+    command = [aic, "diag", "apply-fixes", "--json", str(package)]
+    try:
+        report = json.loads(run("liyana diag apply-fixes", command, env))
+        errors = [d["code"] for d in report["diagnostics"] if d["severity"] == "error"]
+        complete = (
+            report["ok"] and report["applied_count"] == 1
+            and report["skipped_count"] == 0 and not report["conflicts"]
+        )
+    except (ValueError, KeyError, TypeError) as error:
+        raise Broken("invalid report from liyana diag apply-fixes") from error
+    if errors != [pin.error] or not complete:
+        raise Broken(f"expected only {pin.error} and one fix, got {errors}")
+
+    upstream = package.parent / "upstream"
+    run("git fetch", [*git, "fetch", "--depth=1", "--no-tags", "origin", pin.upstream], env)
+    run("git worktree", [*git, "worktree", "add", "--detach", str(upstream), pin.upstream], env)
+
+    def sources(root: Path) -> dict[Path, bytes]:
+        return {
+            p.relative_to(root).with_suffix(""): p.read_bytes()
+            for p in liyana_names.sources(root / "src")
+        }
+
+    if sources(package) != sources(upstream):
+        raise Broken(f"different sources after migration and at {pin.upstream}")
+    return upstream
+
+
+def check(
+    aic: str, address: str, version: str, folder: Path, env: dict[str, str],
+    migration: Migration | None = None,
+) -> Migration | None:
+    """Check the newest tag and return the migration actually used, if any."""
+    package = folder / "package"
+    clone = ["git", "clone", "--quiet", "--depth=1", "--branch", version]
+    run("git clone", [*clone, "--", address, str(package)], env)
+    if migration and migration.tag != version:
+        migration = None
+    if migration:
+        upstream = migrate(aic, package, migration, env)
+        check_tree(aic, upstream, env)
+    check_tree(aic, package, env)
+    return migration
 
 
 @contextmanager
@@ -179,16 +246,24 @@ def main() -> int:
 
     with environment(arguments.aic) as (aic, env, scratch):
         broken = []
+        migrated = []
         before, now = read_programs(PROVED), {}
-        for number, (name, address, settings) in enumerate(packages):
+        for number, (name, address, settings, pin) in enumerate(packages):
             folder = scratch / str(number)
             folder.mkdir()
             version = "no version"
             try:
                 version = newest_version(address, env)
-                check(aic, address, version, folder, env | settings)
-                now[name] = proved_places(aic, folder / "package", env | settings)
-                lost, notes = compared(name, before.get(name, {}), now[name])
+                package_env = env | settings
+                migration = check(aic, address, version, folder, package_env, pin)
+                proofs = proved_places(aic, folder / "package", package_env)
+                if migration:
+                    if proofs != proved_places(aic, folder / "upstream", package_env):
+                        raise Broken("different proofs after migration and upstream")
+                    version += f" after migration ({migration.error}) and {migration.upstream}"
+                    migrated.append(name)
+                now[name] = proofs
+                lost, notes = compared(name, before.get(name, {}), proofs)
                 for text in notes:
                     print(f"note    {text}")
                 if lost and not arguments.update:
@@ -203,7 +278,8 @@ def main() -> int:
     if broken:
         print(f"packages: {len(broken)} of {len(packages)} are broken: {', '.join(broken)}")
         return 1
-    print(f"packages: all {len(packages)} work")
+    details = f" (after migration: {', '.join(migrated)})" if migrated else ""
+    print(f"packages: all {len(packages)} work{details}")
     return 0
 
 

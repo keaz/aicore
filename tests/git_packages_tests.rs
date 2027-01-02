@@ -665,6 +665,80 @@ fn the_job_for_the_packages_names_a_broken_one() {
     assert!(output.status.success() && text(&output).contains("nothing was built"));
 }
 
+#[test]
+fn the_package_job_checks_both_sides_of_a_pinned_migration() {
+    let place = Place::new();
+    let old = "module reader;
+import std.json;
+pub fn is_invalid(err: JsonError) -> Bool {
+    match err { InvalidInput => true, _ => false }
+}
+";
+    let fixed = old.replace("InvalidInput =>", "InvalidInput(_) =>");
+    let (url, tag) = place.commit(
+        "reader",
+        &[
+            ("aic.toml", "[package]\nname = \"reader\"\n"),
+            ("src/reader.aic", old),
+        ],
+        "v0.1.0",
+    );
+    let repo = place.path("reader");
+    git(&repo, &["mv", "src/reader.aic", "src/reader.liy"]);
+    let (_, good) = place.commit("reader", &[("src/reader.liy", &fixed)], "fixed");
+    let (_, other) = place.commit(
+        "reader",
+        &[("src/reader.liy", &format!("{fixed}\n"))],
+        "other",
+    );
+    let (_, bad) = place.commit(
+        "reader",
+        &[
+            ("src/reader.liy", &fixed),
+            ("examples/bad.liy", "fn main() -> Int { true }\n"),
+        ],
+        "broken",
+    );
+    let run = |from: &str, code: &str, to: &str, success: bool, expected: &str| {
+        let line = format!("reader {url} migrate=v0.1.0:{from}:{code}:{to}\n");
+        let folder = place.write("list", &[("packages.txt", &line)]);
+        let output = run_job(&folder.join("packages.txt"));
+        let shown = text(&output);
+        assert_eq!(output.status.success(), success, "{shown}");
+        assert!(shown.contains(expected), "{shown}");
+    };
+    run(&tag, "E1242", &good, true, "after migration");
+    run(&good, "E1242", &good, false, "tag moved");
+    run(&tag, "E1208", &good, false, "expected only E1208");
+    run(&tag, "E1242", &other, false, "different sources");
+    run(&tag, "E1242", &bad, false, "liyana check examples/bad.liy");
+    run(&tag, "E1242", "main", false, "is not");
+
+    // Even if the upstream commit is good, the example in the migrated release must pass.
+    let (_, with_bad_example) = place.commit("reader", &[("src/reader.liy", old)], "v0.1.0");
+    run(
+        &with_bad_example,
+        "E1242",
+        &good,
+        false,
+        "liyana check examples/bad.liy",
+    );
+
+    // A newer release must pass on its own, even with the same error as the old one.
+    place.commit(
+        "reader",
+        &[("examples/bad.liy", "fn main() -> Int { 0 }\n")],
+        "v0.2.0",
+    );
+    run(
+        &tag,
+        "E1242",
+        &good,
+        false,
+        "BROKEN  reader v0.2.0: liyana check .",
+    );
+}
+
 /// `liyana test` refuses sockets, so the line of a package whose tests need them says so.
 #[test]
 fn the_job_for_the_packages_uses_the_settings_of_a_package() {

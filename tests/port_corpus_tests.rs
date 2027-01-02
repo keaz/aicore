@@ -122,7 +122,20 @@ fn compiles_a_new_source() {
     write(folder.path(), &[("wrong.liy", NEW_SOURCE)]);
     let found = run_frontend(&folder.path().join("wrong.liy")).expect("check");
     assert!(liyana::driver::has_errors(&found.diagnostics));
-    let output = Command::new(support::liyana())
+    let executable = support::liyana();
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // The recorder of a test and a copy made for another folder must each have
+        // just one path, even while the cached recorder is still on disk.
+        let copy = folder.path().join("liyana");
+        support::copy_compiler(Path::new(executable), &copy);
+        for path in [Path::new(executable), copy.as_path()] {
+            let file = fs::metadata(path).expect("the recorder");
+            assert_eq!(file.nlink(), 1, "shared recorder at {}", path.display());
+        }
+    }
+    let output = Command::new(executable)
         .args(["check", "wrong.liy", "--json"])
         .current_dir(folder.path())
         .output()

@@ -312,7 +312,8 @@ def check_packages(root: Path, options: argparse.Namespace) -> int:
     with package_gate.environment(options.aic) as (aic, env, scratch):
         listed = scratch / "packages.txt"
         listed.write_text(git(root, "show", f"{release.tag}:{PACKAGES}"), encoding="utf-8")
-        for number, (name, address, settings) in enumerate(package_gate.read_list(listed)):
+        # Always check the published sources as they were, without applying any migration.
+        for number, (name, address, settings, _) in enumerate(package_gate.read_list(listed)):
             folder = scratch / str(number)
             folder.mkdir()
             try:

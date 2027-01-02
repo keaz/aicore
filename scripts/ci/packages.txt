@@ -1,13 +1,16 @@
 # The packages that `packages.py` builds with the new compiler, each night and
 # before a release. One line for each package:
 #
-#   name address [LIYANA_NAME=value ..]
+#   name address [LIYANA_NAME=value ..] [migrate=tag:commit:error:upstream]
 #
 # The address is one that `liyana.toml` can have. The newest tag `v1.2.3` counts.
 # The settings are for all commands of the package. `liyana test` refuses files, sockets
 # and processes, so a package whose tests use them needs `LIYANA_TEST_NO_REAL_IO=0`.
+# For a documented break before the next package release, pin both commits. The compiler's
+# fix for the one error must produce the upstream sources. Both trees must pass. The next
+# tag gets no migration. See docs/compatibility-migration-policy.md.
 args https://github.com/keaz/aicore-args
-config https://github.com/keaz/aicore-config
+config https://github.com/keaz/aicore-config migrate=v0.1.0:00d6b6826e8af5fa64ef2866b04453ed34c033f9:E1242:5fb171a403150a4561fea88cad258336939a5c71
 http https://github.com/keaz/aicore-http LIYANA_TEST_NO_REAL_IO=0
 log https://github.com/keaz/aicore-log
 pool https://github.com/keaz/aicore-pool

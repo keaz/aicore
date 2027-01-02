@@ -1,5 +1,5 @@
-//! `support::liyana()` while the tests record: for each test a link to the program of
-//! `tests/port/recorder.rs`. The file next to a link names the test and the compiler.
+//! `support::liyana()` while the tests record: each test has its own path to the program of
+//! `tests/port/recorder.rs`. The file next to it names the test and the compiler.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -51,8 +51,10 @@ pub fn recorder(caller: Caller, compiler: &str) -> &'static str {
 
 fn write_link(program: &Path, link: &Path, fields: &Fields) {
     corpus::write_whole(&caller_file(link), &corpus::encode(fields)).expect("write the caller");
-    // A link and not a copy, see `copy_compiler`. A test can want it on another disk.
-    if std::fs::hard_link(program, link).is_err() {
+    // On macOS a hard link can be identified by the cached recorder's name in the
+    // test's folder. No such path exists, and launch can fail before main. Give
+    // each path its own executable, just as for a copy to another disk.
+    if cfg!(target_os = "macos") || std::fs::hard_link(program, link).is_err() {
         super::copy_file_that_changes(program, link);
     }
 }
