@@ -812,6 +812,52 @@ tools. It never adds the operator's shell settings or other executables
 from the build directory. Choose scratch paths without a colon, which
 the shell treats as a search path separator.
 
+### Direct access from a local Codex agent
+
+MCP does not need a model account. An existing agent can use the worker
+tools over [stdio](#connect-one-local-mcp-client). To also exercise the installed
+Codex CLI's file tools on macOS, run this example after building the
+companion. It uses a disposable project and the pinned Codex version.
+
+```sh
+make -C packages/team codex-local-check
+```
+
+The [example controller](../../packages/team/tests/installed_codex.py)
+starts two Codex app servers. It calls the native file, command and MCP
+operations directly. No model turn is started. Each process has a private
+workspace, a temporary home, its own worker ticket and no gateway.
+The exercise checks the contested declaration, rejects an incomplete
+cart, reviews the exact combined diff and verifies the approved Git tree.
+It also interrupts a launcher and resumes the saved draft.
+
+To connect an operator-controlled agent to an existing managed project,
+start `liyana-team client PROJECT codex local` as a child process. Connect
+all three standard streams to separate pipes. Files, terminals and
+sockets are refused. Read the single status line on stdout first. Drain
+stderr separately without publishing its contents. Use the status
+`workspace` as the working directory and keep the participant ID for
+an explicit `--resume PARTICIPANT` after disconnect.
+
+The remaining lines use the pinned Codex app-server protocol. Send
+`initialize` and `initialized`, start an ephemeral thread with
+`thread/start` and check `mcpServerStatus/list` against the status line.
+Use `mcpServer/tool/call` with that thread, the server name `liyana`,
+the worker tool name and its arguments. Use `fs/readFile` and
+`fs/writeFile` in the private workspace and `command/exec` under the
+external sandbox with restricted networking. The verified outer profile
+covers all three. Refuse unexpected permission requests. Closing the
+input pipe ends the session. The supervisor also stops the process
+group on launcher loss or after 15 minutes. Resume with a new thread.
+
+Only a trusted local controller should hold these pipes. They carry the
+app-server protocol, including file and command requests. Never expose
+them to another worker, forward them over a network, pass account
+credentials or start model turns on this connection. A controller with
+independent write access to the checkout is still an outside writer.
+Use the [optional gateway](#optional-gateway-and-offline-checks) for a
+separately authorized provider turn.
+
 ### Ordinary edits and review
 
 Choose a short, unique publication request ID with the integrator before

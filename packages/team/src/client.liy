@@ -169,6 +169,10 @@ fn launch(info: Admission, record: JsonValue, agent: ClientCage, mode: String, p
     let _ = announce(info, record, mode, version);
     if mode == "probe" { return Ok(true); };
     let mut words = vec.append(program, arguments(agent, provider, ticket, model));
+    if mode == "local" {
+        if !run_attached(agent, words, extra) { return Err("client_stopped"); };
+        return Ok(true);
+    };
     let Ok(line) = io.read_line() else { return Err("prompt_required"); };
     if string.trim(line) == "" || string.byte_count(line) > 262144 { return Err("invalid_input"); };
     let mut input = line + "\n";
@@ -207,6 +211,8 @@ fn start_client(project: String, provider: String, mode: String, param: String, 
     if mode == "run" && (port < 1024 || port > 65535 || env.os_name() != "macos") {
         return Err("approved_gateway_required");
     };
+    if mode == "local" && !operator_pipes() { return Err("operator_pipes_required"); };
+    if mode == "local" && env.os_name() != "macos" { return Err("local_client_unavailable"); };
     let binary = executable(if mode == "replay" { "python3" } else { provider });
     if binary == "" { return Err("client_unavailable"); };
     let info = admit(project, true);
@@ -255,13 +261,14 @@ pub fn client_command() -> Int
     let project = env.arg_at(2).unwrap_or("");
     let provider = env.arg_at(3).unwrap_or("");
     let mode = env.arg_at(4).unwrap_or("");
-    let index = if mode == "probe" { 5 } else { 6 };
+    let index = if mode == "probe" || mode == "local" { 5 } else { 6 };
     let count = env.arg_count();
     let mut resume = "";
     if count == index + 2 { resume = env.arg_at(index + 1).unwrap_or(""); };
-    if !vec.contains(["codex", "claude"], provider) || !vec.contains(["probe", "replay", "run"], mode)
+    if !vec.contains(["codex", "claude"], provider) || !vec.contains(["probe", "replay", "run", "local"], mode)
+        || (mode == "local" && provider != "codex")
         || (count != index && (count != index + 2 || env.arg_at(index).unwrap_or("") != "--resume" || !valid_key(resume))) {
-        io.eprint_str("Usage: liyana-team client PROJECT codex|claude probe|replay FILE|run PORT [--resume PARTICIPANT]");
+        io.eprint_str("Usage: liyana-team client PROJECT codex|claude probe|replay FILE|run PORT [--resume PARTICIPANT]\n       liyana-team client PROJECT codex local [--resume PARTICIPANT]");
         return 2;
     };
     match start_client(project, provider, mode, env.arg_at(5).unwrap_or(""), resume) {

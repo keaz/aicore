@@ -19,6 +19,7 @@ cover latency, throughput, memory, scratch storage and recovery checks.
 | Local host | Debian 13, ARM64, ext4, Bubblewrap 0.12.0 | Native workers, replay adapters and a host for the SSH relay. Linux provider sessions have no live qualification. |
 | Refused host | Ubuntu 24.04 with unavailable user namespaces | Managed admission declined. Cooperative use requires an explicit operator choice. No namespace policy change is required to refuse use. |
 | Installed applications | Codex CLI 0.180.0 and Claude Code 2.1.358 on macOS | Separate supervised instances used their real file and command tools. Scripted responses came from temporary loopback endpoints with zero provider account calls. |
+| Local Codex app server | Codex CLI 0.180.0 on macOS | An operator can direct native file, command and MCP calls through local pipes. This path starts no model turn and requires no API key. |
 | Independent MCP client | Python MCP SDK 1.30.0 with stdio, MCP 2025-11-25 | Two workers on CLI and daemon transports, an integrator, a reviewer and a Git operator. Each catalog has role-specific tools. |
 | Remote | One Mac client, one worker and the only checkout inside the Debian VM | Two SSH connections through the VM transport. The client held no project files. Provisioning a restricted production SSH account is a separate installation step. |
 | Live model sessions | Codex, Claude Code and both together | Unqualified. The installed-client records below cannot satisfy the separate live trial requirement. |
@@ -58,7 +59,16 @@ for the two-host test. With the Mac as the client, reconnect recovered
 a lost edit by delivery ID and produced exactly one published outcome.
 Both peers agreed on the revision. The shared index was unchanged.
 
-Run the installed applications only on a Mac with both exact versions
+With just the pinned Codex CLI on macOS, run
+`make -C packages/team codex-local-check`. The
+[local driver](../../packages/team/tests/installed_codex.py) starts two
+ephemeral threads in separate installed processes. It checks the exact
+review and Git results, interrupts a launcher with its input still open,
+then checks the retained draft after restarting the coordinator. The
+`codex-local` output is separate from both the scripted loopback records
+and the results of live agent sessions.
+
+Run the installed applications together only on a Mac with both exact versions
 on PATH. The following target opens local ports, checks the private
 environment and drives each application with the disposable shop script.
 It makes no upstream request. It is excluded from default CI.

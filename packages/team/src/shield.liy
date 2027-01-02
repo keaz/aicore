@@ -4,6 +4,7 @@ import std.fs;
 import std.path;
 import std.env;
 import std.proc;
+import std.time;
 import std.vec;
 import std.string;
 import team.host;
@@ -183,7 +184,7 @@ pub fn start_confined(boxed: Cage, command: Vec[String], report: String) -> Resu
     for item in words {
         if string.contains(item, "\u{0}") { return Err("invalid_argument"); };
     };
-    start_group(boxed.work, boxed.tool, string.join(words, "\u{0}"), report)
+    start_group(boxed.work, boxed.tool, string.join(words, "\u{0}"), Some(report))
 }
 
 pub struct ClientCage {
@@ -235,14 +236,14 @@ fn client_policy(client: ClientCage) -> Vec[String] effects { fs, env } capabili
         ["-D", f"CLIENT={program}", "-D", f"CONFIG={config}", "-D", f"SOCKET={worker}", "-D", f"STATE={state}", "-p", rules])
 }
 
-pub fn run_client(client: ClientCage, command: Vec[String], input: String, extra: Vec[String], timeout: Int)
-    -> Result[ProcResult, ProcError] effects { env, proc, fs } capabilities { env, proc, fs } {
+fn client_words(client: ClientCage, command: Vec[String], extra: Vec[String])
+    -> Result[Vec[String], ProcError] effects { env, proc, fs } capabilities { env, proc, fs } {
     let boxed = client.boxed;
     let policy = client_policy(client);
     if policy.len == 0 || command.len == 0 || canonical(boxed.work) != boxed.work
         || !private_directory(boxed.work) || !seal_descriptors() { return Err(ProcError::PermissionDenied); };
     let state = client.state;
-    let mut vars = vec.append(["-i"], clean_environment(boxed));
+    let mut vars = clean_environment(boxed);
     let bin = path.join(client.config, "bin");
     vars = vec.push(vars, f"PATH={bin}:/usr/bin:/bin:/usr/sbin:/sbin");
     vars = vec.append(vars, [f"HOME={state}/.home", f"TMPDIR={state}/.tmp", f"TMPPREFIX={state}/.tmp/zsh",
@@ -250,5 +251,33 @@ pub fn run_client(client: ClientCage, command: Vec[String], input: String, extra
                              f"CODEX_HOME={state}/.home", f"CLAUDE_CONFIG_DIR={state}/.home",
                              f"CLAUDE_CODE_TMPDIR={state}/.tmp"]);
     vars = vec.append(vars, extra);
-    invoke("/usr/bin/env", vec.append(vec.append(vars, policy), command), boxed.work, input, [], timeout)
+    Ok(vec.append(vec.append(vars, policy), command))
+}
+
+pub fn run_client(client: ClientCage, command: Vec[String], input: String, extra: Vec[String], timeout: Int)
+    -> Result[ProcResult, ProcError] effects { env, proc, fs } capabilities { env, proc, fs } {
+    let words = client_words(client, command, extra)?;
+    invoke("/usr/bin/env", vec.append(["-i"], words), client.boxed.work, input, [], timeout)
+}
+
+// This mode has no model gateway. Keep the app server under the same
+// OS profile and process-group watcher as the other managed children.
+pub fn run_attached(client: ClientCage, command: Vec[String], extra: Vec[String]) -> Bool
+    effects { env, proc, fs, time } capabilities { env, proc, fs, time } {
+    if client.port != 0 || !operator_pipes() { return false; };
+    // Match the private creation mode used by the gateway-backed app server.
+    let entry = ["/bin/sh", "-c", "umask 077 || exit 1\nexec \"$@\"", "codex-local"];
+    let Ok(words) = client_words(client, vec.append(entry, command), extra) else { return false; };
+    for word in words {
+        if string.contains(word, "\u{0}") { return false; };
+    };
+    let Ok(group) = start_group(client.boxed.work, client.boxed.tool, string.join(words, "\u{0}"), None())
+        else { return false; };
+    let deadline = time.monotonic_ms() + 900000;
+    while true {
+        let result = poll_group(group.leader, group.child, time.monotonic_ms() >= deadline);
+        if result != -1 { return result == 0; };
+        time.sleep_ms(50);
+    };
+    false
 }

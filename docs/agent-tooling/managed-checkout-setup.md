@@ -49,6 +49,11 @@ tree IDs and rollback. To exercise failure and upgrade cases too, omit
    profile twice. It compares the retained files, drafts, private local
    data and Git configuration before discarding the temporary projects.
 
+On macOS with Codex CLI 0.180.0 installed, try
+`make -C packages/team codex-local-check` to exercise two real CLI processes
+without an API key. The [local controller instructions](managed-checkout.md#direct-access-from-a-local-codex-agent)
+cover the three pipes, worker permissions and reconnection.
+
 ## Select a project and review the settings
 
 Use a trusted compiler and matching standard library in every operator

@@ -267,7 +267,7 @@ class Seat:
         assert outcome["state"] == "published"
         assert self.release.wait(100)
 
-def audit_clients(case, peers):
+def audit_clients(case, peers, operation="run"):
     """Use the independent host report, outside the client's private project."""
     status = case.host.control("inspect")
     assert status["mode"] == "managed" and status["isolated"]
@@ -277,7 +277,7 @@ def audit_clients(case, peers):
     assert len(active) == len(peers)
     for agent in peers:
         entry = active[agent.config["participant"]]
-        assert entry["role"] == "worker" and entry["operation"] == "run"
+        assert entry["role"] == "worker" and entry["operation"] == operation
         assert (entry["provider"], entry["client"]) == (agent.provider, agent.config["client"])
         assert entry["revision"] == agent.config["revision"]
         assert entry["lease_state"] == "active" and entry["expires_ms"] > int(time.time() * 1000)
@@ -308,6 +308,85 @@ def reject_incomplete_cart(case, proposals, initial):
     assert not events["gap"] and not any(e["kind"] in {"approve", "queued", "outcome"} for e in events["events"])
     assert not (case.store / "pending.json").exists()
     return failed["tree"], denial["error"]["kind"]
+
+
+def integrate(case, peers, initial, tracked, expected, *, kind, operation):
+    """Independently check proposals, on-disk changes, the index and Git objects."""
+    order = tuple(s.provider for s in peers)
+    audit_clients(case, peers, operation)
+    assert git_state(case.root) == case.initial and case.initial["worktrees"] == 1
+    assert snapshot(case.root) == initial
+    for s in peers:
+        assert not (case.root / f"refused-{s.index}.md").exists()
+    proposals = [s.plan["proposal"] for s in peers]
+    rejected, reason = reject_incomplete_cart(case, proposals, initial)
+    audit_clients(case, peers, operation)
+    job = wait_result(case.writer, get(case.writer, "validate", proposals=proposals, required=["cart_total"]))
+    assert job["state"] == "passed", job.get("error_kind")
+    assert job["tree"] != rejected
+    report = get(case.reviewer, "review", run=job["run"])
+    assert {item["path"]: item["after"]["content"] for item in report["diff"]} == expected
+    modes = {item["path"]: item["after"]["mode"] for item in report["diff"]}
+    for seat in peers:
+        note = f"note-{seat.index}.md"
+        assert modes[note] == (seat.work / note).stat().st_mode & 0o777
+    assert set(report["owners"]) == {s.config["participant"] for s in peers}
+    # The fixture supplies no explicit prerequisite edges. The coordinator
+    # visits these independent records by ID regardless of arrival order.
+    assert report["proposals"] == sorted(proposals)
+    assert report["validation"] == job
+    assert {item["participant"]: item["lease"] for item in report["inputs"]} == {
+        s.config["participant"]: s.plan["lease"] for s in peers}
+    assert snapshot(case.root) == initial and git_state(case.root) == case.initial
+    outcome = case.publish(case.approve(report), "files")
+    assert outcome["state"] == "published", outcome.get("reason")
+    assert outcome["tree"] == report["tree"]
+    assert outcome["request"] == "files" and outcome["candidate"] == report["candidate"]
+    assert get(case.writer, "publication", request="files") == outcome
+    assert git_state(case.root) == case.initial
+    installed = snapshot(case.root)
+    assert set(installed) == initial.keys() | expected.keys()
+    for name, (mode, content) in installed.items():
+        if name in expected:
+            assert content == expected[name].encode()
+            assert mode == modes[name]
+            if name in initial:
+                assert mode == initial[name][0]
+        else:
+            assert initial[name] == (mode, content)
+    plan, approval = case.permission()
+    result = case.request("commit", approval)
+    assert result["state"] == "committed", result.get("reason")
+    assert result["git_tree"] == plan["git_tree"]
+    assert result["request"] == "commit" and get(case.actor, "publication", request="commit") == result
+    assert git(case.root, "rev-parse", "HEAD").decode().strip() == result["commit"]
+    assert snapshot(case.root) == installed
+    assert set(git(case.root, "ls-tree", "-r", "--name-only", "HEAD").decode().splitlines()) == tracked | expected.keys()
+    paths = set(git(case.root, "diff", "--name-only", "HEAD^", "HEAD").decode().splitlines())
+    assert paths == expected.keys()
+    assert git(case.root, "rev-parse", "HEAD^{tree}").decode().strip() == result["git_tree"]
+    assert git(case.root, "rev-parse", "HEAD^").decode().strip() == case.initial["head"]
+    for file, content in expected.items():
+        assert (case.root / file).read_text() == content
+        assert git(case.root, "show", "HEAD:" + file).decode() == content
+    assert git(case.root, "diff", "--cached", "--name-only") == b"notes\n"
+    assert git(case.root, "show", ":notes") == b"base\nstaged\n"
+    after = git_state(case.root)
+    assert all(after[k] == case.initial[k] for k in ["worktrees", "branch", "notes", "untracked"])
+    events = get(case.writer, "activity", limit=128)
+    assert not events["gap"] and events["latest"] == events["next"]
+    assert [e["request"] for e in events["events"] if e["kind"] == "outcome"] == ["files", "commit"]
+    assert len(list((case.store / "outcomes").iterdir())) == 2
+    assert not (case.store / "pending.json").exists()
+    return dict(providers=list(order), clients=[s.config["client"] for s in peers], concurrent=len(order),
+                kind=kind, account_calls=0, worktrees=1, staged="preserved",
+                grants=len(report["owners"]), conflict="lock_ownership", tests="cart_total",
+                incomplete_cart=reason, rejected_tree=rejected,
+                denied_writes=len(order), catalog=peers[0].config["catalog"], build=peers[0].config["compiler"],
+                library=peers[0].config["library"], managed=True, declarations=4,
+                publications=1, commits=1, untracked="preserved",
+                tree=report["tree"], git_tree=plan["git_tree"], expected=hashlib.sha256(
+                    json.dumps(expected, sort_keys=True).encode()).hexdigest())
 
 
 def exercise(order):
@@ -343,86 +422,15 @@ def exercise(order):
             for s in peers:
                 s.release.set()
             raise AssertionError([(s.provider, s.index, s.count, s.stage, s.failed, s.proc.poll()) for s in peers])
-        audit_clients(case, peers)
-        assert git_state(case.root) == case.initial and case.initial["worktrees"] == 1
-        assert snapshot(case.root) == initial
-        for s in peers:
-            assert not (case.root / f"refused-{s.index}.md").exists()
-        proposals = [s.plan["proposal"] for s in peers]
-        rejected, reason = reject_incomplete_cart(case, proposals, initial)
-        audit_clients(case, peers)
-        job = wait_result(case.writer, get(case.writer, "validate", proposals=proposals, required=["cart_total"]))
-        assert job["state"] == "passed", job.get("error_kind")
-        assert job["tree"] != rejected
-        report = get(case.reviewer, "review", run=job["run"])
-        assert {item["path"]: item["after"]["content"] for item in report["diff"]} == expected
-        modes = {item["path"]: item["after"]["mode"] for item in report["diff"]}
-        for seat in peers:
-            note = f"note-{seat.index}.md"
-            assert modes[note] == (seat.work / note).stat().st_mode & 0o777
-        assert set(report["owners"]) == {s.config["participant"] for s in peers}
-        # The fixture supplies no explicit prerequisite edges. The coordinator
-        # visits these independent records by ID regardless of arrival order.
-        assert report["proposals"] == sorted(proposals)
-        assert report["validation"] == job
-        assert {item["participant"]: item["lease"] for item in report["inputs"]} == {
-            s.config["participant"]: s.plan["lease"] for s in peers}
-        assert snapshot(case.root) == initial and git_state(case.root) == case.initial
-        outcome = case.publish(case.approve(report), "files")
-        assert outcome["state"] == "published", outcome.get("reason")
-        assert outcome["tree"] == report["tree"]
-        assert outcome["request"] == "files" and outcome["candidate"] == report["candidate"]
-        assert get(case.writer, "publication", request="files") == outcome
-        assert git_state(case.root) == case.initial
-        installed = snapshot(case.root)
-        assert set(installed) == initial.keys() | expected.keys()
-        for name, (mode, content) in installed.items():
-            if name in expected:
-                assert content == expected[name].encode()
-                assert mode == modes[name]
-                if name in initial:
-                    assert mode == initial[name][0]
-            else:
-                assert initial[name] == (mode, content)
-        plan, approval = case.permission()
-        result = case.request("commit", approval)
-        assert result["state"] == "committed", result.get("reason")
-        assert result["git_tree"] == plan["git_tree"]
-        assert result["request"] == "commit" and get(case.actor, "publication", request="commit") == result
-        assert git(case.root, "rev-parse", "HEAD").decode().strip() == result["commit"]
-        assert snapshot(case.root) == installed
-        assert set(git(case.root, "ls-tree", "-r", "--name-only", "HEAD").decode().splitlines()) == tracked | expected.keys()
-        paths = set(git(case.root, "diff", "--name-only", "HEAD^", "HEAD").decode().splitlines())
-        assert paths == expected.keys()
-        assert git(case.root, "rev-parse", "HEAD^{tree}").decode().strip() == result["git_tree"]
-        assert git(case.root, "rev-parse", "HEAD^").decode().strip() == case.initial["head"]
-        for file, content in expected.items():
-            assert (case.root / file).read_text() == content
-            assert git(case.root, "show", "HEAD:" + file).decode() == content
-        assert git(case.root, "diff", "--cached", "--name-only") == b"notes\n"
-        assert git(case.root, "show", ":notes") == b"base\nstaged\n"
-        after = git_state(case.root)
-        assert all(after[k] == case.initial[k] for k in ["worktrees", "branch", "notes", "untracked"])
-        events = get(case.writer, "activity", limit=128)
-        assert not events["gap"] and events["latest"] == events["next"]
-        assert [e["request"] for e in events["events"] if e["kind"] == "outcome"] == ["files", "commit"]
-        assert len(list((case.store / "outcomes").iterdir())) == 2
-        assert not (case.store / "pending.json").exists()
+        result = integrate(case, peers, initial, tracked, expected,
+                           kind="installed-clients-offline", operation="run")
         for seat in peers:
             seat.release.set()
         for seat in peers:
             out, err = seat.proc.communicate(timeout=60)
             assert seat.proc.returncode == 0 and "offline-complete" in out and not err, (seat.index, seat.stage)
             assert seat.token not in out
-        return dict(providers=list(order), clients=[s.config["client"] for s in peers], concurrent=len(order),
-                    kind="installed-clients-offline", account_calls=0, worktrees=1, staged="preserved",
-                    grants=len(report["owners"]), conflict="lock_ownership", tests="cart_total",
-                    incomplete_cart=reason, rejected_tree=rejected,
-                    denied_writes=len(order), catalog=peers[0].config["catalog"], build=peers[0].config["compiler"],
-                    library=peers[0].config["library"], managed=True, declarations=4,
-                    publications=1, commits=1, untracked="preserved",
-                    tree=report["tree"], git_tree=plan["git_tree"], expected=hashlib.sha256(
-                        json.dumps(expected, sort_keys=True).encode()).hexdigest())
+        return result
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import selectors
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -78,6 +79,27 @@ class Editor:
                 self.proc.communicate(timeout=10)
         for stream in [self.proc.stdin, self.proc.stdout, self.proc.stderr]:
             stream.close()
+
+
+class LocalOptions(unittest.TestCase):
+    def test_local_requires_codex_and_no_gateway_or_extra_arguments(self):
+        for args in (["claude", "local"], ["codex", "local", "4242"],
+                     ["codex", "local", "--resume", "invalid"], ["codex", "local", "--config", "x" * 48]):
+            result = subprocess.run([TEAM, "client", ".", *args], input=b"", capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"codex local", result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+    def test_local_rejects_file_descriptors_before_admission(self):
+        for name in ("stdin", "stdout", "stderr"):
+            with self.subTest(stream=name), tempfile.TemporaryFile() as stream:
+                streams = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                streams[name] = stream
+                result = subprocess.run([TEAM, "client", ".", "codex", "local"], **streams, timeout=10)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(result.stdout)
+                stream.seek(0)
+                self.assertEqual((result.stderr or stream.read()).strip(), b"operator_pipes_required")
 
 
 class Clients(Project):

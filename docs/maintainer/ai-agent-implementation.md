@@ -47,6 +47,16 @@ has read the gateway token. Exercise the same pipe in replay with a
 disposable value. Check the request body as well as the authorization
 header in the installed-client tests.
 
+For direct Codex access, keep the local app server on the same worker
+profile as the gateway client with port zero. `client.liy` checks the
+operator pipes before enrollment. `shield.liy` constructs the environment
+and starts the process group. The native launcher rechecks the three
+descriptors at spawn. Only that child may inherit them. The watcher and
+ordinary validation keep their own redirection. Test argument and file
+refusals in `tests/test_clients.py`. On macOS also run
+`make -C packages/team codex-local-check` for the installed app server,
+interruption and reconnect.
+
 Each part of the compiler has its own page. Write about a change on the page of the part that it changes, below the section that it belongs to and not at the end: then two changes seldom meet.
 
 | Page | Content |

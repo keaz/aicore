@@ -41,8 +41,8 @@ static View view(const char *s) {
     return (View){s, (int64_t)strlen(s), 0};
 }
 
-// Never pass a coordinator listener, registry or caller-owned handle to
-// the client. The proc API creates fresh streams for stdin, out and err.
+// Never pass a coordinator listener, registry or unrelated open handle
+// to the client. Only the local app server inherits operator pipes.
 int64_t team_seal_fds(void) {
     struct rlimit limit;
     if (getrlimit(RLIMIT_NOFILE, &limit) < 0 || limit.rlim_cur > 1048576) return 0;
@@ -221,15 +221,26 @@ int64_t team_orphan_stop(int64_t parent) {
     return kill(-getpid(), SIGKILL);
 }
 
-// A zero group starts the companion watcher. Validation joins that
-// private group before executing the confined compiler.
+// Do not inherit terminals, sockets or ordinary files from the caller.
+int64_t team_stdio_pipes(void) {
+    struct stat st;
+    for (int fd = 0; fd <= 2; fd++) {
+        if (fstat(fd, &st) || !S_ISFIFO(st.st_mode)) return 0;
+    }
+    return 1;
+}
+
+// A zero group starts the companion watcher. The validation process
+// or locally attached app server joins that private group.
 // The companion supplies literal argv words. No command interpreter.
 int64_t team_group_start(PATH_ARG, const char *words, int64_t size, int64_t word_cap,
-                         const char *report, int64_t size_out, int64_t out_cap, int64_t group) {
+                         const char *report, int64_t size_out, int64_t out_cap, int64_t group,
+                         int64_t pipes) {
     READ_PATH(folder, -1);
     (void)word_cap;
     (void)out_cap;
     if (group < 0 || group == 1 || group > INT_MAX) return -1;
+    if (pipes && (pipes != 1 || !group || !team_stdio_pipes())) return -1;
     if (!words || size < 1 || size > 131072 || !report || size_out <= 0 || size_out >= PATH_MAX ||
         memchr(report, 0, (size_t)size_out)) return -1;
     char output[PATH_MAX];
@@ -256,11 +267,13 @@ int64_t team_group_start(PATH_ARG, const char *words, int64_t size, int64_t word
 #else
         int result = posix_spawn_file_actions_addchdir_np(&actions, folder);
 #endif
+        if (!result && !pipes) {
+            result = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) ||
+                     posix_spawn_file_actions_addopen(&actions, 1, group ? output : "/dev/null",
+                         group ? (O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL) : O_WRONLY, 0600) ||
+                     posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+        }
         if (!result &&
-            !posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) &&
-            !posix_spawn_file_actions_addopen(&actions, 1, group ? output : "/dev/null",
-                group ? (O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL) : O_WRONLY, 0600) &&
-            !posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0) &&
             !posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETPGROUP) &&
             !posix_spawnattr_setpgroup(&attrs, (pid_t)group)) {
             if (posix_spawn(&child, argv[0], &actions, &attrs, argv, environment)) child = -1;

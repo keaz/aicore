@@ -2,7 +2,7 @@ ROOT := $(abspath ../..)
 LIYANA ?= $(ROOT)/target/debug/liyana
 BIN ?= $(ROOT)/target/debug/liyana-team
 
-.PHONY: all check managed-check load installed-check
+.PHONY: all check managed-check load installed-check codex-local-check
 all: $(BIN)
 
 managed-check: export TEAM_REQUIRE_ISOLATION=1
@@ -22,6 +22,10 @@ check: $(BIN)
 
 load: $(BIN)
 	LIYANA="$(LIYANA)" TEAM="$(BIN)" TEAM_REQUIRE_ISOLATION=1 python3 -B tests/load.py $(LOAD_ARGS)
+
+# Opt in with the pinned Codex CLI on macOS. No model or gateway.
+codex-local-check: $(BIN)
+	LIYANA="$(LIYANA)" TEAM="$(BIN)" TEAM_REQUIRE_ISOLATION=1 python3 -B tests/installed_codex.py
 
 # Opt in locally on a Mac with both pinned CLIs. No provider accounts.
 installed-check: $(BIN)

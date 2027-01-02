@@ -65,7 +65,8 @@ pub fn confirm_editor(server: Server, request: JsonValue) -> JsonValue
     let operation = text(request, "operation");
     let version = text(request, "client");
     if !only(request, ["op", "grant", "client", "operation"]) || text(member, "role") != "worker"
-        || json.is_null(field(member, "editor")) || !vec.contains(["probe", "run", "replay"], operation)
+        || json.is_null(field(member, "editor")) || !vec.contains(["probe", "run", "replay", "local"], operation)
+        || (operation == "local" && text(field(member, "editor"), "provider") != "codex")
         || version == "" || string.byte_count(version) > 128 { return refusal("invalid_client", "retry_launch"); };
     let updated = label(label(member, "client", version), "operation", operation);
     if !save_member(server, updated) { return refusal("storage_unavailable", "inspect_storage"); };
