@@ -315,7 +315,7 @@ The work of the maintainer needs no pull request for each commit.
 
 - `.github/workflows/ci.yml` must be green on `main` for Linux and macOS. The jobs for Windows run only when somebody starts the workflow by hand with the option `windows`, because Windows is [not supported](release/lts-policy.md#supported-systems) at the moment. Treat a red `main` as a release blocker and fix it before merging unrelated work.
 - The branch rule of `main` requires one check, `CI Status Summary`. A new job in `ci.yml` has to be in its `needs`, or its failure does not count.
-- `packages.yml` builds the newest version of each package in `scripts/ci/packages.txt` with the new compiler, each night and before a release. Its last line names the packages that a change of the compiler breaks. `make packages-check` does the same on your computer. `make ci` does not, because it needs the network.
+- `packages.yml` builds the newest version of each package in `scripts/ci/packages.txt` with the new compiler, each night and before a release. It reports [verified migrations](compatibility-migration-policy.md) separately and names each broken package. `make packages-check` does the same on your computer. `make ci` does not, because it needs the network.
 - Run CI on a branch before merging with `gh workflow run ci.yml --ref <branch>`, or open a pull request against `main`.
 - Scheduled workflows (`nightly-fuzz.yml`, `nightly-speed.yml`, `packages.yml`, `security.yml`, `repeat-lost-jobs.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.
 

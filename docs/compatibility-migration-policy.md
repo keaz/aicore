@@ -30,6 +30,16 @@ A package can write [`language = 1`](package-workflow.md#the-version-of-the-lang
 - `last_release.py examples` (`make last-release-check`, each night and before a release): this compiler checks and builds the examples of the last release. One that fails is in `scripts/release/expected-breaks.txt`, with the codes and with its line of `changes/`.
 - `last_release.py packages` (in `make packages-check`, each night and before a release): the same for the packages, with their versions from the time of the last release.
 
+The check of the newest package tags also verifies migrations during a planned break.
+For example, [`config` v0.1.0](io-migration.md#16-configurations-and-logs-are-packages)
+uses the old `JsonError`. Its entry in `scripts/ci/packages.txt` pins the tag's commit,
+`E1242` and the package author's corrected commit. In a temporary checkout,
+`liyana diag apply-fixes` must report exactly that error and apply one fix. The resulting
+sources must match the author's sources byte for byte, allowing the change from `.aic`
+to `.liy`. Both trees must pass checks, tests, example builds and proof comparison.
+The next tag must pass unmodified. Remove the migration entry then. The comparison with
+the last compiler release always uses the original package sources.
+
 ## Compatibility Rules
 
 ### CLI

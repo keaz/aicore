@@ -318,7 +318,7 @@ The names and the types of the two packages are those of the modules. The file `
 
 | Before | Now |
 |---|---|
-| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `liyana.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
+| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", rev = "5fb171a403150a4561fea88cad258336939a5c71" }` in `[dependencies]` of `liyana.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
 | `import std.log;` | `log = { git = "https://github.com/keaz/aicore-log", tag = "v0.1.0" }` and `import log;` |
 | `info("text")`, and the same for `debug`, `warn` and `error` | `info(logger, "text")`. The logger is an argument of the function, or a part of a struct that the function has. |
 | `log(Info(), "text")` | `log(logger, Info, "text")` |
@@ -327,6 +327,11 @@ The names and the types of the two packages are those of the modules. The file `
 | a function that writes a log has `effects { io } capabilities { io }` | `effects { io, time }` without a capability. The function that makes the logger has `capabilities { io, time }`. |
 
 The form of a line is the same, and lines of several tasks still do not mix.
+
+For Liyana, use the `config` revision above until the next package release. It matches
+`InvalidInput(_)` in [JSON errors](json-migration.md#an-error-says-where-it-is). The older
+`config` tag `v0.1.0` expects that variant to have no value and gives `E1242`. After changing
+the dependency, run `liyana lock` and commit the updated `liyana.lock`.
 
 ### 17. Writes to a file wait in a buffer
 
