@@ -2016,6 +2016,9 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_math_tan_intrinsic",
     "aic_math_tanh_intrinsic",
     "aic_math_trunc_intrinsic",
+    "aic_net_async_first_accept_intrinsic",
+    "aic_net_async_first_int_intrinsic",
+    "aic_net_async_first_string_intrinsic",
     "aic_net_async_set_add_intrinsic",
     "aic_net_async_set_new_intrinsic",
     "aic_net_async_set_next_intrinsic",
@@ -3118,6 +3121,11 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         flags.extend(tls_flags.cflags.iter().cloned());
         flags.push(tls_flags.define_flag.clone());
         if is_joined {
+            // This executable has all its calls here. Keep the wait index and the
+            // socket tables out of programs that only need ordinary Vec operations.
+            if !llvm_to_compile.contains("@aic_rt_net_async_first") {
+                flags.push("-DAIC_RT_NO_WAIT_MANY=1".to_string());
+            }
             flags.push(AS_BITCODE.to_string());
             flags.extend(NO_TUNING.map(str::to_string));
         }

@@ -5851,6 +5851,21 @@
     {
       "module": "std.net",
       "kind": "fn",
+      "signature": "aic_net_async_first_accept_intrinsic(ops: Vec[AsyncAcceptOp], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_async_first_int_intrinsic(ops: Vec[AsyncIntOp], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_async_first_string_intrinsic(ops: Vec[AsyncStringOp], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
       "signature": "aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }"
     },
     {

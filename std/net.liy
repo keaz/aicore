@@ -320,6 +320,12 @@ intrinsic fn aic_net_unix_listen_intrinsic(path: String, mode: Int) -> Result[In
 intrinsic fn aic_net_unix_connect_intrinsic(path: String, timeout_ms: Int) -> Result[Int, NetError] effects { net, fs };
 /// The runtime part of `unix_peer`: the user for the part 0, and the group for 1.
 intrinsic fn aic_net_unix_peer_intrinsic(handle: Int, part: Int) -> Result[Int, NetError] effects { net };
+/// The runtime part of `async_wait_many_accept`.
+intrinsic fn aic_net_async_first_accept_intrinsic(ops: Vec[AsyncAcceptOp], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
+/// The runtime part of `async_wait_many_int`.
+intrinsic fn aic_net_async_first_int_intrinsic(ops: Vec[AsyncIntOp], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
+/// The runtime part of `async_wait_many_string`.
+intrinsic fn aic_net_async_first_string_intrinsic(ops: Vec[AsyncStringOp], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
 /// The runtime part of `async_ready_set`.
 intrinsic fn aic_net_async_set_new_intrinsic() -> Result[Int, NetError] effects { net, concurrency };
 /// The runtime part of `async_ready_add_accept`, `async_ready_add_int` and `async_ready_add_string`.
@@ -2319,16 +2325,7 @@ fn async_wait_many_accept(
     if timeout_ms < 0 || ops.len == 0 {
         return Err(InvalidInput());
     };
-    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
-    for i in 0..ops.len {
-        match aic_vec_get_intrinsic(ops, i) {
-            Some(op) => {
-                handles = aic_vec_push_intrinsic(handles, op.handle);
-            },
-            None => (),
-        };
-    };
-    let index = own_first_over(handles, timeout_ms)?;
+    let index = aic_net_async_first_accept_intrinsic(ops, timeout_ms)?;
     match aic_vec_get_intrinsic(ops, index) {
         Some(op) => match async_wait_accept(op, 0) {
             Ok(stream) => Ok(AsyncAcceptSelection { index: index, stream: stream }),
@@ -2479,16 +2476,7 @@ fn async_wait_many_int(
     if timeout_ms < 0 || ops.len == 0 {
         return Err(InvalidInput());
     };
-    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
-    for i in 0..ops.len {
-        match aic_vec_get_intrinsic(ops, i) {
-            Some(op) => {
-                handles = aic_vec_push_intrinsic(handles, op.handle);
-            },
-            None => (),
-        };
-    };
-    let index = own_first_over(handles, timeout_ms)?;
+    let index = aic_net_async_first_int_intrinsic(ops, timeout_ms)?;
     match aic_vec_get_intrinsic(ops, index) {
         Some(op) => match async_wait_int(op, 0) {
             Ok(value) => Ok(AsyncIntSelection { index: index, value: value }),
@@ -2557,16 +2545,7 @@ fn async_wait_many_string(
     if timeout_ms < 0 || ops.len == 0 {
         return Err(InvalidInput());
     };
-    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
-    for i in 0..ops.len {
-        match aic_vec_get_intrinsic(ops, i) {
-            Some(op) => {
-                handles = aic_vec_push_intrinsic(handles, op.handle);
-            },
-            None => (),
-        };
-    };
-    let index = own_first_over(handles, timeout_ms)?;
+    let index = aic_net_async_first_string_intrinsic(ops, timeout_ms)?;
     match aic_vec_get_intrinsic(ops, index) {
         Some(op) => match async_wait_string(op, 0) {
             Ok(payload) => Ok(AsyncStringSelection { index: index, payload: payload }),
@@ -2703,7 +2682,8 @@ fn async_wait_any_string_u32(
     async_wait_many_string_u32(ops, timeout_ms)
 }
 
-/// The index of the first of these operations that is over, for the functions that wait for many.
+/// The index of the first operation that is over, given just the numbers of the handles.
+/// These numbers have no owners in the vector, so the set holds them for this call only.
 /// `NotFound` when one of them has no result any more, and none of those before it is over.
 pub(crate) fn own_first_over(ops: Vec[Int], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
     let set = async_ready_set()?;
@@ -2728,8 +2708,8 @@ pub(crate) fn own_first_over(ops: Vec[Int], timeout_ms: Int) -> Result[Int, NetE
 /// `async_ready_next` tells for each one when it is over. The time for a result does not depend on
 /// the number of operations that still wait. The operations of `std.tls` go into the same set.
 ///
-/// `async_wait_many_string` and the similar functions are easier for a few operations: they look at
-/// each operation in each call.
+/// `async_wait_many_string` and the similar functions use vector indices instead of tags. They
+/// reuse the work of the first call when you replace the finished operation in the same vector.
 ///
 /// `Io` when the system has no memory for it.
 ///

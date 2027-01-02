@@ -1,6 +1,7 @@
 /* 10,000 connections without TLS and 10,000 with TLS wait in one process for their next bytes
- * (#753). One thread waits for all of them, and it sleeps. The connections are pairs of local
- * sockets, so the test needs no ports. It writes the memory for each connection to stderr. */
+ * (#753). One thread waits for all of them, and it sleeps. Use loopback TCP for the first
+ * group and TLS over local socket pairs for the second, so one range of ephemeral ports
+ * suffices. Write the memory for each connection to stderr. */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
@@ -18,6 +19,7 @@
 
 static atomic_int waits;
 static atomic_int threads;
+static _Thread_local int locks;
 
 static int counted(void) {
     return atomic_fetch_add(&waits, 1) * 0;
@@ -29,6 +31,7 @@ static int test_create(pthread_t* t, const pthread_attr_t* a, void* (*run)(void*
 }
 
 #define pthread_create test_create
+#define pthread_mutex_lock(m) (++locks, (pthread_mutex_lock)(m))
 #define poll(p, n, t) (counted() + (poll)(p, n, t))
 #if defined(__linux__)
 #define epoll_wait(q, e, n, t) (counted() + (epoll_wait)(q, e, n, t))
@@ -37,6 +40,7 @@ static int test_create(pthread_t* t, const pthread_attr_t* a, void* (*run)(void*
 #endif
 #include "runtime.c"
 #undef pthread_create
+#undef pthread_mutex_lock
 
 enum { count = 10000, step = 100, helpers = 4 };
 
@@ -50,6 +54,38 @@ typedef struct {
 static Connection plain[count], secure[count];
 static SSL_CTX* client;
 static int64_t server;
+
+static void release_read(void* slot) {
+    (void)aic_rt_async_op_end(*(int64_t*)slot);
+}
+
+static const AicRtElemOps reads = {.release = release_read};
+
+/* The vector takes the original owners. The ready set keeps its own. */
+static AicVecValue read_list(Connection* connections) {
+    AicVecValue v;
+    aic_rt_vec_with_capacity(count, sizeof(int64_t), &v.ptr, &v.len, &v.cap);
+    for (int i = 0; i < count; ++i) {
+        aic_rt_vec_push_counted(&v.ptr, &v.len, &v.cap, sizeof(int64_t),
+            (const unsigned char*)&connections[i].op, &reads);
+    }
+    assert(aic_rt_net_async_first(v.ptr, v.len, v.cap, 0, NULL) == 4);
+    return v;
+}
+
+/* Each new registration locks its operation. Neither retrying a wait nor
+ * replacing one element may touch the other 9,999 operation mutexes. */
+static void wait_for(AicVecValue v, int expected) {
+    int64_t index = -1;
+    locks = 0;
+    int64_t status = aic_rt_net_async_first(v.ptr, v.len, v.cap, 0, &index);
+    assert(locks < 16);
+    if (expected < 0) {
+        assert(status == 4);
+    } else {
+        assert(status == 0 && index == expected);
+    }
+}
 
 static double memory(void) {
 #if defined(__APPLE__)
@@ -70,6 +106,24 @@ static void connect_pair(Connection* c) {
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     c->peer = pair[1];
     assert(aic_rt_net_alloc_handle(pair[0], AIC_RT_NET_KIND_TCP_STREAM, &c->handle) == 0);
+}
+
+static void connect_tcp(void) {
+    int64_t listener;
+    assert(aic_rt_net_tcp_listen("127.0.0.1:0", 11, 11, &listener) == 0);
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    {
+        AIC_RT_USE_SOCKET(slot, listener);
+        assert(slot != NULL && getsockname(slot->fd, (struct sockaddr*)&addr, &len) == 0);
+    }
+    for (int i = 0; i < count; ++i) {
+        plain[i].peer = socket(AF_INET, SOCK_STREAM, 0);
+        assert(plain[i].peer >= 0);
+        assert(connect(plain[i].peer, (struct sockaddr*)&addr, len) == 0);
+        assert(aic_rt_net_tcp_accept(listener, 5000, &plain[i].handle) == 0);
+    }
+    assert(aic_rt_net_tcp_close(listener) == 0);
 }
 
 /* A certificate for the server that it signed itself, and its key, both as PEM. */
@@ -129,8 +183,8 @@ int main(void) {
     assert(aic_rt_net_async_set_new(&set) == 0);
 
     double before = memory();
+    connect_tcp();
     for (int i = 0; i < count; ++i) {
-        connect_pair(&plain[i]);
         assert(aic_rt_net_async_recv_submit(plain[i].handle, 100, 600000, &plain[i].op) == 0);
         assert(aic_rt_net_async_set_add(set, plain[i].op, i) == 0);
     }
@@ -155,6 +209,12 @@ int main(void) {
         assert(aic_rt_net_async_set_add(set, secure[i].op, count + i) == 0);
     }
     fprintf(stderr, "bytes for a connection with TLS: %.0f\n", (memory() - after) / count);
+    double waiting = memory();
+    AicVecValue tcp = read_list(plain), tls = read_list(secure);
+    fprintf(stderr, "additional bytes per read for wait_many: %.0f\n",
+        (memory() - waiting) / (2 * count));
+    wait_for(tcp, -1);
+    wait_for(tls, -1);
 
     int64_t active = 0, secure_active = 0;
     assert(aic_rt_net_async_pressure(&active, NULL, NULL, NULL) == 0);
@@ -177,25 +237,37 @@ int main(void) {
             assert(send(c->peer, &byte, 1, 0) == 1);
         }
         assert(aic_rt_net_async_set_next(set, 10000, &key) == 0 && key == i);
+        AicVecValue* list = i < count ? &tcp : &tls;
+        wait_for(*list, i % count);
         char* data = NULL;
         int64_t len = 0;
         assert((c->ssl != NULL ? aic_rt_tls_async_wait_string : aic_rt_net_async_wait_string)(
                    c->op, 0, &data, &len) == 0);
         assert(len == 1 && data[0] == byte);
         free(data);
+        assert((c->ssl != NULL ? aic_rt_tls_async_recv_submit : aic_rt_net_async_recv_submit)(
+                   c->handle, 100, 600000, &c->op) == 0);
+        assert(aic_rt_vec_set(&list->ptr, &list->len, &list->cap, i % count, sizeof(int64_t),
+                   (const unsigned char*)&c->op, &reads) == 1);
+        wait_for(*list, -1);
     }
     fprintf(stderr, "ms for %d results: %lld\n", 2 * count / step,
         (long long)(aic_rt_time_monotonic_ms() - start));
 
+    aic_rt_vec_release(tcp.ptr, tcp.cap, sizeof(int64_t), &reads);
+    aic_rt_vec_release(tls.ptr, tls.cap, sizeof(int64_t), &reads);
     for (int i = 0; i < count; ++i) {
         assert(aic_rt_net_tcp_close(plain[i].handle) == 0);
+        assert(close(plain[i].peer) == 0);
         SSL_free(secure[i].ssl);
         assert(aic_rt_tls_close(secure[i].handle) == 0);
+        assert(close(secure[i].peer) == 0);
     }
     for (int i = 0; i < 2 * count - 2 * count / step; ++i) {
         assert(aic_rt_net_async_set_next(set, 10000, &key) == 0);
     }
     assert(aic_rt_net_async_set_next(set, 0, &key) == 1);
+    assert(aic_rt_net_async_set_close(set) == 0);
     assert(atomic_load(&threads) == 1);
     puts("one thread for 20000 connections");
     return 0;

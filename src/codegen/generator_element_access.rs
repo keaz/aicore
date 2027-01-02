@@ -26,7 +26,7 @@ const CHOOSE_PART: [&str; 2] = [
 /// Whether this value is the only owner of the buffer.
 const IS_OWN: &str = "  %is_own = call i1 @aic_mem_own(i8* %buffer)";
 
-/// Whether the buffer has no element behind the value, and none of the marks HELD and GIVEN:
+/// Whether the buffer has no element behind the value, and none of the marks HELD, GIVEN or WAIT:
 /// the runtime has to change a buffer with a mark. A buffer whose elements have no parts
 /// never gets the mark GIVEN.
 const IS_END: [&str; 2] = [

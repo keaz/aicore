@@ -1889,7 +1889,7 @@ struct AicAsyncOp {
     int64_t max_bytes;
     char* payload_ptr;
     int64_t payload_len;
-    /* `mutex` guards the fields up to `notes`. Before `done`, the loop writes the result. */
+    /* `mutex` guards the fields up to `watches`. Before `done`, the loop writes the result. */
     pthread_mutex_t mutex;
     pthread_cond_t cond;
     int done;
@@ -1901,6 +1901,7 @@ struct AicAsyncOp {
     char* out_string_ptr;
     int64_t out_string_len;
     AicAsyncNote* notes;
+    struct AicAsyncWatch* watches; /* borrowed by the vectors in wait_many */
     /* The mutex of the loop guards the rest. */
     AicAsyncSocket* socket; /* its slot is entered; NULL when the operation is over */
     AicAsyncOp* previous;
@@ -2302,12 +2303,14 @@ static void aic_rt_async_socket_leave(AicAsyncSocket** socket_ptr) {
         aic_rt_async_socket_enter(is_tls, handle)
 
 static void aic_rt_async_set_notify(AicAsyncNote* note);
+static void aic_rt_async_watches_ready(AicAsyncOp* op);
 
 /* Gives the result to the program. Without an owner and without a caller that waits, the
  * operation ends here. Then it was a send, or it has no result, see aic_rt_async_abandon. */
 static void aic_rt_async_publish(AicAsyncOp* op) {
     pthread_mutex_lock(&op->mutex);
     op->done = 1;
+    aic_rt_async_watches_ready(op);
     while (op->notes != NULL) {
         AicAsyncNote* note = op->notes;
         op->notes = note->next;
@@ -2846,6 +2849,7 @@ static int64_t aic_rt_async_submit(
     op->out_string_ptr = NULL;
     op->out_string_len = 0;
     op->notes = NULL;
+    op->watches = NULL;
     op->socket = NULL;
     op->events = 0;
     op->has_mode = 0;
@@ -3367,6 +3371,352 @@ int64_t aic_rt_net_async_set_close(int64_t set_handle) {
     aic_rt_async_set_leave(&set);
     return 0;
 }
+
+/* wait_many borrows a vector of one-word handles. A buffer has one index,
+ * including the slots before or after a shorter view. The buffer owns the
+ * handles. A watch never adds an owner or keeps a slot entered between calls.
+ *
+ * The directory lock protects only lookup and membership. One owner changes
+ * or frees the buffer, so no wait can be using it then. Shared readers take
+ * 'fill' to install the changed watches once. They drop it before sleeping.
+ * An operation can finish at any time. Take its mutex before 'mutex', never
+ * the other way around. */
+typedef struct AicAsyncIndex AicAsyncIndex;
+typedef struct AicAsyncWatch {
+    AicAsyncIndex* index; /* NULL while in 'changed' */
+    int64_t id;
+    struct AicAsyncWatch* next;
+    struct AicAsyncWatch** previous; /* link in the operation, under its mutex */
+} AicAsyncWatch;
+
+typedef struct AicAsyncWait {
+    AicAsyncIndex* index;
+    size_t first, end; /* the caller's view */
+    size_t selected;   /* end until the first notification in this view */
+    struct AicAsyncWait* next;
+} AicAsyncWait;
+
+struct AicAsyncIndex {
+    AicRtBlock* block;
+    AicAsyncIndex* next;
+    pthread_mutex_t fill;
+    AicAsyncWatch* changed;
+    AicAsyncWatch* slots;
+    size_t width;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    AicAsyncWait* waiters;
+    /* Binary tree. A nonzero leaf at width + i holds 1 + the selection
+     * error (0 for a finished operation). A parent says either side is ready. */
+    unsigned char* ready;
+};
+
+static void aic_rt_async_mark(AicAsyncIndex* index, size_t slot, unsigned char state) {
+    size_t i = index->width + slot;
+    index->ready[i] = state;
+    while ((i >>= 1) != 0) {
+        unsigned char present = index->ready[2 * i] || index->ready[2 * i + 1];
+        if (index->ready[i] == present) {
+            break;
+        }
+        index->ready[i] = present;
+    }
+}
+
+/* Starting at the first leaf, walk up to the next occupied right sibling,
+ * then down to its leftmost ready leaf. Nothing outside the view can win. */
+static size_t aic_rt_async_lowest(AicAsyncIndex* index, size_t first, size_t end) {
+    size_t i = index->width + first;
+    while (!index->ready[i]) {
+        while (i % 2 != 0) {
+            i >>= 1;
+        }
+        if (i == 0) {
+            return end;
+        }
+        ++i;
+    }
+    while (i < index->width) {
+        i *= 2;
+        i += !index->ready[i];
+    }
+    size_t slot = i - index->width;
+    return slot < end ? slot : end;
+}
+
+/* Under the operation's mutex, before the slot can close or be reused. */
+static void aic_rt_async_watches_ready(AicAsyncOp* op) {
+    while (op->watches != NULL) {
+        AicAsyncWatch* watch = op->watches;
+        op->watches = watch->next;
+        watch->previous = NULL;
+        AicAsyncIndex* index = watch->index;
+        size_t slot = (size_t)(watch - index->slots);
+        pthread_mutex_lock(&index->mutex);
+        aic_rt_async_mark(index, slot, 1);
+        int wake = 0;
+        for (AicAsyncWait* w = index->waiters; w != NULL; w = w->next) {
+            if (w->selected == w->end && slot >= w->first && slot < w->end) {
+                w->selected = slot;
+                wake = 1;
+            }
+        }
+        if (wake) {
+            pthread_cond_broadcast(&index->cond);
+        }
+        pthread_mutex_unlock(&index->mutex);
+    }
+}
+
+/* 'id' includes the generation. A missing slot already published its result
+ * and removed the watch. The vector's last release still abandons the op. */
+static void aic_rt_async_unwatch(AicAsyncWatch* watch) {
+    if (watch->index == NULL || watch->id == 0) {
+        return;
+    }
+    AIC_RT_USE_ASYNC_OP(op, watch->id);
+    if (op != NULL) {
+        pthread_mutex_lock(&op->mutex);
+        if (watch->previous != NULL) {
+            *watch->previous = watch->next;
+            if (watch->next != NULL) {
+                watch->next->previous = watch->previous;
+            }
+            watch->previous = NULL;
+        }
+        pthread_mutex_unlock(&op->mutex);
+    }
+}
+
+static void aic_rt_async_index_watch(AicAsyncIndex* index, size_t slot, int64_t id) {
+    AicAsyncWatch* watch = &index->slots[slot];
+    watch->index = index;
+    watch->id = id;
+    AIC_RT_USE_ASYNC_OP(op, id);
+    unsigned char state = 0;
+    if (op == NULL) {
+        /* Like set_add, report a missing handle only if nothing earlier is ready. */
+        int invalid = id < AIC_RT_TLS_OP_MARK &&
+            aic_rt_handle_index(id, aic_rt_net_async_op_limit) < 0;
+        state = 1 + (invalid ? 6 : 1);
+    } else {
+        pthread_mutex_lock(&op->mutex);
+        if (op->done) {
+            state = 1;
+        } else {
+            watch->next = op->watches;
+            watch->previous = &op->watches;
+            if (watch->next != NULL) {
+                watch->next->previous = &watch->next;
+            }
+            op->watches = watch;
+        }
+    }
+    pthread_mutex_lock(&index->mutex);
+    aic_rt_async_mark(index, slot, state);
+    pthread_mutex_unlock(&index->mutex);
+    if (op != NULL) {
+        pthread_mutex_unlock(&op->mutex);
+    }
+}
+
+static AicAsyncIndex* aic_rt_async_index_new(AicRtBlock* block, size_t count) {
+    AicAsyncIndex* index = (AicAsyncIndex*)calloc(1, sizeof(*index));
+    if (pthread_mutex_init(&index->fill, NULL) != 0) {
+        free(index);
+        return NULL;
+    }
+    if (pthread_mutex_init(&index->mutex, NULL) != 0) {
+        pthread_mutex_destroy(&index->fill);
+        free(index);
+        return NULL;
+    }
+    if (pthread_cond_init(&index->cond, NULL) != 0) {
+        pthread_mutex_destroy(&index->mutex);
+        pthread_mutex_destroy(&index->fill);
+        free(index);
+        return NULL;
+    }
+    index->block = block;
+    index->width = 1;
+    while (index->width < count) {
+        index->width *= 2;
+    }
+    index->ready = (unsigned char*)calloc(index->width, 2);
+    index->slots = (AicAsyncWatch*)calloc(index->width, sizeof(AicAsyncWatch));
+    for (size_t i = 0; i < count; ++i) {
+        index->slots[i].next = index->changed;
+        index->changed = &index->slots[i];
+    }
+    for (size_t i = count; i < index->width; ++i) {
+        index->slots[i].index = index;
+    }
+    return index;
+}
+
+static void aic_rt_async_index_free(AicAsyncIndex* index) {
+    for (size_t i = 0; i < index->width; ++i) {
+        aic_rt_async_unwatch(&index->slots[i]);
+    }
+    pthread_cond_destroy(&index->cond);
+    pthread_mutex_destroy(&index->mutex);
+    pthread_mutex_destroy(&index->fill);
+    free(index->slots);
+    free(index->ready);
+    free(index);
+}
+
+/* Only vectors used by wait_many occupy space here. Their header keeps the
+ * same size, and buffers without WAIT never need the directory lock. */
+#define AIC_RT_ASYNC_INDEX_BUCKETS 256
+static pthread_mutex_t aic_rt_async_index_lock = PTHREAD_MUTEX_INITIALIZER;
+static AicAsyncIndex* aic_rt_async_indices[AIC_RT_ASYNC_INDEX_BUCKETS];
+
+static AicAsyncIndex** aic_rt_async_index_find(AicRtBlock* block) {
+    size_t bucket = ((uintptr_t)block >> 4) % AIC_RT_ASYNC_INDEX_BUCKETS;
+    AicAsyncIndex** place = &aic_rt_async_indices[bucket];
+    while (*place != NULL && (*place)->block != block) {
+        place = &(*place)->next;
+    }
+    return place;
+}
+
+/* Called on a write, before the new value is available. Unlink immediately
+ * and fetch the replacement on the next wait. Repeated writes coalesce. */
+static void aic_rt_async_index_change(AicRtBlock* block, int64_t first, int64_t end) {
+    pthread_mutex_lock(&aic_rt_async_index_lock);
+    AicAsyncIndex** place = aic_rt_async_index_find(block);
+    AicAsyncIndex* index = *place;
+    if (first < 0 || (size_t)end > index->width) {
+        *place = index->next;
+        block->meta.committed &= ~AIC_RT_VEC_WAIT;
+        pthread_mutex_unlock(&aic_rt_async_index_lock);
+        aic_rt_async_index_free(index);
+        return;
+    }
+    pthread_mutex_unlock(&aic_rt_async_index_lock);
+    for (int64_t i = first; i < end; ++i) {
+        AicAsyncWatch* watch = &index->slots[i];
+        if (watch->index != NULL) {
+            aic_rt_async_unwatch(watch);
+            watch->index = NULL;
+            watch->next = index->changed;
+            index->changed = watch;
+        }
+    }
+}
+
+#ifndef AIC_RT_NO_WAIT_MANY
+static AicAsyncIndex* aic_rt_async_index_get(AicRtBlock* block, size_t count) {
+    if (aic_rt_block_count(block) == AIC_RT_COUNT_STATIC) {
+        return aic_rt_async_index_new(NULL, count);
+    }
+    pthread_mutex_lock(&aic_rt_async_index_lock);
+    AicAsyncIndex** place = aic_rt_async_index_find(block);
+    AicAsyncIndex* index = *place;
+    if (index == NULL) {
+        index = aic_rt_async_index_new(block, count);
+        if (index != NULL) {
+            *place = index;
+            __atomic_fetch_or(&block->meta.committed, AIC_RT_VEC_WAIT, __ATOMIC_RELAXED);
+        }
+    }
+    pthread_mutex_unlock(&aic_rt_async_index_lock);
+    return index;
+}
+
+static void aic_rt_async_wait_end(void* arg) {
+    AicAsyncWait* wait = (AicAsyncWait*)arg;
+    AicAsyncIndex* index = wait->index;
+    AicAsyncWait** place = &index->waiters;
+    while (*place != wait) {
+        place = &(*place)->next;
+    }
+    *place = wait->next;
+    pthread_mutex_unlock(&index->mutex);
+    if (index->block == NULL) {
+        aic_rt_async_index_free(index);
+    }
+}
+
+/* Return an index relative to this view. As in a ready set, a sleeping caller
+ * gets the first completion. If several have already ended, use the lowest
+ * index. Only the normal typed wait takes the result and closes the handle. */
+int64_t aic_rt_net_async_first(
+    const unsigned char* ptr, int64_t len, int64_t cap, int64_t timeout_ms, int64_t* out
+) {
+    if (out != NULL) {
+        *out = 0;
+    }
+    if (len <= 0 || timeout_ms < 0 ||
+        !aic_rt_vec_validate_parts(ptr, len, cap, NULL, NULL)) {
+        return 6;
+    }
+    unsigned char* base = aic_rt_vec_base(ptr, cap, sizeof(int64_t));
+    AicRtBlock* block = aic_rt_block_of(base);
+    size_t first = (size_t)((uint64_t)cap >> AIC_RT_VEC_CAP_BITS);
+    size_t end = first + (size_t)len;
+    size_t count = (size_t)aic_rt_vec_committed(block);
+    if (end > count || count > SIZE_MAX / sizeof(int64_t)) {
+        return 6;
+    }
+    AicAsyncIndex* index = aic_rt_async_index_get(block, count);
+    if (index == NULL) {
+        return 7;
+    }
+    pthread_mutex_lock(&index->fill);
+    while (index->changed != NULL) {
+        AicAsyncWatch* watch = index->changed;
+        index->changed = watch->next;
+        size_t slot = (size_t)(watch - index->slots);
+        if (slot < count) {
+            int64_t id;
+            memcpy(&id, base + slot * sizeof(id), sizeof(id));
+            aic_rt_async_index_watch(index, slot, id);
+        } else {
+            /* A pop or swap_remove shortened the buffer. */
+            watch->index = index;
+            watch->id = 0;
+            pthread_mutex_lock(&index->mutex);
+            aic_rt_async_mark(index, slot, 0);
+            pthread_mutex_unlock(&index->mutex);
+        }
+    }
+    pthread_mutex_unlock(&index->fill);
+
+    pthread_mutex_lock(&index->mutex);
+    AicAsyncWait wait = {index, first, end, aic_rt_async_lowest(index, first, end), index->waiters};
+    index->waiters = &wait;
+    int64_t status = 0;
+#ifndef _WIN32
+    pthread_cleanup_push(aic_rt_async_wait_end, &wait);
+#endif
+    if (wait.selected == end && timeout_ms > 0) {
+        struct timespec deadline;
+        int rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
+        while (wait.selected == end && rc == 0) {
+            rc = pthread_cond_timedwait(&index->cond, &index->mutex, &deadline);
+        }
+        if (rc != 0 && rc != ETIMEDOUT) {
+            status = 7;
+        }
+    }
+    if (wait.selected != end) {
+        status = index->ready[index->width + wait.selected] - 1;
+        if (status == 0 && out != NULL) {
+            *out = (int64_t)(wait.selected - first);
+        }
+    } else if (status == 0) {
+        status = 4;
+    }
+#ifdef _WIN32
+    aic_rt_async_wait_end(&wait);
+#else
+    pthread_cleanup_pop(1);
+#endif
+    return status;
+}
+#endif
 
 /* The system makes a longer queue as short as its own limit. */
 #ifdef _WIN32

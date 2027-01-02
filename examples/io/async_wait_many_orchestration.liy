@@ -59,10 +59,16 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     string_ops = vec.push(string_ops, recv_op1);
     string_ops = vec.push(string_ops, recv_op2);
     string_ops = vec.push(string_ops, recv_op3);
-    let wait_many_string_ok = match async_wait_many_string(string_ops, 1000) {
-        Ok(sel) => if sel.index == 1 && bytes.byte_len(sel.payload) == 3 { 1 } else { 0 },
-        Err(_) => 0,
-    };
+    let Ok(first) = async_wait_many_string(string_ops, 1000) else { return 1 };
+    if first.index != 1 || bytes.byte_len(first.payload) != 3 { return 1; };
+
+    // Replace just the finished read. The other clients keep their places
+    // and their pending reads in the same vector.
+    let Ok(next) = async_tcp_recv_submit(recv_server2, 64, 2000) else { return 1 };
+    string_ops[first.index] = next;
+    let Ok(_) = tcp_send(recv_client2, bytes.from_string("x")) else { return 1 };
+    let Ok(second) = async_wait_many_string(string_ops, 1000) else { return 1 };
+    if second.index != first.index || bytes.byte_len(second.payload) != 1 { return 1; };
 
     let _ = async_cancel_string(recv_op1);
     let _ = async_cancel_string(recv_op3);
@@ -87,7 +93,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(_) => 0,
     };
 
-    if wait_many_accept_ok == 1 && sent == 1 && wait_many_string_ok == 1 && close_count == 11 && shutdown_ok == 1 {
+    if wait_many_accept_ok == 1 && sent == 1 && close_count == 11 && shutdown_ok == 1 {
         print_int(42);
     } else {
         print_int(0);

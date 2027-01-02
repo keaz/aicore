@@ -58,6 +58,11 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_fs_file_set_length_intrinsic" => ("aic_rt_fs_file_set_length", PLAIN, Output::Done),
         "aic_fs_file_lock_intrinsic" => ("aic_rt_fs_file_lock", PLAIN, Output::Flag),
         "aic_fs_file_unlock_intrinsic" => ("aic_rt_fs_file_unlock", PLAIN, Output::Done),
+        "aic_net_async_first_accept_intrinsic"
+        | "aic_net_async_first_int_intrinsic"
+        | "aic_net_async_first_string_intrinsic" => {
+            ("aic_rt_net_async_first", PLAIN, Output::Number)
+        }
         "aic_net_async_set_new_intrinsic" => ("aic_rt_net_async_set_new", PLAIN, Output::Number),
         "aic_net_async_set_add_intrinsic" => ("aic_rt_net_async_set_add", PLAIN, Output::Done),
         "aic_net_async_set_next_intrinsic" => ("aic_rt_net_async_set_next", PLAIN, Output::Number),
@@ -121,6 +126,29 @@ impl Generator<'_> {
         for (value, span) in &values {
             if value.ty == LType::String {
                 let (ptr, len, cap) = self.string_parts(value, *span, fctx)?;
+                operands.extend([
+                    format!("i8* {ptr}"),
+                    format!("i64 {len}"),
+                    format!("i64 {cap}"),
+                ]);
+            } else if runtime_fn == "aic_rt_net_async_first" && operands.is_empty() {
+                // Borrow the operation vector. Only these counted handles are a single Int
+                // with no drop flag, and have the lifetime the wait index relies on.
+                let (elem, repr) = self.vec_element_info(&value.ty, name, *span)?;
+                if !matches!(
+                    base_type_name(&repr).rsplit('.').next(),
+                    Some("AsyncAcceptOp" | "AsyncIntOp" | "AsyncStringOp")
+                ) || generator_shared_objects::counted_handle(&elem).is_none()
+                {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E5011",
+                        format!("{name} expects a vector of async operations"),
+                        self.file,
+                        *span,
+                    ));
+                    return None;
+                }
+                let (ptr, len, cap) = self.vec_ptr_len_cap_i8(value, *span, fctx)?;
                 operands.extend([
                     format!("i8* {ptr}"),
                     format!("i64 {len}"),

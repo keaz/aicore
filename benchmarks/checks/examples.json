@@ -975,7 +975,7 @@
     "should_throttle": {"overflow": "of 3"}
   },
   "examples/io/async_wait_many_orchestration.liy": {
-    "main": {"overflow": "1* 2* 3* 4* 5* 6* 7* 8* 9* 10* of 10"}
+    "main": {"index": "1 of 1", "overflow": "1* 2* 3* 4* 5* 6* 7* 8* 9* 10* of 10"}
   },
   "examples/io/atomic_counter_vs_mutex.liy": {
     "bump_atomic": {"overflow": "1* of 1"},
@@ -1460,8 +1460,6 @@
     "std.json::object_values": {"overflow": "1* of 1"}
   },
   "std/net.liy": {
-    "std.net::async_wait_many_int": {"overflow": "1* of 1"},
-    "std.net::async_wait_many_string": {"overflow": "1* of 1"},
     "std.net::net_parse_host_port": {"overflow": "1 2 of 2"}
   },
   "std/rand.liy": {
@@ -1526,8 +1524,7 @@
     "std.time::to_epoch_days": {"overflow": "1* 4* 9* of 9", "requires": "1 2 3 of 3"}
   },
   "std/tls.liy": {
-    "std.tls::tls_async_wait_many_int": {"overflow": "1* of 1"},
-    "std.tls::tls_async_wait_many_string": {"overflow": "1* of 1"}
+    "std.tls::tls_peer_name": {"index": "1 2 3 of 3", "overflow": "1* 2* 3* 4* 5* of 5"}
   },
   "std/vec.liy": {
     "std.vec::all": {"overflow": "1* of 1"},

@@ -12778,6 +12778,24 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(_) => 0,
     };
 
+    // Waiting twice still reports the consumed handle. A write after the wait
+    // must invalidate the old result, even with the compiler's fast Vec writes.
+    for _ in 0..16 {
+        match async_wait_many_string(string_ops, 0) {
+            Err(NotFound) => (),
+            _ => return 1,
+        };
+        let Ok(next) = async_tcp_recv_submit(recv_server3, 64, 60000) else { return 1 };
+        string_ops[2] = next;
+        match async_wait_many_string(string_ops, 0) {
+            Err(Timeout) => (),
+            _ => return 1,
+        };
+        let Ok(_) = tcp_send(recv_client3, bytes.from_string("x")) else { return 1 };
+        let Ok(result) = async_wait_many_string(string_ops, 1000) else { return 1 };
+        if result.index != 2 || bytes.byte_len(result.payload) != 1 { return 1; };
+    };
+
     let cancel_string_1 = match async_cancel_string(recv_op1) { Ok(v) => bool_to_int(v), Err(_) => 0 };
     let cancel_string_2 = match async_cancel_string(recv_op2) { Ok(v) => bool_to_int(v), Err(_) => 0 };
     let ignored_wait_string_1 = async_wait_string(recv_op1, 50);

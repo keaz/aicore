@@ -2921,15 +2921,31 @@ struct AicRtElemOps {
 
 /* Marks in the upper bits of `committed`, see "Vec value semantics". HELD: a heap
  * block may refer to the buffer. GIVEN: 0, or one more than the number of the last
- * slots that no walk has seen. */
+ * slots that no walk has seen. WAIT: async operations in this buffer have an
+ * index. All three marks send generated writes through the runtime. */
 #define AIC_RT_VEC_HELD ((int64_t)1 << 62)
+#ifdef AIC_RT_NO_WAIT_MANY
+#define AIC_RT_VEC_WAIT ((int64_t)0)
+#else
+#define AIC_RT_VEC_WAIT ((int64_t)1 << 61)
+#endif
 #define AIC_RT_VEC_GIVEN_ONE ((int64_t)1 << 41)
 #define AIC_RT_VEC_GIVEN_MAX ((int64_t)0xFFFFF)
 #define AIC_RT_VEC_GIVEN (AIC_RT_VEC_GIVEN_MAX * AIC_RT_VEC_GIVEN_ONE)
 
-static int64_t aic_rt_vec_committed(const AicRtBlock* block) {
-    return block->meta.committed & ~(AIC_RT_VEC_HELD | AIC_RT_VEC_GIVEN);
+/* A first wait can mark an immutable buffer from another thread. Only the
+ * owner changes the length, the elements or the other marks. */
+static int64_t aic_rt_vec_header(const AicRtBlock* block) {
+    return __atomic_load_n(&block->meta.committed, __ATOMIC_RELAXED);
 }
+
+static int64_t aic_rt_vec_committed(const AicRtBlock* block) {
+    return aic_rt_vec_header(block) & ~(AIC_RT_VEC_HELD | AIC_RT_VEC_WAIT | AIC_RT_VEC_GIVEN);
+}
+
+/* A negative first slot means the buffer is going away or the positions of
+ * its elements are changing. */
+static void aic_rt_async_index_change(AicRtBlock* block, int64_t first, int64_t end);
 
 /* The slots that changed in the buffers with a GIVEN mark that this thread has. */
 #define AIC_RT_VEC_CHANGES 16
@@ -2967,6 +2983,14 @@ static void aic_rt_vec_forget_given(AicRtBlock* block) {
     }
 }
 
+/* All slot positions are about to change or the last owner is going away. */
+static void aic_rt_vec_forget_slots(AicRtBlock* block) {
+    if ((block->meta.committed & AIC_RT_VEC_WAIT) != 0) {
+        aic_rt_async_index_change(block, -1, 0);
+    }
+    aic_rt_vec_forget_given(block);
+}
+
 /* The first of the last slots that no walk has seen. */
 static int64_t aic_rt_vec_first_new(const AicRtBlock* block) {
     int64_t given = (block->meta.committed & AIC_RT_VEC_GIVEN) / AIC_RT_VEC_GIVEN_ONE;
@@ -2976,6 +3000,9 @@ static int64_t aic_rt_vec_first_new(const AicRtBlock* block) {
 
 /* The only owner of the buffer is about to change this slot. */
 static void aic_rt_vec_slot_changes(AicRtBlock* block, int64_t slot) {
+    if ((block->meta.committed & AIC_RT_VEC_WAIT) != 0) {
+        aic_rt_async_index_change(block, slot, slot + 1);
+    }
     if ((block->meta.committed & AIC_RT_VEC_GIVEN) == 0 || slot >= aic_rt_vec_first_new(block)) {
         return;
     }
@@ -2997,6 +3024,12 @@ static void aic_rt_vec_slot_changes(AicRtBlock* block, int64_t slot) {
 /* `end` slots are initialized now: some at the end are new, or have gone. This
  * removes the mark HELD. */
 static void aic_rt_vec_set_committed(AicRtBlock* block, int64_t end) {
+    if ((block->meta.committed & AIC_RT_VEC_WAIT) != 0) {
+        int64_t old = aic_rt_vec_committed(block);
+        if (end != old) {
+            aic_rt_async_index_change(block, old < end ? old : end, old < end ? end : old);
+        }
+    }
     int64_t given = (block->meta.committed & AIC_RT_VEC_GIVEN) / AIC_RT_VEC_GIVEN_ONE;
     if (given != 0) {
         given += end - aic_rt_vec_committed(block);
@@ -3007,7 +3040,8 @@ static void aic_rt_vec_set_committed(AicRtBlock* block, int64_t end) {
             given = 1;
         }
     }
-    block->meta.committed = end | given * AIC_RT_VEC_GIVEN_ONE;
+    block->meta.committed = end | given * AIC_RT_VEC_GIVEN_ONE |
+        (block->meta.committed & AIC_RT_VEC_WAIT);
 }
 
 typedef void (*AicRtReleaseFn)(void);
@@ -3097,6 +3131,11 @@ static void aic_rt_block_release_contents(const AicRtReleaseWork* work) {
         ((void (*)(void*))work->fn)(ptr);
     }
     if (work->elem_ops != NULL && work->elem_ops->release != NULL) {
+        /* A deferred drop can reach here without passing through the last
+         * reference path in aic_rt_block_drop_reference. */
+        if ((aic_rt_block_of(ptr)->meta.committed & AIC_RT_VEC_WAIT) != 0) {
+            aic_rt_async_index_change(aic_rt_block_of(ptr), -1, 0);
+        }
         AicRtElemsLeft left AIC_RT_ON_EXIT(aic_rt_elems_left_release) = {
             work->elem_ops,
             work->elem_size,
@@ -3246,7 +3285,7 @@ static void aic_rt_block_drop_reference(
         return;
     }
     if (elem_ops != NULL) {
-        aic_rt_vec_forget_given(block);
+        aic_rt_vec_forget_slots(block);
     }
     if (fn == NULL && (elem_ops == NULL || aic_rt_vec_committed(block) == 0)) {
         free(ptr);
@@ -5266,7 +5305,11 @@ static void aic_rt_vec_set_empty(unsigned char** out_ptr, int64_t* out_len, int6
  * (see "Values that leave their thread"), and counts the slots at the end that are
  * newer. Other changed slots are in the list `aic_rt_vec_changes` of the thread that
  * has the buffer. Whoever moves elements to other slots removes the mark first with
- * aic_rt_vec_forget_given, and the next walk goes through all of them.
+ * aic_rt_vec_forget_slots, and the next walk goes through all of them.
+ *
+ * WAIT says a vector of async operations has an index. A write invalidates
+ * its slot and a change of length invalidates just the added or removed slots.
+ * A shared view changes neither, and waits only on its own range.
  *
  * The buffer owns its initialized elements: they are released with it. An
  * element that a value dropped from a shared buffer (`pop`, `remove_at`) stays
@@ -5679,7 +5722,7 @@ static void aic_rt_vec_move_into(
     if (unique) {
         aic_rt_count_as_reallocate(cap * value->elem, 1);
         AicRtBlock* block = aic_rt_block_of(before);
-        aic_rt_vec_forget_given(block);
+        aic_rt_vec_forget_slots(block);
         if (aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
             /* The elements moved; only skipped ones are left in the old buffer. */
             block->meta.committed = (int64_t)value->offset;
@@ -5967,7 +6010,8 @@ static void aic_rt_vec_elems_hand_over(
     }
     if (mode != AIC_RT_SEND) {
         /* Nobody reads the value before the walk is complete. */
-        block->meta.committed = committed | (block->meta.committed & AIC_RT_VEC_HELD);
+        block->meta.committed = committed |
+            (block->meta.committed & (AIC_RT_VEC_HELD | AIC_RT_VEC_WAIT));
         if (ops->hand_over != NULL) {
             block->meta.committed |= AIC_RT_VEC_GIVEN_ONE;
         }
@@ -6042,7 +6086,7 @@ void aic_rt_vec_hand_over(
             for (size_t i = 0; ops != NULL && ops->share != NULL && i < value.len; ++i) {
                 ops->share(copy + i * value.elem, value.ptr + i * value.elem);
             }
-            aic_rt_block_of(copy)->meta.committed |= block->meta.committed & AIC_RT_VEC_HELD;
+            aic_rt_block_of(copy)->meta.committed |= aic_rt_vec_header(block) & AIC_RT_VEC_HELD;
             AicRtWalkCopy entry = {
                 value.ptr, len, copy, 1,
                 {AIC_RT_DROP_REFERENCE, value.base, 0, NULL, ops, value.elem},
@@ -6231,7 +6275,7 @@ unsigned char* aic_rt_vec_element_mut(
         return value.ptr + (size_t)index * value.elem;
     }
     /* The Vec itself can be a part of an element of another one. */
-    int64_t held = block->meta.committed & AIC_RT_VEC_HELD;
+    int64_t held = aic_rt_vec_header(block) & AIC_RT_VEC_HELD;
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     if (unique) {
         aic_rt_vec_trim_tail(&value, ops);
@@ -6398,7 +6442,7 @@ void aic_rt_vec_insert(
     memmove(slot + value.elem, slot, (value.len - idx) * value.elem);
     aic_rt_copy_value(slot, value_ptr, value.elem);
     value.len = need;
-    aic_rt_vec_forget_given(aic_rt_block_of(value.base));
+    aic_rt_vec_forget_slots(aic_rt_block_of(value.base));
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + need);
     added.ops = NULL;
 }
@@ -6427,7 +6471,7 @@ static void aic_rt_vec_gap_close(const AicVecGap* gap) {
     unsigned char* slot = value->ptr + gap->index * value->elem;
     value->len -= 1;
     memmove(slot, slot + value->elem, (value->len - gap->index) * value->elem);
-    aic_rt_vec_forget_given(aic_rt_block_of(value->base));
+    aic_rt_vec_forget_slots(aic_rt_block_of(value->base));
     aic_rt_block_of(value->base)->meta.committed = (int64_t)(value->offset + value->len);
 }
 
@@ -6692,7 +6736,7 @@ void aic_rt_vec_reverse(
     }
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
-    aic_rt_vec_forget_given(aic_rt_block_of(value.base));
+    aic_rt_vec_forget_slots(aic_rt_block_of(value.base));
     for (size_t lo = 0, hi = value.len - 1; lo < hi; ++lo, --hi) {
         aic_rt_swap(value.ptr + lo * value.elem, value.ptr + hi * value.elem, value.elem);
     }

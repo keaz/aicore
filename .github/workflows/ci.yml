@@ -422,6 +422,9 @@ jobs:
       - name: Run host execution matrix suite
         run: cargo test --locked --test e8_matrix_tests
 
+      - name: Measure 10,000 waiting TCP reads and 10,000 TLS reads on one event loop
+        run: cargo test --locked --test runtime_functions_tests one_thread_waits_for_twenty_thousand_connections -- --exact --nocapture
+
       - name: Run string Unicode conformance suite
         run: cargo test --locked --test execution_tests exec_string_unicode_conformance_and_utf8_invariants -- --exact
 

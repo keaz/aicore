@@ -1146,16 +1146,7 @@ fn tls_async_wait_many_int(
     if timeout_ms < 0 || ops.len == 0 {
         return Err(ProtocolError());
     };
-    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
-    for i in 0..ops.len {
-        match aic_vec_get_intrinsic(ops, i) {
-            Some(op) => {
-                handles = aic_vec_push_intrinsic(handles, op.handle);
-            },
-            None => (),
-        };
-    };
-    match own_first_over(handles, timeout_ms) {
+    match aic_net_async_first_int_intrinsic(ops, timeout_ms) {
         Ok(index) => match aic_vec_get_intrinsic(ops, index) {
             Some(op) => match tls_async_wait_int(op, 0) {
                 Ok(value) => Ok(TlsAsyncIntSelection { index: index, value: value }),
@@ -1223,16 +1214,7 @@ fn tls_async_wait_many_string(
     if timeout_ms < 0 || ops.len == 0 {
         return Err(ProtocolError());
     };
-    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
-    for i in 0..ops.len {
-        match aic_vec_get_intrinsic(ops, i) {
-            Some(op) => {
-                handles = aic_vec_push_intrinsic(handles, op.handle);
-            },
-            None => (),
-        };
-    };
-    match own_first_over(handles, timeout_ms) {
+    match aic_net_async_first_string_intrinsic(ops, timeout_ms) {
         Ok(index) => match aic_vec_get_intrinsic(ops, index) {
             Some(op) => match tls_async_wait_string(op, 0) {
                 Ok(payload) => Ok(TlsAsyncStringSelection { index: index, payload: payload }),

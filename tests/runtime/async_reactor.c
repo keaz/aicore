@@ -307,6 +307,181 @@ static void ready_sets(void) {
     }
 }
 
+static void retain_read(void* slot) {
+    aic_rt_async_op_retain(*(int64_t*)slot);
+}
+
+static void release_read(void* slot) {
+    aic_rt_async_op_end(*(int64_t*)slot);
+}
+
+static const AicRtElemOps reads = {
+    .retain = retain_read, .release = release_read, .ordered = AIC_RT_ELEM_LEAVES
+};
+
+static void add_read(AicVecValue* v, int64_t id) {
+    aic_rt_vec_push_counted(&v->ptr, &v->len, &v->cap, sizeof(id),
+        (const unsigned char*)&id, &reads);
+}
+
+static void replace_read(AicVecValue* v, int64_t i, int64_t id) {
+    assert(aic_rt_vec_set(&v->ptr, &v->len, &v->cap, i, sizeof(id),
+               (const unsigned char*)&id, &reads) == 1);
+}
+
+static void first_is(AicVecValue v, int64_t timeout, int64_t error, int64_t expected) {
+    int64_t index = -1;
+    assert(aic_rt_net_async_first(v.ptr, v.len, v.cap, timeout, &index) == error);
+    assert(index == expected);
+}
+
+/* Shorter views, detached copies, moves and replacements must never select
+ * the previous contents of a slot. A timeout must not hold the operation. */
+static void changed_reads(void) {
+    Stream s = stream();
+    AicVecValue v = {0};
+    first_is(v, 0, 6, 0);
+    int64_t a = start_read(s, 60000), b = start_read(s, 60000), c = start_read(s, 60000);
+    add_read(&v, a);
+    add_read(&v, b);
+    add_read(&v, c);
+    first_is(v, -1, 6, 0);
+    first_is(v, 1, 4, 0);
+    assert(aic_rt_net_async_cancel(c, NULL) == 0);
+    assert(aic_rt_net_async_cancel(b, NULL) == 0);
+    first_is(v, 0, 0, 1);
+    expect(b, 9, 0);
+    int64_t fresh = start_read(s, 60000);
+    replace_read(&v, 1, fresh);
+    first_is(v, 0, 0, 2);
+    /* An already consumed id is an error only ahead of the first ready one. */
+    add_read(&v, b);
+    first_is(v, 0, 0, 2);
+    expect(c, 9, 0);
+    replace_read(&v, 2, start_read(s, 60000));
+    first_is(v, 0, 1, 0);
+    replace_read(&v, 3, 0);
+    first_is(v, 0, 6, 0);
+    aic_rt_vec_pop(&v.ptr, &v.len, &v.cap, sizeof(a), &reads);
+    first_is(v, 0, 4, 0);
+    AicVecValue other = v;
+    aic_rt_vec_retain(other.ptr, other.cap, sizeof(a));
+    replace_read(&other, 1, 0);
+    first_is(other, 0, 6, 0);
+    first_is(v, 0, 4, 0);
+    aic_rt_vec_release(other.ptr, other.cap, sizeof(a), &reads);
+
+    aic_rt_async_op_retain(fresh);
+    add_read(&v, fresh);
+    first_is(v, 0, 4, 0);
+    assert(aic_rt_net_async_cancel(fresh, NULL) == 0);
+    first_is(v, 0, 0, 1);
+    int64_t taken;
+    assert(aic_rt_vec_swap_remove(&v.ptr, &v.len, &v.cap, 0, sizeof(a),
+               (unsigned char*)&taken, &reads) == 1 && taken == a);
+    first_is(v, 0, 0, 0);
+    aic_rt_async_op_end(taken);
+    aic_rt_vec_reverse(&v.ptr, &v.len, &v.cap, sizeof(a), &reads);
+    first_is(v, 0, 0, 1);
+    aic_rt_vec_remove_at(&v.ptr, &v.len, &v.cap, 0, sizeof(a), &reads);
+    first_is(v, 0, 0, 0);
+    expect(fresh, 9, 0);
+    replace_read(&v, 0, start_read(s, 60000));
+    expect(fresh, 1, 0);
+    replace_read(&v, 1, start_read(s, 60000));
+    /* Repeated edits to one pending slot, followed by growth. */
+    for (int i = 0; i < 64; ++i) {
+        replace_read(&v, 1, start_read(s, 60000));
+        add_read(&v, start_read(s, 60000));
+        first_is(v, 0, 4, 0);
+    }
+    assert(active() == v.len);
+    /* Nested ordered releases can put the last reference on the work list.
+     * That path must detach even when the buffer is no longer a full view. */
+    aic_rt_vec_remove_at(&v.ptr, &v.len, &v.cap, 0, sizeof(a), &reads);
+    first_is(v, 0, 4, 0);
+    AicRtReleaseWork drop = {
+        AIC_RT_DROP_REFERENCE, aic_rt_vec_base(v.ptr, v.cap, sizeof(a)), 0, NULL, &reads, sizeof(a)
+    };
+    aic_rt_release_defer(&drop);
+    aic_rt_release_drain();
+    assert(active() == 0);
+    for (size_t i = 0; i < AIC_RT_ASYNC_INDEX_BUCKETS; ++i) {
+        assert(aic_rt_async_indices[i] == NULL);
+    }
+    end(s);
+}
+
+typedef struct {
+    AicVecValue view;
+    int64_t expected;
+} Reader;
+
+static void* wait_for_read(void* arg) {
+    Reader* r = (Reader*)arg;
+    first_is(r->view, 10000, 0, r->expected);
+    return NULL;
+}
+
+/* Observe registration without depending on how the threads are scheduled. */
+static void sleeping(AicVecValue v, int expected) {
+    int64_t deadline = aic_rt_time_monotonic_ms() + 5000;
+    for (;;) {
+        pthread_mutex_lock(&aic_rt_async_index_lock);
+        AicAsyncIndex* index = *aic_rt_async_index_find(aic_rt_block_of(v.ptr));
+        pthread_mutex_unlock(&aic_rt_async_index_lock);
+        int count = 0;
+        if (index != NULL) {
+            pthread_mutex_lock(&index->mutex);
+            for (AicAsyncWait* w = index->waiters; w != NULL; w = w->next) {
+                ++count;
+            }
+            pthread_mutex_unlock(&index->mutex);
+        }
+        if (count == expected) {
+            return;
+        }
+        assert(aic_rt_time_monotonic_ms() < deadline);
+        sched_yield();
+    }
+}
+
+static void shared_reads(void) {
+    Stream s = stream();
+    AicVecValue v = {0};
+    int64_t ops[5];
+    for (int i = 0; i < 5; ++i) {
+        ops[i] = start_read(s, 60000);
+        add_read(&v, ops[i]);
+    }
+    aic_rt_vec_hand_over(&v, sizeof(int64_t), &reads, AIC_RT_SHARE);
+    AicVecValue suffix = {v.ptr + 2 * sizeof(int64_t), 3, aic_rt_vec_pack_cap(v.cap - 2, 2)};
+    AicVecValue prefix = {v.ptr, 2, v.cap};
+    Reader readers[] = {{v, 4}, {v, 4}, {suffix, 2}, {prefix, 1}};
+    pthread_t threads[4];
+    for (int i = 0; i < 4; ++i) {
+        assert(pthread_create(&threads[i], NULL, wait_for_read, &readers[i]) == 0);
+    }
+    sleeping(v, 4);
+    assert(pthread_cancel(threads[1]) == 0);
+    void* result;
+    assert(pthread_join(threads[1], &result) == 0 && result == PTHREAD_CANCELED);
+    sleeping(v, 3);
+    assert(aic_rt_net_async_cancel(ops[4], NULL) == 0);
+    assert(aic_rt_net_async_cancel(ops[1], NULL) == 0);
+    for (int i = 0; i < 4; ++i) {
+        if (i != 1) {
+            assert(pthread_join(threads[i], &result) == 0 && result == NULL);
+        }
+    }
+    sleeping(v, 0);
+    first_is(v, 0, 0, 1);
+    first_is(suffix, 0, 0, 2);
+    aic_rt_vec_release(v.ptr, v.cap, sizeof(int64_t), &reads);
+    assert(active() == 0);
+    end(s);
+}
+
 /* Threads that start, cancel, forget and close against the loop. */
 static atomic_int race_number;
 
@@ -402,6 +577,8 @@ int main(void) {
         bytes_go_back();
         given_away();
         ready_sets();
+        changed_reads();
+        shared_reads();
         races();
         assert(atomic_load(&threads) == 1);
         shut_down();

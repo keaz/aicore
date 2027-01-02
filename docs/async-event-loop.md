@@ -142,7 +142,7 @@ Language-level bridge:
 - `async_cancel_*` / `tls_async_cancel_*` are idempotent and report whether cancellation was applied via `Bool`.
 - `async_poll_*` / `tls_async_poll_*` perform zero-timeout probes and return `Option` without blocking.
 - Receives that wait at the same time on one stream get its data in the order in which they were submitted, over TCP and over TLS. Sends on one stream go out in that order too, each one complete.
-- `async_wait_many_*` / `tls_async_wait_many_*` return the index and the result of the first operation that is over. When several are over already, it is the one with the lowest index. When an operation ended with an error, also with a timeout of its own, they return this error. Each call looks at each operation once, and then the thread sleeps.
+- `async_wait_many_*` / `tls_async_wait_many_*` return the index and the result of the first operation that is over. When several are over already, it is the one with the lowest index. When an operation ended with an error, also with a timeout of its own, they return this error. A timeout of the wait itself leaves the vector ready for another call.
 - `async_wait_any_*` / `tls_async_wait_any_*` remain compatibility wrappers over `wait_many_*` for two-op selection.
 
 ## Await Submit Bridge Semantics
@@ -200,7 +200,14 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 
 For a server with many quiet connections, submit one receive for each connection and put them into an `AsyncReadySet`. `async_ready_next` sleeps until one of them is over and returns the tag that you gave it, for example the place of the connection in a list. Then take the result with a time of 0, answer, submit the next receive and add it. The set holds operations of `std.net` and `std.tls` together. The time for a result does not depend on the number of connections, because nothing looks at the quiet ones. [`examples/io/async_ready_set.liy`](../examples/io/async_ready_set.liy) is a complete echo server.
 
-`async_wait_many_*` is easier for a few operations. It puts all of them into a new set in each call, so its time grows with their number.
+For a vector of operations, keep the same vector between calls to `async_wait_many_*` or `tls_async_wait_many_*`. Replace the finished operation at the returned index. For example, after a successful receive on a TCP stream, the [wait-many example](../examples/io/async_wait_many_orchestration.liy) does this.
+
+```liyana
+let Ok(next) = async_tcp_recv_submit(recv_server2, 64, 2000) else { return 1 };
+string_ops[first.index] = next;
+```
+
+The first wait registers the operations once. Replacing a single entry updates one registration. Finding the lowest ready index takes at most logarithmic time in the size of the buffer. A new buffer, a copy made to preserve another value or a reorder such as `reverse` needs a new index. Waiting keeps no extra owners of the operations. Taking a result still consumes it, so replace or remove that operation before waiting again.
 
 A program can have as many operations as its memory and the open files of the system allow. Measured on macOS with 10,000 connections of each kind that wait for their next bytes:
 
@@ -209,7 +216,9 @@ A program can have as many operations as its memory and the open files of the sy
 | TCP | 0.7 KB | 1 for all |
 | TLS 1.3 | 50 KB, most of it of OpenSSL | the same one |
 
-The numbers leave out the buffers of the system. Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `LIYANA_RT_LIMIT_NET_ASYNC_OPS` and `LIYANA_RT_LIMIT_TLS_ASYNC_OPS`.
+The numbers leave out the buffers of the system. Keeping the two vectors for `wait_many` alongside a ready set added about 64 bytes per read in this test on macOS. The test opens TCP connections on the loopback interface and runs OpenSSL over local socket pairs for TLS. Run `cargo test --test runtime_functions_tests one_thread_waits_for_twenty_thousand_connections -- --nocapture` to measure on your system.
+
+Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `LIYANA_RT_LIMIT_NET_ASYNC_OPS` and `LIYANA_RT_LIMIT_TLS_ASYNC_OPS`.
 
 ## File workers
 
